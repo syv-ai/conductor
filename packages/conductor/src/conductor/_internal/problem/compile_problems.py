@@ -336,6 +336,8 @@ def edge_names_missing_node(*loc: str | int, missing: str, source: str, target: 
 def subgraph_contains_itself(*loc: str | int, node: str) -> str:
     """A subgraph contains itself, directly or through another subgraph.
 
+    Itself is the same id and version. A subgraph's new version may use the version it replaces.
+
     The problem is on the node inside the subgraph that leads back. So its ``loc`` starts with the subgraph node's id. In
     the example, it is ``("i", "again")``.
 
