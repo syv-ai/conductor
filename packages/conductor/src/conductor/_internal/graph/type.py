@@ -128,8 +128,8 @@ class Graph[C]:
         The record can be a ``GraphRecord``, its JSON text, or the plain data ``read_json`` returns.
 
         A graph that is wrong or half finished doesn't raise. What's wrong goes in ``graph.problems``, and a graph
-        with problems won't run. The graph keeps its own copy of the definitions it used, as they are now, and the
-        registry's ``context_type``.
+        with problems won't run. The graph keeps its own copy of the record and of the definitions it used, as they
+        are now, and the registry's ``context_type``.
 
         Raises:
             InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).
@@ -137,9 +137,12 @@ class Graph[C]:
         # compile.py imports this module when it loads, so this module imports it here, not at the top
         from .compile import Compiler
 
-        return Compiler(
-            RecordValidator()(record), registry, inside_subgraphs=(), compiled_subgraphs={}
-        ).compile()
+        checked = RecordValidator()(record)
+        if checked is record:
+            # the caller's own record, whose maps are plain dicts: a change to them would change this graph's
+            # record and its fingerprint
+            checked = checked.model_copy(deep=True)
+        return Compiler(checked, registry, inside_subgraphs=(), compiled_subgraphs={}).compile()
 
     def __repr__(self) -> str:
         state = "runnable" if self.is_runnable else plural(len(self.problems), "problem")
