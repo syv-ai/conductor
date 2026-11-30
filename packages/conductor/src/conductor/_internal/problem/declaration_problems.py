@@ -1228,6 +1228,27 @@ def row_field_optional(*, row: str, field: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
+def series_beside_another_type() -> str:
+    """An input's or output's type is a union with a ``Series`` beside another type than ``None``.
+
+    A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``:
+    ``Series[int] | None``. Beside another type it would mean nothing: ``Series[int] | int`` fed a series would be
+    called once per item instead of collecting it. A ``Series`` inside a list, a dict or a ``TypedDict`` is a list
+    there.
+
+    To fix it, take the ``Series`` alone, maybe with ``| None``, or two inputs.
+
+    Example:
+        def total(numbers: Series[int] | int) -> int:
+            return 0
+
+
+        declaration_refused(lambda: node("total", title="Total", description="Adds the numbers up.")(total))
+    """
+    return "a Series is in a union only beside None, since it says how many values the port deals with. Take the Series alone, or use two inputs."
+
+
+@DECLARATION_PROBLEMS.problem
 def type_not_supported(*, type: str) -> str:
     """An input's or output's type is one pydantic can't validate or write as JSON, such as a hint that is no type at all,
     like ``-> 5`` or ``-> [int]``, or a ``TypedDict`` field written as text that names nothing.

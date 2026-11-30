@@ -622,6 +622,7 @@ A node's types say how many values it deals with.
 - `text: str` is one value.
 - `Series[str]` is many values of one type, called a series. Each value in it is an item.
 - A `list[str]` is one value, and so is a table.
+- A union holds a `Series` only beside `None`: `Series[int] | None`. Beside another type (`Series[int] | int`) it would mean nothing, since a series into it would be read one item at a time, and `@node` refuses it (`series_beside_another_type`). A `Series` of `Series` is `nested_series`.
 
 In the quick start, `lines` returns a `Series[str]`, `upper` takes one text, and `join` takes a `Series[str]`. Each time conductor runs a node's function is one call. A call's result, its outcome, is what the run keeps.
 
