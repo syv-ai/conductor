@@ -569,6 +569,32 @@ def test_a_subgraph_that_contains_itself_is_refused_at_the_node_that_closes_the_
     ]
 
 
+def test_a_subgraphs_new_version_may_contain_its_previous_version():
+    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
+    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
+        make_graph(("first", loud_v1), ("then", upper), edges=[("first.result", "then.text")])
+    )
+    graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
+    assert problems(graph) == []
+    assert graph.run({"text": "hi"}).outputs == {"result": "HI"}
+
+
+def test_a_subgraph_that_contains_its_own_version_is_still_refused():
+    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
+    looping = GraphRecord.model_validate(
+        {
+            "inputs": {"text": {}},
+            "nodes": {
+                "again": {"node": "loud", "version": 2, "inputs": {"text": {"graph_input": "text"}}}
+            },
+            "outputs": {"result": {"node": "again", "output": "result"}},
+        }
+    )
+    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(looping)
+    graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
+    assert problems(graph) == [("subgraph_contains_itself", ("loud", "again"))]
+
+
 def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
     deep = compile_graph(
         {"e": "deep-inner", "n": "count", "x": "exclaim"},

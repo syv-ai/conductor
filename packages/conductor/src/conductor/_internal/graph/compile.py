@@ -108,8 +108,9 @@ class Compiler:
     Attributes:
         definitions: The registry. It gives the newest version of each node definition by id, and the class of the
             run's context (``context_type``) that each node's ``Context[X]`` is checked against.
-        inside_subgraphs: The ids of the subgraph definitions whose records contain this one, outermost first. If
-            a subgraph turns up among them, it contains itself.
+        inside_subgraphs: The id and version of each subgraph definition whose record contains this one, outermost
+            first. If a subgraph turns up among them, it contains itself. Another version of it doesn't, so a new
+            version may use the one it replaces.
         compiled_subgraphs: Each subgraph compiled so far, keyed by its id, its version and the subgraphs it's
             inside. Every compiler in one ``Graph.compile`` call shares it, so a subgraph used twice is compiled
             once.
@@ -126,8 +127,8 @@ class Compiler:
         self,
         record: GraphRecord,
         definitions: Definitions[Any],
-        inside_subgraphs: tuple[str, ...],
-        compiled_subgraphs: dict[tuple[str, int, tuple[str, ...]], Graph[Any]],
+        inside_subgraphs: tuple[tuple[str, int], ...],
+        compiled_subgraphs: dict[tuple[str, int, tuple[tuple[str, int], ...]], Graph[Any]],
     ) -> None:
         self.record, self.definitions = record, definitions
         self.inside_subgraphs, self.compiled_subgraphs = inside_subgraphs, compiled_subgraphs
@@ -354,12 +355,13 @@ class Compiler:
         node's id put in front of its ``loc``. Either way, the node is left out, since the inputs and outputs of a
         graph with problems aren't known.
         """
-        if definition.id in self.inside_subgraphs:
+        this = (definition.id, definition.version)
+        if this in self.inside_subgraphs:
             self.problems.append(
                 compile_problems.subgraph_contains_itself(node_id, node=definition.id)
             )
             return
-        stack = (*self.inside_subgraphs, definition.id)
+        stack = (*self.inside_subgraphs, this)
         key = (definition.id, definition.version, stack)
         if key not in self.compiled_subgraphs:
             self.compiled_subgraphs[key] = Compiler(

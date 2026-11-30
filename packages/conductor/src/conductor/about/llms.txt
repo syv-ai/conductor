@@ -596,7 +596,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - `compute_hook_failed`, `compute_hook_raised` and `compute_hook_returned_invalid`: see "Hooks". `context_does_not_fit`: see "Context".
 - `input_has_no_value`, `graph_input_used_two_ways`, `graph_input_not_declared` and `graph_input_not_used`: see "The graph record".
 - `cycle`.
-- `subgraph_contains_itself`, on the node that closes the circle.
+- `subgraph_contains_itself`, on the node that closes the circle. A circle is the same id and version: a subgraph's new version may use the version it replaces.
 - `input_takes_only_a_constant`: an edge or a graph input into an input that takes only a constant.
 
 ### What a node returns
