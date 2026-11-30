@@ -69,12 +69,13 @@ class Upgrade:
     keeps the checked copy pydantic makes, each rename as a ``dict``, not the object it was given.
 
     Attributes:
-        renamed_inputs: Old input names to new ones. Each input's constant, default and edges move to the new
+        renamed_inputs: Old input names to new ones. Each input's constant, graph input and edges move to the new
             name, before ``rewrite`` runs.
         renamed_outputs: Old output names to new ones. Every edge that reads the old output, or a field of it,
             moves to the new name.
-        rewrite: A function that takes the node's constants and defaults as one dict, and returns them for the
-            newer version. A key that was a default stays a default, and any other key becomes a constant.
+        rewrite: A function that takes the node's constants as one dict, and returns them for the newer version.
+            Every key it returns becomes a constant, and a constant it leaves out is dropped. An input that takes a
+            graph input or edges isn't in the dict, and a key returned for one is refused.
     """
 
     # @node checks its fields by these annotations, strictly, and not only that it is an Upgrade
