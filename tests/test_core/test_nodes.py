@@ -1764,6 +1764,11 @@ def test_a_hook_parameter_must_name_an_input_by_name():
     def names_nothing(nope: int):
         return {}
 
+    def type_of_nothing(
+        valeu: type,
+    ):  # a typo for an input's name, so its type would be Any forever
+        return {}
+
     def star(*args):
         return {}
 
@@ -1772,12 +1777,18 @@ def test_a_hook_parameter_must_name_an_input_by_name():
 
     for hook, code in (
         (names_nothing, "hook_parameter_unknown"),
+        (type_of_nothing, "hook_parameter_unknown"),
         (star, "hook_parameter_not_by_name"),
         (double_star, "hook_parameter_var_keyword"),
     ):
         with pytest.raises(NodeDeclarationError) as raised:
             declared(f, compute_outputs=hook)
         assert raised.value.problems[0].type == code, hook
+
+    def type_of_x(x: type):
+        return {}
+
+    assert declared(f, compute_outputs=type_of_x).id == "x"
 
 
 def test_a_compute_added_inputs_hook_needs_a_var_keyword_parameter():
