@@ -1668,6 +1668,40 @@ def upgrade_renames_unknown(*, old: list[str], new: list[str]) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
+def upgrade_renames_onto_kept(*, renamed: list[str], kept: list[str]) -> str:
+    """A node's ``Upgrade`` renames an input to the name of another input the version it replaces has, and keeps.
+
+    Say version 1 takes ``a`` and ``b``, and version 2 takes ``b`` and ``c``. Renaming ``a`` to ``b`` would give
+    ``b`` two values, a constant, a graph input or edges from each, so a graph upgraded by it would lose one. Two
+    inputs may swap names, since then neither keeps its own. An output may be renamed onto a kept output: that only
+    moves the edges out of the old one onto it.
+
+    To fix it, rename the kept input too, or rename the input to a name the version it replaces doesn't have.
+
+    Args:
+        renamed: The old names in ``renamed_inputs`` renamed onto a kept input.
+        kept: The kept inputs they are renamed onto, in the same order.
+
+    Example:
+        @node("pair", title="Pair v1", description="Pairs two texts.")
+        def pair_v1(a: str, b: str) -> str:
+            return a + b
+
+
+        def pair(b: str, c: str = "") -> str:
+            return b + c
+
+
+        declaration_refused(lambda: node("pair", title="Pair", description="Pairs two texts.", replaces=pair_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(pair))
+    """
+    return (
+        f"the Upgrade renames the inputs {comma_separated(renamed)} onto {comma_separated(kept)}, which the version "
+        "it replaces has and keeps, so a graph upgraded by it would lose what one of them got. Rename the kept "
+        "input too, or rename to another name."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
 def upgrade_without_replaces(*, declared_with: str, id: str) -> str:
     """A node has an ``upgrade=`` but no ``replaces=``.
 

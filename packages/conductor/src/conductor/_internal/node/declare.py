@@ -462,12 +462,17 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     typo renames nothing, so the rename is refused. A version with a ``compute_added_inputs`` hook may have inputs it
     doesn't declare, so a rename of its inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
 
+    An input rename may not end at an input the older version has and keeps, one it doesn't rename too: renaming
+    ``a`` to ``b`` while ``b`` stays ``b`` would give one input two values. Two inputs may swap names. An output
+    rename may end at a kept output, since it only moves the edges out of the old one onto it.
+
     Then each input the older version had and the newer one lacks needs a rename or a ``rewrite``, which rewrites the
     constants and defaults. A dropped output needs a rename, since what has to move is the edges out of it.
 
     Raises:
         NodeDeclarationError: ``upgrade_renames_unknown``, naming each rename that starts or ends at no declared
-            port. ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
+            port. ``upgrade_renames_onto_kept``, naming each input rename onto an input the older version keeps.
+            ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
     """
     older = newer.replaces
     if older is None:
@@ -500,6 +505,19 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     if unknown_old or unknown_new:
         raise NodeDeclarationError(
             declaration_problems.upgrade_renames_unknown(old=unknown_old, new=unknown_new),
+            newer.id,
+            version=newer.version,
+        )
+    onto_kept = {
+        old: new
+        for old, new in upgrade.renamed_inputs.items()
+        if new in older.input_names and new not in upgrade.renamed_inputs
+    }
+    if onto_kept:
+        raise NodeDeclarationError(
+            declaration_problems.upgrade_renames_onto_kept(
+                renamed=list(onto_kept), kept=list(onto_kept.values())
+            ),
             newer.id,
             version=newer.version,
         )
