@@ -92,6 +92,10 @@ The scheduler has five jobs, described below. Its methods come in the same order
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
    an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
    that (``node_events.py``).
+
+   With or without a listener, a node with calls this scheduler didn't make because an input got ``None`` is
+   logged as one warning once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
+   by an earlier ``resume()`` isn't logged again.
 """
 
 from __future__ import annotations
@@ -118,6 +122,7 @@ from conductor._internal.problem import (
     author_code_problem,
     run_problems,
 )
+from conductor._internal.utils import comma_separated, plural
 
 from .blueprint import BlueprintFunctionNode, all_upstream, outcome_loc
 from .call import call, jsonable
@@ -130,6 +135,8 @@ from .state import EndedEarly, LastResume
 #: The exceptions that are never retried, whatever the node's ``Policy.retry_on`` names. They are the node's own
 #: failure and a question for a person. Calling again would only raise the same thing.
 _NEVER_RETRIED = (NodeError, Ask)
+
+_logger = logging.getLogger("conductor")
 
 #: How long the scheduler waits for a thread before it asks ``stop`` again, in seconds.
 _SECONDS_BETWEEN_STOP_CHECKS = 0.05
@@ -355,6 +362,9 @@ class Scheduler:
         # 5. Telling a listener.
         #: Makes the events about each node. ``None`` when nobody listens.
         self.node_events = node_events
+        #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
+        #: call that wasn't made. ``_log_none_inputs`` logs them.
+        self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
 
     def run(self) -> LastResume:
         """Calls every node that is ready, until nothing more can be called or ``end`` is called.
@@ -398,6 +408,7 @@ class Scheduler:
                 self.pool.shutdown(wait=False, cancel_futures=True)
         if self.node_events is not None:
             self.node_events.scheduler_ended()
+        self._log_none_inputs()
         return self.stopped
 
     def end(self, stopped: EndedEarly | Literal["running"]) -> None:
@@ -476,6 +487,8 @@ class Scheduler:
         if arguments is NotReady.NOT_READY:
             return
         if not isinstance(arguments, dict):  # a Skipped or NoneInput outcome
+            if isinstance(arguments, NoneInput):
+                self.none_inputs[node].append(arguments.input)
             self._write_outcome(node, item_indexes, arguments)
             return
         fingerprint = call_fingerprint(node, item_indexes, arguments, self.outcomes)
@@ -1158,3 +1171,21 @@ class Scheduler:
         """Hands the host a copy of the run now, and sets when the next is due."""
         checkpoints.next_at = time.monotonic() + checkpoints.every
         checkpoints.save(self.stopped)
+
+    def _log_none_inputs(self) -> None:
+        """Logs one warning for each node with calls this scheduler didn't make because an input got ``None``.
+
+        ``run.status`` is ``complete`` all the same, so a host that only reads it would never notice. For ``shout``
+        inside a loop, two of whose calls got ``None`` for ``text``, the warning is "shout wasn't called for 2
+        items: its input 'text' got None, and its type doesn't take None. See run.none_input_calls."
+        """
+        for node, inputs in self.none_inputs.items():
+            names = dict.fromkeys(inputs)
+            _logger.warning(
+                "%s wasn't called%s: %s %s got None, and %s take None. See run.none_input_calls.",
+                place_text(node.node_path),
+                f" for {plural(len(inputs), 'item')}" if node.loops else "",
+                "its input" if len(names) == 1 else "its inputs",
+                comma_separated(map(repr, names)),
+                "its type doesn't" if len(names) == 1 else "their types don't",
+            )
