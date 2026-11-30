@@ -72,7 +72,8 @@ class Port:
 
         Which types a node may declare is checked where a node declares a port (``validator.py``), by the type's own
         rule (``Type.check_declared``). A port conductor makes for itself, such as one whose type variable a graph
-        filled in, is not checked again.
+        filled in, is not checked again. Compiling checks only the union such a variable may get
+        (``Type.check_members_apart``).
 
         Raises:
             NodeDeclarationError: Naming the port. A ``Series`` of ``Series``, or a widget that is misplaced or has
