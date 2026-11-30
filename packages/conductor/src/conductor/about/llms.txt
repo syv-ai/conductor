@@ -253,7 +253,7 @@ A node can work for any type by using type variables: `def keep[T](value: T) -> 
 - One or many is decided first. So a `Series[X]` wired to `value: T` runs per item, with `T` as `X`.
 - In a union, the member shaped like the arriving type binds. A variable binds only what no other member holds as it is: `T | int` fed `int` leaves `T` unbound, so a `-> T` output reads as `Any`, and fed `int | str` it binds `T` to `str`. A member that only checks or converts a value doesn't take it from the variable: `T | float` fed `int` binds `T` to `int`, as do `T | Literal["a"]` fed `str` (to `str`) and `T | Annotated[int, Param(ge=0)]` fed `int`. Choices are not a member's but the port's (see "Annotated metadata"), so `T | Annotated[str, Param(choices=["a"])]` fed `str` leaves `T` unbound, and fed `Literal["b"]` is `type_mismatch`, since the port takes only `"a"`. It is provisional.
 - At `T | None`, `T` is what arrives, without its `None`. The same goes for a bare `T`: `value: T` gets no `None`, since the node isn't called for one. A node that passes `None` on writes `T | None`.
-- Two places for one variable join: `int` at one and `str` at the other make it `int | str`.
+- Two places for one variable join: `int` at one and `str` at the other make it `int | str`. A join whose members JSON writes alike, as `@node` refuses in a declared union (`union_members_alike`), like `str | date` or two models that both declare only `name`, is `union_members_alike_bound` on the node, since a saved run would read the value back as the wrong member.
 - What arrives outside a bound is `type_mismatch`.
 - At `@node`, a variable on no input is `type_variable_only_in_return`, and a constrained one (`T: (int, str)`) is `type_variable_constrained`.
 - A hook stays the way to say what a type can't: outputs named by a constant, or a row type computed from other row types.
@@ -592,6 +592,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - `unknown_input`: an entry names an input the node lacks.
 - `unknown_output`: an edge names an output, or a field of an output, that the node doesn't give. For a graph output it is `graph_output_not_found`.
 - `type_mismatch`: an edge between types that don't meet.
+- `union_members_alike_bound`: the edges bind a type variable to a union JSON writes alike, like `str | date` (see "A node for any type").
 - `invalid_value`: a constant, or a graph input's default, its type refuses. `invalid_value_bound_default` is an input's declared default that doesn't fit the type an edge gives a type variable, and `output_default_bound_invalid` an output's.
 - `compute_hook_failed`, `compute_hook_raised` and `compute_hook_returned_invalid`: see "Hooks". `context_does_not_fit`: see "Context".
 - `input_has_no_value`, `graph_input_used_two_ways`, `graph_input_not_declared` and `graph_input_not_used`: see "The graph record".

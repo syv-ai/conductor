@@ -6,6 +6,7 @@ a type variable. Once the graph is compiled, the node's inputs and outputs have 
 """
 
 import asyncio
+import datetime
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, TypedDict, TypeVar
 
@@ -19,6 +20,7 @@ from conductor import (
     Param,
     Series,
     Table,
+    host_type,
     make_graph,
     node,
     subgraph,
@@ -428,6 +430,59 @@ def test_one_variable_on_two_inputs_binds_the_union_of_what_arrives() -> None:
         number, text, either, edges=[["number.result", "either.a"], ["text.result", "either.b"]]
     )
     assert graph.problems == [] and _types(graph, "either")["result"] == (False, "int | str")
+
+
+def test_one_variable_bound_to_a_union_json_cant_tell_apart_is_a_problem_on_the_node() -> None:
+    @node("day", title="Day", description="For a test.")
+    def day() -> datetime.date:
+        return datetime.date(2026, 1, 2)
+
+    graph = _compiled(
+        text, day, either, edges=[["text.result", "either.a"], ["day.result", "either.b"]]
+    )
+    assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
+        (
+            "union_members_alike_bound",
+            ("either",),
+            {
+                "node_id": "either",
+                "variable": "T",
+                "type": "str | date",
+                "member": "str",
+                "alike": "date",
+            },
+        )
+    ]
+
+    assert graph.problems[0].msg.startswith("The edges into 'either' make T of type str | date")
+
+
+def test_one_variable_bound_to_two_host_classes_with_the_same_fields_is_a_problem_on_the_node() -> (
+    None
+):
+    @host_type("heron", title="Heron")
+    @dataclass(frozen=True)
+    class Heron:
+        name: str
+
+    @host_type("egret", title="Egret")
+    @dataclass(frozen=True)
+    class Egret:
+        name: str
+
+    @node("heron", title="Heron", description="For a test.")
+    def heron() -> Heron:
+        return Heron("a")
+
+    @node("egret", title="Egret", description="For a test.")
+    def egret() -> Egret:
+        return Egret("b")
+
+    graph = _compiled(
+        heron, egret, either, edges=[["heron.result", "either.a"], ["egret.result", "either.b"]]
+    )
+    assert [(p.type, p.loc) for p in graph.problems] == [("union_members_alike_bound", ("either",))]
+    assert not graph.is_runnable
 
 
 def test_what_arrives_outside_a_variables_bound_is_a_type_mismatch() -> None:

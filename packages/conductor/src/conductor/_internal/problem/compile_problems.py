@@ -956,6 +956,53 @@ def graph_input_not_used(*, graph_input: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
+def union_members_alike_bound(
+    node_id: str, /, *, variable: str, type: str, member: str, alike: str
+) -> str:
+    """The edges into a node bind one of its type variables to a union with two members JSON can't tell apart.
+
+    Take ``either[T](a: T, b: T) -> T``. Wired from a ``str`` output and a ``date`` output, ``T`` becomes
+    ``str | date``. A run keeps every value as JSON, so a ``date`` it returned would read back from a saved run as
+    a ``str``. Two models that both declare only ``name`` would read back as the first. It is the rule a declared
+    type is held to (``union_members_alike``), for the union the edges make.
+
+    To fix it, wire edges of one type into the inputs that share the variable, or of types JSON writes as different
+    kinds, like ``int`` and ``str``.
+
+    Args:
+        node_id: The node.
+        variable: The type variable, such as ``T``.
+        type: The union the edges bind it to, or the field of a class in it that holds the alike union.
+        member: One of the two members, such as ``str``.
+        alike: The other, such as ``date``.
+
+    Example:
+        @registry.node("today", title="Today", description="Returns a fixed day.")
+        def today() -> datetime.date:
+            return datetime.date(2026, 1, 2)
+
+
+        @registry.node("either", title="Either", description="Returns the first of two values.")
+        def either[T](a: T, b: T) -> T:
+            return a
+
+
+        problems({"inputs": {"text": {}}, "nodes": {
+            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}},
+            "t": {"node": "today"},
+            "e": {"node": "either", "inputs": {
+                "a": {"sources": [{"node": "u", "output": "result"}]},
+                "b": {"sources": [{"node": "t", "output": "result"}]}
+            }}
+        }})
+    """
+    return (
+        f"The edges into '{node_id}' make {variable} of type {type}, whose members {member} and {alike} a saved run "
+        "can't tell apart, since JSON writes them alike. Wire edges of one type, or of types JSON writes as different kinds."
+    )
+
+
+@COMPILE_PROBLEMS.problem
 def unknown_input(node_id: str, input: str, /, *, inputs: list[str]) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
