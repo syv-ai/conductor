@@ -217,10 +217,12 @@ class FunctionDefinition[**P, R](_Version):
             (``python -m conductor.about asking-a-person``).
         running_calls: The counter of this node's running calls across the process, which ``policy.concurrency``
             limits. ``@node`` makes it, and every copy a registry makes of the definition shares it.
-        code_text: The function's code as text that's the same on every Python version, without its docstrings
-            (see ``read_code`` in ``source.py``). ``@node`` works it out when it declares the function, so a
-            file replaced on disk later, as a deploy does while old processes still run, doesn't change it. A
-            compiled node hashes it into its code fingerprint, which says whether an earlier call can be reused.
+        code_text: The function's code as text that's the same on every Python version, without its docstrings,
+            followed by what it reads from outside it: the constants it reads and the code of the functions of its
+            own top-level package it calls (see ``read_code`` in ``source.py``). ``@node`` works it out when it
+            declares the function, so a file replaced on disk later, as a deploy does while old processes still
+            run, or a constant changed while the process runs, doesn't change it. A compiled node hashes it into
+            its code fingerprint, which says whether an earlier call can be reused.
     """
 
     function: NodeFunction[P, R]
