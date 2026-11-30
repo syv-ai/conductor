@@ -223,8 +223,32 @@ def _fit(
     expected_args, given_args = get_args(target), get_args(source)
     if not given_args:  # a bare generic like ``list`` says nothing about its items
         return not (exact and expected_args)
+    if target_class is tuple:
+        return _tuple_fits(expected_args, given_args, bound, exact)
     return len(expected_args) != len(given_args) or all(
         _fit(a, b, bound, exact) for a, b in zip(expected_args, given_args, strict=True)
+    )
+
+
+def _tuple_fits(
+    expected: tuple[Any, ...], given: tuple[Any, ...], bound: dict[TypeVar, Any], exact: bool
+) -> bool:
+    """Says whether a tuple with items ``given`` fits one with items ``expected``, as ``_fit`` does.
+
+    ``tuple[X, ...]`` holds any number of ``X``, and any other tuple exactly its items. So a tuple of any length
+    whose every item fits ``X`` fits ``tuple[X, ...]``, and a fixed tuple fits another only with as many items, each
+    fitting the one in its place. A tuple of any length may go to a fixed one when its item fits each of theirs,
+    with its length checked on each call, so never as it is.
+    """
+    if not expected:  # a bare ``tuple`` takes any items
+        return True
+    if expected[-1:] == (Ellipsis,):
+        items = given[:1] if given[-1:] == (Ellipsis,) else given
+        return all(_fit(expected[0], item, bound, exact) for item in items)
+    if given[-1:] == (Ellipsis,):
+        return not exact and all(_fit(item, given[0], bound, False) for item in expected)
+    return len(expected) == len(given) and all(
+        _fit(a, b, bound, exact) for a, b in zip(expected, given, strict=True)
     )
 
 
