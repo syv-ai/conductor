@@ -926,6 +926,7 @@ Retries live on the node's `Policy`, and are counted per call.
 - Only an `ExternalError`, or an exception whose class is in `Policy.retry_on`, is retried. An `ExternalError` fails with its own `code`, else `external_failed`; a `retry_on` class fails with `external_failed`.
 - Anything else is `execution_failed`, or the node's own `NodeError` code, and runs once.
 - A `NodeError` other than `ExternalError`, an `invalid_output` and an `Ask` are never retried, even when `retry_on` names a class they derive from, such as `Exception`.
+- A type's own validator that raises something pydantic doesn't turn into a refusal, such as a `KeyError` from a `pydantic.AfterValidator` or a host type's check, on an argument or on what the node returned, fails that one call with `execution_failed` and is never retried. The run ends `failed` and keeps the other calls' outcomes, as when the node itself raises.
 - An `InvalidCallError` the node's function lets out, from a call it makes on conductor, is a `pydantic.ValidationError` and a `ValueError`, so `retry_on=(pydantic.ValidationError,)` or `(ValueError,)` retries it.
 - Retry `n` waits `retry_delay * 2 ** (n - 1)`, and emits `node_retry`.
 - An exception other than a `NodeError` goes to the `conductor` logger with its traceback. For an attempt that is retried it is a warning, `failed ... on attempt 1 of 3; the next attempt is due in 2.0 seconds`, which stays true if the run ends first; for the call's last failure it is an error.
