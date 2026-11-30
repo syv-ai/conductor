@@ -154,7 +154,7 @@ A port's title is what its `Param(title=)` says, and `None` without one. Nothing
 - `*args`, or `**kwargs` with no `compute_added_inputs`;
 - a port name that is gone from the next version, with no `Upgrade`;
 - an `Upgrade` rename from or to a port its version doesn't declare.
-- an `Upgrade` rename of an input onto an input the replaced version keeps.
+- an `Upgrade` rename of an input onto an input the replaced version keeps, or of two inputs onto one name.
 
 ### Versions and Policies
 
@@ -206,7 +206,7 @@ The values are checked. `concurrency` is at least 1, or `None`. `retries` is at 
   - A subgraph's inputs are the graph inputs its record declares.
   - An `Upgrade` is required only when a port name of the replaced version is gone, for a subgraph as for a function. A gone input needs a rename or `fn`, and a gone output a rename. Without one, the declaration raises `upgrade_missing`.
   - Each rename starts at a port the replaced version declares and ends at one the new version declares, or the declaration raises `upgrade_renames_unknown`. A version with a `compute_added_inputs` hook has its input renames left unchecked, and one with a `compute_outputs` hook its output renames, since those ports aren't known until a graph is compiled.
-  - An input renamed to the name of an input the replaced version has and keeps, one it doesn't rename too, would give that input two values, so the declaration raises `upgrade_renames_onto_kept` (`ctx.renamed`, `ctx.kept`). Two inputs may swap names. An output may be renamed onto a kept output: its edges move there.
+  - An input renamed to the name of an input the replaced version has and keeps, one it doesn't rename too, would give that input two values, so the declaration raises `upgrade_renames_onto_kept` (`ctx.renamed`, `ctx.kept`). Two inputs may swap names. Two inputs renamed to one name are `upgrade_renames_onto_one` (`ctx.renamed`, `ctx.onto`). An output may be renamed onto a kept output, or two outputs onto one name: their edges move there.
 - `registry.upgrade(record, node_id, *, to=None)` moves one node of a record to a version, and returns a `GraphRecord`. What it can't do raises `InvalidCallError`.
 - Compiling never upgrades. A graph record that names an old version runs that version.
 - `Deprecation(header=, description=, alternative=, migration=)`, given as `deprecation=` on its `@node`, marks a version that is going away. Its `alternative` is a node id, for a person to read.

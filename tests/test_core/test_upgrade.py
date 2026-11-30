@@ -1203,3 +1203,30 @@ def test_a_swap_of_two_inputs_and_two_outputs_moves_each_to_the_other():
 
     assert _inputs(upgraded, "s") == {"b": {"constant": "one"}, "a": {"constant": "two"}}
     assert _inputs(upgraded, "e") == {"text": {"sources": [{"node": "s", "output": "b"}]}}
+
+
+def test_two_inputs_renamed_onto_one_new_name_are_refused_where_it_is_declared():
+    """Renaming ``a`` and ``b`` both to ``c`` gives ``c`` two values.
+
+    Upgrading ``{a: graph input x, b: graph input y}`` gave ``{c: graph input y}``: graph input ``x`` was deleted,
+    with no error. So the renames are refused where they are declared.
+    """
+
+    def joined(c: Txt) -> Txt:
+        return c
+
+    with pytest.raises(NodeDeclarationError) as raised:
+        node(
+            "ab",
+            title="Newer",
+            description="For a test.",
+            replaces=node("ab", title="Older", description="For a test.")(_takes_a_b),
+            upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}),
+        )(joined)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.loc, problem.ctx) == (
+        "upgrade_renames_onto_one",
+        ("ab",),
+        {"renamed": ["a", "b"], "onto": "c"},
+    )
