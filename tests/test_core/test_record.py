@@ -23,6 +23,7 @@ from conductor import (
     InvalidCallError,
     NodeRecord,
     Param,
+    Run,
     Series,
     Source,
     Table,
@@ -192,6 +193,17 @@ def test_the_record_reads_back_what_it_saved():
 
     assert GraphRecord.model_validate_json(graph.model_dump_json()) == graph
     assert graph.nodes["b"].inputs["y"] == input_entry({"sources": (Source("a", "result"),)})
+
+
+def test_a_compiled_graph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
+    record = make_graph(upper, outputs={"result": "upper.result"})
+    graph = Graph.compile(record, REGISTRY)
+    run = graph.run({"text": "hi"})
+    record.nodes["b"] = NodeRecord(node="upper", inputs={"text": input_entry({"constant": "x"})})  # type: ignore[index]
+    record.nodes["upper"].inputs["text"] = input_entry({"constant": "y"})  # type: ignore[index]
+    assert list(graph.record.nodes) == ["upper"]
+    assert graph.record.nodes["upper"].inputs["text"] == input_entry({"graph_input": "text"})
+    assert Run.from_json(run.to_json(), graph).outputs == {"result": "HI"}
 
 
 def test_display_is_the_hosts_own_and_takes_any_key():
