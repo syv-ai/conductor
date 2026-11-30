@@ -133,9 +133,9 @@ def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
                 compile_problems.union_members_alike_bound(
                     node_id,
                     variable=variable.__name__,
-                    type=ctx["type"],
-                    member=ctx["member"],
-                    alike=ctx["alike"],
+                    type=str(ctx["type"]),
+                    member=str(ctx["member"]),
+                    alike=str(ctx["alike"]),
                 )
             )
     return found

@@ -320,7 +320,9 @@ def _named_inputs(
     for name, texts in named.items():
         for text in texts:
             place = _place(text, ("inputs", name), definitions, problems)
-            if place is not None and name not in (names := names_of.setdefault(place, [])):
+            if place is not None and name not in (
+                names := names_of.setdefault((place[0], place[1]), [])
+            ):
                 names.append(name)
     for (node_id, input_name), names in names_of.items():
         if len(names) > 1:
