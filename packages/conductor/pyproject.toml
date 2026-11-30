@@ -20,7 +20,8 @@ dependencies = [
     "annotated-types>=0.6",
     "polars>=2.0",
     # 2.14.2 is the first that unpickles a ValidationError with an error type of its own, as InvalidCallError's are.
-    "pydantic>=2.14.2",
+    # below 2.15: conductor reads pydantic's core schemas and some internals, so each minor is tested before the cap moves.
+    "pydantic>=2.14.2,<2.15",
     # 4.16 is the first whose sentinel pickles and copies to itself and prints as its bare name (REQUIRED, SKIPPED).
     "typing-extensions>=4.16",
 ]
