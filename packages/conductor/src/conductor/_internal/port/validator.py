@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_origin
 
 from annotated_types import Not, Predicate
 from pydantic import ValidationError
@@ -33,7 +33,7 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
-from conductor._internal.types import Type, hint_parts, read_as_argument
+from conductor._internal.types import Type, hint_parts, read_as_argument, split_hint, union_members
 
 from .type import Port
 
@@ -66,6 +66,7 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
     """
     whole = Port(name, hint, is_output=is_output).whole
     try:
+        _refuse_series_beside_another_type(hint)
         whole.check_declared()
         for part in () if is_output else hint_parts(hint):
             if any(part == never for never in _NOT_FINITE):
@@ -85,6 +86,25 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
             )
         )
         raise NodeDeclarationError(refused, name) from None
+
+
+def _refuse_series_beside_another_type(hint: Any) -> None:
+    """Refuses a union that holds a ``Series`` beside a member other than ``None``.
+
+    A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``. Beside another
+    type it would mean nothing: ``Series[int] | int`` fed a series would be called once per item instead of
+    collecting it.
+
+    Raises:
+        NodeDeclarationError: ``series_beside_another_type``.
+    """
+    members = [member for member in union_members(split_hint(hint)[0]) if member is not type(None)]
+    if len(members) > 1 and any(
+        (isinstance(member, type) or get_origin(member) is not None)
+        and Type(member).item is not None
+        for member in members
+    ):
+        raise NodeDeclarationError(declaration_problems.series_beside_another_type())
 
 
 class DeclaredInputValidator(Validator[Any, Port]):
