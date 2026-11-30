@@ -9,16 +9,22 @@ run. So when one row of a CSV is edited, only one mail is sent again.
 
 import asyncio
 import functools
+import importlib
 import json
 import logging
 import runpy
+import string
+import sys
+import textwrap
 import time
+import uuid
 from asyncio import Event as AsyncioEvent
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from random import Random
+from textwrap import shorten
 from typing import Annotated, Any, Literal, TypedDict
 
 import polars as pl
@@ -43,8 +49,9 @@ from conductor import (
     subgraph,
 )
 from pydantic import AfterValidator, BaseModel, ValidationError
+from pytest import MonkeyPatch
 
-from tests.test_core.nodes import place, registry_of
+from tests.test_core.nodes import place, printed_in_processes, registry_of
 
 
 def _record(
@@ -2406,6 +2413,247 @@ def test_a_node_redeclared_with_another_docstring_is_reused_on_a_saved_run_and_w
     assert calls == ["echo", "echo"] and again.results["e"]["result"] == "AB?"
 
 
+# -- what a node reads from outside its own code ------------------------------------
+
+_PROMPT_CHAIN = """
+from conductor import node
+
+PROMPT = {prompt!r}
+
+@node("a", title="A", description="For a test.")
+def a(text: str) -> str:
+    called("a")
+    return text + "a"
+
+@node("b", title="B", description="For a test.")
+def b(text: str) -> str:
+    called("b")
+    return text + "b"
+
+@node("c", title="C", description="For a test.")
+def c(text: str) -> str:
+    called("c")
+    return (PROMPT + ": " + text).lower()
+
+@node("d", title="D", description="For a test.")
+def d(text: str) -> str:
+    called("d")
+    return text + "!"
+"""
+
+
+def _module_from_file(source: str, folder: Path, **names: Any) -> dict[str, Any]:
+    """Runs ``source`` as a file of its own in ``folder``, as a deploy loads a module, and returns its names.
+
+    ``names`` are set in the module before it runs. A function from this test file, or a list's ``append``, is
+    another package's, so it doesn't enter a code fingerprint.
+    """
+    path = folder / f"module_{len(list(folder.iterdir()))}.py"
+    path.write_text(source)
+    return runpy.run_path(str(path), init_globals=names)
+
+
+def test_a_changed_module_constant_calls_its_node_again_and_the_nodes_after_it_only_if_its_output_changed(
+    tmp_path: Path,
+):
+    """A node that reads a module constant, such as a prompt, is called again after a deploy that changes it.
+
+    ``a`` and ``b`` come before ``c`` and are reused. ``d`` is reused by what it receives, so it is called again
+    when ``c`` returns something new, and reused when ``c`` happens to return what it returned before.
+    """
+    calls: list[str] = []
+
+    def graph(prompt: str) -> Graph:
+        module = _module_from_file(
+            _PROMPT_CHAIN.format(prompt=prompt), tmp_path, called=calls.append
+        )
+        definitions = [module[name] for name in "abcd"]
+        return Graph.compile(make_graph(*definitions), registry_of(*definitions))
+
+    saved = graph("Summarise").run({"text": "x"}).to_json()
+    calls.clear()
+
+    reworded = Run.from_json(saved, graph("Summarise briefly")).again({"text": "x"})
+    assert calls == ["c", "d"]
+    assert reworded.results["d"]["result"] == "summarise briefly: xab!"
+    calls.clear()
+
+    same_output = Run.from_json(saved, graph("SUMMARISE")).again({"text": "x"})
+    assert calls == ["c"]
+    assert same_output.results["d"]["result"] == "summarise: xab!"
+
+
+_PACKAGE = {
+    "prompts.py": "SUMMARY = {summary!r}\n",
+    "helpers.py": """
+def frame(text):
+    return {open!r} + tidy(text) + "]"
+
+def tidy(text):
+    return tidy(text[1:]) if text.startswith({strip!r}) else text
+""",
+    "nodes.py": """
+from conductor import node
+
+from . import prompts
+from .helpers import frame
+
+@node("c", title="C", description="For a test.")
+def c(text: str) -> str:
+    return frame(prompts.SUMMARY + text)
+""",
+}
+
+
+def _package_node(folder: Path, monkeypatch: MonkeyPatch, **values: str) -> Any:
+    """Imports a package of its own made from ``_PACKAGE`` with ``values``, and returns its node ``c``.
+
+    ``c`` reads a constant of the module ``prompts`` and calls ``frame``, which calls ``tidy``, which calls itself.
+    """
+    name = f"reads_{uuid.uuid4().hex}"
+    (folder / name).mkdir()
+    (folder / name / "__init__.py").write_text("")
+    for file, text in _PACKAGE.items():
+        (folder / name / file).write_text(text.format(**values))
+    monkeypatch.syspath_prepend(str(folder))
+    return importlib.import_module(f"{name}.nodes").c
+
+
+@pytest.mark.parametrize(
+    ("changed", "result"),
+    [
+        ({"summary": "Sum: "}, "[Sum: x]"),
+        ({"open": "<"}, "<Brief: x]"),
+        ({"strip": "B"}, "[rief: x]"),
+    ],
+    ids=["module-constant-read-as-an-attribute", "helper-it-calls", "helper-its-helper-calls"],
+)
+def test_a_changed_constant_or_function_of_the_nodes_own_package_calls_it_again(
+    tmp_path: Path, monkeypatch: MonkeyPatch, changed: dict[str, str], result: str
+):
+    """A node's code covers the constants it reads, the functions of its own package it calls, and what they read.
+
+    A package imported again unchanged, under another name, gives the same code fingerprint.
+    """
+    values = {"summary": "Brief: ", "open": "[", "strip": " "}
+    record = {
+        "inputs": {"text": {}},
+        "nodes": {"c": {"node": "c", "inputs": {"text": {"graph_input": "text"}}}},
+        "outputs": {"result": {"node": "c", "output": "result"}},
+    }
+
+    def graph(definition: Any) -> Graph:
+        return Graph.compile(record, registry_of(definition))
+
+    first = graph(_package_node(tmp_path, monkeypatch, **values)).run({"text": "x"})
+    unchanged = graph(_package_node(tmp_path, monkeypatch, **values))
+    changed_graph = graph(_package_node(tmp_path, monkeypatch, **{**values, **changed}))
+
+    assert _call_fingerprint_of(first, "c") == _call_fingerprint_of(
+        unchanged.run({"text": "x"}), "c"
+    )
+    again = Run.from_json(first.to_json(), changed_graph).again({"text": "x"})
+    assert first.outputs == {"result": "[Brief: x]"} and again.outputs == {"result": result}
+
+
+def _call_fingerprint_of(run: Any, node_id: str) -> str:
+    """Returns the fingerprint a saved run of ``run`` records for the one call of its node ``node_id``."""
+    return json.loads(run.to_json())["outcomes"][node_id]["fingerprints"][0]
+
+
+_MARK = "!"
+
+
+def _shortened(text: str = "ab") -> str:
+    return textwrap.shorten(text + string.punctuation[0], 10) + shorten(_MARK, 5)
+
+
+def test_a_module_or_function_of_another_package_is_not_part_of_a_nodes_code(
+    monkeypatch: MonkeyPatch,
+):
+    """What a node reads from another top-level package, such as the standard library, is left out of its code.
+
+    ``string.punctuation`` changed changes nothing, though ``_MARK``, a constant of the node's own module, does.
+    """
+    before = _code(_shortened)
+
+    monkeypatch.setattr(string, "punctuation", "?")
+    assert _code(_shortened) == before
+
+    monkeypatch.setattr(sys.modules[__name__], "_MARK", "?")
+    assert _code(_shortened) != before
+
+
+@dataclass
+class _Client:
+    key: str
+
+
+_READS_OBJECTS = """
+LOOP = []
+LOOP.append(LOOP)
+
+class Mailer:
+    pass
+
+MARK = {mark!r}
+
+def echo(text: str = "ab") -> str:
+    return CLIENT.key + SETTINGS["client"].key + str(len(LOOP)) + Mailer.__name__ + text + MARK
+"""
+
+
+def test_a_value_without_a_json_form_is_not_part_of_a_nodes_code(tmp_path: Path):
+    """An object, a class, a dict that holds an object and a list that holds itself are left out, with no error.
+
+    So a client made with another key keeps the code, while the constant ``MARK`` changed doesn't.
+    """
+
+    def code(key: str, mark: str) -> str:
+        client = _Client(key)
+        module = _module_from_file(
+            _READS_OBJECTS.format(mark=mark), tmp_path, CLIENT=client, SETTINGS={"client": client}
+        )
+        return _code(module["echo"])
+
+    assert code("key-1", "!") == code("key-2", "!") != code("key-1", "?")
+
+
+_READ_IN_ANOTHER_PROCESS = """
+import json
+from conductor import Graph, NodeRegistry, make_graph, node
+
+def declared(kinds):
+    namespace = {"KINDS": kinds, "LABELS": {"invoice": ("in", 1.5), "bill": (b"b", None)}}
+    exec(
+        "def known(kind):\\n    return kind in KINDS\\n"
+        "def check(kind: str) -> str:\\n    return LABELS[kind][0] if known(kind) else kind\\n",
+        namespace,
+    )
+    return node("check", title="Check", description="For a test.")(namespace["check"])
+
+fingerprints = []
+for kinds in ({"invoice", "receipt", "order", "bill"}, {"invoice", "receipt"}):
+    check = declared(kinds)
+    registry = NodeRegistry()
+    registry.add(check)
+    run = Graph.compile(make_graph(check), registry).run({"kind": "invoice"})
+    fingerprints.append(json.loads(run.to_json())["outcomes"]["check"]["fingerprints"][0])
+print(fingerprints)
+"""
+
+
+@pytest.mark.parametrize("seeds", [("1", "2"), ("3", "4")])
+def test_the_constants_a_node_reads_give_the_same_code_in_every_process(seeds: tuple[str, str]):
+    """A set's order depends on the process's hash seed, but a set a node reads gives one code in every process.
+
+    The node and the helper it calls are made by ``exec``, so they are hashed by bytecode, with what they read.
+    """
+    (printed,) = printed_in_processes(_READ_IN_ANOTHER_PROCESS, seeds)
+    first, second = json.loads(printed.replace("'", '"'))
+    assert first != second
+
+
 @pytest.mark.parametrize(
     ("before", "after", "given"),
     [
@@ -3174,18 +3422,22 @@ def test_an_outcome_called_under_another_limit_or_other_choices_is_never_reused(
         }
         return Graph.compile(record, registry_of(give, take))
 
-    loose = graph_taking(Annotated[int, Param(ge=0)])
+    # Declared before the first run: the list ``take`` appends to is a constant it reads, so it's part of its code.
+    loose, titled, tightened = (
+        graph_taking(hint)
+        for hint in (
+            Annotated[int, Param(ge=0)],
+            Annotated[int, Param(ge=0, title="N")],
+            Annotated[int, Param(ge=5)],
+        )
+    )
     first = loose.run({"n": 3})
     assert first.status == "complete" and called == [3]
 
-    same = (
-        graph_taking(Annotated[int, Param(ge=0, title="N")])
-        .with_inputs({"n": 3}, previous=first)
-        .resume()
-    )
+    same = titled.with_inputs({"n": 3}, previous=first).resume()
     assert same.status == "complete" and called == [3]  # a title changes nothing that is read
 
-    tight = graph_taking(Annotated[int, Param(ge=5)]).with_inputs({"n": 3}, previous=first).resume()
+    tight = tightened.with_inputs({"n": 3}, previous=first).resume()
     assert tight.status == "failed" and tight.cause.type == "invalid_edge_value"
 
     chosen = (
