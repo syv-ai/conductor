@@ -684,6 +684,29 @@ def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
 
 
 @CALL_PROBLEMS.problem
+def input_given_two_graph_inputs(*loc: str | int, input: str, names: list[str]) -> str:
+    """``make_graph``'s ``inputs=`` names one input under two graph inputs, like ``{"a": "upper.text", "b": "upper.text"}``.
+
+    An input takes at most one graph input. Several inputs may take one graph input, as ``{"text": ["a.text",
+    "b.text"]}``, but one input can't take two.
+
+    To fix it, name the input under one graph input only.
+
+    Args:
+        loc: The node and the input.
+        input: The input, as ``node.input``.
+        names: The graph inputs that name it, in the order ``inputs=`` gives them.
+
+    Example:
+        refused(lambda: make_graph(upper, inputs={"a": "upper.text", "b": "upper.text"}))
+    """
+    return (
+        f"make_graph's inputs= names the input '{input}' under more than one graph input: {comma_separated(names)}. "
+        "An input takes one graph input, so name it under only one."
+    )
+
+
+@CALL_PROBLEMS.problem
 def graph_outputs_share_a_name(*loc: str | int, name: str, outputs: list[str]) -> str:
     """``make_graph`` would make two or more outputs into graph outputs with the same name.
 

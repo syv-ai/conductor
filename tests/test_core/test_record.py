@@ -1460,6 +1460,23 @@ def test_make_graph_refuses_one_input_given_two_ways_and_names_the_arguments(arg
     )
 
 
+def test_make_graph_refuses_one_input_named_by_two_graph_inputs_and_lists_it_with_its_other_faults():
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(
+            _shout,
+            inputs={"a": "shout.text", "b": ["shout.text"]},
+            constants={"nowhere.text": "x"},
+        )
+    assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
+        ("node_not_in_graph", ("nowhere",), {"node_id": "nowhere", "nodes": ["shout"]}),
+        (
+            "input_given_two_graph_inputs",
+            ("shout", "text"),
+            {"input": "shout.text", "names": ["a", "b"]},
+        ),
+    ]
+
+
 def test_make_graph_takes_inputs_and_defaults_on_one_input_as_one_graph_input():
     record = make_graph(_hello, defaults={"hello.name": "ida"}, inputs={"who": "hello.name"})
 
