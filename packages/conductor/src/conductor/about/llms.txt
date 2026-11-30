@@ -944,7 +944,7 @@ Retries live on the node's `Policy`, and are counted per call.
 
 - A `cancel` that isn't an `asyncio.Event` or a `threading.Event`, `True` included, is `invalid_limit` at the call, and so is a `hand_back` that isn't an `asyncio.Event`; `ctx.errors` has pydantic's `is_instance_of`.
 - Leaving the loop once the stream is closed cancels too. But Python closes an async generator left early only when it is collected. So hold it with `async with contextlib.aclosing(run.stream()) as events:`, and loop over `events`.
-- Either way, the calls already made finish and are kept, so resuming repeats none of them.
+- With `cancel`, the calls already made finish and are kept: the stream reads on to the `RunEnd`, whose run has them, so resuming it repeats none of them. Closing the stream stops the run too, but the host gets no run after the close, so a call that finishes after it is lost, and resuming from the last run the host has makes it again. A host that wants to keep those calls sets `cancel` and reads on to the `RunEnd`.
 - A call that fails once `cancel` is set ends the run `cancelled`, not `failed`, because the cancel came first. A node that stops a slow call when its context's event is set raises. The call has no outcome, so resuming makes it again.
 - A call that fails after the `timeout` passed, or while handing back, ends the run `failed`, since nothing tells a node of those.
 
