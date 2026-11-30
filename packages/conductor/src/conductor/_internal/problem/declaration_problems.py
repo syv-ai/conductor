@@ -1702,6 +1702,38 @@ def upgrade_renames_onto_kept(*, renamed: list[str], kept: list[str]) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
+def upgrade_renames_onto_one(*, renamed: list[str], onto: str) -> str:
+    """A node's ``Upgrade`` renames two or more inputs to one name.
+
+    Renaming ``a`` and ``b`` both to ``c`` would give ``c`` two values, a constant, a graph input or edges from each,
+    so a graph upgraded by it would lose all but one. Outputs may be renamed onto one name, since that only moves the
+    edges out of each onto it.
+
+    To fix it, rename one of them, and say in ``rewrite`` how the values of the others join it.
+
+    Args:
+        renamed: The old names in ``renamed_inputs`` renamed to ``onto``.
+        onto: The one new name.
+
+    Example:
+        @node("pair", title="Pair v1", description="Pairs two texts.")
+        def pair_v1(a: str, b: str) -> str:
+            return a + b
+
+
+        def pair(c: str) -> str:
+            return c
+
+
+        declaration_refused(lambda: node("pair", title="Pair", description="Pairs two texts.", replaces=pair_v1, upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}))(pair))
+    """
+    return (
+        f"the Upgrade renames the inputs {comma_separated(renamed)} all to {onto!r}, so a graph upgraded by it would "
+        "lose what all but one of them got. Rename one of them, and join the others in a rewrite."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
 def upgrade_without_replaces(*, declared_with: str, id: str) -> str:
     """A node has an ``upgrade=`` but no ``replaces=``.
 
