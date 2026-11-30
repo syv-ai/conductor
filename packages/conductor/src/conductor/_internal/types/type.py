@@ -124,13 +124,15 @@ def _made_key(hint: Any) -> tuple[Any, ...]:
 def _written(hint: Any) -> str:
     """Writes one bare hint as text, for ``Type.reads_as``.
 
-    An ``Annotated`` nested inside it is written in full, with its metadata.
+    An ``Annotated`` nested inside it is written in full, with its metadata. A ``Literal``'s values are written
+    sorted, since Python's typing cache may hand back ``Literal["s", "m"]`` where ``Literal["m", "s"]`` is written
+    (see ``_made_key``), and the order changes nothing about which values are taken.
     """
     origin, args = get_origin(hint), get_args(hint)
     if origin is Annotated:
         return Type(hint).reads_as
     if origin is Literal:
-        return f"Literal{[repr(value) for value in args]}"
+        return f"Literal{sorted(repr(value) for value in args)}"
     if is_alias(hint):
         return f"{hint.__module__}.{hint.__name__}"
     if args:
@@ -463,10 +465,10 @@ class Type:
         """A text for the type that is the same in every process, and differs for any two types that check a value
         differently.
 
-        A class is written as its module and name, a generic with its arguments, a ``Literal`` with its values, and
-        a type alias by its name. A limit or a choice is written with its value. Anything else in ``Annotated`` is
-        written by ``_written_metadata``. A title, a description and a widget are left out, since they change
-        nothing about how a value is checked.
+        A class is written as its module and name, a generic with its arguments, a ``Literal`` with its values
+        sorted, and a type alias by its name. A limit or a choice is written with its value. Anything else in
+        ``Annotated`` is written by ``_written_metadata``. A title, a description and a widget are left out, since
+        they change nothing about how a value is checked.
 
         This is the text that goes into the hash that decides whether a call can be reused.
         """
