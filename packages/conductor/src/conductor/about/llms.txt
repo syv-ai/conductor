@@ -215,6 +215,7 @@ The values are checked. `concurrency` is at least 1, or `None`. `retries` is at 
 **A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", title="Enrich", description="...")(record)`.
 
 - It takes `replaces=` and `version=` like any node. It takes no `policy` and no hook, since its nodes run by their own.
+- It keeps its own copy of the record, so a change to the caller's `GraphRecord` afterwards changes neither the node nor any graph compiled with it.
 - `registry.subgraph(...)` takes the same arguments, and adds the node to the registry.
 - From outside, it is one node. Its inputs and outputs are the ones its graph declares, by their names there (`text`, `result`).
 - Its inner nodes run inside every loop the subgraph node is inside. "The graph record" has the rest.

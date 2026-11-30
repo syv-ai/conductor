@@ -34,6 +34,7 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     NodeError,
+    NodeRecord,
     Policy,
     Run,
     Series,
@@ -53,7 +54,7 @@ from conductor.events import (
 )
 from pydantic import MISSING
 
-from tests.test_core.nodes import registry_of
+from tests.test_core.nodes import input_entry, registry_of
 
 CALLS: Counter[str] = Counter()
 AT_ONCE = {"now": 0, "peak": 0}
@@ -593,6 +594,17 @@ def test_a_subgraph_that_contains_its_own_version_is_still_refused():
     loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(looping)
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
     assert problems(graph) == [("subgraph_contains_itself", ("loud", "again"))]
+
+
+def test_a_subgraph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
+    record = make_graph(upper)
+    loud = subgraph("loud", title="Loud", description="For a test.")(record)
+    record.nodes["b"] = NodeRecord(node="exclaim", inputs={"text": input_entry({"constant": "x"})})  # type: ignore[index]
+    record.nodes["upper"].inputs["text"] = input_entry({"constant": "y"})  # type: ignore[index]
+    assert list(loud.graph.nodes) == ["upper"]
+    assert loud.graph.nodes["upper"].inputs["text"] == input_entry({"graph_input": "text"})
+    graph = Graph.compile(make_graph(loud), registry_of(upper, exclaim, loud))
+    assert graph.run({"text": "hi"}).outputs == {"result": "HI"}
 
 
 def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
