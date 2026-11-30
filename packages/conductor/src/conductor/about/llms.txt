@@ -560,7 +560,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 
 **The graph.**
 
-- The graph keeps its own copy of the definitions it resolved, so a later change to the registry doesn't reach it.
+- The graph keeps its own copy of the definitions it resolved, so a later change to the registry doesn't reach it. It keeps its own copy of the record too, so a change to the caller's `GraphRecord` after compiling changes neither `graph.record` nor `graph.fingerprint`.
 - A graph that uses subgraphs made for one request is compiled with a registry of its own: a new `NodeRegistry`, then `add_subregistry(shared)`, then `add(*definitions)`. `docs/subgraphs.md` teaches it.
 - `graph.inputs` is the graph inputs the record declares, by name. Each is the `PortDescription` a caller gives a value for. Its `default` is the record's default as JSON, and is absent when it is `required`.
 - They come in the order the nodes run in: a node's after those of the nodes it reads from, by node id where that leaves a choice, and a node's own in the order it declares them. The record keeps no order, so the order its `inputs` are declared in plays no part.
