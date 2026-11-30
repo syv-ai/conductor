@@ -100,8 +100,9 @@ class Hook:
 
         Raises:
             NodeDeclarationError: A parameter can't be passed by name, asks for an arriving type in
-                ``compute_added_inputs``, or asks for a value and names no declared input. Or it is ``**kwargs``
-                anywhere except as ``**added: type`` on the ``compute_outputs`` of a node that adds inputs.
+                ``compute_added_inputs``, or asks for a value or an arriving type and names no declared input. Or
+                it is ``**kwargs`` anywhere except as ``**added: type`` on the ``compute_outputs`` of a node that adds
+                inputs.
         """
         values_of: set[str] = set()
         types_of: set[str] = set()
@@ -129,14 +130,14 @@ class Hook:
                         hook=name, parameter=parameter_name
                     )
                 )
-            elif arriving:
-                types_of.add(parameter_name)
             elif parameter_name not in inputs:
                 raise NodeDeclarationError(
                     declaration_problems.hook_parameter_unknown(
                         hook=name, parameter=parameter_name, inputs=sorted(inputs)
                     )
                 )
+            elif arriving:
+                types_of.add(parameter_name)
             else:
                 values_of.add(parameter_name)
         taken: frozenset[str] = frozenset()
