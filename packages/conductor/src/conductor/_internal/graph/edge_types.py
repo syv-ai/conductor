@@ -6,7 +6,8 @@ node and the edges wired into it:
 - the type each edge must carry: the input's own type, or one item or row of it when the input collects
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
-- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``);
+- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the union of the types
+  several edges carry (``union``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
 
@@ -15,8 +16,10 @@ Every function here is given what it judges and returns its answer. None of them
 
 from __future__ import annotations
 
+import functools
+import operator
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any, Literal, TypeVar
 
@@ -91,7 +94,7 @@ def bound_by_edges(
     Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
     binds becomes its bound, or else ``Any``, when the ports are bound.
     """
-    variables: dict[TypeVar, Any] = {}
+    arriving: dict[TypeVar, list[Any]] = {}
     for name, port in ports.items():
         edge_sources = sources.get(name)
         if not port.whole.variables or not edge_sources:
@@ -99,8 +102,14 @@ def bound_by_edges(
         expected = collects_and_expected_type(port, edge_sources)[1]
         for source in edge_sources:
             for variable, hint in (expected.fits(source.type) or {}).items():
-                variables[variable] = variables[variable] | hint if variable in variables else hint
-    return variables
+                arriving.setdefault(variable, []).append(hint)
+    return {variable: union(hints) for variable, hints in arriving.items()}
+
+
+def union(hints: Iterable[Any]) -> Any:
+    """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
+    there is one. It's the type a value has when it may come from any of several edges."""
+    return functools.reduce(operator.or_, hints)
 
 
 def bind_ports(

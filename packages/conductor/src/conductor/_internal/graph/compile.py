@@ -55,6 +55,7 @@ from .edge_types import (
     field_type,
     first_mismatch,
     taken_apart,
+    union,
 )
 from .input import (
     CollectingInput,
@@ -310,8 +311,9 @@ class Compiler:
             outputs, refused = bind_ports(node_id, definition.outputs, bound)
             self.problems += [found for problems in refused.values() for found in problems]
         if definition.compute_outputs is not None:
+            # an input with edges from several branches gets any one of their types
             arriving = {
-                name: node_input.sources[0].type.bare
+                name: union(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
             }
