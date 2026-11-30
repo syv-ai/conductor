@@ -1441,3 +1441,59 @@ def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
         assert run.results["use"]["result"] == seen
     else:
         assert (run.status, run.cause.type) == ("failed", seen)
+
+
+_A_NODE_WITH_A_SERIES_OF_A_LITERAL = """
+import sys
+from typing import Literal
+
+from conductor import Graph, NodeRegistry, Run, Series, make_graph
+
+calls = []
+registry = NodeRegistry()
+
+if sys.argv[2] == "earlier":
+    # Python's typing cache counts Literal["s", "m"] equal to Literal["m", "s"], so the Series below is this one
+    @registry.node("other", title="Other", description="For a test.")
+    def other(sizes: Series[Literal["s", "m"]]) -> int:
+        return 0
+
+
+@registry.node("count", title="Count", description="For a test.")
+def count(sizes: Series[Literal["m", "s"]]) -> int:
+    calls.append(sizes)
+    return len(sizes)
+
+
+graph = Graph.compile(make_graph(count), registry)
+if sys.argv[2] == "alone":
+    open(sys.argv[1], "w").write(graph.run({"sizes": ["m", "s"]}).to_json())
+else:
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"sizes": ["m", "s"]})
+    print(again.outputs, "calls:", len(calls))
+"""
+
+
+def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_literal_was_first_written_in(
+    tmp_path: Any,
+) -> None:
+    """A ``Literal``'s values are in a call's hash in one order, whichever order Python's typing cache gives them in.
+
+    ``Series[Literal["m", "s"]]`` is the ``Series[Literal["s", "m"]]`` made earlier in the process, values in that
+    order, so a run saved where it came first was called again where the other did.
+    """
+    import subprocess
+    import sys
+
+    program, saved = tmp_path / "count.py", tmp_path / "run.json"
+    program.write_text(_A_NODE_WITH_A_SERIES_OF_A_LITERAL)
+    for order, printed in (("alone", ""), ("earlier", "{'result': 2} calls: 0\n")):
+        child = subprocess.run(
+            [sys.executable, str(program), str(saved), order],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert child.returncode == 0, child.stderr
+        assert child.stdout == printed
