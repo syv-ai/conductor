@@ -112,6 +112,7 @@ def make_graph(
             defaults, and a graph input has one.
             ``input_given_two_ways``: one input is given two of a constant, a graph input and edges, such as an
             edge in ``edges`` and a graph input in ``inputs``.
+            ``input_given_two_graph_inputs``: ``inputs`` names one input under two graph inputs.
             ``invalid_record``: the record itself is refused. For example, an edge is written twice, one id is
             given to two nodes, or a name isn't a valid name.
             ``not_a_chain``: there are no ``edges``, and the nodes can't be chained. The automatic graph
@@ -312,15 +313,23 @@ def _named_inputs(
     """Returns the graph input that ``make_graph``'s ``inputs`` gives each input, keyed by place.
 
     ``inputs={"line": ["strip.line", "shout.line"]}`` gives ``{("strip", "line"): "line", ("shout", "line"):
-    "line"}``. A place that ``_place`` refuses is left out, and its problem goes to ``problems``.
+    "line"}``. A place that ``_place`` refuses is left out, and its problem goes to ``problems``. So does
+    ``input_given_two_graph_inputs`` for a place that two names give, which keeps the first.
     """
-    named_of: dict[tuple[str, str], str] = {}
+    names_of: dict[tuple[str, str], list[str]] = {}
     for name, texts in named.items():
         for text in texts:
             place = _place(text, ("inputs", name), definitions, problems)
-            if place is not None:
-                named_of[(place[0], place[1])] = name
-    return named_of
+            if place is not None and name not in (names := names_of.setdefault(place, [])):
+                names.append(name)
+    for (node_id, input_name), names in names_of.items():
+        if len(names) > 1:
+            problems.append(
+                call_problems.input_given_two_graph_inputs(
+                    node_id, input_name, input=place_text((node_id,), input_name), names=names
+                )
+            )
+    return {place: names[0] for place, names in names_of.items()}
 
 
 def _graph_inputs(
