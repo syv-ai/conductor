@@ -375,6 +375,18 @@ class Type:
         self.argument_schema  # noqa: B018
         self.choices  # noqa: B018
 
+    def check_members_apart(self) -> None:
+        """Refuses the type if it is or holds a union with two members JSON writes alike (``_check_union``).
+
+        Compiling asks it of the union a graph's edges bind a type variable to, such as ``str | date`` when a ``str``
+        and a ``date`` arrive at ``T``. Each member was declared, and checked, on its own, so only their union is
+        new.
+
+        Raises:
+            NodeDeclarationError: ``union_members_alike``.
+        """
+        _check_built(self.schema)
+
     def _check_own_arguments(self) -> None:
         """Refuses the arguments of a ``Series`` or ``Table`` hint that a node may not declare.
 

@@ -7,7 +7,8 @@ node and the edges wired into it:
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
 - what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the union of the types
-  several edges carry (``union``);
+  several edges carry (``union``), and the problem for a variable bound to a union JSON can't tell apart
+  (``alike_unions``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
 
@@ -110,6 +111,34 @@ def union(hints: Iterable[Any]) -> Any:
     """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
     there is one. It's the type a value has when it may come from any of several edges."""
     return functools.reduce(operator.or_, hints)
+
+
+def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
+    """Returns a ``union_members_alike_bound`` for each type variable of ``node_id`` that its edges bind to a union
+    whose members JSON writes alike, such as ``str | date``.
+
+    ``@node`` refuses such a union where it is declared (``union_members_alike``). Its members were each declared on
+    their own, so only the union the edges make is checked here.
+    """
+    found: list[Problem] = []
+    for variable, hint in bound.items():
+        joined = Type(hint)
+        if len(joined.options) < 2:
+            continue
+        try:
+            joined.check_members_apart()
+        except NodeDeclarationError as error:
+            ctx = error.problems[0].ctx or {}
+            found.append(
+                compile_problems.union_members_alike_bound(
+                    node_id,
+                    variable=variable.__name__,
+                    type=ctx["type"],
+                    member=ctx["member"],
+                    alike=ctx["alike"],
+                )
+            )
+    return found
 
 
 def bind_ports(
