@@ -662,7 +662,8 @@ def constant_only_on_output() -> str:
 def hook_parameter_unknown(*, hook: str, parameter: str, inputs: list[str]) -> str:
     """A hook's parameter doesn't match any input of the node.
 
-    Each parameter of a hook gets the constant or default of the input with the same name.
+    Each parameter of a hook gets the constant or default of the input with the same name, or, annotated ``type``,
+    the type arriving on it. The one exception is ``**added: type``, which gets the types of the inputs a node adds.
 
     To fix it, name each parameter after an input of the node.
 
