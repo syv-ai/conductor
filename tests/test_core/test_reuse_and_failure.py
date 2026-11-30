@@ -42,7 +42,7 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import BaseModel, ValidationError
+from pydantic import AfterValidator, BaseModel, ValidationError
 
 from tests.test_core.nodes import place, registry_of
 
@@ -381,6 +381,67 @@ def test_a_validation_error_the_node_raised_is_never_retried():
         "execution_failed",
         {"error": "ValidationError"},
     )
+
+
+@pytest.mark.parametrize("threaded", [False, True], ids=["inline", "on-a-thread"])
+@pytest.mark.parametrize("checked", ["input", "output"])
+def test_an_exception_from_a_type_s_own_validator_fails_that_call_and_keeps_the_others(
+    checked: str, threaded: bool
+):
+    """A type's validator that raises something other than a ``ValueError`` fails the one call it checks, as the
+    node's own exception would. The run ends ``failed`` and keeps every other call, so resuming makes none of them
+    again."""
+    calls: list[str] = []
+    broken = {"on": True}
+
+    def picky(line: str) -> str:
+        if line == "bad" and broken["on"]:
+            raise KeyError(line)
+        return line
+
+    Picky = Annotated[str, AfterValidator(picky)]
+    policy = Policy(concurrency=2) if threaded else Policy()
+
+    @node("lines", title="Lines", description="For a test.")
+    def lines(text: str) -> Series[Any]:
+        return text.split(",")
+
+    if checked == "input":
+
+        @node("check", title="Check", description="For a test.", policy=policy)
+        def check(line: Picky) -> str:
+            calls.append(line)
+            return line
+    else:
+
+        @node("check", title="Check", description="For a test.", policy=policy)
+        def check(line: str) -> Picky:
+            calls.append(line)
+            return line
+
+    graph = Graph.compile(
+        make_graph(lines, check, constants={"lines.text": "a,b,bad,c"}),
+        registry_of(lines, check),
+    )
+    events = _events(graph.with_inputs())
+    calls.clear()
+    failed = graph.run()
+    made_first = [line for line in calls if line != "bad"]
+    again = failed.resume()
+    broken["on"] = False
+    resumed = Run.from_json(again.to_json(), graph).resume()
+
+    assert events[-1].type == "run_end" and events[-1].run.status == "failed"
+    assert (failed.status, failed.cause.type, failed.cause.loc, failed.cause.ctx) == (
+        "failed",
+        "execution_failed",
+        ("check", 2),
+        {"error": "KeyError"},
+    )
+    assert (again.status, again.cause.loc) == ("failed", ("check", 2))
+    assert resumed.status == "complete"
+    assert resumed.results["check"]["result"] == ["a", "b", "bad", "c"]
+    assert made_first and all(calls.count(line) == 1 for line in "abc")
 
 
 def test_a_policy_out_of_bounds_or_of_another_type_is_refused():
