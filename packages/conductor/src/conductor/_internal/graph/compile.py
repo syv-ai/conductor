@@ -39,9 +39,11 @@ The full rules are in ``python -m conductor.about one-or-many``.
 
 from __future__ import annotations
 
+import functools
 import heapq
+import operator
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
@@ -374,8 +376,9 @@ class Compiler:
             outputs, refused = _bind(node_id, definition.outputs, bound)
             self.problems += [found for problems in refused.values() for found in problems]
         if definition.compute_outputs is not None:
+            # an input with edges from several branches gets any one of their types
             arriving = {
-                name: node_input.sources[0].type.bare
+                name: _union(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
             }
@@ -1081,7 +1084,7 @@ def _bound(
     Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
     binds becomes its bound, or else ``Any``, when the ports are bound.
     """
-    bound: dict[TypeVar, Any] = {}
+    arriving: dict[TypeVar, list[Any]] = {}
     for name, port in ports.items():
         edge_sources = sources.get(name)
         if not port.whole.variables or not edge_sources:
@@ -1089,8 +1092,14 @@ def _bound(
         expected = _collects_and_expected_type(port, edge_sources)[1]
         for source in edge_sources:
             for variable, hint in (expected.fits(source.type) or {}).items():
-                bound[variable] = bound[variable] | hint if variable in bound else hint
-    return bound
+                arriving.setdefault(variable, []).append(hint)
+    return {variable: _union(hints) for variable, hints in arriving.items()}
+
+
+def _union(hints: Iterable[Any]) -> Any:
+    """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
+    there is one. It's the type a value has when it may come from any of several edges."""
+    return functools.reduce(operator.or_, hints)
 
 
 def _bind(
