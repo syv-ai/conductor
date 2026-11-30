@@ -246,7 +246,8 @@ def subgraph(
         enrich = subgraph("enrich", title="Enrich", description="Looks up and adds the company's details.")(record)
 
     The record can be a ``GraphRecord`` or its JSON text, as for ``Graph.compile``. Text of the wrong shape raises
-    ``InvalidCallError`` with ``invalid_record`` problems.
+    ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
+    change to the caller's ``GraphRecord`` doesn't reach it.
 
     The arguments mean the same as on ``@node``. There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
@@ -275,7 +276,12 @@ def subgraph(
     )
 
     def make(record: GraphRecord | str | bytes, /) -> SubgraphDefinition:
-        definition = SubgraphDefinition(graph=RecordValidator()(record), **shared)
+        checked = RecordValidator()(record)
+        if checked is record:
+            # the caller's own record, whose maps are plain dicts: a change to them would change this node, and
+            # every graph compiled with it
+            checked = checked.model_copy(deep=True)
+        definition = SubgraphDefinition(graph=checked, **shared)
         _raise_if_upgrade_does_not_fit(definition)
         return definition
 
