@@ -49,6 +49,7 @@ from conductor._internal.record import (
 
 from .branches import conflicting_edges, required_branches
 from .edge_types import (
+    alike_unions,
     bind_ports,
     bound_by_edges,
     collects_and_expected_type,
@@ -442,6 +443,7 @@ class Compiler:
             port.whole.variables for port in ports.values()
         ):  # bind the type variables, so the compiled node's ports have none left
             bound = bound_by_edges(ports, sources)
+            self.problems += alike_unions(node_id, bound)
             ports, refused = bind_ports(node_id, ports, bound)
             refused_defaults = {
                 name: problems
