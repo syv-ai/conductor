@@ -234,7 +234,7 @@ for waiting in run.waiting:
 - [A graph inside a graph](https://github.com/syv-ai/conductor/blob/main/docs/subgraphs.md): using a whole graph as one node of another.
 - [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md): a FastAPI router from `syv-conductor-providers`, on as many workers as you run.
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
-- [`examples/`](https://github.com/syv-ai/conductor/tree/main/examples): notebooks.
+- [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): how each part of the engine works, with diagrams and examples you can step through.
 - `python -m conductor.about`: the full reference, shipped in the package. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.
 - [`CHANGELOG.md`](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md): what changed between releases.
 

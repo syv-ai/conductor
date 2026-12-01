@@ -1,0 +1,22 @@
+# Layout
+
+## The repository
+
+- `packages/conductor/` (`syv-conductor`, import `conductor`): the engine.
+- `packages/conductor-nodes/` (`syv-conductor-nodes`, import `conductor_nodes`): nodes that only compute, with a registry per module.
+- `packages/conductor-providers/` (`syv-conductor-providers`, import `conductor_providers`): `fastapi`, the routes that serve runs over a `Worker`, which keeps runs in the `RunStore` a host writes.
+- `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers.
+- `docs/`: the user docs (`docs.md` says what is where).
+- `skills/`: agent skills for adding a node and building a graph.
+- `conventions/`: how the code is written.
+- `scripts/format_markdown.py`: the Markdown fixer a commit hook runs. It writes each paragraph and list item on one line and never changes a word.
+
+Pushing a `v*` tag publishes the three packages to PyPI, at one version. The two companions import only conductor's public modules (`tests/test_core/test_no_companion_imports.py`).
+
+## The engine
+
+Five public modules: `__init__.py`, `widgets.py` (the controls), `events.py`, `testing/` (`check_registry`, one test for a whole registry) and `about/` (the reference). Everything else is in `_internal/`.
+
+In `_internal/`, a concept is a package, and its `__init__.py` is its surface. Each package's docstring says what the concept is and what each of its files holds, and each file's docstring says what it has. Read those, not a copy here: the code keeps them true. A file is named for its job, and the same name means the same job in every package (`conventions/modules-and-imports.md`).
+
+The packages stand in layers, and each imports only the layers below it: `utils/` at the bottom, then `base/`, up to `registry/` and `run/`, and `make_graph/` above them all, a convenience that nothing in the core imports. The import-linter contract in `pyproject.toml` writes the layers out once, with the one import that goes up a layer and why, and `tests/test_core/test_layers.py` runs it. A module imports another package only through its `__init__.py`, and its own package's modules by a relative name: ruff's `TID252` keeps a relative import inside its package, and a commit hook refuses an absolute import of another package's file.

@@ -6,8 +6,6 @@ what its comment says.
 
 The comment may carry on after the output, as in ``# {...}: it still runs version 1``. So the test only checks
 that the comment starts with what was printed. Single and double quotes count as the same.
-
-The notebooks have a check of their own.
 """
 
 from __future__ import annotations
