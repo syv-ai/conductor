@@ -333,7 +333,7 @@ class Type:
         """Refuses the type if a node may not declare it on an input or an output.
 
         It is asked of each input and output a node declares, so ``@node`` and a hook's ports are held to one set
-        of rules. A ``Type`` conductor makes for itself, like ``Type(Any)``, a saved run's, or one whose type variable
+        of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
         A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
