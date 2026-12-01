@@ -33,7 +33,7 @@ from conductor._internal.problem import (
     conductor_error,
     shape_error,
 )
-from conductor._internal.types import Type, read_as_output
+from conductor._internal.types import UNTYPED, read_as_output
 
 from .graph import GraphRecord
 
@@ -178,10 +178,10 @@ class WrittenValuesValidator(Validator[Mapping[str, Any], dict[str, JsonValue]])
         problems = []
         for name, value in values.items():
             try:
-                written[name] = plain_json(read_as_output(Type(Any), value))
+                written[name] = plain_json(read_as_output(UNTYPED, value))
             except ValidationError as error:
                 problems.append(
-                    compile_problems.invalid_value(self._node_id, name, **Type(Any).refusal(error))
+                    compile_problems.invalid_value(self._node_id, name, **UNTYPED.refusal(error))
                 )
         if problems:
             raise InvalidCallError(problems)

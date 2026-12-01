@@ -333,7 +333,7 @@ class Type:
         """Refuses the type if a node may not declare it on an input or an output.
 
         It is asked of each input and output a node declares, so ``@node`` and a hook's ports are held to one set
-        of rules. A ``Type`` conductor makes for itself, like ``Type(Any)``, a saved run's, or one whose type variable
+        of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
         A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
@@ -801,7 +801,7 @@ class Type:
                 ``("count",)``. Only the errors inside that value are used, and their ``loc`` starts there.
             exactly: Use only the errors at ``under`` itself, none inside it. A fault of a whole that holds values
                 of other types, such as an answer of several questions that isn't a mapping, is explained this way,
-                by ``Type(Any)``.
+                by ``UNTYPED``.
         """
         start = len(under)
         pairs = [
@@ -1480,3 +1480,8 @@ def _kind_of(hint: Any) -> type[Type]:
         return Type
     origin = get_origin(options[0]) or options[0]
     return _KINDS.get(origin, Type) if isinstance(origin, type) else Type
+
+
+#: The type of a value no declared type covers: it reads a value as its JSON reads back, and explains a fault no
+#: declared type explains, such as an answer of several questions that isn't a mapping, or a run's limit.
+UNTYPED = Type(Any)
