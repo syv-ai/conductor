@@ -1095,6 +1095,7 @@ def test_a_randomly_damaged_saved_run_reads_back_or_is_refused_with_a_problem() 
         except InvalidCallError as refused:
             assert [p.type for p in refused.problems] in (
                 ["saved_run_unreadable"],
+                ["saved_run_of_another_format"],
                 ["saved_run_of_another_graph"],
             ), (above, last, change)
 
