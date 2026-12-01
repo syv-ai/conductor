@@ -9,6 +9,7 @@
 - `docs/`: the user docs (`architecture/docs.md` says what is where).
 - `skills/`: agent skills for adding a node and building a graph.
 - `conventions/`: how the code is written.
+- `scripts/setup.sh`: sets a checkout up. It checks uv, the environment, the commit hooks and rulecast, and installs what is missing; `--check` only reports.
 - `scripts/format_markdown.py`: the Markdown fixer a commit hook runs. It writes each paragraph and list item on one line and never changes a word.
 
 Pushing a `v*` tag publishes the three packages to PyPI, at one version. The two companions import only conductor's public modules (an import-linter contract in `pyproject.toml`), and no core test imports a companion (`tests/test_core/test_no_companion_imports.py`).

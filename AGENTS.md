@@ -5,8 +5,7 @@ A general-purpose Python library that runs graphs of typed nodes. It serves any 
 ## Commands
 
 ```bash
-uv sync                      # install everything
-uv run pre-commit install    # the commit hooks: ruff's fixes and format, imports, docstrings, Markdown
+scripts/setup.sh             # uv, the environment (uv sync --all-groups), the commit hooks and rulecast: installs what is missing; --check only reports
 uv run pytest tests/ -q -m "not slow"   # the suite as CI runs it
 uv run pytest <file> -q    # one file
 uvx ruff@0.17.0 check --fix .  # lint at the version the commit hook pins; CI runs `ruff check .`
