@@ -67,6 +67,8 @@ dev = [
     "syv-conductor",
     "syv-conductor-nodes",
     "syv-conductor-providers",
+    # a test reads a schema as draft 07 does
+    "jsonschema>=4.23",
     "pre-commit>=4.5.1",
     "mypy>=2.3.1",
     "pyright>=1.1.414",
