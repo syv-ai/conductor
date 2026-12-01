@@ -2333,6 +2333,10 @@ def ok_word(word: str) -> bool:
         ),  # an empty saved run: the format is read first, since it says how the rest is written
         ("format", lambda s: s.__setitem__("format", True)),  # a yes or no is no format
         ("format", lambda s: s.__setitem__("format", "1")),  # nor is a text
+        (
+            "format",
+            lambda s: s.__setitem__("format", 1.0),
+        ),  # nor is a float equal to it, which pydantic's Literal[1] would take for 1
         ("inputs.split.text", lambda s: s["inputs"].__setitem__("split.text", ["a"])),
         ("inputs.nowhere.text", lambda s: s["inputs"].__setitem__("nowhere.text", "a")),
         (

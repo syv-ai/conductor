@@ -834,10 +834,10 @@ def saved_run_of_another_format(*loc: str | int, format: int, saved: int) -> str
         saved: The format the run was saved in.
 
     Example:
-        formatted = Graph.compile(make_graph(upper), registry)
-        from_a_later_conductor = json.loads(formatted.run({"text": "a"}).to_json())
+        uppercase_graph = Graph.compile(make_graph(upper), registry)
+        from_a_later_conductor = json.loads(uppercase_graph.run({"text": "a"}).to_json())
         from_a_later_conductor["format"] = 2
-        refused(lambda: Run.from_json(json.dumps(from_a_later_conductor), formatted))
+        refused(lambda: Run.from_json(json.dumps(from_a_later_conductor), uppercase_graph))
     """
     return (
         f"This saved run is written in format {saved}, and this version of conductor reads format {format}. "

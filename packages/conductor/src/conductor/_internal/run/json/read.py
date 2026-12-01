@@ -75,7 +75,8 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
         read = codec.model_validate_json(saved, **READ_BY_NAME)
     except ValidationError as error:
         first = error.errors()[0]
-        # "format" is read first: a whole number there that isn't this one is a save of another conductor's format
+        # a fault in "format" is reported before any fault of another key: a whole number there that isn't this
+        # one is a save of another conductor's format
         if first["type"] == "literal_error" and first["loc"] == ("format",):
             raise InvalidCallError(
                 [

@@ -281,7 +281,7 @@ class SavedRun(BaseModel):
          "complete": ["lines", "shout", "join"]}
 
     ``format`` is the format the run is written in (``SAVED_RUN_FORMAT``). It comes first, so a save of another
-    format is refused by it before any other key is read. ``graph`` is the graph's fingerprint, a hash of the graph
+    format is reported before any fault of another key. ``graph`` is the graph's fingerprint, a hash of the graph
     record and of the subgraphs it uses.
 
     A node is named by its node path joined with ``/``: ``shout`` in the graph itself, ``loud/shout`` inside the
