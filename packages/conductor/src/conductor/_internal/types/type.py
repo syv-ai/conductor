@@ -801,7 +801,7 @@ class Type:
                 ``("count",)``. Only the errors inside that value are used, and their ``loc`` starts there.
             exactly: Use only the errors at ``under`` itself, none inside it. A fault of a whole that holds values
                 of other types, such as an answer of several questions that isn't a mapping, is explained this way,
-                by ``Type(Any)``.
+                by ``UNTYPED``.
         """
         start = len(under)
         pairs = [
@@ -1480,3 +1480,8 @@ def _kind_of(hint: Any) -> type[Type]:
         return Type
     origin = get_origin(options[0]) or options[0]
     return _KINDS.get(origin, Type) if isinstance(origin, type) else Type
+
+
+#: The type of a value no declared type covers: it reads a value as its JSON reads back, and explains a fault no
+#: declared type explains, such as an answer of several questions that isn't a mapping, or a run's limit.
+UNTYPED = Type(Any)

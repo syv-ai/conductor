@@ -27,7 +27,7 @@ from conductor._internal.problem import (
     Problem,
     compile_problems,
 )
-from conductor._internal.types import Type, choices_in_message
+from conductor._internal.types import UNTYPED, Type, choices_in_message
 
 from .input import Edge
 
@@ -135,7 +135,7 @@ def field_type(value_type: Type, name: str) -> Type | None:
     """
     one = value_type.options[0] if len(value_type.options) == 1 else None
     if one is Any or one is dict:
-        return Type(Any)
+        return UNTYPED
     if typing.get_origin(one) in (dict, Mapping):
         return Type(typing.get_args(one)[1])
     return Type(value_type.fields[name]) if name in value_type.fields else None
