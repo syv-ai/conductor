@@ -2005,7 +2005,7 @@ async def test_a_reply_queued_for_a_run_whose_saved_run_cant_be_loaded_is_refuse
     left = left_running(
         "left", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="a-dead-worker"
     )
-    await store.create(dataclasses.replace(left, run='{"graph": "not this graph"}'))
+    await store.create(dataclasses.replace(left, run='{"format": 1, "graph": "not this graph"}'))
     assert (await worker.answer("left", {waiting_id: True}, allows=EVERY_RUN)).status == "running"
 
     async with worker.serving():
