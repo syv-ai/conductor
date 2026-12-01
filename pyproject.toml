@@ -84,7 +84,7 @@ docs = [
 # The packages of conductor._internal, top to bottom: a package imports only packages below it. Packages on one
 # line with " | " between them import none of each other.
 [tool.importlinter]
-root_packages = ["conductor"]
+root_packages = ["conductor", "conductor_nodes", "conductor_providers"]
 
 [[tool.importlinter.contracts]]
 name = "conductor._internal is in layers"
@@ -99,7 +99,7 @@ layers = [
     "series | port | context",
     "table",
     "types",
-    "problem",
+    "problem | widget",
     "base",
     "utils",
 ]
@@ -108,3 +108,28 @@ layers = [
 # (RunBlueprint) and Graph._codec (codec_of); and under TYPE_CHECKING, for its annotations, Run, RunBlueprint and
 # SavedRun.
 ignore_imports = ["conductor._internal.graph.type -> conductor._internal.run"]
+
+# The public modules import from _internal, never the other way. Each module is named on its own (as_packages =
+# false), since "conductor" as a package would hold _internal too.
+[[tool.importlinter.contracts]]
+name = "conductor._internal imports no public module"
+type = "forbidden"
+source_modules = ["conductor._internal", "conductor._internal.**"]
+forbidden_modules = [
+    "conductor",
+    "conductor.widgets",
+    "conductor.events",
+    "conductor.testing",
+    "conductor.testing.**",
+    "conductor.about",
+    "conductor.about.**",
+]
+as_packages = false
+
+# The two companion packages use conductor as any host does, through its public modules, which import _internal.
+[[tool.importlinter.contracts]]
+name = "the companion packages import only conductor's public modules"
+type = "forbidden"
+source_modules = ["conductor_nodes", "conductor_providers"]
+forbidden_modules = ["conductor._internal"]
+allow_indirect_imports = true

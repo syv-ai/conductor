@@ -13,12 +13,13 @@ Good: _internal/node/declare.py, type.py, policy.py, describe.py.
 
 ## Imports go through a package's surface
 
-Import another package only through its `__init__.py` and only from a lower layer, your own package's modules by a relative name, never `*`, a name with a leading underscore from another module or an attribute with one from another package, and register nothing at import.
+Import another package only through its `__init__.py`, only a name its `__all__` lists, and only from a lower layer; your own package's modules by a relative name; never `*`, a name with a leading underscore from another module or an attribute with one from another package; and register nothing at import. `_internal` imports no public module, and code outside the core imports only the public modules.
 
-Why: a module that reaches into another package's files ties the two together and mixes layers.
+Why: a module that reaches into another package's files, or takes a name its surface doesn't list, ties the two together and mixes layers.
 
 ```python
 from conductor._internal.run.outcome import Done   # bad: a file inside another package
+from conductor.widgets import Widget               # bad: in _internal/, a public module
 from conductor._internal.run import Done           # good; inside run/: from .outcome import Done
 ```
 

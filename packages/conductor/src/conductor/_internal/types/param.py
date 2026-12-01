@@ -57,7 +57,7 @@ from conductor._internal.problem import (
     declaration_problems,
     shape_error,
 )
-from conductor.widgets import Widget
+from conductor._internal.widget import Widget
 
 from .choice import check_one_of, declared_choices, pick_texts
 from .hint import READ_AS, literal_classes, union_members, union_of

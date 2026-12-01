@@ -998,7 +998,7 @@ print(run.outputs)</pre>
   /* conductor: the five public modules, then the engine's layers, top first. */
   const LAYERS = [
     ["make_graph"], ["registry", "run"], ["graph"], ["node"], ["ask", "record"], ["series", "port", "context"], ["table"],
-    ["types"], ["problem"], ["base"], ["utils"],
+    ["types"], ["problem", "widget"], ["base"], ["utils"],
   ];
   const ENGINE_READ = {
     make_graph: page("The graph record and compiling", "make"), registry: page("The graph record and compiling"),
@@ -1006,13 +1006,14 @@ print(run.outputs)</pre>
     node: page("A node and its types"), ask: page("Asking a person"), record: page("The graph record and compiling", "record"),
     series: page("Series and tables"), port: page("A node and its types", "outputs"), context: page("A node and its types", "context"),
     table: page("Series and tables", "table"), types: page("A node and its types", "types"), problem: page("Problems"),
+    widget: page("A node and its types"),
     base: page("A node and its types"), utils: "With problem, whose messages use it most.",
   };
   const core = {
     source: "The engine's layers are the import-linter contract in <code>pyproject.toml</code>; a test checks the code against it. A host imports only the five public modules.",
     cols: [{ head: "public", mods: [
       { id: "conductor", where: "conductor/__init__.py", what: names("conductor"), read: "Start here.", imports: "Re-exports names from the engine's packages." },
-      { id: "conductor.widgets", where: "conductor/widgets.py", what: names("conductor-widgets"), read: page("A node and its types"), imports: "Its own names, on <code>base</code>'s model class." },
+      { id: "conductor.widgets", where: "conductor/widgets.py", what: names("conductor-widgets"), read: page("A node and its types"), imports: "Re-exports names from <code>widget</code>." },
       { id: "conductor.events", where: "conductor/events.py", what: names("conductor-events"), read: page("Running and streaming", "stream"), imports: "Re-exports names from <code>run</code>." },
       { id: "conductor.testing", where: "conductor/testing/", what: names("conductor-testing"), read: page("A node and its types") + ", then " + page("Problems"), imports: "Its own names, built on <code>graph</code>, <code>node</code>, <code>port</code>, <code>problem</code>, <code>record</code>, <code>registry</code>, <code>table</code>, <code>types</code> and <code>utils</code>." },
       { id: "conductor.about", where: "conductor/about/", what: "The reference: " + about() + " prints it.", read: "Early: it is what conductor promises.", imports: "Serves its own pages, with <code>problem</code>'s catalogues." },

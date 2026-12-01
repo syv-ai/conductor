@@ -1136,7 +1136,7 @@ A description whose parts contradict each other is refused: `loops` without `is_
 
 ## API Reference
 
-There are five public modules: `conductor`, `conductor.widgets`, `conductor.events`, `conductor.testing` and `conductor.about`. The last is this reference, read with `python -m conductor.about`. Each of the others lists its names in `__all__`, and the list under each module below is written from it when this reference is read. Import from nothing else.
+There are five public modules: `conductor`, `conductor.widgets`, `conductor.events`, `conductor.testing` and `conductor.about`. The last is this reference, read with `python -m conductor.about`, or from Python with its functions. Each lists its names in `__all__`, and the list under each module below is written from it when this reference is read. Import from nothing else, and only a name a module lists.
 
 ### conductor
 
@@ -1332,6 +1332,12 @@ A widget tells an editor how to draw a port. Widgets are frozen models with a `t
 Every event model, and `Event`, their union on `type`:
 
 <!-- names: conductor.events -->
+
+### conductor.about
+
+The reference, as the command prints it: the rules, one section, the section slugs and the problems page. `fill_placeholders` fills a page's `names` and `problems` markers, so a package can list its own catalogue of problems as `docs/serving-runs.md` does.
+
+<!-- names: conductor.about -->
 
 ## Serving Runs
 

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from conductor import DECLARATION_PROBLEMS, PROBLEMS, Problem, ProblemCatalogue
-from conductor.testing.problems import REGISTRY_CHECK_PROBLEMS
+from conductor.testing import REGISTRY_CHECK_PROBLEMS
 
 catalogue = ProblemCatalogue()
 
