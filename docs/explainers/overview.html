@@ -992,7 +992,7 @@ print(run.outputs)</pre>
   const page = (t, at) => '<a href="' + PAGES[t] + (at ? "#" + at : "") + '">' + t + "</a>";
   const about = (slug) => "<code>python -m conductor.about" + (slug ? " " + slug : "") + "</code>";
   const names = (slug) => "Its names, each with its docstring: " + about(slug) + ".";
-  const AGENTS = "What it does: <code>AGENTS.md</code>, the Layout section.";
+  const PACKAGE_DOC = "What it does: its <code>__init__.py</code> docstring, and each file's own.";
 
   /* conductor: the five public modules, then the engine's layers, top first. */
   const LAYERS = [
@@ -1016,7 +1016,7 @@ print(run.outputs)</pre>
       { id: "conductor.testing", where: "conductor/testing/", what: names("conductor-testing"), read: page("A node and its types") + ", then " + page("Problems"), imports: "Its own names, built on <code>graph</code>, <code>node</code>, <code>port</code>, <code>problem</code>, <code>record</code>, <code>registry</code>, <code>table</code>, <code>types</code> and <code>utils</code>." },
       { id: "conductor.about", where: "conductor/about/", what: "The reference: " + about() + " prints it.", read: "Early: it is what conductor promises.", imports: "Serves its own pages, with <code>problem</code>'s catalogues." },
     ] }].concat(LAYERS.map((ids, i) => ({ head: "layer " + (i + 1), mods: ids.map((id) => (
-      { id, int: true, where: "conductor/_internal/" + id + "/", what: AGENTS, read: ENGINE_READ[id], layer: i }
+      { id, int: true, where: "conductor/_internal/" + id + "/", what: PACKAGE_DOC, read: ENGINE_READ[id], layer: i }
     )) }))),
   };
 

@@ -18,7 +18,7 @@ syv-conductor-providers = { workspace = true }
 line-length = 100
 target-version = "py312"
 # A stub in a syntax 3.13 has; only a type checker reads it.
-extend-exclude = ["examples/*.ipynb", "node.ipynb", "**/table_as_a_type_checker_reads_it.pyi"]
+extend-exclude = ["**/table_as_a_type_checker_reads_it.pyi"]
 # Excluded paths stay excluded when pre-commit names them.
 force-exclude = true
 
@@ -67,9 +67,6 @@ dev = [
     "syv-conductor",
     "syv-conductor-nodes",
     "syv-conductor-providers",
-    "ipykernel>=7.2.0",
-    "nbconvert>=7.17.1",
-    "jupyter>=1.1.1",
     "pre-commit>=4.5.1",
     "mypy>=2.3.1",
     "pyright>=1.1.414",
