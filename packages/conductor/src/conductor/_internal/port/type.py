@@ -24,7 +24,7 @@ from conductor._internal.types import (
     union_members,
     union_of,
 )
-from conductor.widgets import Widget
+from conductor._internal.widget import Widget
 
 from .describe import PortDescription
 

@@ -80,7 +80,7 @@ def with_rows_checked(hint: Any) -> Any:
 
 
 if TYPE_CHECKING:  # a type checker sees a Table as the frame a node gets, with its row type kept
-    from .table_as_a_type_checker_reads_it import Table
+    from .table_as_a_type_checker_reads_it import Table as Table
 else:
     Table = _Table
 
