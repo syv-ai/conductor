@@ -1,7 +1,7 @@
 """Reads a run back from the JSON that ``run.to_json()`` wrote.
 
-``run_from_json`` is where a saved run comes in. First the graph's codec checks the whole text: every key and
-every value, and each node's lists against each other (``SavedOutcomes``). Then ``outcomes_from_saved`` turns each
+``run_from_json`` is where a saved run comes in. First the graph's codec checks the whole text: its format, every
+key and every value, and each node's lists against each other (``SavedOutcomes``). Then ``outcomes_from_saved`` turns each
 node's saved lists back into the outcomes a run stores, and ``ReusableOutcomes.add`` keeps those of ``reusable`` that
 a call may still reuse. Last, ``run_from_json`` checks what only the graph can show: that each node's lists are as
 long as its number of calls, and that a declined call is one the graph has.
@@ -32,7 +32,13 @@ from ..outcomes import RunOutcomes
 from ..reuse import ReusableOutcomes
 from ..state import EndedEarly
 from .codec import where_in
-from .type import SAVED_DONE, SAVED_SKIPPED, SavedOutcomes, question_disagreement
+from .type import (
+    SAVED_DONE,
+    SAVED_RUN_FORMAT,
+    SAVED_SKIPPED,
+    SavedOutcomes,
+    question_disagreement,
+)
 
 
 def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
@@ -58,7 +64,8 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
         graph: The graph the run was made on.
 
     Raises:
-        InvalidCallError: ``saved_run_of_another_graph`` if ``saved`` was written for another graph.
+        InvalidCallError: ``saved_run_of_another_format`` if ``saved`` was written in another format, by another
+            conductor. ``saved_run_of_another_graph`` if ``saved`` was written for another graph.
             ``saved_run_unreadable`` if ``saved`` isn't a saved run of this graph. Its ``where`` names the key,
             node, output and call number, and it quotes no value.
     """
@@ -68,6 +75,15 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
         read = codec.model_validate_json(saved, **READ_BY_NAME)
     except ValidationError as error:
         first = error.errors()[0]
+        # "format" is read first: a whole number there that isn't this one is a save of another conductor's format
+        if first["type"] == "literal_error" and first["loc"] == ("format",):
+            raise InvalidCallError(
+                [
+                    call_problems.saved_run_of_another_format(
+                        "saved_run", format=SAVED_RUN_FORMAT, saved=first["input"]
+                    )
+                ]
+            ) from None
         # the fingerprint under "graph" is not this graph's
         if first["type"] == "literal_error" and first["loc"] == ("graph",):
             saved_graph = first["input"]

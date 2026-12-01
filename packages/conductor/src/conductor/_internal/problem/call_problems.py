@@ -819,6 +819,33 @@ def run_not_complete(*loc: str | int, status: str, reason: str) -> str:
 
 
 @CALL_PROBLEMS.problem
+def saved_run_of_another_format(*loc: str | int, format: int, saved: int) -> str:
+    """A saved run is written in another format from the one this version of conductor reads.
+
+    Every saved run says its format under ``format``, a whole number that conductor moves on whenever what a
+    saved run holds, or how it is written, changes. So a run saved by another version of conductor is told apart
+    from a broken save, which is ``saved_run_unreadable``. A ``format`` that isn't a whole number is a broken save.
+
+    To fix it, read it with a version of conductor that reads its format.
+
+    Args:
+        loc: ``"saved_run"``.
+        format: The format this version of conductor reads.
+        saved: The format the run was saved in.
+
+    Example:
+        formatted = Graph.compile(make_graph(upper), registry)
+        later = json.loads(formatted.run({"text": "a"}).to_json())
+        later["format"] = 2
+        refused(lambda: Run.from_json(json.dumps(later), formatted))
+    """
+    return (
+        f"This saved run is written in format {saved}, and this version of conductor reads format {format}. "
+        f"Read it with a version of conductor that reads format {saved}."
+    )
+
+
+@CALL_PROBLEMS.problem
 def saved_run_of_another_graph(*loc: str | int, graph: str, saved: str | None = None) -> str:
     """A saved run is loaded into a different graph from the one it was saved from.
 

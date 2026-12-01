@@ -1993,6 +1993,32 @@ def test_another_graphs_saved_run_quotes_its_graph_only_when_it_is_a_fingerprint
     assert quoted or str(saved_graph) not in problem.model_dump_json()
 
 
+def test_a_saved_run_of_another_format_is_refused_before_its_graph_and_keys_are_read():
+    """A whole number under ``format`` other than this conductor's is ``saved_run_of_another_format``.
+
+    A later conductor may write other keys and another graph fingerprint, so the format is read first. The problem
+    says both formats, so a host tells a save another conductor wrote from a broken one.
+    """
+
+    @node("echo_format", title="Echo format", description="For a test.")
+    def echo_format(text: str) -> str:
+        return text
+
+    graph = Graph.compile(make_graph(echo_format), registry_of(echo_format))
+    saved = json.loads(graph.run({"text": "a"}).to_json())
+    assert saved["format"] == 1
+    later = {**saved, "format": 2, "graph": "0123456789abcdef", "a_later_key": []}
+
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(json.dumps(later), graph)
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.loc, problem.ctx) == (
+        "saved_run_of_another_format",
+        ("saved_run",),
+        {"format": 1, "saved": 2},
+    )
+
+
 def test_a_saved_run_is_refused_by_a_graph_whose_subgraph_was_edited():
     @node("shout", title="Shout", description="For a test.")
     def shout(text: str) -> str:
@@ -2216,8 +2242,8 @@ def test_a_saved_run_missing_a_key_is_refused_naming_the_key_not_with_a_python_e
 
     graph = Graph.compile(make_graph(same), registry_of(same))
     problem = _refused(graph, {})
-    # the graph's fingerprint is read first, to check that the saved run is of this graph
-    assert problem.ctx["where"] == "graph" and "KeyError" not in problem.msg
+    # the format is read first, to check that this conductor reads the saved run
+    assert problem.ctx["where"] == "format" and "KeyError" not in problem.msg
     saved = json.loads(graph.run({"text": "x"}).to_json())
     del saved["inputs"]
     assert _refused(graph, saved).ctx["where"] == "inputs"
@@ -2302,9 +2328,11 @@ def ok_word(word: str) -> bool:
             lambda s: s["outcomes"]["ok"].__setitem__("none_inputs", {"0": "word"}),
         ),  # a call that waits can't also be not called for a None
         (
-            "graph",
+            "format",
             lambda s: s.clear(),
-        ),  # an empty saved run: the graph's fingerprint is read first, since it says which graph the run is of
+        ),  # an empty saved run: the format is read first, since it says how the rest is written
+        ("format", lambda s: s.__setitem__("format", True)),  # a yes or no is no format
+        ("format", lambda s: s.__setitem__("format", "1")),  # nor is a text
         ("inputs.split.text", lambda s: s["inputs"].__setitem__("split.text", ["a"])),
         ("inputs.nowhere.text", lambda s: s["inputs"].__setitem__("nowhere.text", "a")),
         (
