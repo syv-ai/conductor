@@ -106,7 +106,7 @@ def test_cli_unknown_section_nonzero_exit_with_help():
     assert "quick-start" in result.stderr
 
 
-#: The public modules that export names. ``conductor.about`` exports none, so the reference has no section for it.
+#: The public modules that export names: each has a section in the reference.
 NAMED_MODULES = [name for name in PUBLIC_MODULES if importlib.import_module(name).__all__]
 
 
@@ -216,7 +216,7 @@ def test_every_name_the_reference_puts_in_backticks_exists():
 
 def test_the_problems_page_has_every_kind_of_problem_with_its_sentence_its_ctx_keys_and_its_example():
     from conductor import PROBLEMS
-    from conductor.testing.problems import REGISTRY_CHECK_PROBLEMS
+    from conductor.testing import REGISTRY_CHECK_PROBLEMS
 
     page = about.problems_page()
 

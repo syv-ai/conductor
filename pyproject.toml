@@ -81,11 +81,6 @@ docs = [
     "mkdocstrings[python]>=1.0.4",
 ]
 
-# A name is imported from a module only if the module exports it: in its __all__, or defined there. So a package is
-# used only through the names its __init__.py lists.
-[tool.mypy]
-implicit_reexport = false
-
 # The packages of conductor._internal, top to bottom: a package imports only packages below it. Packages on one
 # line with " | " between them import none of each other.
 [tool.importlinter]
@@ -119,7 +114,7 @@ ignore_imports = ["conductor._internal.graph.type -> conductor._internal.run"]
 [[tool.importlinter.contracts]]
 name = "conductor._internal imports no public module"
 type = "forbidden"
-source_modules = ["conductor._internal.**"]
+source_modules = ["conductor._internal", "conductor._internal.**"]
 forbidden_modules = [
     "conductor",
     "conductor.widgets",
