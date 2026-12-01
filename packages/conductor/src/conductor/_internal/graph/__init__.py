@@ -8,7 +8,10 @@ item of a list. The result is a ``Graph``, which a host keeps and starts runs fr
 The files:
 
 - ``type.py``: ``Graph`` itself.
-- ``compile.py``: the compiler behind ``Graph.compile``.
+- ``compile.py``: the compiler behind ``Graph.compile``, which walks a record node by node.
+- ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
+  state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
+  it needs.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.
 - ``validator.py``: the checks on what a graph is given, such as a caller's inputs and a run's limits.
