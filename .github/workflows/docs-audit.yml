@@ -61,7 +61,7 @@ jobs:
           `git show --stat <sha>` and `git show <sha> -- <paths>`.
 
           Then read and compare against these docs:
-              AGENTS.md, CHANGELOG.md ([Unreleased] only)
+              AGENTS.md, architecture/*.md, CHANGELOG.md ([Unreleased] only)
               README.md
               packages/conductor/src/conductor/about/llms.txt
               docs/OVERVIEW.md, docs/writing-nodes.md, docs/subgraphs.md,
@@ -73,7 +73,7 @@ jobs:
             - New NodeRecord fields, Graph or Run methods, problem codes,
               events or exception types missing from the docs.
             - Changed default behavior not reflected.
-            - Counts the docs cite (nodes, notebooks) that are out of date:
+            - Counts the docs cite (nodes, pages) that are out of date:
               count them from the code, never estimate.
 
           Apply edits directly to those doc files. Keep changes minimal:
@@ -81,8 +81,7 @@ jobs:
           prose. Prefer tightening existing wording over new sections.
 
           Constraints:
-            - Only edit the docs listed above. No code, tests, or
-              examples; flag a notebook that teaches removed API instead.
+            - Only edit the docs listed above. No code or tests.
             - The library's word is graph, never flow ("data flow" and
               "control flow" as plain English are fine).
             - Do not run `git commit` or `git push`; the workflow handles

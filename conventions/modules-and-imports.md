@@ -2,9 +2,9 @@
 
 ## A concept is a package
 
-Put each concept of `_internal/` in its own package, its surface in `__init__.py` with `__all__`, and name its files by job (`type.py` the class, `read.py` its schema for untyped data, `write.py` its JSON form, `stored.py` how a run stores it, `describe.py` what a host is shown, `validator.py` its validators) or by the noun they are about.
+Put each concept of `_internal/` in its own package, its surface in `__init__.py` with `__all__`, and name its files by job (`type.py` the class, `read.py` its schema for untyped data, `write.py` its JSON form, `stored.py` how a run stores it, `describe.py` what a host is shown, `validator.py` its validators) or by the noun they are about. A file exists only when the concept has that job. A concept with one job is one file, not a package, and a class whose methods share its state stays one file.
 
-Why: a few large files mix many jobs; a package per concept lets each module have one reason to change.
+Why: a few large files mix many jobs; a package per concept lets each module have one reason to change, and a file or package with no job of its own is one more place to look.
 
 ```text
 Bad:  _internal/node_definition.py holds the declaration, the definition, its policy and its palette form.

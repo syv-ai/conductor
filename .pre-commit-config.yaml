@@ -1,9 +1,4 @@
 repos:
-  - repo: https://github.com/kynan/nbstripout
-    rev: 0.7.1
-    hooks:
-      - id: nbstripout
-        files: \.ipynb$
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.0
     hooks:
@@ -40,7 +35,7 @@ repos:
       - id: no-plan-references
         name: code and docs say what the code does, not which plan or decision it came from
         language: pygrep
-        files: ^(packages/.*\.(py|txt|md)|tests/.*\.py|docs/.*\.md|README\.md|AGENTS\.md|CHANGELOG\.md|pyproject\.toml|skills/.*)$
+        files: ^(packages/.*\.(py|txt|md)|tests/.*\.py|docs/.*\.md|README\.md|AGENTS\.md|architecture/.*\.md|CHANGELOG\.md|pyproject\.toml|skills/.*)$
         entry: '\bD-[A-Z]{1,3}\d+\b|\bplans/|\bredo/|\bBOARD\.md\b|\bdesign-decisions\.md\b'
       - id: no-ruled-out-phrases
         name: prose uses none of the phrases ruled out as private idiom

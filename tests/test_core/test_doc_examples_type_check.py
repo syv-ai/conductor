@@ -2,7 +2,7 @@
 
 A reader copies these examples into their own code, so they should type-check there too. mypy runs with its
 default settings, and pyright in standard mode. ``tests.test_core.doc_examples`` collects the examples, one module
-per document.
+per page.
 
 pyright is a development dependency. Where it isn't installed, the pyright test is skipped with a warning.
 """
@@ -19,27 +19,26 @@ from pathlib import Path
 import pytest
 from pytest import TempPathFactory
 
-from tests.test_core.doc_examples import ROOT, documents
+from tests.test_core.doc_examples import ROOT, pages
 
 
 @pytest.fixture(scope="module")
 def modules(tmp_path_factory: TempPathFactory) -> list[Path]:
     directory = tmp_path_factory.mktemp("doc_examples")
     written = []
-    for name, source in documents().items():
+    for name, source in pages().items():
         path = directory / f"{name}.py"
         path.write_text(source)
         written.append(path)
     return written
 
 
-def test_every_document_with_python_is_read() -> None:
-    names = set(documents())
+def test_every_page_with_python_is_read() -> None:
+    names = set(pages())
     assert {
         "doc_README_md",
         "doc_docs_writing_nodes_md",
         "doc_skills_add_node_REFERENCE_md",
-        "doc_examples_03_what_the_run_supplies_ipynb",
     } <= names, names
 
 

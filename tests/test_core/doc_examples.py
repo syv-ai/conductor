@@ -1,15 +1,13 @@
 """Collects the Python examples from conductor's docs, so tests can run and type-check them.
 
-A reader copies these examples, so they have to work. Each document becomes one module of Python source.
+A reader copies these examples, so they have to work. Each page becomes one module of Python source.
 
-The documents are the pages and the notebooks. The pages are the README files, ``docs/``, ``skills/``,
-``about/llms.txt`` and the problems page. A page's module is its ``python`` blocks, one after another. A notebook's
-module is its code cells.
+The pages are the README files, ``docs/``, ``skills/``, ``about/llms.txt`` and the problems page. A page's module is
+its ``python`` blocks, one after another.
 
-A few documents need some help to run:
+A few pages need some help to run:
 
 - The problems page is taken as ``python -m conductor.about problems`` prints it, with each problem's example.
-- A notebook cell may use ``await`` at the top level. Such a cell is wrapped in a coroutine of its own.
 - ``llms.txt`` uses conductor's public names without importing them, so its module starts with a star import of
   ``conductor`` and ``conductor.widgets``.
 
@@ -23,7 +21,6 @@ import ast
 import asyncio
 import contextlib
 import inspect
-import json
 import linecache
 import re
 import sys
@@ -70,30 +67,6 @@ def pages() -> dict[str, str]:
     )
     found[PROBLEMS_PAGE] = "\n".join(re.findall(r"```python\n(.*?)```", problems_page(), re.S))
     return found
-
-
-def documents() -> dict[str, str]:
-    """Returns the Python of every page and every notebook, keyed by module name."""
-    found = pages()
-    for path in sorted(ROOT.glob("examples/*.ipynb")):
-        cells = json.loads(path.read_text())["cells"]
-        code = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
-        found[_module_name(path)] = "\n".join(
-            _awaitable(source, n) for n, source in enumerate(code)
-        )
-    return found
-
-
-def _awaitable(cell: str, number: int) -> str:
-    """Wraps a notebook cell that uses ``await`` at the top level in a coroutine, so it is valid Python.
-
-    A notebook allows a top-level ``await``, but a module doesn't. A cell without one is returned as it is.
-    """
-    if not re.search(r"\bawait\b|\basync (for|with)\b", cell):
-        return cell
-    return f"async def _cell_{number}() -> None:\n" + "\n".join(
-        f"    {line}" if line else "" for line in cell.splitlines()
-    )
 
 
 def _doctest_free(block: str) -> str:
