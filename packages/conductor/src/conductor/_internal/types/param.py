@@ -60,7 +60,7 @@ from conductor._internal.problem import (
 from conductor._internal.widget import Widget
 
 from .choice import check_one_of, declared_choices, pick_texts
-from .hint import READ_AS, literal_classes, union_members, union_of
+from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of
 from .host_type import NotBlank
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
@@ -363,7 +363,8 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
 
     For example, ``Annotated[X, Param(title="X")] | None`` gives ``X | None`` and that ``Param``. Several
     ``Param``s are merged into one (``merged_param``). A class that means another hint (``READ_AS``) is read as
-    that hint: a ``polars.DataFrame`` as ``Table``, and pydantic's ``EmailStr`` as a ``str`` with its check.
+    that hint: a ``polars.DataFrame`` as ``Table``, pydantic's ``EmailStr`` as a ``str`` with its check, and
+    ``typing.Tuple`` as ``tuple``.
 
     An annotated-types limit, like ``Ge(0)`` or ``Len(1, 3)``, is read as the ``Param`` limit of the same name, so
     ``Annotated[int, Ge(0)]`` and ``Annotated[int, Param(ge=0)]`` are one type, and a limit that doesn't fit its
@@ -382,8 +383,9 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
     # a plain class has nothing to take off, and most hints are a plain class
     if type(hint) is type and hint not in READ_AS:
         return hint, _NO_PARAM, ()
-    # a class that means another hint is taken apart as that hint: EmailStr as Annotated[str, EmailStr]
-    if isinstance(hint, type) and hint in READ_AS:
+    # a class that means another hint is taken apart as that hint: EmailStr as Annotated[str, EmailStr], and
+    # typing.Tuple as tuple
+    if isinstance(hint, type | BARE_ALIAS) and hint in READ_AS:
         return split_hint(READ_AS[hint])
     members = union_members(hint)
     if len(members) == 1:
