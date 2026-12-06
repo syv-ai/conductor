@@ -128,14 +128,17 @@ def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
         try:
             joined.check_members_apart()
         except NodeDeclarationError as error:
-            ctx = error.problems[0].ctx or {}
+            (problem,) = error.problems
+            # check_members_apart refuses only alike members, so anything else is conductor's own fault
+            if problem.type != "union_members_alike" or problem.ctx is None:
+                raise
             found.append(
                 compile_problems.union_members_alike_bound(
                     node_id,
                     variable=variable.__name__,
-                    type=str(ctx["type"]),
-                    member=str(ctx["member"]),
-                    alike=str(ctx["alike"]),
+                    type=str(problem.ctx["type"]),
+                    member=str(problem.ctx["member"]),
+                    alike=str(problem.ctx["alike"]),
                 )
             )
     return found
