@@ -2689,6 +2689,18 @@ _MARKED_PACKAGES = {
         + _NODE_C
         + "def c(text: str) -> str:\n    from .m import P\n\n    return text + P\n",
     },
+    "line-separator-in-a-literal-above": {
+        "m.py": "INTRO = 'a\u2028b'\n\nP = MARK\n\ndef h(s):\n    return s + P\n",
+        "nodes.py": _CALLS_H,
+    },
+    "star-import-of-a-star-import": {
+        "a.py": "from .b import *\n",
+        "b.py": "P = MARK\n",
+        "nodes.py": _HEADER
+        + "from .a import *\n"
+        + _NODE_C
+        + "def c(text: str) -> str:\n    return text + P\n",
+    },
     "star-import": {
         "m.py": "P = MARK\n",
         "nodes.py": _HEADER
@@ -2731,6 +2743,24 @@ def test_a_change_to_what_a_node_uses_changes_its_code(
     followed. Each definition keeps its name, so swapping the bodies of two helpers is a change.
     """
     assert _code_of(tmp_path, monkeypatch, before) != _code_of(tmp_path, monkeypatch, after)
+
+
+def test_a_comment_a_docstring_or_the_layout_of_a_helper_is_not_part_of_a_nodes_code(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """A definition a node uses is written out from its parsed source, as the node's own code is.
+
+    So rewording a helper's docstring or comment, or breaking its line, keeps the code fingerprint.
+    """
+    plain = 'def h(s):\n    """Doc."""\n    return s + \'!\'  # note\n'
+    reworded = (
+        'def h(s):\n    """Doc, reworded."""\n    # louder\n    return (s\n            + \'!\')\n'
+    )
+
+    def code(helpers: str) -> str:
+        return _code_of(tmp_path, monkeypatch, {"m.py": helpers, "nodes.py": _CALLS_H})
+
+    assert code(plain) == code(reworded)
 
 
 def test_a_zipped_package_is_read_through_its_loader(tmp_path: Path, monkeypatch: MonkeyPatch):

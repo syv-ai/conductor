@@ -12,7 +12,6 @@ import ast
 import functools
 import inspect
 import linecache
-import site
 import sys
 import sysconfig
 from ast import (
@@ -43,6 +42,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from importlib.machinery import ModuleSpec, PathFinder
 from importlib.util import resolve_name
+from io import StringIO
 from pathlib import Path
 from tokenize import TokenError
 from types import CodeType, MappingProxyType
@@ -72,18 +72,26 @@ def read_code(function: Callable[..., Any]) -> tuple[str, bool]:
 
 
 def _code_text(definition: FunctionDef | AsyncFunctionDef) -> str:
-    """Returns a function's code as text that's the same on every Python version, leaving out docstrings.
+    """Returns a function's own code as text, as ``_written`` writes it, without its name or its ``@node`` line.
 
-    The text is the parsed ``def``, written out again by ``ast.unparse``. It leaves out the function's name, its
-    ``@node`` line (``_is_node_line``), and the docstrings of the function and of every function and class inside
-    it. So a comment, a blank line, a docstring, the function's name or its ``@node`` line can change, and the text
-    stays the same. Another decorator stays, with its arguments. A docstring that's all of a body is written as
-    ``pass``. It changes ``definition`` in place.
+    The ``@node`` line is the first decorator, when it is ``@node(...)`` or ``@registry.node(...)``. Another
+    decorator stays, with its arguments. So the function's name or its ``@node`` line can change, and the text stays
+    the same. It changes ``definition`` in place.
     """
     definition.name = ""
-    definition.decorator_list = [
-        line for line in definition.decorator_list if not _is_node_line(line)
-    ]
+    if definition.decorator_list and _is_node_line(definition.decorator_list[0]):
+        definition.decorator_list = definition.decorator_list[1:]
+    return _written(definition)
+
+
+def _written(definition: ast.stmt) -> str:
+    """Returns a definition as text that's the same on every Python version, leaving out docstrings.
+
+    The text is the parsed definition, written out again by ``ast.unparse``, without the docstrings of the
+    definition and of every function and class inside it. So a comment, a blank line, the layout or a docstring can
+    change, and the text stays the same. A docstring that's all of a body is written as ``pass``. It changes
+    ``definition`` in place.
+    """
     for part in ast.walk(definition):
         if (
             isinstance(part, FunctionDef | AsyncFunctionDef | ClassDef)
@@ -114,9 +122,9 @@ def _used_text(function: Callable[..., Any], definition: FunctionDef | AsyncFunc
     by the same rule, its decorators' names too, and each one is read once, so a helper's helper counts and a cycle
     ends. The own package is told by ``_OwnPackage``.
 
-    Each definition counts by its exact source, decorators and name included, never by its value. So
-    ``STARTED = str(uuid4())`` is the same text in every process, and swapping the bodies of two helpers changes
-    the text. The texts are sorted.
+    Each definition counts by its code, as ``_written`` writes it with its name and decorators, never by its value.
+    So ``STARTED = str(uuid4())`` is the same text in every process, swapping the bodies of two helpers changes the
+    text, and a comment or a docstring doesn't. The texts are sorted.
     """
     home = _function_module(function)
     own_package = _OwnPackage.of(function)
@@ -133,8 +141,9 @@ def _used_text(function: Callable[..., Any], definition: FunctionDef | AsyncFunc
             continue
         seen.add((module.name, chain, id(imports)))
         name, rest = chain[0], chain[1:]
-        bindings = (
-            imports.get(name) or module.source.bindings.get(name) or module.source.star_imports
+        # An import inside a nested function binds the name there only, so the module's binding counts too.
+        bindings = (*imports.get(name, ()), *module.source.bindings.get(name, ())) or (
+            module.source.star_imports
         )
         for binding in bindings:
             if isinstance(binding, _Definition):
@@ -150,7 +159,7 @@ def _used_text(function: Callable[..., Any], definition: FunctionDef | AsyncFunc
             if imported is None:
                 continue
             if binding.name == "*":
-                if name in imported.source.exported:
+                if imported.source.exports(name):
                     waiting.append((imported, chain, _NO_IMPORTS))
             elif binding.name is not None:
                 waiting.append((imported, (binding.name, *rest), _NO_IMPORTS))
@@ -201,27 +210,50 @@ class _Definition:
 class _Source:
     """A module's source, with the definitions and imports of each name at its top level.
 
-    ``star_imports`` are its ``from m import *`` lines. ``exported`` are the names a ``from`` it ``import *``
-    takes: its ``__all__`` when that is a literal, else the names at its top level that don't start with ``_``.
+    ``lines`` are split where ``ast`` counts lines, at ``\\n``, ``\\r\\n`` and ``\\r`` only. ``star_imports`` are its
+    ``from m import *`` lines. ``all_names`` is its ``__all__`` when that is a literal, else ``None``.
     """
 
     lines: tuple[str, ...]
     bindings: Mapping[str, tuple[_Definition | _Import, ...]]
     star_imports: tuple[_Import, ...]
-    exported: frozenset[str]
+    all_names: frozenset[str] | None
+
+    def exports(self, name: str) -> bool:
+        """Whether ``from`` this module ``import *`` takes a name: one in its literal ``__all__``, else a public name.
+
+        A public name may come from the module's own ``from m import *``, which ``_used_text`` follows in turn.
+        """
+        return name in self.all_names if self.all_names is not None else not name.startswith("_")
 
     def text_of(self, definition: _Definition) -> str:
-        """Returns a definition's exact source, cut from the module's lines."""
+        """Returns a definition's code, as ``_written`` writes it.
+
+        A definition too deep for ``ast.unparse`` to write, such as a sum of thousands of strings, is its exact
+        source instead.
+        """
         (first, column), (last, end) = definition.start, definition.end
+        start = self.lines[first - 1].encode()
         if first == last:
-            return self.lines[first - 1].encode()[column:end].decode()
-        return "".join(
-            (
-                self.lines[first - 1].encode()[column:].decode(),
-                *self.lines[first : last - 1],
-                self.lines[last - 1].encode()[:end].decode(),
+            cut = start[column:end].decode()
+        else:
+            cut = "".join(
+                (
+                    start[column:].decode(),
+                    *self.lines[first : last - 1],
+                    self.lines[last - 1].encode()[:end].decode(),
+                )
             )
-        )
+        indent = start[:column].decode()
+        try:
+            # A definition inside an ``if`` or a ``try`` is indented, so it is parsed inside an "if".
+            if indent and not indent.strip():
+                parsed = ast.parse(f"if True:\n{indent}{cut}").body[0]
+                assert isinstance(parsed, If)
+                return _written(parsed.body[0])
+            return _written(ast.parse(cut).body[0])
+        except RecursionError:
+            return cut
 
 
 @dataclass(frozen=True)
@@ -234,14 +266,11 @@ class _Module:
     source: _Source
 
 
-#: The folders whose modules are installed or of the standard library, never a script's own.
+#: The folders whose modules are installed or of the standard library, never a script's own. In a virtual
+#: environment, ``purelib`` and ``platlib`` are its ``site-packages``.
 _INSTALLED = frozenset(
-    Path(folder).resolve()
-    for folder in (
-        *(sysconfig.get_paths()[key] for key in ("stdlib", "platstdlib", "purelib", "platlib")),
-        *site.getsitepackages(),
-        site.getusersitepackages(),
-    )
+    Path(sysconfig.get_paths()[key]).resolve()
+    for key in ("stdlib", "platstdlib", "purelib", "platlib")
 )
 
 
@@ -346,10 +375,11 @@ def _parsed(text: str) -> _Source:
         bindings.setdefault(name, []).append(binding)
     stars = tuple(binding for binding in bindings.pop("*", ()) if isinstance(binding, _Import))
     return _Source(
-        tuple(text.splitlines(keepends=True)),
+        # Not str.splitlines, which also splits at characters such as U+2028 that ast doesn't count as line ends.
+        tuple(StringIO(text, newline="").readlines()),
         {name: tuple(found) for name, found in bindings.items()},
         stars,
-        _exported(tree) or frozenset(name for name in bindings if not name.startswith("_")),
+        _exported(tree),
     )
 
 
@@ -397,8 +427,8 @@ def _bound_in(statements: list[ast.stmt]) -> Iterator[tuple[str, _Definition | _
 def _definition(statement: ast.stmt) -> _Definition:
     """Returns a top-level ``def``, ``class`` or assignment as ``_used_text`` reads it, its decorators included."""
     decorators = getattr(statement, "decorator_list", [])
-    # A decorator's position is after its "@", so its line is taken from the start.
-    start = (decorators[0].lineno, 0) if decorators else (statement.lineno, statement.col_offset)
+    # A decorator's position is after its "@", which stands where the definition starts on its own line.
+    start = (decorators[0].lineno if decorators else statement.lineno, statement.col_offset)
     end = (statement.end_lineno or statement.lineno, statement.end_col_offset or 0)
     return _Definition(start, end, _names_in(statement), _imports_inside(statement))
 
