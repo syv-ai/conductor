@@ -111,7 +111,8 @@ def refused_record(
 class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object], GraphRecord]):
     """A validator for a graph record a host hands in.
 
-    It returns a ``GraphRecord``. A ``GraphRecord`` is returned as it is. JSON text is parsed with ``read_json``.
+    It returns a ``GraphRecord`` of its own. A ``GraphRecord`` is copied whole, since its maps are plain dicts the
+    caller may change later, and a graph or a subgraph that kept the caller's record would change with them. JSON text is parsed with ``read_json``.
     Plain data, like what ``make_graph`` and ``registry.upgrade`` write, is checked as it is.
 
     Raises (when called):
@@ -136,7 +137,7 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
             InvalidCallError: See the class.
         """
         if isinstance(record, GraphRecord):
-            return record
+            return record.model_copy(deep=True)
         data = read_json(record) if isinstance(record, (str, bytes)) else record
         try:
             return GraphRecord.model_validate(data)

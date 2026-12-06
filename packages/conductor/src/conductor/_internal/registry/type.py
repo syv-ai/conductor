@@ -433,7 +433,7 @@ class NodeRegistry[C]:
           record's ``inputs`` too, so it leaves what a caller gives the graph.
         - Every edge and graph output from a renamed output, or from a field of it, moves to the new name.
 
-        A node already at ``to`` gives back the record as it is. The record returned isn't compiled. Compile it to
+        A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
         show the author what the newer version makes of it. Compiling never upgrades on its own.
 
         Args:

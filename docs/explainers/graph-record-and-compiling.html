@@ -1251,7 +1251,7 @@ print(graph.problems == [], graph.run({"text": "hi"}).outputs)
 moved = versions.upgrade(saved, "s")
 print(dumps(json.loads(moved.model_dump_json())))
 print(Graph.compile(moved, versions).run({"text": "hi"}).outputs)
-print(versions.upgrade(moved, "s") is moved)</pre>
+print(versions.upgrade(moved, "s") == moved)</pre>
   </div>
 </section>
 
@@ -1269,7 +1269,7 @@ print(versions.upgrade(moved, "s") is moved)</pre>
         <li>A renamed input takes what it got along with it. Here that is the graph input <code>text</code>, which keeps its name for the caller.</li>
         <li>A <code>rewrite</code> gets the node's constants as one dict, and every key it returns becomes a constant. A graph input's default belongs to the whole graph, so no rewrite changes it.</li>
         <li>An input the newer version neither has nor renames is dropped. Edges and graph outputs from a renamed output move to its new name.</li>
-        <li>After each step the new record's shape is checked again, so a step can't write a record of the wrong shape. A node already at the target version comes back as the same object.</li>
+        <li>After each step the new record's shape is checked again, so a step can't write a record of the wrong shape. A node already at the target version comes back unchanged, as a copy of its own.</li>
       </ul>
     </div>
     <pre class="out record-flow">True {'result': 'HI?'}

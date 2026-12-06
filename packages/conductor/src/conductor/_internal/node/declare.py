@@ -276,12 +276,7 @@ def subgraph(
     )
 
     def make(record: GraphRecord | str | bytes, /) -> SubgraphDefinition:
-        checked = RecordValidator()(record)
-        if checked is record:
-            # the caller's own record, whose maps are plain dicts: a change to them would change this node, and
-            # every graph compiled with it
-            checked = checked.model_copy(deep=True)
-        definition = SubgraphDefinition(graph=checked, **shared)
+        definition = SubgraphDefinition(graph=RecordValidator()(record), **shared)
         _raise_if_upgrade_does_not_fit(definition)
         return definition
 
