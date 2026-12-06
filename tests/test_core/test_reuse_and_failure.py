@@ -3057,8 +3057,8 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
     """A run waiting on a person moves onto an edited record as a new run with ``previous=`` the old one.
 
     The saved run reads back only into its own record, so a host loads it there and starts the edited record from
-    it. No done call is made again, the answer carries, and the question still waiting keeps its waiting id, since
-    neither a call's fingerprint nor a waiting id depends on the record.
+    it. The edit is a constant no asking call reads, so no done call is made again, the answer carries, and the
+    question still waiting keeps its waiting id.
     """
     calls: list[str] = []
 
@@ -3099,6 +3099,49 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
     assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
     finished = moved.with_answers(moved.waiting[0].id, False).resume()
     assert calls == [] and finished.results["t"]["result"] == "v2: 1 of 2"
+
+
+def test_a_waiting_call_an_edit_moves_to_another_item_waits_there_and_its_old_id_names_the_new_one():
+    """A question still waiting goes on waiting at its item's new place when an edit to the record moves the item.
+
+    The edit puts a new item first, through a constant. The new item is asked, the answered item keeps its answer,
+    and the waiting one waits one place on, so its old id is ``not_waiting`` with the new id in ``ctx.moved_to``.
+    """
+    calls: list[str] = []
+
+    @node("names", title="Names", description="For a test.")
+    def names(text: str, first: str) -> Series[str]:
+        return [first, *text.split()] if first else text.split()
+
+    @node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(name: str) -> bool:
+        calls.append(name)
+        raise Ask(f"Pay {name}?")
+
+    registry = registry_of(names, approve)
+
+    def drawn(first: str) -> Any:
+        return Graph.compile(
+            _record(
+                {"n": names, "a": approve}, [("n.result", "a.name")], constants={"n.first": first}
+            ),
+            registry,
+        )
+
+    old = drawn("").run({"text": "ida bo"})
+    old = old.with_answers(old.waiting[0].id, True).resume()
+    calls.clear()
+
+    moved = drawn("al").with_inputs(old.inputs, previous=old).resume()
+
+    (bo,) = old.waiting
+    assert calls == ["al"] and [place(w) for w in moved.waiting] == ["a@0", "a@2"]
+    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
+    with pytest.raises(InvalidCallError) as refused:
+        moved.with_answers(bo.id, True)
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx["moved_to"]) == ("not_waiting", moved.waiting[1].id)
+    assert moved.waiting[1].id.partition("~")[2] == bo.id.partition("~")[2]
 
 
 def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_does():
