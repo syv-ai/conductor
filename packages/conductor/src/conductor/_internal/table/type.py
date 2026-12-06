@@ -12,7 +12,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
 
 import polars as pl
-from pydantic import GetCoreSchemaHandler
+from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
 from conductor._internal.types import (
@@ -21,7 +22,7 @@ from conductor._internal.types import (
     json_by_its_class,
 )
 
-from .read import as_saved, check_table_row, column_missing, table_schema
+from .read import as_saved, check_table_row, column_missing, table_json_schema, table_schema
 from .write import (
     table_digest,
     written_table,
@@ -50,6 +51,13 @@ class _Table[T]:
         """Returns the pydantic schema of ``Table[R]``, which ``read.py`` builds."""
         return table_schema(source, handler)
 
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        """Returns the JSON schema of ``Table[R]``: conductor's JSON, with each column's values."""
+        return table_json_schema(schema, handler)
+
 
 class _RowsChecked[T]:
     """A ``Table[R]`` whose rows are already ``R``'s values, which a run checks a table of rows from outputs that
@@ -60,6 +68,13 @@ class _RowsChecked[T]:
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         """Returns the pydantic schema of ``Table[R]`` for rows already ``R``'s values."""
         return table_schema(source, handler, rows_checked=True)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        """Returns the JSON schema of ``Table[R]``, as ``Table`` writes it."""
+        return table_json_schema(schema, handler)
 
 
 def with_rows_checked(hint: Any) -> Any:
