@@ -484,33 +484,33 @@ def none_into_upper(*more: dict[str, Any]) -> Any:
 
 
 @pytest.mark.parametrize("listened", [False, True])
-def test_a_node_not_called_because_an_input_got_none_is_one_warning_for_all_its_items(
+def test_a_node_not_called_because_an_input_got_none_is_one_info_line_for_all_its_items(
     listened: bool, caplog
 ):
-    """``run.status`` is ``complete`` all the same, so a host that only reads it hears of the calls from the log."""
+    """``run.status`` is ``complete`` all the same, so a host that wants to hear of the calls reads the log at INFO."""
     prepared = none_into_upper().with_inputs({"text": "a,,b,"})
-    with caplog.at_level(logging.WARNING, logger="conductor"):
+    with caplog.at_level(logging.INFO, logger="conductor"):
         run = streamed(prepared)[-1].run if listened else prepared.resume()
     assert run.status == "complete" and len(run.none_input_calls) == 2
     (record,) = caplog.records
-    assert record.levelname == "WARNING" and record.getMessage() == (
+    assert record.levelname == "INFO" and record.getMessage() == (
         "shout wasn't called for 2 items: its input 'text' got None, and its type doesn't take None."
         " See run.none_input_calls."
     )
 
 
-def test_no_warning_is_logged_when_no_input_got_none(caplog):
-    with caplog.at_level(logging.WARNING, logger="conductor"):
+def test_nothing_is_logged_when_no_input_got_none(caplog):
+    with caplog.at_level(logging.INFO, logger="conductor"):
         run = none_into_upper().run({"text": "a,b"})
     assert run.status == "complete" and caplog.records == []
 
 
 def test_a_call_not_made_because_of_none_is_logged_by_the_resume_that_decided_it_not_again(caplog):
-    with caplog.at_level(logging.WARNING, logger="conductor"):
+    with caplog.at_level(logging.INFO, logger="conductor"):
         waiting = none_into_upper({"id": "m", "node": "mark"}).run({"text": "a,"})
     assert waiting.status == "waiting" and len(caplog.records) == 1
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="conductor"):
+    with caplog.at_level(logging.INFO, logger="conductor"):
         done = waiting.with_answers(waiting.waiting[0], "!").resume()
     assert done.status == "complete" and caplog.records == []
 

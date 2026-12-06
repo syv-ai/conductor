@@ -94,7 +94,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
    that (``node_events.py``).
 
    With or without a listener, a node with calls this scheduler didn't make because an input got ``None`` is
-   logged as one warning once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
+   logged as one line at ``INFO`` once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
    by an earlier ``resume()`` isn't logged again.
 """
 
@@ -1172,15 +1172,16 @@ class Scheduler:
         checkpoints.save(self.stopped)
 
     def _log_none_inputs(self) -> None:
-        """Logs one warning for each node with calls this scheduler didn't make because an input got ``None``.
+        """Logs one line for each node with calls this scheduler didn't make because an input got ``None``.
 
-        ``run.status`` is ``complete`` all the same, so a host that only reads it would never notice. For ``shout``
-        inside a loop, two of whose calls got ``None`` for ``text``, the warning is "shout wasn't called for 2
+        A ``None`` input is an outcome a graph is built for, kept in the run, so the line is ``INFO``, not a warning:
+        a host that wants to hear of such calls turns it on. For ``shout`` inside a loop, two of whose calls got
+        ``None`` for ``text``, the line is "shout wasn't called for 2
         items: its input 'text' got None, and its type doesn't take None. See run.none_input_calls."
         """
         for node, inputs in self.none_inputs.items():
             names = dict.fromkeys(inputs)
-            LOGGER.warning(
+            LOGGER.info(
                 "%s wasn't called%s: %s %s got None, and %s take None. See run.none_input_calls.",
                 place_text(node.node_path),
                 f" for {plural(len(inputs), 'item')}" if node.loops else "",
