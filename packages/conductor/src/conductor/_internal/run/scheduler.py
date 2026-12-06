@@ -115,6 +115,7 @@ from conductor._internal.ask import Ask
 from conductor._internal.base import ItemIndexes, place_text
 from conductor._internal.node import LONGEST_WAIT, RunningCalls
 from conductor._internal.problem import (
+    LOGGER,
     ExternalError,
     InvalidCallError,
     NodeError,
@@ -135,8 +136,6 @@ from .state import EndedEarly, LastResume
 #: The exceptions that are never retried, whatever the node's ``Policy.retry_on`` names. They are the node's own
 #: failure and a question for a person. Calling again would only raise the same thing.
 _NEVER_RETRIED = (NodeError, Ask)
-
-_logger = logging.getLogger("conductor")
 
 #: How long the scheduler waits for a thread before it asks ``stop`` again, in seconds.
 _SECONDS_BETWEEN_STOP_CHECKS = 0.05
@@ -1181,7 +1180,7 @@ class Scheduler:
         """
         for node, inputs in self.none_inputs.items():
             names = dict.fromkeys(inputs)
-            _logger.warning(
+            LOGGER.warning(
                 "%s wasn't called%s: %s %s got None, and %s take None. See run.none_input_calls.",
                 place_text(node.node_path),
                 f" for {plural(len(inputs), 'item')}" if node.loops else "",
