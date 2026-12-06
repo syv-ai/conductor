@@ -49,7 +49,13 @@ from pydantic_core import (
     core_schema,
 )
 
-from conductor._internal.base import WRITE_BY_NAME, canonical_json, plain_json, value_parts
+from conductor._internal.base import (
+    WRITE_BY_NAME,
+    canonical_json,
+    limit_pydantic_compares,
+    plain_json,
+    value_parts,
+)
 from conductor._internal.problem import (
     NodeDeclarationError,
     arguments_reason,
@@ -454,38 +460,20 @@ def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
     Returns:
         The limits not taken, sorted.
     """
-    wanted, taken, layer = set(names), set[str](), limited
+    limits, taken, layer = set(names), set[str](), limited
     while True:
-        taken |= wanted & layer.keys()
-        if (compared := _compared_limit(layer)) is not None:
+        taken |= limits & layer.keys()
+        if (compared := limit_pydantic_compares(layer)) is not None:
             inner = layer["schema"]  # type: ignore[typeddict-item]  # a function after keeps the one it wraps here
-            while _compared_limit(inner) is not None:
+            while limit_pydantic_compares(inner) is not None:
                 inner = inner["schema"]
             metadata = inner.get("metadata", {})
             sized = compared in ("min_length", "max_length") and metadata.get(SIZED)
             if inner["type"].startswith("function") or sized:
                 taken.add(compared)
         if "schema" not in layer:
-            return sorted(wanted - taken)
+            return sorted(limits - taken)
         layer = layer["schema"]  # type: ignore[typeddict-item]  # a wrapping schema keeps the inner one here
-
-
-def _compared_limit(schema: CoreSchema) -> str | None:
-    """Returns the limit ``schema`` compares each value with, when it is pydantic's comparison for a limit.
-
-    Pydantic writes that comparison as a function after the schema it wraps: a ``functools.partial`` of its own
-    validator, given the limit by name (``ge=0``), with the limit kept for the JSON schema in its metadata
-    (``pydantic_js_updates``). ``None`` for any other schema.
-    """
-    function = schema.get("function", {}).get("function")
-    if (
-        schema["type"] == "function-after"
-        and isinstance(function, functools.partial)
-        and len(function.keywords) == 1
-        and "pydantic_js_updates" in schema.get("metadata", {})
-    ):
-        return str(next(iter(function.keywords)))
-    return None
 
 
 def merged_param(*params: Param) -> Param:

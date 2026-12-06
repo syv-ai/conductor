@@ -1,0 +1,30 @@
+# Runs conductor's tests against the newest pydantic, prereleases included, installed past the cap in
+# packages/conductor/pyproject.toml. It never runs on a PR and blocks nothing: a failure says to look before the cap
+# moves, and a pass on a new minor says the cap can move.
+name: Newest pydantic
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: uv sync --all-groups
+      - name: Install the newest pydantic, past the cap
+        run: |
+          uv pip install --prerelease=allow --upgrade-package pydantic --upgrade-package pydantic-core pydantic pydantic-core
+          uv run --no-sync python -c "import pydantic, pydantic_core; print(pydantic.VERSION, pydantic_core.__version__)"
+      - name: What conductor relies on in pydantic beyond its public API
+        run: uv run --no-sync pytest tests/test_core/test_pydantic_private.py -q -p no:xdist
+      - name: The suite, as CI runs it
+        run: uv run --no-sync pytest tests/ -q -m "not slow"
