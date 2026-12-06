@@ -21,9 +21,9 @@ dependencies = [
     "polars>=2.0",
     # 2.14.2 is the first that unpickles a ValidationError with an error type of its own, as InvalidCallError's are.
     # below 2.15: conductor walks the core schemas pydantic builds, whose contents pydantic's version policy lets a minor
-    # change, and relies on two undocumented behaviours (base/pydantic_private.py). The weekly "Newest pydantic" job
-    # (.github/workflows/newest-pydantic.yml) runs the tests that would break against the newest pydantic, prereleases
-    # included: it is what says when to move the cap.
+    # change, and relies on two undocumented behaviours (base/pydantic_private.py). The weekly CI job "Newest pydantic"
+    # (newest-pydantic.yml) runs the tests that would break against the newest pydantic, prereleases included: it is
+    # what says when to move the cap.
     "pydantic>=2.14.2,<2.15",
     # 4.16 is the first whose sentinel pickles and copies to itself and prints as its bare name (REQUIRED, SKIPPED).
     "typing-extensions>=4.16",
