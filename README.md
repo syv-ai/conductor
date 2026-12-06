@@ -217,7 +217,7 @@ for waiting in run.waiting:
 # Approve Bo, 5500 kr.?
 ```
 
-A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function: a template or a helper it reads from outside isn't part of it, so after changing one, call the node again with `run.with_forgotten("approve")` (`python -m conductor.about running-again`).
+A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's function and what it reads of its own package, such as a prompt template or a helper, so changing one calls the node again. A client, a data file or another package's code isn't part of it, so after changing one, call the node again with `run.with_forgotten("approve")` (`python -m conductor.about running-again`).
 
 ```python
 run = run.with_answers(run.waiting[0], True).again({"csv": edited + "Eva,7000\n"})
