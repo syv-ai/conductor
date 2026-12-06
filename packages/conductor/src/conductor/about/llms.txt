@@ -133,7 +133,7 @@ A port's title is what its `Param(title=)` says, and `None` without one. Nothing
 **`None`.** A value can be `None`.
 
 - An input gets `None` only if its type says so, as `email: str | None` or `Any` do. Otherwise the node isn't called for that item. Its outputs are `None` there, and `run.none_input_calls` records the node, the item and the input.
-- The run is still `complete`, so each `resume()` or `stream()` also logs one warning on the `conductor` logger per node it didn't call for this reason, with how many items and which input: "shout wasn't called for 2 items: its input 'text' got None, and its type doesn't take None. See run.none_input_calls." A call an earlier `resume()` didn't make isn't logged again.
+- The run is still `complete`, so each `resume()` or `stream()` also logs one line at the info level on the `conductor` logger per node it didn't call for this reason, with how many items and which input: "shout wasn't called for 2 items: its input 'text' got None, and its type doesn't take None. See run.none_input_calls." A call an earlier `resume()` didn't make isn't logged again.
 - Its branches are all skipped there, and so is what is wired to them.
 - `Series[X]` leaves `None` items out, and `Series[X | None]` keeps them (see "One or many").
 - `Series[X] | None` is a list, or `None` in its place. `Table[R] | None` is a table, or `None`. Such an input takes `None` given as a constant or as its default. A node may return `None` for either. And a list or table that was never returned (its node had a `None` argument, or returned `None`) reaches it as `None`.
