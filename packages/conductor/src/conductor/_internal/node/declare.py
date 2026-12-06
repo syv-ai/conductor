@@ -464,8 +464,8 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     doesn't declare, so a rename of its inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
 
     Each input of the newer version takes what at most one old input got: renaming ``a`` to ``b`` while ``b`` stays
-    ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename may end at a kept output, or two at one name, since it only
-    moves the edges out of the old one onto it.
+    ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename
+    may end at a kept output, or two at one name, since it only moves the edges out of the old one onto it.
 
     Then each input the older version had and the newer one lacks needs a rename or a ``rewrite``, which rewrites the
     constants and defaults. A dropped output needs a rename, since what has to move is the edges out of it.

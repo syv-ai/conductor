@@ -26,7 +26,16 @@ from __future__ import annotations
 
 import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar, get_args, get_origin
+from typing import (  # noqa: UP035  typing.Tuple is read only to be told from tuple[()]
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Tuple,
+    TypeVar,
+    get_args,
+    get_origin,
+)
 
 from .hint import (
     a_number,
@@ -239,6 +248,8 @@ def _tuple_fits(target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool
     each of theirs, with its length checked on each call, so never as it is. A bare ``tuple`` names no items: it
     takes any tuple, and as a source it fits wherever its length is checked on each call.
     """
+    # ``typing.Tuple`` is a bare ``tuple``, though its origin is ``tuple`` and its arguments ``()`` as ``tuple[()]``'s
+    target, source = (tuple if hint is Tuple else hint for hint in (target, source))
     if get_origin(target) is None:  # a bare ``tuple``
         return True
     expected = get_args(target)

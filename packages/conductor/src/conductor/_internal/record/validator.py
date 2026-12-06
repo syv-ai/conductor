@@ -112,8 +112,9 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
     """A validator for a graph record a host hands in.
 
     It returns a ``GraphRecord`` of its own. A ``GraphRecord`` is copied whole, since its maps are plain dicts the
-    caller may change later, and a graph or a subgraph that kept the caller's record would change with them. JSON text is parsed with ``read_json``.
-    Plain data, like what ``make_graph`` and ``registry.upgrade`` write, is checked as it is.
+    caller may change later, and a graph or a subgraph that kept the caller's record would change with them. JSON
+    text is parsed with ``read_json``. Plain data, like what ``make_graph`` and ``registry.upgrade`` write, is
+    checked as it is.
 
     Raises (when called):
         InvalidCallError: One ``invalid_record`` problem per fault, each at ``("record", *where)``. The faults

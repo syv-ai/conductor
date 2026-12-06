@@ -154,7 +154,7 @@ A port's title is what its `Param(title=)` says, and `None` without one. Nothing
 - a parameter with no type;
 - `*args`, or `**kwargs` with no `compute_added_inputs`;
 - a port name that is gone from the next version, with no `Upgrade`;
-- an `Upgrade` rename from or to a port its version doesn't declare.
+- an `Upgrade` rename from or to a port its version doesn't declare;
 - an `Upgrade` rename of an input onto an input the replaced version keeps, or of two inputs onto one name.
 
 ### Versions and Policies
