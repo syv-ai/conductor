@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-Ships as 2.0.0, a new major. The node contract, the graph record, compiling and the engine are each replaced, and no alias keeps a 1.x name alive. Conductor depends on `polars>=2.0`, `pydantic>=2.14.2,<2.15` (2.14 is the first to export `MISSING`, which a record without a value is written with, and 2.14.2 the first that unpickles a `ValidationError` with an error type of its own, as an `InvalidCallError`'s are; below 2.15, since conductor reads pydantic's core schemas and some of its internals, so each minor is tested before the cap moves) and `typing-extensions>=4.16`. The README walks through the design, and `python -m conductor.about` has every rule.
+Ships as 2.0.0, a new major. The node contract, the graph record, compiling and the engine are each replaced, and no alias keeps a 1.x name alive. Conductor depends on `polars>=2.0`, `pydantic>=2.14.2,<2.15` (2.14 is the first to export `MISSING`, which a record without a value is written with, and 2.14.2 the first that unpickles a `ValidationError` with an error type of its own, as an `InvalidCallError`'s are; below 2.15, since conductor walks the core schemas pydantic builds, whose contents pydantic's version policy lets a minor release change, so each minor is tested before the cap moves) and `typing-extensions>=4.16`; `conductor-nodes` and `conductor-providers` ask for the same `pydantic>=2.14.2` and take the cap from the conductor they pin. The README walks through the design, and `python -m conductor.about` has every rule.
 
 What changes in how you work, before the name-by-name tables:
 

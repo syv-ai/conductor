@@ -8,6 +8,7 @@ validator. Every package may use them, so this one imports nothing from conducto
 - ``place.py``: how a node, an output or one call of a node is named, as a tuple and as text, and the id of
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, and its ``definitions``.
+- ``pydantic_private.py``: the two things conductor relies on in pydantic that pydantic doesn't document.
 - ``json.py``: how any value is written as JSON, compared by its JSON, and checked as if it came in as JSON, and
   the one walk over a value and everything inside it.
 - ``hashing.py``: short hashes, of bytes and of a value's JSON text.
@@ -55,6 +56,7 @@ from .place import (
     place_text,
     write_waiting_id,
 )
+from .pydantic_private import limit_pydantic_compares, validated_field_by_field
 from .sentinels import REQUIRED, SKIPPED
 from .validator import Validator
 
@@ -83,6 +85,7 @@ __all__ = [
     "json_hash",
     "json_text",
     "json_typed_dict_schema",
+    "limit_pydantic_compares",
     "looked_up",
     "parse_loc",
     "parse_node_path",
@@ -94,6 +97,7 @@ __all__ = [
     "short_hash",
     "under_definitions",
     "validate_as_json",
+    "validated_field_by_field",
     "value_parts",
     "with_definitions",
     "with_schemas_in",
