@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, Tuple, TypedDict  # noqa: UP035
 from uuid import UUID
 
 import polars as pl
@@ -1398,6 +1398,8 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         (tuple[int, ...], tuple[str, str], (1, 2), ["type_mismatch"]),
         (tuple[int, int], tuple[()], (1, 2), ["type_mismatch"]),
         (tuple[()], tuple[()], (), 0),
+        (tuple[int, int], Tuple, (1, 2), 2),
+        (Tuple, tuple[int, int], (1, 2), []),
     ],
     ids=[
         "texts into any number of numbers",
@@ -1411,6 +1413,8 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         "any number of numbers into two texts",
         "two items into none",
         "none into none",
+        "two items into a bare typing.Tuple",
+        "a bare typing.Tuple into two items compiles",
     ],
 )
 def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(

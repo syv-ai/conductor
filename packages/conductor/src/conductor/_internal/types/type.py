@@ -387,7 +387,8 @@ class Type:
         new.
 
         Raises:
-            NodeDeclarationError: ``union_members_alike``.
+            NodeDeclarationError: ``union_members_alike``. The other declaration codes ``_check_built`` raises only
+                for a member that wasn't checked when it was declared.
         """
         _check_built(self.schema)
 
