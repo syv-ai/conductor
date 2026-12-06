@@ -305,6 +305,27 @@ Run as many workers on one store as you like. Each of them serves every run.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
+To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. The worker never gives back a run's inputs, so keep each run's inputs yourself to move it:
+
+```python
+from conductor import GraphRecord
+
+
+async def move_run(
+    old_id: str,
+    edited: GraphRecord,
+    inputs: dict[str, object],  # yours: the inputs you kept when the old run started
+    metadata: dict[str, str],
+    allows: Callable[[dict[str, str]], bool],
+) -> str:
+    moved = await worker.create(edited, inputs, metadata, previous=old_id, allows=allows)
+    await worker.resume(moved.id, allows=allows)
+    await worker.cancel(old_id, allows=allows)
+    return moved.id  # yours: point the old run's links here
+```
+
+The new run makes no call that the edit left under the same node id with the same arguments, and those calls keep their answers. A question still waiting goes on waiting, at its item's new place if the edit moved it; an answer sent to its old id is then refused as `not_waiting`, with the new id in `ctx.moved_to`. A call whose arguments the edit changed, or whose node's code changed, asks again under a new id. It is a new run all the same: it has its own id, and it starts at the worker's `max_items`.
+
 **A store outage.** If your store raises, the worker never fails the run for it. It stops the run and lets the lease run out. Once the store is back, a worker goes on from the last checkpoint.
 
 **Two answers at once.** Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If the run is still running, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If the run has already finished, the second answer is a 422 with the same code. Either way, the question was answered once.
