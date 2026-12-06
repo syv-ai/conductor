@@ -220,12 +220,10 @@ class CompiledFunctionNode(_CompiledNodeBase):
         outcome reused once, in item order. One that may not has its outcomes reused any number of times. So the
         outcomes of one are never reused as the other's.
 
-        The code is the function's own parsed source, so a new Python version keeps the hash, and what it reads from
-        outside it when ``@node`` declares it: the constants it reads, and the code of the functions of its own
-        top-level package it calls, with what they read. A library's code, a class and an object such as a client
-        are left out (see ``_outside_text`` in ``node/source.py``). So a reworded prompt template calls the node
-        again. A function whose source can't be read, such as a lambda or one made by ``exec``, is hashed by its
-        bytecode instead (see ``read_code``).
+        The code is the function's own parsed source, so a new Python version keeps the hash, and the source of the
+        definitions of its own package it uses, such as a prompt template or a helper (see ``read_code`` in
+        ``node/source.py``). So a reworded prompt calls the node again. A function whose source can't be read, such
+        as a lambda or one made by ``exec``, is hashed by its bytecode instead.
 
         Args:
             outer_loops: The loops around the subgraph this node is in, named from the outer graph. Empty for a node

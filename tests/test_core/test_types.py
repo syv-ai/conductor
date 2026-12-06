@@ -984,14 +984,12 @@ def test_a_function_in_a_hint_is_told_apart_by_where_it_is_written() -> None:
         return local
 
     calls: list[str] = []
-    # Declared before the first run: the list ``shout`` appends to is a constant it reads, so it's part of its code.
-    first_graph, same_graph, other_graph = (
-        _shout_checked_by(check, calls) for check in (local, local, another_of_the_same_name())
-    )
-    first = first_graph.run({"text": "a"})
-    same_graph.with_inputs({"text": "a"}, previous=first).resume()
+    first = _shout_checked_by(local, calls).run({"text": "a"})
+    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume()
     assert calls == ["a"]
-    other_graph.with_inputs({"text": "a"}, previous=first).resume()
+    _shout_checked_by(another_of_the_same_name(), calls).with_inputs(
+        {"text": "a"}, previous=first
+    ).resume()
     assert calls == ["a", "a"]
 
 

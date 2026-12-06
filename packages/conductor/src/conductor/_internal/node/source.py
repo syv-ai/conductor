@@ -1,227 +1,89 @@
 """A node function's source, as ``@node`` reads it.
 
 ``@node`` reads the source of the function under it once, with ``read_code``, and gets two things from it. One is
-the code as text, which a compiled node hashes into its code fingerprint. It holds the function's own code and what
-the function reads from outside it: the constants it reads, and the code of the functions of its own package it
-calls (``_outside_text``). The other is whether its own body has a ``raise Ask(...)``, so a node that asks a person
-without ``asks=True`` is refused where it is declared.
+the code as text, which a compiled node hashes into its code fingerprint: the function's own code, and the source of
+what it uses from its own package (``_used_text``). The other is whether its own body has a ``raise Ask(...)``, so
+a node that asks a person without ``asks=True`` is refused where it is declared.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import inspect
+import linecache
+import site
+import sys
+import sysconfig
 from ast import (
     AST,
+    AnnAssign,
+    Assign,
     AsyncFunctionDef,
     Attribute,
+    AugAssign,
     Call,
     ClassDef,
     FunctionDef,
+    If,
+    Import,
+    ImportFrom,
     Lambda,
+    Load,
+    Module,
     Name,
     Pass,
     Raise,
+    Try,
+    TryStar,
+    TypeAlias,
+    With,
 )
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from importlib.machinery import ModuleSpec, PathFinder
+from importlib.util import resolve_name
+from pathlib import Path
 from tokenize import TokenError
-from types import CodeType, FunctionType, ModuleType
-from typing import Any, Final
+from types import CodeType, MappingProxyType
+from typing import Any
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import canonical_json, plain_json
 
 
 def read_code(function: Callable[..., Any]) -> tuple[str, bool]:
     """Returns a function's code as text, and whether it raises ``Ask``, from one reading of its source.
 
-    The text is the function's own code (``_own_text``), followed by what it reads from outside it
-    (``_outside_text``) when it reads anything. A function that reads nothing from outside keeps the text it had
-    before conductor looked outside, so its fingerprint stays the same. The text is the same on every Python version
-    (see ``_code_text``). A function whose source can't be read (see ``_own_definition``) is written from its
-    bytecode instead, which changes with each Python version and keeps docstrings. Its ``Ask`` can't be seen, so it
-    counts as raising none.
-
-    What the function reads is read now, when ``@node`` declares it. So a constant changed later in the same process
-    doesn't change the text; a constant changed in the code does, once the process that declares the node again
-    reads it, as after a deploy.
+    The text is the function's own code (``_code_text``), then the source of what it uses from its own package
+    (``_used_text``), when it uses anything. It is the same in every process. A function whose source can't be read
+    (see ``_own_definition``) is written from its own bytecode alone, which changes with each Python version and
+    keeps docstrings. Its ``Ask`` can't be seen, so it counts as raising none.
     """
     function = inspect.unwrap(function)
     definition = _own_definition(function)
     if definition is None:
-        own, raises = _bytecode_text(function.__code__), False
-    else:
-        # Before the text is written, since writing it strips the definition's name and docstrings.
-        raises = _raises_ask(function, definition)
-        own = _code_text(definition)
-    # Always a function once unwrapped, since ``@node`` reads its signature first; the check is for the type checker.
-    outside = _outside_text(function) if isinstance(function, FunctionType) else ""
-    return (f"{own}\n{outside}" if outside else own), raises
-
-
-def _own_text(function: FunctionType) -> str:
-    """Returns a function's own code as text, as ``read_code`` writes it, without what it reads from outside."""
-    definition = _own_definition(function)
-    return _bytecode_text(function.__code__) if definition is None else _code_text(definition)
-
-
-#: What ``_json_form`` returns for a value that has no JSON form.
-_NO_JSON_FORM: Final = object()
-
-#: The types of the constants ``_json_form`` walks into, besides ``dict``. A subclass of one is left out.
-_CONTAINERS: Final = (list, tuple, set, frozenset)
-
-
-def _outside_text(function: FunctionType) -> str:
-    """Returns what a function reads from outside itself as text that's the same in every process, or ``""``.
-
-    It reads each name the function's code uses, in its body and in every function, lambda or comprehension inside
-    it, from the function's module and from its closure, and takes three kinds of value:
-
-    - A constant: ``None``, a ``bool``, ``int``, ``float``, ``str`` or ``bytes``, or a ``list``, ``tuple``, ``set``,
-      ``frozenset`` or ``dict`` with ``str`` keys that holds only constants. The types must be exactly these, so an
-      enum or a subclass of ``str`` is left out. It is written as its JSON, with a set's members sorted.
-    - A function of the node's own top-level package, the first part of its ``__module__``: its own code as
-      ``read_code`` writes it, and then what it reads, by the same rules. A function is read once, so a function
-      that calls itself, or two that call each other, end.
-    - A module of the node's own top-level package, as in ``prompts.SUMMARY``: each of its attributes that the
-      function's code names, by the same rules.
-
-    Everything else is left out: a module or function of another package (the standard library, ``openai``,
-    conductor), a class, and an object such as a client, or a constant that holds one. A name the function reads as
-    an attribute of something else, as ``upper`` in ``text.upper()``, is looked up in its module too, and taken if
-    the module has a constant or a function of that name.
-
-    The text lists each function read, the node's own first with no code, since ``read_code`` writes that, and
-    each other one with its code, by its ``__qualname__``. Each one's reads are written by the name it reads them
-    under, sorted.
-    """
-    package = _top_package(function.__module__)
-    entries: list[str] = []
-    walked = {id(function)}
-    waiting = [function]
-    while waiting:
-        current = waiting.pop()
-        names = sorted(_names_in(current.__code__))
-        reads: dict[str, Any] = {}
-
-        def read(name: str, value: object, modules: frozenset[int]) -> None:
-            if isinstance(value, ModuleType):
-                if _top_package(value.__name__) == package and id(value) not in modules:
-                    attributes = vars(value)
-                    for attribute in names:
-                        if attribute in attributes:
-                            read(
-                                f"{name}.{attribute}", attributes[attribute], modules | {id(value)}
-                            )
-                return
-            helper = _function_of(value)
-            if helper is not None:
-                if _top_package(helper.__module__) == package:
-                    reads[name] = {"function": helper.__qualname__}
-                    if id(helper) not in walked:
-                        walked.add(id(helper))
-                        waiting.append(helper)
-                return
-            form = _json_form(value, frozenset())
-            if form is not _NO_JSON_FORM:
-                reads[name] = {"constant": form}
-
-        for name in names:
-            if name in current.__globals__:
-                read(name, current.__globals__[name], frozenset())
-        for name, cell in zip(current.__code__.co_freevars, current.__closure__ or (), strict=True):
-            try:
-                contents = cell.cell_contents
-            # A cell that is empty until the enclosing function sets it.
-            except ValueError:
-                continue
-            read(name, contents, frozenset())
-        if current is function:
-            if not reads:
-                return ""
-            entries.append(canonical_json(["", None, reads]))
-        else:
-            entries.append(canonical_json([current.__qualname__, _own_text(current), reads]))
-    return "\n".join(sorted(entries))
-
-
-def _top_package(module: object) -> str:
-    """Returns the top-level package of a module's name, such as ``"openai"`` for ``"openai.types"``."""
-    return str(module).split(".")[0]
-
-
-def _names_in(code: CodeType) -> set[str]:
-    """Returns the names a function's code reads from outside its own variables, with those of the functions,
-    lambdas, classes and comprehensions inside it.
-
-    A name like ``__doc__`` is left out. A class body reads its module's ``__name__`` and writes its ``__doc__``, and
-    a module's ``__file__`` says where it was loaded from, none of which is the node's code.
-    """
-    names = {name for name in code.co_names if not (name.startswith("__") and name.endswith("__"))}
-    for constant in code.co_consts:
-        if isinstance(constant, CodeType):
-            names |= _names_in(constant)
-    return names
-
-
-def _function_of(value: object) -> FunctionType | None:
-    """Returns the Python function a value is, unwrapped from its decorators, or ``None`` if it is no function.
-
-    ``__wrapped__`` is looked for without calling the value's own ``__getattr__``, so an object such as a client or
-    a mock is never asked for it.
-    """
-    if not callable(value):
-        return None
-    if (
-        not isinstance(value, FunctionType)
-        and inspect.getattr_static(value, "__wrapped__", None) is None
-    ):
-        return None
-    try:
-        unwrapped = inspect.unwrap(value)
-    # A chain of __wrapped__ that loops.
-    except ValueError:
-        return None
-    return unwrapped if isinstance(unwrapped, FunctionType) else None
-
-
-def _json_form(value: object, holding: frozenset[int]) -> Any:
-    """Returns a constant as plain JSON data, or ``_NO_JSON_FORM`` if it isn't one (see ``_outside_text``).
-
-    ``holding`` is the ids of the lists, sets and dicts around the value, so a list that holds itself has no form.
-    """
-    if value is None or type(value) in (bool, int, float, str):
-        return value
-    if type(value) is bytes:
-        return plain_json(value)
-    if id(value) in holding:
-        return _NO_JSON_FORM
-    holding |= {id(value)}
-    if type(value) is dict:
-        if not all(type(key) is str for key in value):
-            return _NO_JSON_FORM
-        form = {key: _json_form(item, holding) for key, item in value.items()}
-        return _NO_JSON_FORM if any(item is _NO_JSON_FORM for item in form.values()) else form
-    # Both checks: the first tells the type checker the value can be walked, the second leaves out a subclass.
-    if isinstance(value, list | tuple | set | frozenset) and type(value) in _CONTAINERS:
-        items = [_json_form(item, holding) for item in value]
-        if any(item is _NO_JSON_FORM for item in items):
-            return _NO_JSON_FORM
-        # A set's order depends on the process's hash seed.
-        return sorted(items, key=canonical_json) if type(value) in (set, frozenset) else items
-    return _NO_JSON_FORM
+        return _bytecode_text(function.__code__), False
+    # Before the text is written, since writing it strips the definition's name and docstrings.
+    raises = _raises_ask(function, definition)
+    own = _code_text(definition)
+    # After, so the names in the ``@node`` line, such as a description's, aren't taken as used.
+    used = _used_text(function, definition)
+    return (f"{own}\n{used}" if used else own), raises
 
 
 def _code_text(definition: FunctionDef | AsyncFunctionDef) -> str:
     """Returns a function's code as text that's the same on every Python version, leaving out docstrings.
 
-    The text is the parsed ``def``, written out again by ``ast.unparse``. It leaves out the function's name and
-    decorators, and the docstrings of the function and of every function and class inside it. So a comment, a blank
-    line, a docstring, the function's name or its ``@node`` line can change, and the text stays the same. A
-    docstring that's all of a body is written as ``pass``. It changes ``definition`` in place.
+    The text is the parsed ``def``, written out again by ``ast.unparse``. It leaves out the function's name, its
+    ``@node`` line (``_is_node_line``), and the docstrings of the function and of every function and class inside
+    it. So a comment, a blank line, a docstring, the function's name or its ``@node`` line can change, and the text
+    stays the same. Another decorator stays, with its arguments. A docstring that's all of a body is written as
+    ``pass``. It changes ``definition`` in place.
     """
-    definition.name, definition.decorator_list = "", []
+    definition.name = ""
+    definition.decorator_list = [
+        line for line in definition.decorator_list if not _is_node_line(line)
+    ]
     for part in ast.walk(definition):
         if (
             isinstance(part, FunctionDef | AsyncFunctionDef | ClassDef)
@@ -229,6 +91,368 @@ def _code_text(definition: FunctionDef | AsyncFunctionDef) -> str:
         ):
             part.body = part.body[1:] or [Pass()]
     return ast.unparse(definition)
+
+
+def _is_node_line(decorator: ast.expr) -> bool:
+    """Whether a decorator is a node's ``@node`` line: ``@node(...)``, or ``@registry.node(...)``."""
+    called = decorator.func if isinstance(decorator, Call) else decorator
+    return (isinstance(called, Name) and called.id == "node") or (
+        isinstance(called, Attribute) and called.attr == "node"
+    )
+
+
+def _used_text(function: Callable[..., Any], definition: FunctionDef | AsyncFunctionDef) -> str:
+    """Returns the source of the definitions of its own package a function uses, as text, or ``""`` if it uses none.
+
+    ``definition`` is the function's ``def`` as ``_code_text`` left it, so its ``@node`` line is gone.
+
+    A definition is a ``def``, a ``class`` or an assignment at the top level of a module, or inside an ``if``, a
+    ``try`` or a ``with`` there. The function uses one when its code names it: ``PROMPT``, ``helper(...)``, or
+    ``prompts.SUMMARY`` after ``from . import prompts``. A name is looked up in the source of the module that uses
+    it, through the imports inside the code that names it, then that module's own imports, a ``from m import *``
+    among them. So a definition below the function counts as much as one above it. What a definition uses counts
+    by the same rule, its decorators' names too, and each one is read once, so a helper's helper counts and a cycle
+    ends. The own package is told by ``_OwnPackage``.
+
+    Each definition counts by its exact source, decorators and name included, never by its value. So
+    ``STARTED = str(uuid4())`` is the same text in every process, and swapping the bodies of two helpers changes
+    the text. The texts are sorted.
+    """
+    home = _function_module(function)
+    own_package = _OwnPackage.of(function)
+    seen: set[tuple[str, tuple[str, ...], int]] = set()
+    if function.__qualname__ == function.__code__.co_name:
+        # A function at the top level: its own def is its own code, not a use.
+        seen.add((home.name, (function.__code__.co_name,), id(_NO_IMPORTS)))
+    texts: set[str] = set()
+    inside = _imports_inside(definition)
+    waiting = [(home, chain, inside) for chain in _names_in(definition)]
+    while waiting:
+        module, chain, imports = waiting.pop()
+        if (module.name, chain, id(imports)) in seen:
+            continue
+        seen.add((module.name, chain, id(imports)))
+        name, rest = chain[0], chain[1:]
+        bindings = (
+            imports.get(name) or module.source.bindings.get(name) or module.source.star_imports
+        )
+        for binding in bindings:
+            if isinstance(binding, _Definition):
+                texts.add(module.source.text_of(binding))
+                waiting.extend((module, used, binding.imports) for used in binding.names)
+                continue
+            try:
+                imported_name = resolve_name("." * binding.level + binding.module, module.package)
+            # A relative import that can't run, as one under ``try`` or in a module run as a script.
+            except ImportError:
+                continue
+            imported = _read_module(imported_name) if own_package.holds(imported_name) else None
+            if imported is None:
+                continue
+            if binding.name == "*":
+                if name in imported.source.exported:
+                    waiting.append((imported, chain, _NO_IMPORTS))
+            elif binding.name is not None:
+                waiting.append((imported, (binding.name, *rest), _NO_IMPORTS))
+            elif rest:
+                waiting.append((imported, rest, _NO_IMPORTS))
+        if name not in module.source.bindings and rest and module.is_package:
+            # ``from . import prompts``: a module of the package, which its ``__init__.py`` doesn't name.
+            submodule = _read_module(f"{module.name}.{name}")
+            if submodule is not None:
+                waiting.append((submodule, rest, _NO_IMPORTS))
+    return "\n".join(sorted(texts))
+
+
+@dataclass(frozen=True)
+class _Import:
+    """An import of one name, at the top level of a module or inside a definition.
+
+    ``from .helpers import frame`` is ``_Import("helpers", 1, "frame")``, and ``from .helpers import *`` is
+    ``_Import("helpers", 1, "*")``. ``import myapp.prompts as prompts`` imports a module, so its ``name`` is ``None``:
+    ``_Import("myapp.prompts", 0, None)``.
+    """
+
+    module: str
+    level: int
+    name: str | None
+
+
+#: The imports of code that has none inside it.
+_NO_IMPORTS: Mapping[str, tuple[_Import, ...]] = MappingProxyType({})
+
+
+@dataclass(frozen=True)
+class _Definition:
+    """A ``def``, ``class`` or assignment at the top level of a module, as ``_used_text`` reads it.
+
+    ``start`` and ``end`` are where its source is in the module, as line and column, with its decorators. ``names``
+    are the names it reads, each a dotted chain such as ``("prompts", "SUMMARY")``. ``imports`` are the imports
+    inside it, by the name each binds.
+    """
+
+    start: tuple[int, int]
+    end: tuple[int, int]
+    names: frozenset[tuple[str, ...]]
+    imports: Mapping[str, tuple[_Import, ...]]
+
+
+@dataclass(frozen=True)
+class _Source:
+    """A module's source, with the definitions and imports of each name at its top level.
+
+    ``star_imports`` are its ``from m import *`` lines. ``exported`` are the names a ``from`` it ``import *``
+    takes: its ``__all__`` when that is a literal, else the names at its top level that don't start with ``_``.
+    """
+
+    lines: tuple[str, ...]
+    bindings: Mapping[str, tuple[_Definition | _Import, ...]]
+    star_imports: tuple[_Import, ...]
+    exported: frozenset[str]
+
+    def text_of(self, definition: _Definition) -> str:
+        """Returns a definition's exact source, cut from the module's lines."""
+        (first, column), (last, end) = definition.start, definition.end
+        if first == last:
+            return self.lines[first - 1].encode()[column:end].decode()
+        return "".join(
+            (
+                self.lines[first - 1].encode()[column:].decode(),
+                *self.lines[first : last - 1],
+                self.lines[last - 1].encode()[:end].decode(),
+            )
+        )
+
+
+@dataclass(frozen=True)
+class _Module:
+    """A module ``_used_text`` reads: its full name, the package its relative imports start from, and its source."""
+
+    name: str
+    package: str
+    is_package: bool
+    source: _Source
+
+
+#: The folders whose modules are installed or of the standard library, never a script's own.
+_INSTALLED = frozenset(
+    Path(folder).resolve()
+    for folder in (
+        *(sysconfig.get_paths()[key] for key in ("stdlib", "platstdlib", "purelib", "platlib")),
+        *site.getsitepackages(),
+        site.getusersitepackages(),
+    )
+)
+
+
+@dataclass(frozen=True)
+class _OwnPackage:
+    """The modules whose definitions count in a function's code: those of its own package.
+
+    That is its top-level package, ``myapp`` for ``myapp.nodes``. A namespace package that several distributions
+    share is one package. A function of a module in no package, as a script or a flat layout has, has the modules
+    and packages beside its file instead, unless its folder is the standard library's or an installed one, such as
+    ``site-packages``: then it has only its own module. Other packages, the standard library and conductor among
+    them, are left out.
+    """
+
+    #: The top-level package's name, or ``""`` for a module in no package.
+    top: str
+    #: The folder of a module in no package, or ``None``.
+    folder: Path | None
+
+    @staticmethod
+    def of(function: Callable[..., Any]) -> _OwnPackage:
+        """Returns the own package of a function."""
+        package = function.__globals__.get("__package__")
+        if package:
+            return _OwnPackage(package.partition(".")[0], None)
+        folder = Path(inspect.getfile(function)).resolve().parent
+        return _OwnPackage("", None if folder in _INSTALLED else folder)
+
+    def holds(self, module: str) -> bool:
+        """Whether a module, by its full name, is of this package."""
+        top = module.partition(".")[0]
+        if self.top:
+            return top == self.top
+        spec = _spec(top) if self.folder is not None else None
+        if spec is None:
+            return False
+        if spec.submodule_search_locations:
+            return Path(next(iter(spec.submodule_search_locations))).resolve().parent == self.folder
+        return spec.origin is not None and Path(spec.origin).resolve().parent == self.folder
+
+
+def _function_module(function: Callable[..., Any]) -> _Module:
+    """Returns the module a function is defined in, read from the source its own source was read from."""
+    path = inspect.getsourcefile(function) or ""
+    text = "".join(linecache.getlines(path, function.__globals__))
+    package = function.__globals__.get("__package__") or ""
+    return _Module(function.__module__, package, Path(path).name == "__init__.py", _parsed(text))
+
+
+def _read_module(name: str) -> _Module | None:
+    """Returns a module by its full name, read through its loader, or ``None`` if it can't be found.
+
+    It is found without being imported, so reading it runs none of its code. A module whose loader has no source,
+    such as one installed as ``.pyc`` files alone, has no definitions.
+    """
+    spec = _spec(name)
+    if spec is None:
+        return None
+    is_package = spec.submodule_search_locations is not None
+    package = name if is_package else name.rpartition(".")[0]
+    get_source = getattr(spec.loader, "get_source", None)
+    try:
+        text = (get_source(name) if get_source else None) or ""
+    # The loader found no source for the module.
+    except ImportError:
+        text = ""
+    return _Module(name, package, is_package, _parsed(text))
+
+
+def _spec(name: str) -> ModuleSpec | None:
+    """Returns how a module by its full name is loaded, or ``None`` if it can't be found, without importing it.
+
+    A module already imported gives its own. Another is looked for in its package's folders, or on ``sys.path`` for a
+    top-level one, so no package's ``__init__.py`` runs to find it.
+    """
+    if name in sys.modules:
+        return getattr(sys.modules[name], "__spec__", None)
+    parent, _, last = name.rpartition(".")
+    if not parent:
+        return PathFinder.find_spec(name)
+    parent_spec = _spec(parent)
+    if parent_spec is None or parent_spec.submodule_search_locations is None:
+        return None
+    return PathFinder.find_spec(name, list(parent_spec.submodule_search_locations))
+
+
+#: How many module sources ``_parsed`` keeps.
+_KEPT_MODULES = 256
+
+
+# An exception to "Readability over speed", for work conductor's last release didn't do: parsing a module and
+# finding its names costs about 15 to 22 ms per 1,500 lines, so it is paid once per module, not once per node.
+@functools.lru_cache(maxsize=_KEPT_MODULES)
+def _parsed(text: str) -> _Source:
+    """Returns a module's source, parsed. A source that isn't Python, as one an import under ``try`` skips, has none."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        tree = Module(body=[], type_ignores=[])
+    bindings: dict[str, list[_Definition | _Import]] = {}
+    for name, binding in _bound_in(tree.body):
+        bindings.setdefault(name, []).append(binding)
+    stars = tuple(binding for binding in bindings.pop("*", ()) if isinstance(binding, _Import))
+    return _Source(
+        tuple(text.splitlines(keepends=True)),
+        {name: tuple(found) for name, found in bindings.items()},
+        stars,
+        _exported(tree) or frozenset(name for name in bindings if not name.startswith("_")),
+    )
+
+
+def _exported(tree: Module) -> frozenset[str] | None:
+    """Returns a module's ``__all__`` when its top level gives it as a literal list or tuple of text, else ``None``."""
+    for statement in tree.body:
+        if isinstance(statement, Assign) and any(
+            isinstance(target, Name) and target.id == "__all__" for target in statement.targets
+        ):
+            try:
+                names = ast.literal_eval(statement.value)
+            except ValueError:
+                return None
+            if isinstance(names, list | tuple) and all(isinstance(name, str) for name in names):
+                return frozenset(names)
+    return None
+
+
+def _bound_in(statements: list[ast.stmt]) -> Iterator[tuple[str, _Definition | _Import]]:
+    """Yields each name the statements of a module's top level bind, with its definition or import.
+
+    A ``from m import *`` is yielded under ``"*"``.
+    """
+    for statement in statements:
+        match statement:
+            case FunctionDef() | AsyncFunctionDef() | ClassDef():
+                yield statement.name, _definition(statement)
+            case Assign(targets=targets):
+                yield from ((name, _definition(statement)) for name in _target_names(targets))
+            case AnnAssign(target=target) | AugAssign(target=target) | TypeAlias(name=target):
+                yield from ((name, _definition(statement)) for name in _target_names([target]))
+            case Import() | ImportFrom():
+                yield from _imported_by(statement)
+            case If():
+                yield from _bound_in([*statement.body, *statement.orelse])
+            case With():
+                yield from _bound_in(statement.body)
+            case Try() | TryStar():
+                for block in (statement.body, statement.orelse, statement.finalbody):
+                    yield from _bound_in(block)
+                for handler in statement.handlers:
+                    yield from _bound_in(handler.body)
+
+
+def _definition(statement: ast.stmt) -> _Definition:
+    """Returns a top-level ``def``, ``class`` or assignment as ``_used_text`` reads it, its decorators included."""
+    decorators = getattr(statement, "decorator_list", [])
+    # A decorator's position is after its "@", so its line is taken from the start.
+    start = (decorators[0].lineno, 0) if decorators else (statement.lineno, statement.col_offset)
+    end = (statement.end_lineno or statement.lineno, statement.end_col_offset or 0)
+    return _Definition(start, end, _names_in(statement), _imports_inside(statement))
+
+
+def _target_names(targets: list[ast.expr]) -> Iterator[str]:
+    """Yields each name an assignment binds, as ``A`` and ``B`` in ``A, B = 1, 2``."""
+    for target in targets:
+        for part in ast.walk(target):
+            if isinstance(part, Name):
+                yield part.id
+
+
+def _imported_by(statement: Import | ImportFrom) -> Iterator[tuple[str, _Import]]:
+    """Yields each name an import binds, with what it imports."""
+    for alias in statement.names:
+        if isinstance(statement, ImportFrom):
+            yield (
+                alias.asname or alias.name,
+                _Import(statement.module or "", statement.level, alias.name),
+            )
+        elif alias.asname:
+            yield alias.asname, _Import(alias.name, 0, None)
+        else:
+            top = alias.name.partition(".")[0]
+            yield top, _Import(top, 0, None)
+
+
+def _imports_inside(tree: AST) -> Mapping[str, tuple[_Import, ...]]:
+    """Returns the imports inside a definition, such as one in a function's body, by the name each binds."""
+    imports: dict[str, list[_Import]] = {}
+    for part in ast.walk(tree):
+        if isinstance(part, Import | ImportFrom):
+            for name, imported in _imported_by(part):
+                imports.setdefault(name, []).append(imported)
+    if not imports:
+        return _NO_IMPORTS
+    return MappingProxyType({name: tuple(found) for name, found in imports.items()})
+
+
+def _names_in(tree: AST) -> frozenset[tuple[str, ...]]:
+    """Returns the names code reads, each as a dotted chain: ``prompts.SUMMARY`` is ``("prompts", "SUMMARY")``.
+
+    A chain's shorter starts are in it too, as ``("prompts",)``. Names the code binds itself are in it when it reads
+    them, as a local variable, which can only make it look up more than it uses.
+    """
+    chains = set()
+    for part in ast.walk(tree):
+        chain: list[str] = []
+        while isinstance(part, Attribute):
+            chain.append(part.attr)
+            part = part.value
+        if isinstance(part, Name) and isinstance(part.ctx, Load):
+            chains.add((part.id, *reversed(chain)))
+    return frozenset(chains)
 
 
 def _raises_ask(function: Callable[..., Any], definition: FunctionDef | AsyncFunctionDef) -> bool:

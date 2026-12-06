@@ -920,7 +920,7 @@ print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'ver
 
 Only the newest version goes on the registry. A saved graph keeps running the version it names, because compiling never upgrades. The host calls `registry.upgrade` and shows the graph's author the result. To tell an editor that a version is going away, and which node to use instead, pass `deprecation=Deprecation(...)`. The rules are in `python -m conductor.about versions-and-policies`.
 
-A new version is also how a run made from a previous one stops reusing a node's results after you change something its function reads from outside, such as a template or a helper. Reuse sees only the function's own source (`python -m conductor.about running-again`).
+A new version is also how a run made from a previous one stops reusing a node's results after you change something outside its code, such as a library or a data file it opens. Reuse sees the function's source and the source of the definitions of its own package it uses, such as a prompt template or a helper, so changing one of those calls the node again by itself (`python -m conductor.about running-again`).
 
 ## Test the whole registry
 
