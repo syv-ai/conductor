@@ -2,8 +2,8 @@
 
 Conductor relies on two of pydantic's undocumented behaviours, both in ``base/pydantic_private.py``. A minor release
 of pydantic may change either without notice. These tests check each against the installed pydantic, with nothing
-of conductor's in between, so the one that fails names what changed. Run them before moving the cap on pydantic in
-``packages/conductor/pyproject.toml``.
+of conductor's in between, so the one that fails names what changed. The weekly "Newest pydantic" job
+(``.github/workflows/newest-pydantic.yml``) runs them first against the newest pydantic, before the cap moves.
 """
 
 from __future__ import annotations

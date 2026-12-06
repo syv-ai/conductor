@@ -1,0 +1,38 @@
+# Runs conductor's pydantic-sensitive tests against the newest pydantic, prereleases included, ignoring the cap in
+# packages/conductor/pyproject.toml. It never runs on a PR and blocks nothing: a failure says to look before the cap
+# moves, and a pass on a new minor says the cap can move.
+name: Newest pydantic
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install
+        run: uv sync --all-groups
+      - name: Install the newest pydantic, past the cap
+        run: |
+          echo "pydantic>=2.14.2" > "$RUNNER_TEMP/overrides.txt"
+          uv pip install --prerelease=allow --override "$RUNNER_TEMP/overrides.txt" -U pydantic pydantic-core
+          uv run --no-sync python -c "import pydantic, pydantic_core; print(pydantic.VERSION, pydantic_core.__version__)"
+      - name: What conductor relies on in pydantic beyond its public API
+        run: uv run --no-sync pytest tests/test_core/test_pydantic_private.py -q -p no:xdist
+      - name: Schemas, types, tables and saved runs
+        run: >-
+          uv run --no-sync pytest -q -m "not slow"
+          tests/test_core/test_schema_walks.py
+          tests/test_core/test_types.py
+          tests/test_core/test_host_types.py
+          tests/test_core/test_type_fields.py
+          tests/test_core/test_json_config.py
+          tests/test_core/test_checked_values.py
+          tests/test_core/test_series_rows.py
+          tests/test_core/test_nodes.py
+          tests/test_core/test_saving.py
+          tests/test_core/test_saved_form.py
