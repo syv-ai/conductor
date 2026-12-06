@@ -358,9 +358,11 @@ class Type:
                 (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
                 class with no ``@host_type`` (``type_not_named``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
-                ``Param`` that doesn't fit, or a class with a config of its own that reads a ``bytes`` field as text
-                (``type_not_supported_bytes_as_text``).
+                ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
+                (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
+                ``None`` (``series_beside_another_type``).
         """
+        _check_series_alone(self.hint)
         parts = list(hint_parts(self.hint))
         for part in parts:
             _check_written(part)
@@ -938,6 +940,25 @@ def json_by_its_class(value: Any) -> JsonValue:
     # a class pydantic has no schema for, or whose schema can't write it
     except (NodeDeclarationError, PydanticSerializationError):
         raise TypeError(type(value).__name__) from None
+
+
+def _check_series_alone(hint: Any) -> None:
+    """Refuses a union that holds a ``Series`` beside a member other than ``None``.
+
+    A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``. Beside another
+    type it would mean nothing: ``Series[int] | int`` fed a series would be called once per item instead of
+    collecting it.
+
+    Raises:
+        NodeDeclarationError: ``series_beside_another_type``.
+    """
+    members = [member for member in union_members(split_hint(hint)[0]) if member is not type(None)]
+    if len(members) > 1 and any(
+        (isinstance(member, type) or get_origin(member) is not None)
+        and Type(member).item is not None
+        for member in members
+    ):
+        raise NodeDeclarationError(declaration_problems.series_beside_another_type())
 
 
 def _check_written(part: Any) -> None:
