@@ -1240,11 +1240,11 @@ def series_beside_another_type() -> str:
     To fix it, take the ``Series`` alone, maybe with ``| None``, or two inputs.
 
     Example:
-        def total(numbers: Series[int] | int) -> int:
+        def count_up(numbers: Series[int] | int) -> int:
             return 0
 
 
-        declaration_refused(lambda: node("total", title="Total", description="Adds the numbers up.")(total))
+        declaration_refused(lambda: node("count_up", title="Count up", description="Adds the numbers up.")(count_up))
     """
     return "a Series is in a union only beside None, since it says how many values the port deals with. Take the Series alone, or use two inputs."
 
@@ -1683,16 +1683,16 @@ def upgrade_renames_onto_kept(*, renamed: list[str], kept: list[str]) -> str:
         kept: The kept inputs they are renamed onto, in the same order.
 
     Example:
-        @node("pair", title="Pair v1", description="Pairs two texts.")
-        def pair_v1(a: str, b: str) -> str:
+        @node("glue", title="Glue v1", description="Glues two texts.")
+        def glue_v1(a: str, b: str) -> str:
             return a + b
 
 
-        def pair(b: str, c: str = "") -> str:
+        def glue(b: str, c: str = "") -> str:
             return b + c
 
 
-        declaration_refused(lambda: node("pair", title="Pair", description="Pairs two texts.", replaces=pair_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(pair))
+        declaration_refused(lambda: node("glue", title="Glue", description="Glues two texts.", replaces=glue_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(glue))
     """
     return (
         f"the Upgrade renames the inputs {comma_separated(renamed)} onto {comma_separated(kept)}, which the version "
@@ -1716,16 +1716,16 @@ def upgrade_renames_onto_one(*, renamed: list[str], onto: str) -> str:
         onto: The one new name.
 
     Example:
-        @node("pair", title="Pair v1", description="Pairs two texts.")
-        def pair_v1(a: str, b: str) -> str:
+        @node("fuse", title="Fuse v1", description="Fuses two texts.")
+        def fuse_v1(a: str, b: str) -> str:
             return a + b
 
 
-        def pair(c: str) -> str:
+        def fuse(c: str) -> str:
             return c
 
 
-        declaration_refused(lambda: node("pair", title="Pair", description="Pairs two texts.", replaces=pair_v1, upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}))(pair))
+        declaration_refused(lambda: node("fuse", title="Fuse", description="Fuses two texts.", replaces=fuse_v1, upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}))(fuse))
     """
     return (
         f"the Upgrade renames the inputs {comma_separated(renamed)} all to {onto!r}, so a graph upgraded by it would "
