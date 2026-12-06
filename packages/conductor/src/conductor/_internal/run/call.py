@@ -34,7 +34,8 @@ def call(
     the function returned into its outputs.
 
     The function's own exceptions are returned, not raised, so the scheduler can decide what to do with them. Only
-    ``KeyboardInterrupt`` and ``SystemExit`` are raised, from the function or from a validator.
+    ``KeyboardInterrupt`` and ``SystemExit`` are raised from the function. From a validator, only an ``Exception``
+    is turned into a problem, so any other ``BaseException`` is raised.
 
     Args:
         node: The node to call.
@@ -75,9 +76,7 @@ def call(
         return None, problem
     # A type's own validator raised what pydantic doesn't turn into a refusal, such as a KeyError. That is a fault
     # in code a developer wrote, as the function's own exception is, but it is never retried.
-    except BaseException as error:  # noqa: BLE001  the call fails, and the run keeps every other call
-        if isinstance(error, (KeyboardInterrupt, SystemExit)):
-            raise
+    except Exception as error:
         return None, author_code_problem(
             error,
             "a validator of node %r raised",
