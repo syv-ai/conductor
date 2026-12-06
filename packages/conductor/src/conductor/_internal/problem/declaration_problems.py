@@ -1668,19 +1668,21 @@ def upgrade_renames_unknown(*, old: list[str], new: list[str]) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def upgrade_renames_onto_kept(*, renamed: list[str], kept: list[str]) -> str:
-    """A node's ``Upgrade`` renames an input to the name of another input the version it replaces has, and keeps.
+def upgrade_renames_collide(*, onto: str, old: list[str]) -> str:
+    """A node's ``Upgrade`` gives one input of the new version the values of two inputs of the version it replaces.
 
-    Say version 1 takes ``a`` and ``b``, and version 2 takes ``b`` and ``c``. Renaming ``a`` to ``b`` would give
-    ``b`` two values, a constant, a graph input or edges from each, so a graph upgraded by it would lose one. Two
-    inputs may swap names, since then neither keeps its own. An output may be renamed onto a kept output: that only
-    moves the edges out of the old one onto it.
+    Each input of the new version takes what at most one old input got. Say version 1 takes ``a`` and ``b``.
+    Renaming ``a`` to ``b`` while ``b`` stays ``b``, or ``a`` and ``b`` both to ``c``, would give that input two
+    values, a constant, a graph input or edges from each, so a graph upgraded by it would lose one. Two inputs may
+    swap names, since then neither keeps its own. Outputs may be renamed onto one name, since that only moves the
+    edges out of each onto it.
 
-    To fix it, rename the kept input too, or rename the input to a name the version it replaces doesn't have.
+    To fix it, rename one of them elsewhere, or rename one and say in ``rewrite`` how the others join it.
 
     Args:
-        renamed: The old names in ``renamed_inputs`` renamed onto a kept input.
-        kept: The kept inputs they are renamed onto, in the same order.
+        onto: The input of the new version.
+        old: The inputs of the version it replaces that would all end at ``onto``, sorted: each renamed onto it,
+            and ``onto`` itself where the old version has it and the ``Upgrade`` doesn't rename it.
 
     Example:
         @node("glue", title="Glue v1", description="Glues two texts.")
@@ -1695,41 +1697,8 @@ def upgrade_renames_onto_kept(*, renamed: list[str], kept: list[str]) -> str:
         declaration_refused(lambda: node("glue", title="Glue", description="Glues two texts.", replaces=glue_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(glue))
     """
     return (
-        f"the Upgrade renames the inputs {comma_separated(renamed)} onto {comma_separated(kept)}, which the version "
-        "it replaces has and keeps, so a graph upgraded by it would lose what one of them got. Rename the kept "
-        "input too, or rename to another name."
-    )
-
-
-@DECLARATION_PROBLEMS.problem
-def upgrade_renames_onto_one(*, renamed: list[str], onto: str) -> str:
-    """A node's ``Upgrade`` renames two or more inputs to one name.
-
-    Renaming ``a`` and ``b`` both to ``c`` would give ``c`` two values, a constant, a graph input or edges from each,
-    so a graph upgraded by it would lose all but one. Outputs may be renamed onto one name, since that only moves the
-    edges out of each onto it.
-
-    To fix it, rename one of them, and say in ``rewrite`` how the values of the others join it.
-
-    Args:
-        renamed: The old names in ``renamed_inputs`` renamed to ``onto``.
-        onto: The one new name.
-
-    Example:
-        @node("fuse", title="Fuse v1", description="Fuses two texts.")
-        def fuse_v1(a: str, b: str) -> str:
-            return a + b
-
-
-        def fuse(c: str) -> str:
-            return c
-
-
-        declaration_refused(lambda: node("fuse", title="Fuse", description="Fuses two texts.", replaces=fuse_v1, upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}))(fuse))
-    """
-    return (
-        f"the Upgrade renames the inputs {comma_separated(renamed)} all to {onto!r}, so a graph upgraded by it would "
-        "lose what all but one of them got. Rename one of them, and join the others in a rewrite."
+        f"the Upgrade gives the input {onto!r} what each of the old inputs {comma_separated(old)} got, so a graph "
+        "upgraded by it would lose all but one. Rename one of them elsewhere, or join them in a rewrite."
     )
 
 
