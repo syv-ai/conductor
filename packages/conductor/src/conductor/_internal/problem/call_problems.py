@@ -660,11 +660,14 @@ def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]
 
 @CALL_PROBLEMS.problem
 def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
-    """``make_graph`` is given one input in two ways, such as an edge in ``edges=`` and a graph input in ``inputs=``.
+    """``make_graph`` is given one input in two ways, such as an edge in ``edges=`` and a graph input in ``inputs=``,
+    or two graph inputs in ``inputs=``.
 
-    An input in a graph record gets one thing: a constant, a graph input, or the edges into it. ``constants=`` gives
-    it a constant, ``inputs=`` and ``defaults=`` make it a graph input, and ``edges=`` gives it edges. So an input can
-    be named by only one of those three, though ``inputs=`` and ``defaults=`` may both name it.
+    An input in a graph record gets one thing: a constant, one graph input, or the edges into it. ``constants=``
+    gives it a constant, ``inputs=`` and ``defaults=`` make it a graph input, and ``edges=`` gives it edges. So an
+    input can be named by only one of those three, though ``inputs=`` and ``defaults=`` may both name it, and
+    ``inputs=`` may name it under one graph input only. Several inputs may take one graph input, as ``{"text":
+    ["a.text", "b.text"]}``.
 
     To fix it, keep the input in the one argument that gives it what you mean, and take it out of the others.
     ``ctx.ways`` lists the arguments that name it.
@@ -673,36 +676,15 @@ def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
         loc: The node and the input.
         input: The input, as ``node.input``.
         ways: The arguments that name it, in this order: ``constants``, ``defaults``, ``inputs`` and ``edges``.
+            Where ``inputs=`` names it under two graph inputs, each is its own way, written ``inputs["a"]``.
 
     Example:
         refused(lambda: make_graph(upper, constants={"upper.text": "a"}, inputs={"text": "upper.text"}))
-    """
-    return (
-        f"More than one of make_graph's arguments gives the input '{input}' a value: {comma_separated(ways)}. "
-        "An input takes one of a constant, a graph input or edges, so name it in only one of them."
-    )
-
-
-@CALL_PROBLEMS.problem
-def input_given_two_graph_inputs(*loc: str | int, input: str, names: list[str]) -> str:
-    """``make_graph``'s ``inputs=`` names one input under two graph inputs, like ``{"a": "upper.text", "b": "upper.text"}``.
-
-    An input takes at most one graph input. Several inputs may take one graph input, as ``{"text": ["a.text",
-    "b.text"]}``, but one input can't take two.
-
-    To fix it, name the input under one graph input only.
-
-    Args:
-        loc: The node and the input.
-        input: The input, as ``node.input``.
-        names: The graph inputs that name it, in the order ``inputs=`` gives them.
-
-    Example:
         refused(lambda: make_graph(upper, inputs={"a": "upper.text", "b": "upper.text"}))
     """
     return (
-        f"make_graph's inputs= names the input '{input}' under more than one graph input: {comma_separated(names)}. "
-        "An input takes one graph input, so name it under only one."
+        f"make_graph gives the input '{input}' more than one value: {comma_separated(ways)}. An input takes one "
+        "constant, one graph input or edges, so name it only once."
     )
 
 
