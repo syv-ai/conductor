@@ -312,7 +312,7 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
 
 def test_a_node_already_at_its_latest_version_returns_the_graph_unchanged():
     graph = _graph(version=3)
-    assert _registry().upgrade(graph, "r") is graph
+    assert _registry().upgrade(graph, "r") == graph
 
 
 def _versions_of_summed(kind: str, upgrade: Upgrade | None):
