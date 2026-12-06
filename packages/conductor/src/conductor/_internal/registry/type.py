@@ -27,7 +27,6 @@ nodes it used, so a later change to the registry doesn't reach it.
 from __future__ import annotations
 
 import copy
-import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Any, Concatenate, overload
@@ -45,15 +44,13 @@ from conductor._internal.node import (
     subgraph,
     with_defaults,
 )
-from conductor._internal.problem import NodeDeclarationError, declaration_problems
+from conductor._internal.problem import LOGGER, NodeDeclarationError, declaration_problems
 from conductor._internal.record import GraphRecord
 from conductor._internal.types import Type
 from conductor._internal.utils import comma_separated, plural, qualified_name
 
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
-
-_logger = logging.getLogger("conductor")
 
 
 def _takes_the_arguments_of[**P, R](
@@ -394,7 +391,7 @@ class NodeRegistry[C]:
         if definition.id not in self._subgraph_graphs:
             compiled = Graph.compile(definition.graph, self)
             if compiled.problems:
-                _logger.warning(
+                LOGGER.warning(
                     "the subgraph %r is left out of describe(): its graph has the problems %s",
                     definition.id,
                     comma_separated(sorted({problem.type for problem in compiled.problems})),
