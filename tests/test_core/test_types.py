@@ -1396,6 +1396,8 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         (tuple[int, ...], tuple[int, int], (1, 2), 2),
         (tuple[int, ...], tuple[int, int], (1, 2, 3), "invalid_edge_value"),
         (tuple[int, ...], tuple[str, str], (1, 2), ["type_mismatch"]),
+        (tuple[int, int], tuple[()], (1, 2), ["type_mismatch"]),
+        (tuple[()], tuple[()], (), 0),
     ],
     ids=[
         "texts into any number of numbers",
@@ -1407,6 +1409,8 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         "any number into two, given two",
         "any number into two, given three",
         "any number of numbers into two texts",
+        "two items into none",
+        "none into none",
     ],
 )
 def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
