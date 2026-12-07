@@ -4,10 +4,11 @@ A node's ``compute_added_inputs`` hook may add inputs, such as one per column na
 then take ``**added: type``. It gets the type on the edge into each added input, or ``Any`` where nothing is wired.
 """
 
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from conductor import Graph, NodeDeclarationError, Series, node
+from conductor import SKIPPED, Graph, NodeDeclarationError, Series, node
 
 from tests.test_core.nodes import registry_of
 
@@ -166,3 +167,45 @@ def test_each_hook_parameter_receives_a_constant_an_arriving_type_or_the_added_t
         "compute_added_inputs": {"names": ["a", "b"]},
         "compute_outputs": {"names": ["a", "b"], "first": int, "a": int, "b": Any},
     }
+
+
+def test_an_input_with_edges_from_several_branches_receives_the_union_of_their_types():
+    @dataclass(frozen=True)
+    class Sized:
+        small: int = SKIPPED
+        large: str = SKIPPED
+
+    @node("size", title="Size", description="Sends a number down small, or its text down large.")
+    def size(n: int) -> Sized:
+        return Sized(small=n) if n < 10 else Sized(large=str(n))
+
+    def outs(value: type) -> dict[str, Any]:
+        return {"result": value}
+
+    @node("pass", title="Pass", description="Passes a value on.", compute_outputs=outs)
+    def pass_(value: Any) -> dict[str, Any]:
+        return {"result": value}
+
+    nodes = {
+        "s": {"node": "size", "inputs": {"n": {"graph_input": "n"}}},
+        "p": {
+            "node": "pass",
+            "inputs": {
+                "value": {
+                    "sources": [
+                        {"node": "s", "output": "small"},
+                        {"node": "s", "output": "large"},
+                    ]
+                }
+            },
+        },
+    }
+    record = {
+        "inputs": {"n": {}},
+        "nodes": nodes,
+        "outputs": {"result": {"node": "p", "output": "result"}},
+    }
+    graph = Graph.compile(record, registry_of(size, pass_))
+    assert graph.problems == [] and _output_types(graph) == {"result": "int | str"}
+    assert graph.run({"n": 3}).outputs == {"result": 3}
+    assert graph.run({"n": 30}).outputs == {"result": "30"}

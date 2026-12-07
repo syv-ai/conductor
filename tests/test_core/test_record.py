@@ -23,6 +23,7 @@ from conductor import (
     InvalidCallError,
     NodeRecord,
     Param,
+    Run,
     Series,
     Source,
     Table,
@@ -192,6 +193,17 @@ def test_the_record_reads_back_what_it_saved():
 
     assert GraphRecord.model_validate_json(graph.model_dump_json()) == graph
     assert graph.nodes["b"].inputs["y"] == input_entry({"sources": (Source("a", "result"),)})
+
+
+def test_a_compiled_graph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
+    record = make_graph(upper, outputs={"result": "upper.result"})
+    graph = Graph.compile(record, REGISTRY)
+    run = graph.run({"text": "hi"})
+    record.nodes["b"] = NodeRecord(node="upper", inputs={"text": input_entry({"constant": "x"})})  # type: ignore[index]
+    record.nodes["upper"].inputs["text"] = input_entry({"constant": "y"})  # type: ignore[index]
+    assert list(graph.record.nodes) == ["upper"]
+    assert graph.record.nodes["upper"].inputs["text"] == input_entry({"graph_input": "text"})
+    assert Run.from_json(run.to_json(), graph).outputs == {"result": "HI"}
 
 
 def test_display_is_the_hosts_own_and_takes_any_key():
@@ -1443,9 +1455,26 @@ def test_make_graph_refuses_one_input_given_two_ways_and_names_the_arguments(arg
         {"input": place, "ways": ways},
     )
     assert problem.msg == (
-        f"More than one of make_graph's arguments gives the input '{place}' a value: {', '.join(ways)}. "
-        "An input takes one of a constant, a graph input or edges, so name it in only one of them."
+        f"make_graph gives the input '{place}' more than one value: {', '.join(ways)}. An input takes one "
+        "constant, one graph input or edges, so name it only once."
     )
+
+
+def test_make_graph_refuses_one_input_named_by_two_graph_inputs_and_lists_it_with_its_other_faults():
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(
+            _shout,
+            inputs={"a": "shout.text", "b": ["shout.text"]},
+            constants={"nowhere.text": "x"},
+        )
+    assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
+        ("node_not_in_graph", ("nowhere",), {"node_id": "nowhere", "nodes": ["shout"]}),
+        (
+            "input_given_two_ways",
+            ("shout", "text"),
+            {"input": "shout.text", "ways": ['inputs["a"]', 'inputs["b"]']},
+        ),
+    ]
 
 
 def test_make_graph_takes_inputs_and_defaults_on_one_input_as_one_graph_input():

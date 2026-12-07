@@ -16,8 +16,8 @@ The package has these parts:
 - ``type.py`` has what they make, ``FunctionDefinition`` and ``SubgraphDefinition``, and ``Upgrade``, which moves a
   graph from one version of a node to the next.
 - ``hook.py`` has ``Hook``, a function that works out some of a node's inputs or outputs when a graph is compiled.
-- ``source.py`` reads the function's source once: its code as text, for the code fingerprint, and whether it
-  raises ``Ask``.
+- ``source.py`` reads the function's source once: its code as text, with the code of what it uses from its own
+  package, for the code fingerprint, and whether it raises ``Ask``.
 - ``policy.py`` has ``Policy``, how the engine calls a node, and ``Deprecation``, a notice that it is going away.
 - ``running_calls.py`` has ``RunningCalls``, which counts how many calls of a node are running at once.
 - ``describe.py`` has ``NodeDescription``, a node as an editor's palette shows it.

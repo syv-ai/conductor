@@ -345,7 +345,7 @@ def test_an_exit_a_node_raises_ends_the_run_with_it_wherever_the_node_is_called(
 @pytest.mark.parametrize(
     "policy", [Policy(), Policy(concurrency=2)], ids=["on the run's thread", "on a pool thread"]
 )
-def test_a_defect_in_an_output_types_own_check_ends_the_run_with_it_wherever_the_node_is_called(
+def test_a_defect_in_an_output_types_own_check_fails_the_call_wherever_the_node_is_called(
     policy: Policy,
 ):
     def explode(value: str) -> str:
@@ -355,8 +355,13 @@ def test_a_defect_in_an_output_types_own_check_ends_the_run_with_it_wherever_the
     def work(text: str) -> Annotated[str, AfterValidator(explode)]:
         return text
 
-    with pytest.raises(RuntimeError, match="has a bug"):
-        Graph.compile(chain("work"), registry_of(work)).run({"text": "a"})
+    run = Graph.compile(chain("work"), registry_of(work)).run({"text": "a"})
+
+    assert (run.status, run.cause.type, run.cause.ctx) == (
+        "failed",
+        "execution_failed",
+        {"error": "RuntimeError"},
+    )
 
 
 def test_retries_external_failures_then_succeeds():

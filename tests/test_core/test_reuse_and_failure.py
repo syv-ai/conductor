@@ -9,10 +9,13 @@ run. So when one row of a CSV is edited, only one mail is sent again.
 
 import asyncio
 import functools
+import importlib
 import json
 import logging
 import runpy
+import sys
 import time
+import uuid
 from asyncio import Event as AsyncioEvent
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,6 +23,7 @@ from io import StringIO
 from pathlib import Path
 from random import Random
 from typing import Annotated, Any, Literal, TypedDict
+from zipfile import ZipFile
 
 import polars as pl
 import pytest
@@ -42,9 +46,10 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import BaseModel, ValidationError
+from pydantic import AfterValidator, BaseModel, ValidationError
+from pytest import MonkeyPatch
 
-from tests.test_core.nodes import place, registry_of
+from tests.test_core.nodes import place, printed_in_processes, registry_of
 
 
 def _record(
@@ -381,6 +386,67 @@ def test_a_validation_error_the_node_raised_is_never_retried():
         "execution_failed",
         {"error": "ValidationError"},
     )
+
+
+@pytest.mark.parametrize("threaded", [False, True], ids=["inline", "on-a-thread"])
+@pytest.mark.parametrize("checked", ["input", "output"])
+def test_an_exception_from_a_type_s_own_validator_fails_that_call_and_keeps_the_others(
+    checked: str, threaded: bool
+):
+    """A type's validator that raises something other than a ``ValueError`` fails the one call it checks, as the
+    node's own exception would. The run ends ``failed`` and keeps every other call, so resuming makes none of them
+    again."""
+    calls: list[str] = []
+    broken = {"on": True}
+
+    def picky(line: str) -> str:
+        if line == "bad" and broken["on"]:
+            raise KeyError(line)
+        return line
+
+    Picky = Annotated[str, AfterValidator(picky)]
+    policy = Policy(concurrency=2) if threaded else Policy()
+
+    @node("lines", title="Lines", description="For a test.")
+    def lines(text: str) -> Series[Any]:
+        return text.split(",")
+
+    if checked == "input":
+
+        @node("check", title="Check", description="For a test.", policy=policy)
+        def check(line: Picky) -> str:
+            calls.append(line)
+            return line
+    else:
+
+        @node("check", title="Check", description="For a test.", policy=policy)
+        def check(line: str) -> Picky:
+            calls.append(line)
+            return line
+
+    graph = Graph.compile(
+        make_graph(lines, check, constants={"lines.text": "a,b,bad,c"}),
+        registry_of(lines, check),
+    )
+    events = _events(graph.with_inputs())
+    calls.clear()
+    failed = graph.run()
+    made_first = [line for line in calls if line != "bad"]
+    again = failed.resume()
+    broken["on"] = False
+    resumed = Run.from_json(again.to_json(), graph).resume()
+
+    assert events[-1].type == "run_end" and events[-1].run.status == "failed"
+    assert (failed.status, failed.cause.type, failed.cause.loc, failed.cause.ctx) == (
+        "failed",
+        "execution_failed",
+        ("check", 2),
+        {"error": "KeyError"},
+    )
+    assert (again.status, again.cause.loc) == ("failed", ("check", 2))
+    assert resumed.status == "complete"
+    assert resumed.results["check"]["result"] == ["a", "b", "bad", "c"]
+    assert made_first and all(calls.count(line) == 1 for line in "abc")
 
 
 def test_a_policy_out_of_bounds_or_of_another_type_is_refused():
@@ -2152,18 +2218,13 @@ def test_a_code_fingerprint_is_read_from_the_source_so_every_python_version_give
     assert _code(_echo) == "f7bf8bb3501a7a1f8a08c42c"
 
 
-def test_a_comment_a_line_break_the_name_or_the_decorator_of_a_node_is_not_part_of_its_code(
-    tmp_path: Path,
-):
+def test_a_comment_a_line_break_or_the_name_of_a_node_is_not_part_of_its_code(tmp_path: Path):
     """The code is the parsed source written out again, so only what Python would run counts."""
     plain = """
 def echo(text: str = "ab") -> str:
     return text.upper() + "!"
 """
     reworded = """
-import functools
-
-@functools.lru_cache
 def other_name(
     text: str = "ab",  # the text to shout
 ) -> str:
@@ -2172,7 +2233,7 @@ def other_name(
     return (text.upper()
             + "!")
 
-echo = other_name.__wrapped__
+echo = other_name
 """
     another_mark = plain.replace('"!"', '"?"')
 
@@ -2343,6 +2404,438 @@ def test_a_node_redeclared_with_another_docstring_is_reused_on_a_saved_run_and_w
         {"text": "ab"}
     )
     assert calls == ["echo", "echo"] and again.results["e"]["result"] == "AB?"
+
+
+# -- what a node uses from its own package ------------------------------------------
+
+_PROMPT_CHAIN = """
+from conductor import node
+
+PROMPT = {prompt!r}
+
+@node("a", title="A", description="For a test.")
+def a(text: str) -> str:
+    called("a")
+    return text + "a"
+
+@node("b", title="B", description="For a test.")
+def b(text: str) -> str:
+    called("b")
+    return text + "b"
+
+@node("c", title="C", description="For a test.")
+def c(text: str) -> str:
+    called("c")
+    return (PROMPT + ": " + text).lower()
+
+@node("d", title="D", description="For a test.")
+def d(text: str) -> str:
+    called("d")
+    return text + "!"
+"""
+
+
+def _module_from_file(source: str, folder: Path, **names: Any) -> dict[str, Any]:
+    """Runs ``source`` as a file of its own in ``folder``, as a deploy loads a module, and returns its names.
+
+    ``names`` are set in the module before it runs. The module's source doesn't define them, so they don't enter a
+    code fingerprint.
+    """
+    path = folder / f"module_{len(list(folder.iterdir()))}.py"
+    path.write_text(source)
+    return runpy.run_path(str(path), init_globals=names)
+
+
+def test_a_changed_module_constant_calls_its_node_again_and_the_nodes_after_it_only_if_its_output_changed(
+    tmp_path: Path,
+):
+    """A node that reads a module constant, such as a prompt, is called again after a deploy that changes it.
+
+    ``a`` and ``b`` come before ``c`` and are reused. ``d`` is reused by what it receives, so it is called again
+    when ``c`` returns something new, and reused when ``c`` happens to return what it returned before.
+    """
+    calls: list[str] = []
+
+    def graph(prompt: str) -> Graph:
+        module = _module_from_file(
+            _PROMPT_CHAIN.format(prompt=prompt), tmp_path, called=calls.append
+        )
+        definitions = [module[name] for name in "abcd"]
+        return Graph.compile(make_graph(*definitions), registry_of(*definitions))
+
+    saved = graph("Summarise").run({"text": "x"}).to_json()
+    calls.clear()
+
+    reworded = Run.from_json(saved, graph("Summarise briefly")).again({"text": "x"})
+    assert calls == ["c", "d"]
+    assert reworded.results["d"]["result"] == "summarise briefly: xab!"
+    calls.clear()
+
+    same_output = Run.from_json(saved, graph("SUMMARISE")).again({"text": "x"})
+    assert calls == ["c"]
+    assert same_output.results["d"]["result"] == "summarise: xab!"
+
+
+_PACKAGE = {
+    "prompts.py": """
+import uuid
+
+SUMMARY = {summary!r}
+STARTED = str(uuid.uuid4())
+""",
+    "helpers.py": """
+def frame(text):
+    return {open!r} + tidy(text) + "]"
+
+def tidy(text):
+    return tidy(text[1:]) if text.startswith({strip!r}) else text
+""",
+    "nodes.py": """
+from conductor import node
+
+from . import prompts
+from .helpers import frame
+
+@node("c", title="C", description="For a test.")
+def c(text: str) -> str:
+    return frame(prompts.SUMMARY + text) + closing() + prompts.STARTED[:0]
+
+def closing():
+    return {close!r}
+""",
+}
+
+
+def _imported_package(
+    folder: Path, monkeypatch: MonkeyPatch, files: Mapping[str, str], zipped: bool = False
+) -> str:
+    """Writes ``files`` as a package of its own in ``folder``, imports its module ``nodes``, and returns its name.
+
+    Each package gets a new name, so each is imported afresh, as a new process imports a package after a deploy. A
+    zipped package is written into a zip file of its own. Its modules leave ``sys.modules`` when the test ends.
+    """
+    name = f"package_{uuid.uuid4().hex}"
+    texts = {"__init__.py": "", **files}
+    if zipped:
+        path = folder / f"{name}.zip"
+        with ZipFile(path, "w") as archive:
+            for file, text in texts.items():
+                archive.writestr(f"{name}/{file}", text)
+        monkeypatch.syspath_prepend(str(path))
+    else:
+        (folder / name).mkdir()
+        for file, text in texts.items():
+            (folder / name / file).write_text(text)
+        monkeypatch.syspath_prepend(str(folder))
+    importlib.import_module(f"{name}.nodes")
+    for module in [module for module in sys.modules if module.partition(".")[0] == name]:
+        # Put back through monkeypatch, which then removes it when the test ends.
+        monkeypatch.setitem(sys.modules, module, sys.modules.pop(module))
+    return name
+
+
+def _package_node(folder: Path, monkeypatch: MonkeyPatch, **values: str) -> Any:
+    """Imports a package made from ``_PACKAGE`` with ``values``, and returns its node ``c``.
+
+    ``c`` reads two constants of the module ``prompts``, calls ``frame``, which calls ``tidy``, which calls itself,
+    and calls ``closing``, defined below it.
+    """
+    files = {file: text.format(**values) for file, text in _PACKAGE.items()}
+    return sys.modules[f"{_imported_package(folder, monkeypatch, files)}.nodes"].c
+
+
+_C_ALONE = {
+    "inputs": {"text": {}},
+    "nodes": {"c": {"node": "c", "inputs": {"text": {"graph_input": "text"}}}},
+    "outputs": {"result": {"node": "c", "output": "result"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("changed", "result"),
+    [
+        ({"summary": "Sum: "}, "[Sum: x]"),
+        ({"open": "<"}, "<Brief: x]"),
+        ({"strip": "B"}, "[rief: x]"),
+        ({"close": "."}, "[Brief: x]."),
+    ],
+    ids=[
+        "module-constant-read-as-an-attribute",
+        "helper-it-calls",
+        "helper-its-helper-calls",
+        "helper-defined-below-it",
+    ],
+)
+def test_a_changed_definition_of_the_nodes_own_package_calls_it_again(
+    tmp_path: Path, monkeypatch: MonkeyPatch, changed: dict[str, str], result: str
+):
+    """A node's code covers the definitions of its own package it uses, and what they use, wherever they are defined.
+
+    The package imported again unchanged gives the same code fingerprint, though ``prompts.STARTED``, which ``c``
+    reads, is a new ``uuid4()`` on each import: a constant counts by its source, not its value. ``tidy`` calls
+    itself, and reading it ends.
+    """
+    values = {"summary": "Brief: ", "open": "[", "strip": " ", "close": ""}
+
+    first = Graph.compile(_C_ALONE, registry_of(_package_node(tmp_path, monkeypatch, **values)))
+    unchanged = Graph.compile(_C_ALONE, registry_of(_package_node(tmp_path, monkeypatch, **values)))
+    changed_graph = Graph.compile(
+        _C_ALONE, registry_of(_package_node(tmp_path, monkeypatch, **{**values, **changed}))
+    )
+
+    done = first.run({"text": "x"})
+    assert _call_fingerprint_of(done, "c") == _call_fingerprint_of(
+        unchanged.run({"text": "x"}), "c"
+    )
+    again = Run.from_json(done.to_json(), changed_graph).again({"text": "x"})
+    assert done.outputs == {"result": "[Brief: x]"} and again.outputs == {"result": result}
+
+
+def _call_fingerprint_of(run: Any, node_id: str) -> str:
+    """Returns the fingerprint a saved run of ``run`` records for the one call of its node ``node_id``."""
+    return json.loads(run.to_json())["outcomes"][node_id]["fingerprints"][0]
+
+
+def test_a_definition_of_another_package_is_not_part_of_a_nodes_code(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """What a node uses from another top-level package is left out of its code, as a library's code is.
+
+    ``c`` uses ``MARK`` from a package of its own and from another package. Only the change to its own changes its
+    code fingerprint.
+    """
+
+    def code(own_mark: str, other_mark: str) -> str:
+        other = _imported_package(tmp_path, monkeypatch, {"nodes.py": f"MARK = {other_mark!r}\n"})
+        own = _imported_package(
+            tmp_path,
+            monkeypatch,
+            {
+                "marks.py": f"MARK = {own_mark!r}\n",
+                "nodes.py": f"""
+from conductor import node
+
+from {other}.nodes import MARK as OTHER
+from .marks import MARK
+
+@node("c", title="C", description="For a test.")
+def c(text: str) -> str:
+    return text + MARK + OTHER
+""",
+            },
+        )
+        node_c = sys.modules[f"{own}.nodes"].c
+        return _call_fingerprint_of(
+            Graph.compile(_C_ALONE, registry_of(node_c)).run({"text": "x"}), "c"
+        )
+
+    assert code("!", "?") == code("!", "#") != code("#", "?")
+
+
+def _code_of(
+    folder: Path, monkeypatch: MonkeyPatch, files: Mapping[str, str], zipped: bool = False
+) -> str:
+    """Returns the fingerprint of the one call of the node ``c`` of a package made of ``files``, on ``"x"``."""
+    node_c = sys.modules[f"{_imported_package(folder, monkeypatch, files, zipped)}.nodes"].c
+    return _call_fingerprint_of(
+        Graph.compile(_C_ALONE, registry_of(node_c)).run({"text": "x"}), "c"
+    )
+
+
+_HEADER = "from conductor import node\n"
+_NODE_C = '@node("c", title="C", description="For a test.")\n'
+
+_SUFFIX = """
+import functools
+
+def suffix(mark):
+    def wrap(function):
+        @functools.wraps(function)
+        def call(text):
+            return function(text) + mark
+        return call
+    return wrap
+"""
+
+_UP_AND_LOW = (
+    _HEADER
+    + "from .m import low, up\n"
+    + _NODE_C
+    + "def c(text: str) -> str:\n    return up(text) + low(text)\n"
+)
+_CALLS_H = (
+    _HEADER + "from .m import h\n" + _NODE_C + "def c(text: str) -> str:\n    return h(text)\n"
+)
+
+#: Packages whose node ``c`` uses ``MARK`` in another way each, written with ``_marked``.
+_MARKED_PACKAGES = {
+    "argument-of-a-helpers-decorator": {
+        "m.py": _SUFFIX + "\n@suffix(MARK)\ndef h(s):\n    return s\n",
+        "nodes.py": _CALLS_H,
+    },
+    "body-of-a-helpers-decorator": {
+        "m.py": "def loud(function):\n    return lambda s: function(s) + MARK\n\n@loud\ndef h(s):\n    return s\n",
+        "nodes.py": _CALLS_H,
+    },
+    "decorator-of-the-node": {
+        "nodes.py": _HEADER
+        + _SUFFIX
+        + _NODE_C
+        + "@suffix(MARK)\ndef c(text: str) -> str:\n    return text\n",
+    },
+    "import-inside-the-node": {
+        "m.py": "P = MARK\n",
+        "nodes.py": _HEADER
+        + _NODE_C
+        + "def c(text: str) -> str:\n    from .m import P\n\n    return text + P\n",
+    },
+    "line-separator-in-a-literal-above": {
+        "m.py": "INTRO = 'a\u2028b'\n\nP = MARK\n\ndef h(s):\n    return s + P\n",
+        "nodes.py": _CALLS_H,
+    },
+    "star-import-of-a-star-import": {
+        "a.py": "from .b import *\n",
+        "b.py": "P = MARK\n",
+        "nodes.py": _HEADER
+        + "from .a import *\n"
+        + _NODE_C
+        + "def c(text: str) -> str:\n    return text + P\n",
+    },
+    "star-import": {
+        "m.py": "P = MARK\n",
+        "nodes.py": _HEADER
+        + "from .m import *\n"
+        + _NODE_C
+        + "def c(text: str) -> str:\n    return text + P\n",
+    },
+}
+
+
+def _marked(files: Mapping[str, str], mark: str) -> dict[str, str]:
+    """Returns ``files`` with ``MARK`` written as the literal ``mark``."""
+    return {file: text.replace("MARK", repr(mark)) for file, text in files.items()}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        *[(_marked(files, "!"), _marked(files, "?")) for files in _MARKED_PACKAGES.values()],
+        (
+            {
+                "m.py": "def up(s):\n    return s.upper()\n\ndef low(s):\n    return s.lower()\n",
+                "nodes.py": _UP_AND_LOW,
+            },
+            {
+                "m.py": "def up(s):\n    return s.lower()\n\ndef low(s):\n    return s.upper()\n",
+                "nodes.py": _UP_AND_LOW,
+            },
+        ),
+    ],
+    ids=[*_MARKED_PACKAGES, "bodies-of-two-helpers-swapped"],
+)
+def test_a_change_to_what_a_node_uses_changes_its_code(
+    tmp_path: Path, monkeypatch: MonkeyPatch, before: dict[str, str], after: dict[str, str]
+):
+    """What a node uses counts with its decorators and its name, through any import, so each change here is seen.
+
+    A helper's decorator counts with its arguments and, when it is of the own package, its body. The node's own
+    decorators count too, all but its ``@node`` line. An import inside the node's body and ``from .m import *`` are
+    followed. Each definition keeps its name, so swapping the bodies of two helpers is a change.
+    """
+    assert _code_of(tmp_path, monkeypatch, before) != _code_of(tmp_path, monkeypatch, after)
+
+
+def test_a_comment_a_docstring_or_the_layout_of_a_helper_is_not_part_of_a_nodes_code(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """A definition a node uses is written out from its parsed source, as the node's own code is.
+
+    So rewording a helper's docstring or comment, or breaking its line, keeps the code fingerprint.
+    """
+    plain = 'def h(s):\n    """Doc."""\n    return s + \'!\'  # note\n'
+    reworded = (
+        'def h(s):\n    """Doc, reworded."""\n    # louder\n    return (s\n            + \'!\')\n'
+    )
+
+    def code(helpers: str) -> str:
+        return _code_of(tmp_path, monkeypatch, {"m.py": helpers, "nodes.py": _CALLS_H})
+
+    assert code(plain) == code(reworded)
+
+
+def test_a_zipped_package_is_read_through_its_loader(tmp_path: Path, monkeypatch: MonkeyPatch):
+    """A package imported from a zip file has its modules read from the zip, so a changed constant in it counts."""
+    files = {
+        "prompts.py": "SUMMARY = MARK\n",
+        "nodes.py": _HEADER
+        + "from .prompts import SUMMARY\n"
+        + _NODE_C
+        + "def c(text: str) -> str:\n    return SUMMARY + text\n",
+    }
+
+    def code(mark: str) -> str:
+        return _code_of(tmp_path, monkeypatch, _marked(files, mark), zipped=True)
+
+    assert code("!") == code("!") != code("?")
+
+
+def test_a_huge_definition_the_node_does_not_use_is_never_written_out(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+):
+    """Only the definitions a node uses are written out, so a huge one beside them raises nothing and counts for nothing.
+
+    ``BIG`` is a sum of 3,000 strings, which Python compiles, but which ``ast.unparse`` recurses too deep to write.
+    """
+    nodes = (
+        _HEADER + "from .m import P\n" + _NODE_C + "def c(text: str) -> str:\n    return P + text\n"
+    )
+    big = "BIG = " + " + ".join(["'a'"] * 3000) + "\n"
+
+    with_big = _code_of(tmp_path, monkeypatch, {"nodes.py": nodes, "m.py": big + "P = 'x'\n"})
+
+    assert with_big == _code_of(tmp_path, monkeypatch, {"nodes.py": nodes, "m.py": "P = 'x'\n"})
+
+
+_STAMP = """
+import os
+
+from conductor import node
+
+SEED = os.environ["PYTHONHASHSEED"]
+
+@node("stamp", title="Stamp", description="For a test.")
+def stamp(text: str) -> str:
+    return text + SEED
+"""
+
+_STAMP_FINGERPRINT = """
+import json
+import runpy
+
+from conductor import Graph, NodeRegistry, make_graph
+
+stamp = runpy.run_path({path!r})["stamp"]
+registry = NodeRegistry()
+registry.add(stamp)
+run = Graph.compile(make_graph(stamp), registry).run({{"text": "a"}})
+print(json.loads(run.to_json())["outcomes"]["stamp"]["fingerprints"][0])
+"""
+
+
+def test_a_constant_worked_out_from_the_process_gives_the_same_fingerprint_in_every_process(
+    tmp_path: Path,
+):
+    """A constant counts by its source, so one whose value differs from process to process keeps the fingerprint.
+
+    ``SEED`` is read from the environment, which differs in each process here, and a reuse or a waiting id taken in
+    one process holds in another, as on another worker of the same deploy.
+    """
+    path = tmp_path / "stamp.py"
+    path.write_text(_STAMP)
+
+    printed = printed_in_processes(_STAMP_FINGERPRINT.format(path=str(path)), ("1", "2"))
+
+    assert len(printed) == 1
 
 
 @pytest.mark.parametrize(
@@ -3051,6 +3544,97 @@ def test_an_edited_node_in_the_middle_is_called_again_with_the_nodes_it_feeds_an
         "shout a?",
         "shout b?",
     ]
+
+
+def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_questions_under_the_same_ids():
+    """A run waiting on a person moves onto an edited record as a new run with ``previous=`` the old one.
+
+    The saved run reads back only into its own record, so a host loads it there and starts the edited record from
+    it. The edit is a constant no asking call reads, so no done call is made again, the answer carries, and the
+    question still waiting keeps its waiting id.
+    """
+    calls: list[str] = []
+
+    @node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(name: str) -> bool:
+        calls.append(name)
+        raise Ask(f"Pay {name}?")
+
+    @node("tally", title="Tally", description="For a test.")
+    def tally(approved: Series[bool], prefix: str) -> str:
+        return f"{prefix}{sum(approved)} of {len(approved)}"
+
+    registry = registry_of(_each, approve, tally)
+
+    def drawn(prefix: str) -> Any:
+        return Graph.compile(
+            _record(
+                {"each": _each, "a": approve, "t": tally},
+                [("each.result", "a.name"), ("a.result", "t.approved")],
+                constants={"t.prefix": prefix},
+            ),
+            registry,
+        )
+
+    old_graph, edited = drawn("v1: "), drawn("v2: ")
+    run = old_graph.run({"items": ["ida", "bo"]})
+    run = run.with_answers(run.waiting[0].id, True).resume()
+    saved = run.to_json()
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(saved, edited)
+    calls.clear()
+    old = Run.from_json(saved, old_graph)
+
+    moved = edited.with_inputs(old.inputs, max_items=old.max_items, previous=old).resume()
+
+    assert refused.value.problems[0].type == "saved_run_of_another_graph"
+    assert calls == [] and [w.id for w in moved.waiting] == [w.id for w in old.waiting]
+    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
+    finished = moved.with_answers(moved.waiting[0].id, False).resume()
+    assert calls == [] and finished.results["t"]["result"] == "v2: 1 of 2"
+
+
+def test_a_waiting_call_an_edit_moves_to_another_item_waits_there_and_its_old_id_names_the_new_one():
+    """A question still waiting goes on waiting at its item's new place when an edit to the record moves the item.
+
+    The edit puts a new item first, through a constant. The new item is asked, the answered item keeps its answer,
+    and the waiting one waits one place on, so its old id is ``not_waiting`` with the new id in ``ctx.moved_to``.
+    """
+    calls: list[str] = []
+
+    @node("names", title="Names", description="For a test.")
+    def names(text: str, first: str) -> Series[str]:
+        return [first, *text.split()] if first else text.split()
+
+    @node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(name: str) -> bool:
+        calls.append(name)
+        raise Ask(f"Pay {name}?")
+
+    registry = registry_of(names, approve)
+
+    def drawn(first: str) -> Any:
+        return Graph.compile(
+            _record(
+                {"n": names, "a": approve}, [("n.result", "a.name")], constants={"n.first": first}
+            ),
+            registry,
+        )
+
+    old = drawn("").run({"text": "ida bo"})
+    old = old.with_answers(old.waiting[0].id, True).resume()
+    calls.clear()
+
+    moved = drawn("al").with_inputs(old.inputs, previous=old).resume()
+
+    (bo,) = old.waiting
+    assert calls == ["al"] and [place(w) for w in moved.waiting] == ["a@0", "a@2"]
+    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
+    with pytest.raises(InvalidCallError) as refused:
+        moved.with_answers(bo.id, True)
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx["moved_to"]) == ("not_waiting", moved.waiting[1].id)
+    assert moved.waiting[1].id.partition("~")[2] == bo.id.partition("~")[2]
 
 
 def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_does():

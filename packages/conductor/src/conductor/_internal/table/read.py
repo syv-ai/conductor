@@ -588,6 +588,11 @@ def _has_json_form(cells: list[Any]) -> bool:
     return True
 
 
+#: The key of a table's schema metadata that keeps the function writing the table's JSON schema
+#: (``table_json_schema``).
+_JSON_SCHEMA = "conductor_table_json_schema"
+
+
 def table_and_cells_schema(source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
     """Returns the schema that checks a table as ``Table[R]`` does, and gives the frame and the cells it read.
 
@@ -631,8 +636,20 @@ def table_schema(
         serialization=core_schema.plain_serializer_function_ser_schema(
             written_table, when_used="json"
         ),
-        metadata={"pydantic_js_functions": [json_schema], SIZED: True},
+        metadata={_JSON_SCHEMA: json_schema, SIZED: True},
     )
+
+
+def table_json_schema(schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+    """Returns the JSON schema of a table, written by the function its schema keeps (``table_schema``).
+
+    Pydantic calls a class's ``__get_pydantic_json_schema__`` with the schema the class built, so ``Table`` hands
+    that schema here.
+    """
+    write: Callable[[CoreSchema, GetJsonSchemaHandler], JsonSchemaValue] = schema["metadata"][
+        _JSON_SCHEMA
+    ]
+    return write(schema, handler)
 
 
 def _table_schemas(

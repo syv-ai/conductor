@@ -220,9 +220,10 @@ class CompiledFunctionNode(_CompiledNodeBase):
         outcome reused once, in item order. One that may not has its outcomes reused any number of times. So the
         outcomes of one are never reused as the other's.
 
-        The code is the function's own parsed source, not the functions it calls, so a new Python version keeps the
-        hash. A function whose source can't be read, such as a lambda or one made by ``exec``, is hashed by its
-        bytecode instead (see ``read_code``).
+        The code is the function's own parsed source, so a new Python version keeps the hash, and the source of the
+        definitions of its own package it uses, such as a prompt template or a helper (see ``read_code`` in
+        ``node/source.py``). So a reworded prompt calls the node again. A function whose source can't be read, such
+        as a lambda or one made by ``exec``, is hashed by its bytecode instead.
 
         Args:
             outer_loops: The loops around the subgraph this node is in, named from the outer graph. Empty for a node

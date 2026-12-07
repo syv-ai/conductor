@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 from conductor import (
@@ -20,10 +20,12 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeDeclarationError,
     NodeRegistry,
     Run,
     Series,
     make_graph,
+    node,
     subgraph,
 )
 
@@ -384,3 +386,46 @@ def test_a_subgraph_given_one_file_per_outer_item_runs_per_item_and_one_that_col
         reg,
         file="a",
     ).outputs == {"result": "rev(A)"}
+
+
+class _Holder(TypedDict):
+    items: Series[int]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [Series[int] | int, Series[int] | str | None, int | Series[int]],
+    ids=["beside-another-type", "beside-another-type-and-none", "after-another-type"],
+)
+@pytest.mark.parametrize("on", ["input", "output"])
+def test_a_series_beside_another_type_in_a_union_is_refused_at_node(hint: Any, on: str) -> None:
+    """A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``.
+
+    Beside another type it meant nothing: ``Series[int] | int`` fed a ``Series[int]`` was called once per item
+    instead of collecting the series.
+    """
+
+    def function(x: Any) -> Any:
+        return 0
+
+    function.__annotations__ = (
+        {"x": hint, "return": int} if on == "input" else {"x": int, "return": hint}
+    )
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("misplaced", title="Misplaced", description="For a test.")(function)
+    assert [(problem.type, problem.loc) for problem in raised.value.problems] == [
+        ("series_beside_another_type", ("misplaced", "x" if on == "input" else "result"))
+    ]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [Series[int] | None, list[Series[int]], dict[str, Series[int]], _Holder],
+    ids=["or-none", "in-a-list", "in-a-dict", "a-row-field"],
+)
+def test_a_series_alone_or_with_none_or_inside_another_type_is_declared(hint: Any) -> None:
+    def function(x: Any) -> int:
+        return 0
+
+    function.__annotations__ = {"x": hint, "return": int}
+    assert node("placed", title="Placed", description="For a test.")(function).id == "placed"

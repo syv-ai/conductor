@@ -13,8 +13,18 @@ columns::
         return invoices["amount"].sum()
 
 A table can arrive as a frame, as a list of rows (one dict per row) or as the JSON conductor writes for one.
-It always reaches the node as a frame with exactly the columns ``R`` names. The full rules are in the reference:
-``python -m conductor.about types``.
+It always reaches the node as a frame with exactly the columns ``R`` names.
+
+The files:
+
+- ``type.py``: the hint, and ``TableType``, how conductor reads it.
+- ``read.py``: the one check of a table, which gives the frame and the cells it read, and which row types a table
+  takes.
+- ``cells.py``: which column types a table keeps, and how it keeps a cell of one.
+- ``write.py``: a table as JSON, its hash, and the copy each run makes of one.
+- ``table_as_a_type_checker_reads_it.pyi``: what a type checker sees for ``Table[R]``, a polars frame.
+
+The full rules are in the reference: ``python -m conductor.about types``.
 """
 
 from .read import is_bare_table_row, table_and_cells_schema

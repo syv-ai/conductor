@@ -18,6 +18,7 @@ is skipped.
 import asyncio
 import datetime
 import json
+import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -457,6 +458,61 @@ def test_a_none_input_call_is_complete_and_never_skipped():
     assert said[-1].status == "complete" and said[-1].run.none_input_calls == [
         NoneInputCall(loc=("s",), input="email")
     ]
+
+
+@node("maybe-lines", title="Maybe lines", description="For a test.")
+def maybe_lines(text: str) -> Series[str | None]:
+    return [part or None for part in text.split(",")]
+
+
+@node("mark", title="Mark", description="Asks a person for the mark.", asks=True)
+def mark() -> str:
+    raise Ask("which mark?")
+
+
+def none_into_upper(*more: dict[str, Any]) -> Any:
+    """``maybe-lines -> upper``, where a blank line reaches ``upper.text`` as ``None``."""
+    return graph(
+        {"id": "lines", "node": "maybe-lines"},
+        {"id": "shout", "node": "upper"},
+        *more,
+        edges=(("lines.result", "shout.text"),),
+        registry=registry_of(maybe_lines, upper, mark),
+        outputs={"result": "shout.result"}
+        | {f"{one['id']}_result": f"{one['id']}.result" for one in more},
+    )
+
+
+@pytest.mark.parametrize("listened", [False, True])
+def test_a_node_not_called_because_an_input_got_none_is_one_info_line_for_all_its_items(
+    listened: bool, caplog
+):
+    """``run.status`` is ``complete`` all the same, so a host that wants to hear of the calls reads the log at INFO."""
+    prepared = none_into_upper().with_inputs({"text": "a,,b,"})
+    with caplog.at_level(logging.INFO, logger="conductor"):
+        run = streamed(prepared)[-1].run if listened else prepared.resume()
+    assert run.status == "complete" and len(run.none_input_calls) == 2
+    (record,) = caplog.records
+    assert record.levelname == "INFO" and record.getMessage() == (
+        "shout wasn't called for 2 items: its input 'text' got None, and its type doesn't take None."
+        " See run.none_input_calls."
+    )
+
+
+def test_nothing_is_logged_when_no_input_got_none(caplog):
+    with caplog.at_level(logging.INFO, logger="conductor"):
+        run = none_into_upper().run({"text": "a,b"})
+    assert run.status == "complete" and caplog.records == []
+
+
+def test_a_call_not_made_because_of_none_is_logged_by_the_resume_that_decided_it_not_again(caplog):
+    with caplog.at_level(logging.INFO, logger="conductor"):
+        waiting = none_into_upper({"id": "m", "node": "mark"}).run({"text": "a,"})
+    assert waiting.status == "waiting" and len(caplog.records) == 1
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="conductor"):
+        done = waiting.with_answers(waiting.waiting[0], "!").resume()
+    assert done.status == "complete" and caplog.records == []
 
 
 @pytest.mark.parametrize("none_into", ["a", "b"])
