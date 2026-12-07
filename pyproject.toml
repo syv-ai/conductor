@@ -127,9 +127,17 @@ forbidden_modules = [
 as_packages = false
 
 # The two companion packages use conductor as any host does, through its public modules, which import _internal.
+# One contract each, so a checkout without one companion still checks the other (tests/test_core/test_layers.py).
 [[tool.importlinter.contracts]]
-name = "the companion packages import only conductor's public modules"
+name = "conductor_nodes imports only conductor's public modules"
 type = "forbidden"
-source_modules = ["conductor_nodes", "conductor_providers"]
+source_modules = ["conductor_nodes"]
+forbidden_modules = ["conductor._internal"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "conductor_providers imports only conductor's public modules"
+type = "forbidden"
+source_modules = ["conductor_providers"]
 forbidden_modules = ["conductor._internal"]
 allow_indirect_imports = true
