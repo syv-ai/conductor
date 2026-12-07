@@ -662,7 +662,8 @@ def constant_only_on_output() -> str:
 def hook_parameter_unknown(*, hook: str, parameter: str, inputs: list[str]) -> str:
     """A hook's parameter doesn't match any input of the node.
 
-    Each parameter of a hook gets the constant or default of the input with the same name.
+    Each parameter of a hook gets the constant or default of the input with the same name, or, annotated ``type``,
+    the type arriving on it. The one exception is ``**added: type``, which gets the types of the inputs a node adds.
 
     To fix it, name each parameter after an input of the node.
 
@@ -1228,6 +1229,27 @@ def row_field_optional(*, row: str, field: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
+def series_beside_another_type() -> str:
+    """An input's or output's type is a union with a ``Series`` beside another type than ``None``.
+
+    A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``:
+    ``Series[int] | None``. Beside another type it would mean nothing: ``Series[int] | int`` fed a series would be
+    called once per item instead of collecting it. A ``Series`` inside a list, a dict or a ``TypedDict`` is a list
+    there.
+
+    To fix it, take the ``Series`` alone, maybe with ``| None``, or two inputs.
+
+    Example:
+        def count_up(numbers: Series[int] | int) -> int:
+            return 0
+
+
+        declaration_refused(lambda: node("count_up", title="Count up", description="Adds the numbers up.")(count_up))
+    """
+    return "a Series is in a union only beside None, since it says how many values the port deals with. Take the Series alone, or use two inputs."
+
+
+@DECLARATION_PROBLEMS.problem
 def type_not_supported(*, type: str) -> str:
     """An input's or output's type is one pydantic can't validate or write as JSON, such as a hint that is no type at all,
     like ``-> 5`` or ``-> [int]``, or a ``TypedDict`` field written as text that names nothing.
@@ -1642,6 +1664,41 @@ def upgrade_renames_unknown(*, old: list[str], new: list[str]) -> str:
     return (
         f"the Upgrade renames ports that aren't declared: {comma_separated(old)} in the version it replaces, "
         f"{comma_separated(new)} in the new version. Spell each name as its version declares it."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def upgrade_renames_collide(*, onto: str, old: list[str]) -> str:
+    """A node's ``Upgrade`` gives one input of the new version the values of two inputs of the version it replaces.
+
+    Each input of the new version takes what at most one old input got. Say version 1 takes ``a`` and ``b``.
+    Renaming ``a`` to ``b`` while ``b`` stays ``b``, or ``a`` and ``b`` both to ``c``, would give that input two
+    values, a constant, a graph input or edges from each, so a graph upgraded by it would lose one. Two inputs may
+    swap names, since then neither keeps its own. Outputs may be renamed onto one name, since that only moves the
+    edges out of each onto it.
+
+    To fix it, rename one of them elsewhere, or rename one and say in ``rewrite`` how the others join it.
+
+    Args:
+        onto: The input of the new version.
+        old: The inputs of the version it replaces that would all end at ``onto``, sorted: each renamed onto it,
+            and ``onto`` itself where the old version has it and the ``Upgrade`` doesn't rename it.
+
+    Example:
+        @node("glue", title="Glue v1", description="Glues two texts.")
+        def glue_v1(a: str, b: str) -> str:
+            return a + b
+
+
+        def glue(b: str, c: str = "") -> str:
+            return b + c
+
+
+        declaration_refused(lambda: node("glue", title="Glue", description="Glues two texts.", replaces=glue_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(glue))
+    """
+    return (
+        f"the Upgrade gives the input {onto!r} what each of the old inputs {comma_separated(old)} got, so a graph "
+        "upgraded by it would lose all but one. Rename one of them elsewhere, or join them in a rewrite."
     )
 
 

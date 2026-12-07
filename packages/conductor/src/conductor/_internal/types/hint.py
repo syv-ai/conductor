@@ -21,9 +21,10 @@ from ipaddress import (
     IPv6Network,
 )
 from types import UnionType
-from typing import (
+from typing import (  # noqa: UP035  typing.List is read only to find the class of typing's bare aliases
     Annotated,
     Any,
+    List,
     Literal,
     NotRequired,
     Required,
@@ -59,7 +60,14 @@ from conductor._internal.problem import NodeDeclarationError, declaration_proble
 #: change it, and not what type the field is.
 _QUALIFIERS = frozenset({Required, NotRequired, ReadOnly})
 
-#: Classes that mean another hint when written as a hint, such as ``polars.DataFrame``, which means ``Table``.
+#: The class of ``typing``'s bare aliases, like ``typing.Tuple``, ``typing.List`` and ``typing.Callable``.
+#:
+#: Such an alias means the class it names. But its origin is that class and its arguments are ``()``, so read by
+#: them, ``typing.Tuple`` looks like ``tuple[()]``, the empty tuple. So each is read as its class (``READ_AS``).
+BARE_ALIAS = type(List)
+
+#: Classes that mean another hint when written as a hint, such as ``polars.DataFrame``, which means ``Table``, and
+#: ``typing``'s bare aliases (``BARE_ALIAS``), each of which means its class.
 #:
 #: Pydantic's marker classes are here. A value of one is never of the marker's own class: ``EmailStr`` checks a
 #: ``str`` and gives a ``str``. So each is read as the class of its values with the marker's check on it, the way
@@ -76,6 +84,9 @@ READ_AS: dict[Any, Any] = {
     IPvAnyAddress: Annotated[IPv4Address | IPv6Address, IPvAnyAddress],
     IPvAnyInterface: Annotated[IPv4Interface | IPv6Interface, IPvAnyInterface],
     IPvAnyNetwork: Annotated[IPv4Network | IPv6Network, IPvAnyNetwork],
+    **{
+        alias: get_origin(alias) for alias in vars(typing).values() if isinstance(alias, BARE_ALIAS)
+    },
 }
 
 

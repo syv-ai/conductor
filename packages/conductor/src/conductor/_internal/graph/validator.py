@@ -43,7 +43,7 @@ from conductor._internal.problem import (
     compile_problems,
 )
 from conductor._internal.table import own_copy
-from conductor._internal.types import Type, read_as_argument
+from conductor._internal.types import UNTYPED, read_as_argument
 from conductor._internal.utils import comma_separated
 
 
@@ -221,7 +221,7 @@ class LimitsValidator(Validator[Limits, Limits]):
 
 def _refusal(limit: str, error: ValidationError) -> Problem:
     """The problem for one limit that ``error`` refused: ``invalid_limit``, or ``invalid_limit_seconds`` for seconds."""
-    errors = Type(Any).refusal(error, (limit,))["errors"]
+    errors = UNTYPED.refusal(error, (limit,))["errors"]
     if limit in _MUST_BE:
         return call_problems.invalid_limit(limit, must_be=_MUST_BE[limit], errors=errors)
     return call_problems.invalid_limit_seconds(limit, errors=errors)

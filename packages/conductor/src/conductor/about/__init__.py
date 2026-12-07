@@ -20,7 +20,9 @@ From a shell::
 A section's slug is its heading in lower case, with a hyphen in place of any run of other characters. So the
 heading "One or many" has the slug ``one-or-many``.
 
-``__main__.py`` is the command, and it calls the functions here. The module exports no names.
+``__main__.py`` is the command, and it calls the functions here. A tool that reads the reference from Python, such
+as a docs build, calls them too. ``fill_placeholders`` fills a page of its own, such as one that lists its own
+catalogue of problems.
 """
 
 from __future__ import annotations
@@ -273,4 +275,4 @@ def get_section(name: str) -> str | None:
     return None
 
 
-__all__: list[str] = []
+__all__ = ["get_content", "get_section", "list_sections", "problems_page", "fill_placeholders"]

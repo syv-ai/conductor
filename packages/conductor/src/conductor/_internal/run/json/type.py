@@ -7,9 +7,17 @@ which narrows the fields to that graph's own node names and value types.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any, ClassVar, Literal, Self, get_args
+from typing import Any, ClassVar, Final, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    NonNegativeInt,
+    PositiveInt,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 from pydantic import Field as PydanticField
 
 from conductor._internal.base import JSON_CONFIG
@@ -34,6 +42,11 @@ _SAVED = ConfigDict(**JSON_CONFIG, extra="forbid", strict=True)
 #: returned or a person answered. ``"skipped"`` means it was skipped. Any other call is written as ``null``.
 SavedOutcomeState = Literal["done", "skipped"]
 SAVED_DONE, SAVED_SKIPPED = get_args(SavedOutcomeState)
+
+#: The format of the saved runs this conductor writes and reads: a whole number, moved on by one whenever what a
+#: saved run holds, or how it writes it, changes. A saved run of another format is refused as
+#: ``saved_run_of_another_format``, so a reader tells a save that another conductor wrote from a broken one.
+SAVED_RUN_FORMAT: Final = 1
 
 
 class SavedOutcomes(BaseModel):
@@ -258,7 +271,7 @@ class SavedRun(BaseModel):
 
     The finished README run, ``lines -> shout -> join`` on ``"a\nb\nc"``, is saved as::
 
-        {"graph": "<16 hex characters>", "ended_early": null, "max_items": null,
+        {"format": 1, "graph": "<16 hex characters>", "ended_early": null, "max_items": null,
          "inputs": {"text": "a\nb\nc"},
          "outcomes": {"lines": {"states": ["done"], "outputs": {"result": [["a", "b", "c"]]}, "fingerprints": ["<fp>"]},
                       "shout": {"states": ["done", "done", "done"], "outputs": {"result": ["A!", "B!", "C!"]},
@@ -267,12 +280,15 @@ class SavedRun(BaseModel):
          "reusable": {},
          "complete": ["lines", "shout", "join"]}
 
-    ``graph`` is the graph's fingerprint, a hash of the graph record and of the subgraphs it uses.
+    ``format`` is the format the run is written in (``SAVED_RUN_FORMAT``). It comes first, so a save of another
+    format is reported before any fault of another key. ``graph`` is the graph's fingerprint, a hash of the graph
+    record and of the subgraphs it uses.
 
     A node is named by its node path joined with ``/``: ``shout`` in the graph itself, ``loud/shout`` inside the
     subgraph node ``loud``. A subgraph node is never called, so it has no key of its own.
 
     Attributes:
+        format: The format the run is written in. A saved run of another format is refused by it.
         graph: The fingerprint of the run's graph. A saved run of another graph is refused by it.
         ended_early: How the last ``resume()`` ended the run early: its status and the problem that ended it.
             ``null`` when it didn't. A resume still going is never saved: a copy made during one is saved with
@@ -289,6 +305,7 @@ class SavedRun(BaseModel):
     """
 
     model_config = _SAVED
+    format: StrictInt
     graph: str
     ended_early: EndedEarly | None
     max_items: PositiveInt | None
@@ -298,6 +315,23 @@ class SavedRun(BaseModel):
     complete: list[str]
     outcomes_classes: ClassVar[dict[str, type[SavedOutcomes]]]
     reusable_classes: ClassVar[dict[str, type[SavedReusable]]]
+
+    @field_validator("format")
+    @classmethod
+    def _this_format(cls, format: int) -> int:
+        """Refuses a whole number that isn't ``SAVED_RUN_FORMAT``, as a ``Literal`` of it would.
+
+        A ``Literal[1]`` would take ``true`` and ``1.0`` for ``1``, so the field is a strict ``int`` held to the one
+        format here.
+
+        Raises:
+            PydanticCustomError: pydantic's own ``literal_error``, whose input is the saved whole number.
+        """
+        if format != SAVED_RUN_FORMAT:
+            raise conductor_error(
+                "literal_error", "Input should be {expected}", {"expected": str(SAVED_RUN_FORMAT)}
+            )
+        return format
 
 
 def question_disagreement(question: Unanswered, outputs: Iterable[str]) -> str | None:

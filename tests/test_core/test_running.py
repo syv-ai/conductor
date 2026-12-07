@@ -1352,12 +1352,11 @@ def _broken_check(text: str) -> str:
 @pytest.mark.parametrize(
     "policy", [Policy(), Policy(concurrency=2)], ids=["on the run's thread", "on a pool thread"]
 )
-def test_a_defect_outside_the_nodes_function_reaches_the_caller_rather_than_hanging_the_stream(
+def test_a_defect_in_a_types_own_check_fails_the_call_and_the_stream_ends_with_the_run(
     policy: Policy,
 ) -> None:
-    """A type whose own check raises something other than a refusal is a bug, not the node's failure.
-
-    The error ends the stream by raising, wherever the node is called. It never leaves the stream hanging.
+    """A type whose own check raises something other than a refusal fails that call, as the node's own exception
+    would, wherever the node is called. The stream ends with a ``RunEnd`` that carries the failed run.
     """
 
     @node("echo", title="Echo", description="For a test.", policy=policy)
@@ -1365,8 +1364,10 @@ def test_a_defect_outside_the_nodes_function_reaches_the_caller_rather_than_hang
         return text
 
     prepared = Graph.compile(make_graph(echo), registry_of(echo)).with_inputs({"text": "x"})
-    with pytest.raises(RuntimeError, match="a defect in a type's own check"):
-        _events(prepared)
+    events = _events(prepared)
+
+    assert [event.type for event in events][-2:] == ["node_failed", "run_end"]
+    assert (events[-1].run.status, events[-1].run.cause.type) == ("failed", "execution_failed")
 
 
 # -- a failed run keeps the calls it already made ----------------------------------------------

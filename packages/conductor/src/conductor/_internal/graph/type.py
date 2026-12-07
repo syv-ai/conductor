@@ -128,8 +128,8 @@ class Graph[C]:
         The record can be a ``GraphRecord``, its JSON text, or the plain data ``read_json`` returns.
 
         A graph that is wrong or half finished doesn't raise. What's wrong goes in ``graph.problems``, and a graph
-        with problems won't run. The graph keeps its own copy of the definitions it used, as they are now, and the
-        registry's ``context_type``.
+        with problems won't run. The graph keeps its own copy of the record and of the definitions it used, as they
+        are now, and the registry's ``context_type``.
 
         Raises:
             InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).

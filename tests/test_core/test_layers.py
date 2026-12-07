@@ -1,7 +1,8 @@
-"""The packages inside ``conductor._internal`` import only the packages below them.
+"""Conductor's imports keep the import-linter contracts in ``pyproject.toml``.
 
-The layers are written down once, as an import-linter contract in ``pyproject.toml``. This test runs import-linter
-on it. The contract also lists the one upward import it allows.
+The packages inside ``conductor._internal`` import only the packages below them, with the one upward import the
+layers contract allows. ``conductor._internal`` imports none of the public modules, and the companion packages
+import only those. This test runs import-linter on the contracts.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_the_layers_contract_is_kept() -> None:
+def test_the_import_contracts_are_kept() -> None:
     # Run it in its own process. import-linter sets up logging for its output, and other tests read the logs.
     found = subprocess.run(
         [Path(sys.executable).with_name("lint-imports"), "--no-cache"],

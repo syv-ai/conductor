@@ -69,12 +69,13 @@ class Upgrade:
     keeps the checked copy pydantic makes, each rename as a ``dict``, not the object it was given.
 
     Attributes:
-        renamed_inputs: Old input names to new ones. Each input's constant, default and edges move to the new
+        renamed_inputs: Old input names to new ones. Each input's constant, graph input and edges move to the new
             name, before ``rewrite`` runs.
         renamed_outputs: Old output names to new ones. Every edge that reads the old output, or a field of it,
             moves to the new name.
-        rewrite: A function that takes the node's constants and defaults as one dict, and returns them for the
-            newer version. A key that was a default stays a default, and any other key becomes a constant.
+        rewrite: A function that takes the node's constants as one dict, and returns them for the newer version.
+            Every key it returns becomes a constant, and a constant it leaves out is dropped. An input that takes a
+            graph input or edges isn't in the dict, and a key returned for one is refused.
     """
 
     # @node checks its fields by these annotations, strictly, and not only that it is an Upgrade
@@ -216,10 +217,11 @@ class FunctionDefinition[**P, R](_Version):
             (``python -m conductor.about asking-a-person``).
         running_calls: The counter of this node's running calls across the process, which ``policy.concurrency``
             limits. ``@node`` makes it, and every copy a registry makes of the definition shares it.
-        code_text: The function's code as text that's the same on every Python version, without its docstrings
-            (see ``read_code`` in ``source.py``). ``@node`` works it out when it declares the function, so a
-            file replaced on disk later, as a deploy does while old processes still run, doesn't change it. A
-            compiled node hashes it into its code fingerprint, which says whether an earlier call can be reused.
+        code_text: The function's code as text that's the same on every Python version and in every process,
+            without its docstrings, followed by the code of the definitions of its own package it uses (see
+            ``read_code`` in ``source.py``). ``@node`` works it out when it declares the function, so a file
+            replaced on disk later, as a deploy does while old processes still run, doesn't change it. A compiled
+            node hashes it into its code fingerprint, which says whether an earlier call can be reused.
     """
 
     function: NodeFunction[P, R]
