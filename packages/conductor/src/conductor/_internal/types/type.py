@@ -335,7 +335,7 @@ class Type:
         """Refuses the type if a node may not declare it on an input or an output.
 
         It is asked of each input and output a node declares, so ``@node`` and a hook's ports are held to one set
-        of rules. A ``Type`` conductor makes for itself, like ``Type(Any)``, a saved run's, or one whose type variable
+        of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
         A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
@@ -358,9 +358,11 @@ class Type:
                 (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
                 class with no ``@host_type`` (``type_not_named``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
-                ``Param`` that doesn't fit, or a class with a config of its own that reads a ``bytes`` field as text
-                (``type_not_supported_bytes_as_text``).
+                ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
+                (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
+                ``None`` (``series_beside_another_type``).
         """
+        _check_series_alone(self.hint)
         parts = list(hint_parts(self.hint))
         for part in parts:
             _check_written(part)
@@ -385,7 +387,8 @@ class Type:
         new.
 
         Raises:
-            NodeDeclarationError: ``union_members_alike``.
+            NodeDeclarationError: ``union_members_alike``. The other declaration codes ``_check_built`` raises only
+                for a member that wasn't checked when it was declared.
         """
         _check_built(self.schema)
 
@@ -815,7 +818,7 @@ class Type:
                 ``("count",)``. Only the errors inside that value are used, and their ``loc`` starts there.
             exactly: Use only the errors at ``under`` itself, none inside it. A fault of a whole that holds values
                 of other types, such as an answer of several questions that isn't a mapping, is explained this way,
-                by ``Type(Any)``.
+                by ``UNTYPED``.
         """
         start = len(under)
         pairs = [
@@ -938,6 +941,25 @@ def json_by_its_class(value: Any) -> JsonValue:
     # a class pydantic has no schema for, or whose schema can't write it
     except (NodeDeclarationError, PydanticSerializationError):
         raise TypeError(type(value).__name__) from None
+
+
+def _check_series_alone(hint: Any) -> None:
+    """Refuses a union that holds a ``Series`` beside a member other than ``None``.
+
+    A ``Series`` says how many values a port deals with, so a union holds it only beside ``None``. Beside another
+    type it would mean nothing: ``Series[int] | int`` fed a series would be called once per item instead of
+    collecting it.
+
+    Raises:
+        NodeDeclarationError: ``series_beside_another_type``.
+    """
+    members = [member for member in union_members(split_hint(hint)[0]) if member is not type(None)]
+    if len(members) > 1 and any(
+        (isinstance(member, type) or get_origin(member) is not None)
+        and Type(member).item is not None
+        for member in members
+    ):
+        raise NodeDeclarationError(declaration_problems.series_beside_another_type())
 
 
 def _check_written(part: Any) -> None:
@@ -1494,3 +1516,8 @@ def _kind_of(hint: Any) -> type[Type]:
         return Type
     origin = get_origin(options[0]) or options[0]
     return _KINDS.get(origin, Type) if isinstance(origin, type) else Type
+
+
+#: The type of a value no declared type covers: it reads a value as its JSON reads back, and explains a fault no
+#: declared type explains, such as an answer of several questions that isn't a mapping, or a run's limit.
+UNTYPED = Type(Any)

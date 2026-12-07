@@ -30,7 +30,14 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationInfo, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    TypeAdapter,
+    ValidationInfo,
+    field_validator,
+)
 
 from tests.test_core.nodes import input_entry, registry_of
 
@@ -990,3 +997,57 @@ def test_rows_whose_source_declares_the_tables_row_type_are_checked_once(nodes) 
     run = graph.run({"k": 3})
 
     assert (run.status, run.outputs["result"], CHECKED) == ("complete", 3, [0, 1, 2])
+
+
+class PricedRow(TypedDict):
+    """A row whose columns carry a title, a description and a limit, so the JSON schema shows each."""
+
+    item: Annotated[str, Param(title="Item", description="What is sold")]
+    price: Annotated[float, Param(ge=0)]
+
+
+def test_a_tables_json_schema_is_its_json_with_each_columns_values() -> None:
+    """A table's JSON schema is conductor's JSON for it, ``{"columns": [...]}``, one entry per column in the row's
+    order, each with its name and the JSON schema of its values, where a cell's title, description and limit show.
+
+    The table writes it with its own ``__get_pydantic_json_schema__``, so it is the same wherever the table sits: alone,
+    in a list and as a model's field.
+    """
+    columns = {
+        "type": "object",
+        "properties": {
+            "columns": {
+                "type": "array",
+                "prefixItems": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "name": {"const": "item"},
+                            "values": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "title": "Item",
+                                    "description": "What is sold",
+                                },
+                            },
+                        },
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "name": {"const": "price"},
+                            "values": {"type": "array", "items": {"type": "number", "minimum": 0}},
+                        },
+                    },
+                ],
+            }
+        },
+    }
+
+    class PricedSheet(BaseModel):
+        sheet: Table[PricedRow]
+
+    assert TypeAdapter(Table[PricedRow]).json_schema() == columns
+    assert TypeAdapter(list[Table[PricedRow]]).json_schema() == {"type": "array", "items": columns}
+    assert PricedSheet.model_json_schema()["properties"]["sheet"] == {**columns, "title": "Sheet"}

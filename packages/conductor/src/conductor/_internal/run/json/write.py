@@ -25,6 +25,7 @@ from ..outcomes import RunOutcomes
 from .codec import saved_type
 from .type import (
     SAVED_DONE,
+    SAVED_RUN_FORMAT,
     SAVED_SKIPPED,
     SavedOutcomes,
     SavedOutcomeState,
@@ -40,7 +41,7 @@ def run_to_json(run: Run) -> str:
     r"""Returns the whole run as JSON text.
 
     For the finished README run on ``"a\nb\nc"``, the text starts
-    ``{"graph":"<16 hex characters>","ended_early":null,"max_items":null,"inputs":{"text":"a\nb\nc"},`` and goes on
+    ``{"format":1,"graph":"<16 hex characters>","ended_early":null,"max_items":null,"inputs":{"text":"a\nb\nc"},`` and goes on
     with every node's outcomes. ``SavedRun`` shows all of it.
 
     Raises:
@@ -121,6 +122,7 @@ def saved_run(run: Run) -> SavedRun:
                 codec.reusable_classes[names[path]], node.compiled_node.outputs, entries
             )
     return codec.model_construct(
+        format=SAVED_RUN_FORMAT,
         graph=run.graph.fingerprint,
         # a resume still going is never saved
         ended_early=None if run._last_resume == "running" else run._last_resume,

@@ -59,7 +59,9 @@ from conductor._internal.base import place_text, plain_json
 from .run_problems import external_failed, node_error
 from .type import Problem
 
-_logger = logging.getLogger("conductor")
+#: The ``conductor`` logger, where conductor logs what code a developer wrote raised, and what a host may want to
+#: know about a run. Every module of conductor logs through it.
+LOGGER = logging.getLogger("conductor")
 
 #: The message that replaces one that might quote the value. Like pydantic's own, it has no final period, since a
 #: problem's message quotes it as its reason.
@@ -649,5 +651,5 @@ def author_code_problem(
         if failed is None:
             return problem
         return failed(reason=problem.msg, error=problem.type, error_ctx=dict(problem.ctx) or None)
-    _logger.log(log_level, log_message, *log_args, exc_info=error)
+    LOGGER.log(log_level, log_message, *log_args, exc_info=error)
     return raised(error=type(error).__name__)

@@ -9,7 +9,22 @@ The rest of the package supports it. ``Param`` is what a node author adds to a h
 ``ge=0``, choices to pick from. ``Choice`` is one of those choices. ``@host_type`` is how a host gives a class of
 its own a name. ``read_as_argument`` and ``read_as_output`` read a value that enters a graph by its type, strictly,
 the way its JSON text would be read, and ``written_as_json`` writes one or refuses it. ``KindByKey`` marks a union of
-one-field models, so a mapping is read as the model whose field is its one key. The full rules are in the reference: ``python -m conductor.about types``.
+one-field models, so a mapping is read as the model whose field is its one key.
+
+The files:
+
+- ``type.py``: ``Type``, and which hints a node may declare.
+- ``param.py`` and ``choice.py``: ``Param``, and ``Choice`` with the rules a value is held to a type's choices by.
+- ``host_type.py``: ``@host_type``, and the names of conductor's own classes and of Python's.
+- ``hint.py``: small helpers that take a hint apart, and ``type_fields``, the fields a class declares.
+- ``fit.py``: whether an edge may join two types.
+- ``fields.py``: one field taken out of a value.
+- ``rules.py``: the rules conductor adds to a type's own check, from which ``Type`` builds the check of an argument
+  and of an output.
+- ``read.py``: ``read_as_argument``, ``read_as_output`` and ``written_as_json``.
+- ``kind_by_key.py``: ``KindByKey``.
+
+The full rules are in the reference: ``python -m conductor.about types``.
 """
 
 from .choice import (
@@ -39,11 +54,12 @@ from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import read_as_argument, read_as_output, written_as_json
-from .type import Type, TypeRefusal, json_by_its_class
+from .type import UNTYPED, Type, TypeRefusal, json_by_its_class
 
 __all__ = [
     "NAMES",
     "SIZED",
+    "UNTYPED",
     "Choice",
     "Choices",
     "KindByKey",

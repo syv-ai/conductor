@@ -977,9 +977,12 @@ def union_members_alike_bound(
         alike: The other, such as ``date``.
 
     Example:
+        from datetime import date
+
+
         @registry.node("today", title="Today", description="Returns a fixed day.")
-        def today() -> datetime.date:
-            return datetime.date(2026, 1, 2)
+        def today() -> date:
+            return date(2026, 1, 2)
 
 
         @registry.node("either", title="Either", description="Returns the first of two values.")

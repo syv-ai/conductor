@@ -330,6 +330,47 @@ def test_a_series_input_wired_to_a_source_that_runs_once_is_refused_and_describe
     assert input_sources(graph, "c") == {"items": ("missing", None)}
 
 
+def test_problems_of_every_kind_come_cycles_first_then_per_node_edges_one_value_and_nesting_in_that_order():
+    @_node("tri")
+    def tri(a: str, b: str, s: Series[str], t: Series[str]) -> str: ...
+
+    registry = NodeRegistry()
+    registry.add(*REGISTRY, tri)
+    graph = compile_graph(
+        {
+            **{"d1": "documents", "d2": "documents", "t0": "upper", "u1": "upper", "u2": "upper"},
+            **{"x": "tri", "c1": "upper", "c2": "upper", "k": "count"},
+        },
+        [
+            ("d1.result", "x.a"),
+            ("d2.result", "x.b"),
+            ("t0.result", "x.s"),
+            ("u1.result", "x.t"),
+            ("u2.result", "x.t"),
+            ("c1.result", "c2.text"),
+            ("c2.result", "c1.text"),
+            ("c1.result", "k.items"),
+        ],
+        registry,
+        constants={
+            "d1.folder": "a",
+            "d2.folder": "b",
+            "t0.text": "t",
+            "u1.text": "u",
+            "u2.text": "v",
+        },
+        outputs={"x": "x.result", "k": "k.result"},
+    )
+    assert problems(graph) == [
+        ("cycle", ("c1",)),
+        ("cycle", ("c2",)),
+        ("several_edges_into_one_input", ("x", "t")),
+        ("type_mismatch_series_given_one_value", ("x", "s")),
+        ("series_not_nested", ("x",)),
+        ("type_mismatch_series_given_one_value", ("k", "items")),
+    ]
+
+
 def test_a_series_of_the_wrong_item_type_is_a_type_mismatch_between_the_two_series_types():
     graph = compile_graph({"d": "documents", "t": "total"}, [("d.result", "t.counts")])
     assert (

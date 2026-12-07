@@ -34,6 +34,7 @@ from conductor._internal.base import (
     canonical_json,
     holds_a_set,
     plain_json,
+    validated_field_by_field,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -64,6 +65,10 @@ class Choice(ConductorModel):
     id: object
     title: str
 
+    # Pydantic checks a choice from data, such as a saved run's, field by field, and doesn't call __init__ for it.
+    # Called with the fields as keywords, __init__ would raise a TypeError for a missing title, where pydantic says
+    # "missing" at the field.
+    @validated_field_by_field
     def __init__(self, id: object, title: str, **more: object) -> None:  # noqa: A002  "id" is what a host calls it
         """Makes a choice from its id and title, given in that order.
 
@@ -78,11 +83,6 @@ class Choice(ConductorModel):
             **more,
         }  # passed as keywords, since the base class's own signature names no fields
         super().__init__(**fields)
-
-    # Pydantic reads a choice from data, such as a saved run's, field by field, and doesn't call __init__ for it.
-    # Called with the fields as keywords, __init__ would raise a TypeError for a missing title, where pydantic says
-    # "missing" at the field.
-    __init__.__pydantic_base_init__ = True  # type: ignore[attr-defined]
 
 
 def choices_schema(

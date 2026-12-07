@@ -276,12 +276,7 @@ def subgraph(
     )
 
     def make(record: GraphRecord | str | bytes, /) -> SubgraphDefinition:
-        checked = RecordValidator()(record)
-        if checked is record:
-            # the caller's own record, whose maps are plain dicts: a change to them would change this node, and
-            # every graph compiled with it
-            checked = checked.model_copy(deep=True)
-        definition = SubgraphDefinition(graph=checked, **shared)
+        definition = SubgraphDefinition(graph=RecordValidator()(record), **shared)
         _raise_if_upgrade_does_not_fit(definition)
         return definition
 
@@ -468,18 +463,17 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     typo renames nothing, so the rename is refused. A version with a ``compute_added_inputs`` hook may have inputs it
     doesn't declare, so a rename of its inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
 
-    An input rename may not end at an input the older version has and keeps, one it doesn't rename too: renaming
-    ``a`` to ``b`` while ``b`` stays ``b`` would give one input two values, and so would renaming two inputs to one
-    name. Two inputs may swap names. An output rename may end at a kept output, or two at one name, since it only
-    moves the edges out of the old one onto it.
+    Each input of the newer version takes what at most one old input got: renaming ``a`` to ``b`` while ``b`` stays
+    ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename
+    may end at a kept output, or two at one name, since it only moves the edges out of the old one onto it.
 
     Then each input the older version had and the newer one lacks needs a rename or a ``rewrite``, which rewrites the
     constants and defaults. A dropped output needs a rename, since what has to move is the edges out of it.
 
     Raises:
         NodeDeclarationError: ``upgrade_renames_unknown``, naming each rename that starts or ends at no declared
-            port. ``upgrade_renames_onto_one``, naming two inputs renamed to one name.
-            ``upgrade_renames_onto_kept``, naming each input rename onto an input the older version keeps.
+            port. ``upgrade_renames_collide``, naming an input of the newer version that would get what two
+            old inputs got.
             ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
     """
     older = newer.replaces
@@ -516,29 +510,18 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             newer.id,
             version=newer.version,
         )
-    by_new: dict[str, list[str]] = {}
+    sources: dict[str, list[str]] = {
+        name: [name] for name in older.input_names if name not in upgrade.renamed_inputs
+    }
     for old, new in upgrade.renamed_inputs.items():
-        by_new.setdefault(new, []).append(old)
-    for new, olds in by_new.items():
-        if len(olds) > 1:
+        sources.setdefault(new, []).append(old)
+    for onto, ending_there in sources.items():
+        if len(ending_there) > 1:
             raise NodeDeclarationError(
-                declaration_problems.upgrade_renames_onto_one(renamed=olds, onto=new),
+                declaration_problems.upgrade_renames_collide(onto=onto, old=sorted(ending_there)),
                 newer.id,
                 version=newer.version,
             )
-    onto_kept = {
-        old: new
-        for old, new in upgrade.renamed_inputs.items()
-        if new in older.input_names and new not in upgrade.renamed_inputs
-    }
-    if onto_kept:
-        raise NodeDeclarationError(
-            declaration_problems.upgrade_renames_onto_kept(
-                renamed=list(onto_kept), kept=list(onto_kept.values())
-            ),
-            newer.id,
-            version=newer.version,
-        )
     unexplained = gone_outputs(older, newer)
     if newer.upgrade.rewrite is None:
         unexplained |= gone_inputs(older, newer)

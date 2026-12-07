@@ -16,7 +16,10 @@ yes or no::
 ``Waiting``, and gives the answer with ``run.with_answers``.
 
 Conductor checks both ends. It checks the ``Ask`` when the node raises it, and the answer when the person gives it.
-The full rules are in the reference: ``python -m conductor.about asking-a-person``.
+
+The files: ``type.py`` has ``Ask``, ``question.py`` the questions a call asks, one per output, and ``validator.py``
+the checks of an ``Ask``, of an answer and of the reason a person declines with. The full rules are in the
+reference: ``python -m conductor.about asking-a-person``.
 """
 
 from .question import as_asked

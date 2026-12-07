@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Dict, Literal, NotRequired, Tuple, TypedDict  # noqa: UP035
 from uuid import UUID
 
 import polars as pl
@@ -984,14 +984,12 @@ def test_a_function_in_a_hint_is_told_apart_by_where_it_is_written() -> None:
         return local
 
     calls: list[str] = []
-    # Declared before the first run: the list ``shout`` appends to is a constant it reads, so it's part of its code.
-    first_graph, same_graph, other_graph = (
-        _shout_checked_by(check, calls) for check in (local, local, another_of_the_same_name())
-    )
-    first = first_graph.run({"text": "a"})
-    same_graph.with_inputs({"text": "a"}, previous=first).resume()
+    first = _shout_checked_by(local, calls).run({"text": "a"})
+    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume()
     assert calls == ["a"]
-    other_graph.with_inputs({"text": "a"}, previous=first).resume()
+    _shout_checked_by(another_of_the_same_name(), calls).with_inputs(
+        {"text": "a"}, previous=first
+    ).resume()
     assert calls == ["a", "a"]
 
 
@@ -1398,6 +1396,10 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         (tuple[int, ...], tuple[int, int], (1, 2), 2),
         (tuple[int, ...], tuple[int, int], (1, 2, 3), "invalid_edge_value"),
         (tuple[int, ...], tuple[str, str], (1, 2), ["type_mismatch"]),
+        (tuple[int, int], tuple[()], (1, 2), ["type_mismatch"]),
+        (tuple[()], tuple[()], (), 0),
+        (tuple[int, int], Tuple, (1, 2), 2),
+        (Tuple, tuple[int, int], (1, 2), 2),
     ],
     ids=[
         "texts into any number of numbers",
@@ -1409,6 +1411,10 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         "any number into two, given two",
         "any number into two, given three",
         "any number of numbers into two texts",
+        "two items into none",
+        "none into none",
+        "two items into a bare typing.Tuple",
+        "a bare typing.Tuple into two items",
     ],
 )
 def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
@@ -1443,6 +1449,44 @@ def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
         assert run.results["use"]["result"] == seen
     else:
         assert (run.status, run.cause.type) == ("failed", seen)
+
+
+def test_a_node_declared_to_return_a_bare_typing_tuple_returns_any_tuple() -> None:
+    """A node declared ``-> typing.Tuple`` returns any tuple, as one declared ``-> tuple`` does.
+
+    ``typing.Tuple``'s origin is ``tuple`` and its arguments are ``()``, as ``tuple[()]``'s are, so it was read as
+    the empty tuple, and its node failed its own output check on ``(1, 2)``.
+    """
+
+    def pair() -> Tuple:
+        return (1, 2)
+
+    made = _declared("pair", pair)
+    run = Graph.compile(make_graph(made), registry_of(made)).run({})
+    assert run.status == "complete"
+    assert run.results["pair"]["result"] == (1, 2)
+
+
+def test_a_field_of_a_bare_typing_dict_wires_as_one_of_a_dict() -> None:
+    """An edge from a key of an output declared ``-> typing.Dict`` compiles and runs, as from ``-> dict``.
+
+    ``typing.Dict``'s arguments are ``()``, so it was read as a ``dict`` whose value type is its second argument,
+    and compiling failed with an ``IndexError``.
+    """
+
+    def lookup() -> Dict:
+        return {"name": "Ida"}
+
+    def greet(name: str) -> str:
+        return f"Hi {name}"
+
+    made, user = _declared("lookup", lookup), _declared("greet", greet)
+    graph = Graph.compile(
+        make_graph(made, user, edges=[("lookup.result.name", "greet.name")]),
+        registry_of(made, user),
+    )
+    assert graph.problems == []
+    assert graph.run({}).results["greet"]["result"] == "Hi Ida"
 
 
 _A_NODE_WITH_A_SERIES_OF_A_LITERAL = """

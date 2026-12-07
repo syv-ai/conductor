@@ -11,41 +11,20 @@ The example graph used in this file::
     join(texts: Series[str]) -> str            # wired to shout.result: called once, with ["A!", "B!"]
 
 ``Graph.compile`` puts the nodes in the order ``lines``, ``shout``, ``join``, and gives every input a compiled
-input (see ``input.py``). ``lines.text`` is a graph input, and ``shout.mark`` is the constant ``"!"``.
-``shout.line`` gets one item of ``lines.result`` per call, and ``join.texts`` collects what ``shout`` returned for
-every line. So ``shout`` is inside the loop over ``lines.result``, and ``lines`` and ``join`` are in no loop.
+input (see ``input.py``). ``lines.text`` is a graph input, ``shout.mark`` is the constant ``"!"``, and
+``shout.line`` and ``join.texts`` get their values through edges.
 
 Compiling never raises for a wrong graph. Each fault becomes a ``Problem`` in the graph's ``problems``, naming the
 node and input it's on, and a graph with problems doesn't run.
 
-Only the declared types decide the loops, never the values:
-
-- An input that takes one ``T``, wired to an output declared ``Series[T]``, gets one item per call. Its node is
-  inside the loop over that output. A ``Table`` input wired to a ``Series`` of tables gets one table per call.
-- An input wired to an output of a node outside the loop gets the same value on every call inside it. That's an
-  outer value.
-- An input declared ``Series[T]``, or a ``Table[R]`` wired to rows, collects. What it's wired to must be inside
-  a loop. It gets one value per item of the innermost of those loops, as a list, and its node is outside that loop.
-  Wired to one value per call, because what it's wired to is in no loop or its node is inside that loop too, it gets
-  the problem ``type_mismatch_series_given_one_value``. A ``Series`` output wired to it is passed whole.
-- A node is inside the loops of the input that has the most. Every other input's loops must be the outermost of
-  those, since the items of two different lists are never paired. An input whose loops aren't gets the problem
-  ``series_not_nested``.
-- A loop is named by the output it loops over. So every node that gets items of ``lines.result`` is in the same
-  loop.
-
-The full rules are in ``python -m conductor.about one-or-many``.
+The ``Compiler`` here walks the record and keeps what it has found so far: the nodes compiled, the graph inputs they
+take and the problems.
 """
 
 from __future__ import annotations
 
-import functools
-import heapq
-import operator
-import typing
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from enum import Enum
 from types import MappingProxyType
 from typing import Any, Literal, TypeVar, assert_never
 
@@ -58,16 +37,8 @@ from conductor._internal.node import (
     NodeDefinition,
     SubgraphDefinition,
 )
-from conductor._internal.port import (
-    BoundDefaultValidator,
-    Port,
-)
-from conductor._internal.problem import (
-    InvalidCallError,
-    NodeDeclarationError,
-    Problem,
-    compile_problems,
-)
+from conductor._internal.port import Port
+from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
     ConstantEntry,
     GraphInputEntry,
@@ -75,8 +46,18 @@ from conductor._internal.record import (
     NodeRecord,
     SourcesEntry,
 )
-from conductor._internal.types import Type, choices_in_message
 
+from .branches import conflicting_edges, required_branches
+from .edge_types import (
+    alike_unions,
+    bind_ports,
+    bound_by_edges,
+    collects_and_expected_type,
+    field_type,
+    first_mismatch,
+    taken_apart,
+    union,
+)
 from .input import (
     CollectingInput,
     ConstantInput,
@@ -85,8 +66,8 @@ from .input import (
     GraphInput,
     Input,
     MissingInput,
-    inside_a_subgraph_node,
 )
+from .loops import node_loops
 from .node import (
     CompiledFunctionNode,
     CompiledNode,
@@ -94,6 +75,7 @@ from .node import (
     RequiredBranch,
     Switch,
 )
+from .order import node_order
 from .type import Definitions, Graph
 from .validator import ConstantValidator
 
@@ -107,7 +89,7 @@ class _InputPlans:
         loops: The loops the node is in, outermost first. In the example, ``shout`` is in the loop over
             ``lines.result``.
         required_branches: What the node needs to be called: the branches that must be taken upstream, and a
-            ``Switch`` for each node switched off it reads only from. ``_with_switch`` adds its own.
+            ``Switch`` for each node switched off it reads only from, and its own if it is switched off.
         bound: The type each type variable (like ``T``) of the node's inputs gets from the edges into the node.
             ``None`` for a node with no type variables, which is nearly every node.
     """
@@ -164,9 +146,10 @@ class Compiler:
         A wrong record doesn't raise. The graph gets the problems, and every node whose inputs and outputs could be
         worked out. A node whose definition isn't found, or whose hook failed, is left out.
         """
-        ids = list(self.position)  # the node ids, sorted
-        edges_into = {node_id: _edges_into(self.record.nodes[node_id]) for node_id in ids}
-        for node_id in self._order(ids, edges_into):
+        edges_into = {node_id: _edges_into(self.record.nodes[node_id]) for node_id in self.position}
+        order, cycles = node_order(self.position, edges_into)
+        self.problems += cycles
+        for node_id in order:
             node_record = self.record.nodes[node_id]
             match self._resolve(node_id, node_record):
                 case FunctionDefinition() as function:
@@ -289,53 +272,6 @@ class Compiler:
             return None
         return newest.versions[node_record.version]
 
-    def _order(
-        self, order: list[str], edges_into: Mapping[str, Mapping[str, tuple[Source, ...]]]
-    ) -> list[str]:
-        """Returns the node ids in the order they're compiled.
-
-        Each node comes after the nodes its edges come from. Where that leaves a choice, they go by id.
-
-        Every node on a cycle gets the problem ``cycle``. To go on anyway, the cycle's first node by id is put
-        first. The edge into it from inside the cycle then comes from a node not compiled yet, so the input it
-        leads to gets no value. The rest of the cycle follows in order.
-        """
-        position = self.position
-        reads = {
-            n: frozenset(
-                {source.node for sources in edges_into[n].values() for source in sources}
-                & position.keys()
-            )
-            for n in order
-        }
-        downstream: dict[str, list[str]] = {n: [] for n in order}
-        for n, sources in reads.items():
-            for source in sources:
-                downstream[source].append(n)
-        waiting = {n: len(sources) for n, sources in reads.items()}
-        ready = [position[n] for n in order if not waiting[n]]
-        heapq.heapify(ready)
-        done: list[str] = []
-        on_cycles: list[str] | None = None
-        while len(done) < len(order):
-            if not ready:  # every node not yet ordered is on a cycle or downstream of one
-                if on_cycles is None:
-                    stuck = {n for n in order if waiting[n]}
-                    on_cycles = [
-                        n for n in order if n in stuck and _reaches(n, n, downstream, stuck)
-                    ]  # on a cycle, not only downstream of one
-                    self.problems += [compile_problems.cycle(n) for n in on_cycles]
-                first = next(n for n in on_cycles if waiting[n] > 0)
-                waiting[first] = 0
-                ready.append(position[first])
-            n = order[heapq.heappop(ready)]
-            done.append(n)
-            for reader in downstream[n]:
-                waiting[reader] -= 1
-                if not waiting[reader]:
-                    heapq.heappush(ready, position[reader])
-        return done
-
     # -- compiling a node -------------------------------------------------------
 
     def _compile_function_node(
@@ -374,12 +310,12 @@ class Compiler:
         bound = planned.bound
         outputs: dict[str, Port] | None = dict(definition.outputs)
         if bound is not None:
-            outputs, refused = _bind(node_id, definition.outputs, bound)
+            outputs, refused = bind_ports(node_id, definition.outputs, bound)
             self.problems += [found for problems in refused.values() for found in problems]
         if definition.compute_outputs is not None:
             # an input with edges from several branches gets any one of their types
             arriving = {
-                name: _union(source.type.bare for source in node_input.sources)
+                name: union(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
             }
@@ -393,7 +329,7 @@ class Compiler:
                 loops=planned.loops,
                 inputs=planned.inputs,
                 outputs=outputs,
-                required_branches=_with_switch(node_id, node_record, planned.required_branches),
+                required_branches=planned.required_branches,
                 off=node_record.off,
                 definition=definition,
             )
@@ -451,7 +387,7 @@ class Compiler:
             loops=planned.loops,
             inputs=planned.inputs,
             outputs=inner._outputs,
-            required_branches=_with_switch(node_id, node_record, planned.required_branches),
+            required_branches=planned.required_branches,
             off=node_record.off,
             definition=definition,
             inner=inner,
@@ -476,10 +412,10 @@ class Compiler:
         1. Each input gets its compiled input. That's the one ``_constant_inputs`` made, with a constant typed by a
            type variable read again by the type the edges bound (``_bound_constant``), or else its default, its
            graph input (``_graph_input``) or its edges (``_edge_input``).
-        2. Inputs whose edges can't be used together are refused (``_inputs_with_conflicting_edges``).
-        3. The node's loops are worked out from the inputs. A ``Series`` or ``Table`` input that an edge gives one
-           value per call is refused (``_inputs_given_one_value``).
-        4. Inputs whose loops don't fit inside the node's are refused (``_inputs_not_nested``).
+        2. Inputs whose edges can't be used together are refused (``conflicting_edges``).
+        3. The node's loops are worked out from the inputs, and inputs the loops can't give a value are refused
+           (``node_loops``).
+        4. The branches the node needs are worked out from the inputs left (``required_branches``).
 
         A refused input gets ``MissingInput``, and the graph gets a problem saying why. The node is still kept, so
         an editor can draw it, but the graph won't run.
@@ -506,9 +442,9 @@ class Compiler:
         if any(
             port.whole.variables for port in ports.values()
         ):  # bind the type variables, so the compiled node's ports have none left
-            bound = _bound(ports, sources)
-            self.problems += _alike_unions(node_id, bound)
-            ports, refused = _bind(node_id, ports, bound)
+            bound = bound_by_edges(ports, sources)
+            self.problems += alike_unions(node_id, bound)
+            ports, refused = bind_ports(node_id, ports, bound)
             refused_defaults = {
                 name: problems
                 for name, problems in refused.items()
@@ -545,21 +481,20 @@ class Compiler:
                     inputs[name] = self._edge_input(node_id, port, sources[name])
                 case unexpected:
                     assert_never(unexpected)
-        for name in self._inputs_with_conflicting_edges(node_id, inputs):
+        conflicting, problems = conflicting_edges(node_id, inputs, self.nodes)
+        self.problems += problems
+        for name in conflicting:
             inputs[name] = MissingInput(inputs[name].port)
-        loops = max(
-            (node_input.loops for node_input in inputs.values()), key=len, default=()
-        )  # only an edge puts a node inside a loop
-        inputs |= self._inputs_given_one_value(node_id, inputs, loops)
-        for name in self._inputs_not_nested(node_id, inputs, loops):
-            inputs[name] = MissingInput(inputs[name].port)
-        return _InputPlans(inputs, loops, self._required_branches(inputs), bound)
+        loops, inputs, problems = node_loops(node_id, inputs)
+        self.problems += problems
+        needs = required_branches(node_id, node_record.off, inputs, self.nodes)
+        return _InputPlans(inputs, loops, needs, bound)
 
     def _edge_input(self, node_id: str, port: Port, sources: list[Edge] | None) -> Input:
         """Returns the compiled input of ``port``, which the record wires edges to.
 
         This runs before the node's loops are known. A ``Series`` or ``Table`` input that turns out to get one value
-        per call is refused later, by ``_inputs_given_one_value``.
+        per call is refused later, by ``node_loops``.
 
         Args:
             node_id: The node.
@@ -569,103 +504,16 @@ class Compiler:
         """
         if sources is None:
             return MissingInput(port)
-        collects, expected = _collects_and_expected_type(port, sources)
-        if not self._edges_fit(node_id, port, expected, sources):
+        collects, expected = collects_and_expected_type(port, sources)
+        if (mismatch := first_mismatch(node_id, port, expected, sources)) is not None:
+            self.problems.append(mismatch)
             return MissingInput(port)
-        loops = sources[0].loops_of_value  # a kept input's edges are all in the same loops
+        # a kept input's edges are all in the same loops
+        loops = sources[0].loops_of_value
         if collects and loops:
             return CollectingInput(port, loops[-1], loops[:-1], tuple(sources))
-        # one that collects gets one value per call, and is refused (_inputs_given_one_value)
+        # one that collects gets one value per call, and is refused (node_loops)
         return EdgeInput(port, tuple(sources), loops)
-
-    def _inputs_given_one_value(
-        self, node_id: str, inputs: Mapping[str, Input], loops: tuple[tuple[NodePath, str], ...]
-    ) -> dict[str, Input]:
-        """Finds the ``Series`` and ``Table`` inputs that an edge gives one value per call, and returns what each becomes.
-
-        An edge gives each call one value when its value is made in no loop, or in no loop the node is outside.
-        Say ``rank(line: str, everyone: Series[str])`` has ``line`` wired to ``lines.result`` and ``everyone`` to
-        ``shout.result``, where ``shout`` is called once per line. ``line`` puts ``rank`` inside the loop over
-        ``lines.result``, so a call of ``rank`` is for one line, and ``shout`` has one value for it. Wired to
-        ``title.result``, made once, ``everyone`` would get one value too. Either way it gets
-        ``type_mismatch_series_given_one_value`` and becomes ``MissingInput``.
-
-        An edge from a ``Series`` output gives the whole list, and never one value. A ``Table`` input whose edges
-        are all declared ``Any`` (``_only_any``) takes their one value as a whole table.
-
-        Returns:
-            Each such input's new compiled input, by name.
-        """
-        changed: dict[str, Input] = {}
-        for name, node_input in inputs.items():
-            sources = list(node_input.sources)
-            if not sources:
-                continue
-            collects, item = _collects_and_expected_type(node_input.port, sources)
-            if not collects:
-                continue
-            one_value = [
-                edge
-                for edge in sources
-                if not edge.per_item and loops[: len(edge.loops_of_value)] == edge.loops_of_value
-            ]
-            if not one_value:
-                continue
-            port = node_input.port
-            if port.whole.row is not None and _only_any(sources):
-                changed[name] = EdgeInput(port, tuple(sources), sources[0].loops_of_value)
-                continue
-            self.problems.append(
-                compile_problems.type_mismatch_series_given_one_value(
-                    node_id,
-                    name,
-                    source=str(one_value[0].wired_to),
-                    got=_type_in_message(one_value[0].type, one_value[0].type.text),
-                    expected=_type_in_message(port.whole, port.whole.text),
-                    item=_type_in_message(item, item.text),
-                )
-            )
-            changed[name] = MissingInput(port)
-        return changed
-
-    def _inputs_not_nested(
-        self, node_id: str, inputs: Mapping[str, Input], loops: tuple[tuple[NodePath, str], ...]
-    ) -> set[str]:
-        """Finds the inputs whose loops aren't the outermost of the node's ``loops``, and adds a problem for each.
-
-        The items of two different lists are never paired, so such an input can't be used (``series_not_nested``).
-        When one of the lists is returned inside a subgraph, no edge of this graph can fix it, and the problem says
-        so.
-
-        Returns:
-            The names of the inputs with a problem.
-        """
-        refused: set[str] = set()
-        for name, node_input in inputs.items():
-            if loops[: len(node_input.loops)] == node_input.loops:
-                continue
-            series = [loops[-1], node_input.loops[-1]]
-            reading = next(n for n, other in inputs.items() if other.loops == loops)
-            subgraphs = list(
-                dict.fromkeys(node[0] for node, _ in series if inside_a_subgraph_node(node))
-            )
-            if subgraphs:
-                self.problems.append(
-                    compile_problems.series_not_nested_inside_subgraph(
-                        node_id,
-                        series=[place_text(*s) for s in series],
-                        inputs=[reading, name],
-                        subgraphs=subgraphs,
-                    )
-                )
-            else:
-                self.problems.append(
-                    compile_problems.series_not_nested(
-                        node_id, series=[place_text(*s) for s in series], inputs=[reading, name]
-                    )
-                )
-            refused.add(name)
-        return refused
 
     def _graph_input(self, node_id: str, port: Port, name: str) -> GraphInput | MissingInput:
         """Returns the compiled input of ``port`` on ``node_id``, whose value the caller gives as the graph input
@@ -855,22 +703,6 @@ class Compiler:
             edges.sort(key=self._edge_order)
         return edges
 
-    def _edges_fit(self, node_id: str, port: Port, expected: Type, sources: list[Edge]) -> bool:
-        """Whether every edge into ``port`` carries a value of the type ``expected``.
-
-        For the first edge that doesn't, the graph gets the problem.
-
-        ``expected`` is the input's type when it takes one value. When the input collects, it's the type of one item
-        of the ``Series``, or the row type of the ``Table`` (see ``_collects_and_expected_type``).
-        """
-        for source in sources:
-            if (
-                expected is not source.type and expected.fits(source.type) is None
-            ):  # the identity check first, since most edges carry exactly the input's type
-                self.problems.append(_mismatch(node_id, port, source))
-                return False
-        return True
-
     def _edge(self, source: Source, node_id: str, name: str) -> Edge | None:
         """Returns the edge from ``source``, which is an output, or one field of the value an output returns.
 
@@ -891,7 +723,7 @@ class Compiler:
             return None
         port = node.outputs[source.output]
         if source.field is not None and (
-            parts := _taken_apart(port.type)
+            parts := taken_apart(port.type)
         ):  # only a value with fields has fields to wire; a table or list must be taken apart first
             self.problems.append(
                 compile_problems.unknown_output_field_of_whole_table_or_list(
@@ -905,7 +737,7 @@ class Compiler:
                 )
             )
             return None
-        read_type = port.type if source.field is None else _field_type(port.type, source.field)
+        read_type = port.type if source.field is None else field_type(port.type, source.field)
         if read_type is None:
             fields = [place_text(path, source.output, f) for f in port.type.fields]
             self.problems.append(
@@ -928,91 +760,6 @@ class Compiler:
             list(self.nodes[wired_to.node].outputs).index(wired_to.output),
             wired_to.field or "",
         )
-
-    # -- branches ---------------------------------------------------------------
-
-    def _branches_required_for(self, edge: Edge) -> frozenset[RequiredBranch | Switch]:
-        """Returns the branches that must be taken for the output ``edge`` reads to have a value."""
-        return self.nodes[edge.wired_to.node].branches_required_for(edge.wired_to.output)
-
-    def _inputs_with_conflicting_edges(self, node_id: str, inputs: Mapping[str, Input]) -> set[str]:
-        """Finds the inputs whose edges can't be used together, and adds a problem for each.
-
-        Several edges into one input must never both have a value. Each pair has to need different branches of one
-        node drawn in this graph, so they never both have a value. Otherwise it's ``several_edges_into_one_input``.
-        A branch inside a subgraph node doesn't count here, since a subgraph node's outputs are never branches.
-        They must also be in the same loops, so the one with the value is found at the same item indexes. Otherwise
-        it's ``branches_from_different_loops``.
-
-        Two collecting inputs are a problem too, when neither takes ``None`` items and all their edges are on
-        different branches of one node (``series_from_different_branches``), a node inside a subgraph node included. An
-        item that one list has no value for is left out of both lists, so both would always be empty.
-
-        Args:
-            node_id: The node.
-            inputs: The compiled input of each input of the node, by name.
-
-        Returns:
-            The names of the inputs with a problem.
-        """
-        refused: set[str] = set()
-        for name, node_input in inputs.items():
-            sources = node_input.sources
-            branches = [_drawn_here(self._branches_required_for(s)) for s in sources]
-            loops_of_inputs = list(dict.fromkeys(s.loops_of_value for s in sources))
-            if not all(
-                _never_together(a, b) for i, a in enumerate(branches) for b in branches[i + 1 :]
-            ):
-                self.problems.append(
-                    compile_problems.several_edges_into_one_input(
-                        node_id, name, sources=[str(s.wired_to) for s in sources]
-                    )
-                )
-                refused.add(name)
-            elif len(loops_of_inputs) > 1:
-                series = [
-                    place_text(*loops[-1]) if loops else None for loops in loops_of_inputs[:2]
-                ]
-                self.problems.append(
-                    compile_problems.branches_from_different_loops(node_id, name, series=series)
-                )
-                refused.add(name)
-        aligned = [  # the collecting inputs whose edges come from inside a loop
-            (name, [self._branches_required_for(s) for s in node_input.sources])
-            for name, node_input in inputs.items()
-            if isinstance(node_input, CollectingInput)
-            and not node_input.port.keeps_none_items
-            and name not in refused
-        ]
-        for i, (a, branches_a) in enumerate(aligned):
-            for b, branches_b in aligned[i + 1 :]:
-                if all(_never_together(x, y) for x in branches_a for y in branches_b):
-                    self.problems.append(
-                        compile_problems.series_from_different_branches(node_id, inputs=[a, b])
-                    )
-                    refused.update((a, b))
-        return refused
-
-    def _required_branches(self, inputs: Mapping[str, Input]) -> frozenset[RequiredBranch | Switch]:
-        """Returns the branches that must be taken for a node with these ``inputs`` to be called.
-
-        For each input, those are the branches that every edge into it needs.
-
-        A collecting input needs only the branches taken outside the loop it collects. A branch taken per item
-        inside the loop just leaves items out of the list. The node is still called.
-        """
-        required_branches: set[RequiredBranch | Switch] = set()
-        for node_input in inputs.values():
-            if not node_input.sources:
-                continue
-            branches = [self._branches_required_for(s) for s in node_input.sources]
-            shared = branches[0].intersection(*branches[1:])
-            if isinstance(node_input, CollectingInput):
-                shared = frozenset(
-                    branch for branch in shared if branch.depth <= len(node_input.loops)
-                )
-            required_branches |= shared
-        return frozenset(required_branches)
 
 
 def _edges_into(node_record: NodeRecord) -> dict[str, tuple[Source, ...]]:
@@ -1042,273 +789,3 @@ def _same_graph_input(first: Port, other: Port) -> bool:
         for port in (first, other)
     )
     return first.whole.hint == other.whole.hint and shown == shown_again
-
-
-def _collects_and_expected_type(port: Port, sources: list[Edge]) -> tuple[bool, Type]:
-    """Returns whether ``port`` collects what ``sources`` carry, and the type each source must fit.
-
-    The type is the input's whole type when it takes one value. When it collects, it's the type of one item of the
-    ``Series``, or of one row of the table.
-
-    A ``Table`` input takes a whole table when every edge carries one, either as one value or as each item of a
-    ``Series`` of tables. An edge declared ``Any`` could carry a table or a row, so it doesn't decide. A ``Table``
-    input whose edges are all ``Any`` (``_only_any``) collects rows from a loop it is outside, and takes a whole
-    table where they give each call one value (``Compiler._inputs_given_one_value``).
-    """
-    row = port.whole.row
-    typed = [s for s in sources if s.type.bare is not Any]
-    collects = port.is_series or (
-        row is not None
-        and (_only_any(sources) or not all(port.whole.fits(s.type) is not None for s in typed))
-    )
-    if not collects:
-        return False, port.whole
-    if row is None:
-        return True, port.type
-    return True, row
-
-
-def _only_any(sources: list[Edge]) -> bool:
-    """Returns whether every edge into an input is declared ``Any``, so none says whether it carries a table or a row.
-
-    Into a ``Table`` input, such edges are rows where the input collects a loop, and a whole table where they
-    give each call one value.
-    """
-    return all(source.type.bare is Any for source in sources)
-
-
-def _bound(
-    ports: Mapping[str, Port], sources: Mapping[str, list[Edge] | None]
-) -> dict[TypeVar, Any]:
-    """Returns the type each type variable of a node's inputs gets from the edges into them.
-
-    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``.
-
-    Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
-    binds becomes its bound, or else ``Any``, when the ports are bound.
-    """
-    arriving: dict[TypeVar, list[Any]] = {}
-    for name, port in ports.items():
-        edge_sources = sources.get(name)
-        if not port.whole.variables or not edge_sources:
-            continue
-        expected = _collects_and_expected_type(port, edge_sources)[1]
-        for source in edge_sources:
-            for variable, hint in (expected.fits(source.type) or {}).items():
-                arriving.setdefault(variable, []).append(hint)
-    return {variable: _union(hints) for variable, hints in arriving.items()}
-
-
-def _union(hints: Iterable[Any]) -> Any:
-    """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
-    there is one. It's the type a value has when it may come from any of several edges."""
-    return functools.reduce(operator.or_, hints)
-
-
-def _alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
-    """Returns a ``union_members_alike_bound`` for each type variable of ``node_id`` that its edges bind to a union
-    whose members JSON writes alike, such as ``str | date``.
-
-    ``@node`` refuses such a union where it is declared (``union_members_alike``). Its members were each declared on
-    their own, so only the union the edges make is checked here.
-    """
-    found: list[Problem] = []
-    for variable, hint in bound.items():
-        joined = Type(hint)
-        if len(joined.options) < 2:
-            continue
-        try:
-            joined.check_members_apart()
-        except NodeDeclarationError as error:
-            ctx = error.problems[0].ctx or {}
-            found.append(
-                compile_problems.union_members_alike_bound(
-                    node_id,
-                    variable=variable.__name__,
-                    type=str(ctx["type"]),
-                    member=str(ctx["member"]),
-                    alike=str(ctx["alike"]),
-                )
-            )
-    return found
-
-
-def _bind(
-    node_id: str, ports: Mapping[str, Port], bound: Mapping[TypeVar, Any]
-) -> tuple[dict[str, Port], dict[str, list[Problem]]]:
-    """Returns ``ports``, the inputs or outputs of ``node_id``, with their type variables bound as ``bound`` says.
-
-    ``BoundDefaultValidator`` does the binding. It also checks each port's declared default against the bound
-    type. A port whose default is refused keeps no default, and its problems are returned too, by name.
-    """
-    bind = BoundDefaultValidator(node_id, bound)
-    bound_ports: dict[str, Port] = {}
-    refused: dict[str, list[Problem]] = {}
-    for name, port in ports.items():
-        try:
-            bound_ports[name] = bind(port)
-        except InvalidCallError as error:
-            bound_ports[name] = Port(
-                name, Type(port.hint).bind(bound).hint, is_output=port.is_output
-            )
-            refused[name] = error.problems
-    return bound_ports, refused
-
-
-def _taken_apart(whole: Type) -> tuple[Literal["table", "list"], list[str]] | None:
-    """Returns what a value of ``whole`` gives when a node takes it apart into a ``Series`` of its rows or items.
-
-    A problem uses this to suggest such a node.
-
-    Returns:
-        ``"table"`` or ``"list"``, and the fields of each row or item it gives. There are none for a table whose
-        columns aren't known, or for a list whose items declare no fields. ``None`` for a type that's neither a table
-        nor a list.
-    """
-    if whole.row is not None:
-        return "table", list(whole.fields)
-    item = _list_item(whole)
-    return None if item is None else ("list", list(item.fields))
-
-
-def _list_item(whole: Type) -> Type | None:
-    """Returns the item type of ``whole`` when it is a list and nothing else, such as ``str`` for ``list[str]``.
-
-    A bare ``list`` gives ``Any``. ``None`` for any other type, a union with a list in it too.
-    """
-    one = whole.options[0] if len(whole.options) == 1 else None
-    if one is list or typing.get_origin(one) is list:
-        return Type(next(iter(typing.get_args(one)), Any))
-    return None
-
-
-def _mismatch(node_id: str, port: Port, edge: Edge) -> Problem:
-    """Returns the ``type_mismatch`` problem for ``edge`` into ``port``.
-
-    Where one mistake explains it, the problem says the fix. A whole table or list wired to an input that takes one
-    value needs a node first that takes it apart into a ``Series``. A table input wired to rows that lack one of
-    its columns needs that column added. A ``Series`` wired to an input that takes a list of its items needs the
-    input declared a ``Series``.
-    """
-    written, expected = str(edge.wired_to), _type_in_message(port.whole, port.whole.id)
-    got_one = _type_in_message(edge.type, edge.type.text)
-    got = f"Series[{got_one}]" if edge.per_item else got_one
-    if got == expected:
-        # two types that read alike differ below the top, like tables whose columns differ only in their choices
-        expected = f"{expected} with other choices or limits"
-    parts = _taken_apart(edge.type)
-    if port.whole.row is not None:
-        has = (edge.type.row or edge.type).fields
-        missing = [column for column in port.whole.fields if column not in has]
-        if has and missing:
-            column_type = Type(port.whole.fields[missing[0]]).id
-            return compile_problems.type_mismatch_missing_column(
-                node_id,
-                port.name,
-                source=written,
-                got=got,
-                expected=expected,
-                column=missing[0],
-                column_type=column_type,
-                has=list(has),
-            )
-    elif parts and not port.is_series and port.whole.refuses_as_a_list([]):
-        return compile_problems.type_mismatch_whole_table_or_list(
-            node_id,
-            port.name,
-            source=written,
-            got=got,
-            expected=expected,
-            kind=parts[0],
-            fields=parts[1],
-        )
-    item = _list_item(port.whole) if edge.per_item else None
-    if item is not None and item.fits(edge.type) is not None:
-        return compile_problems.type_mismatch_series_into_list(
-            node_id, port.name, source=written, got=got, expected=expected, item=item.text
-        )
-    return compile_problems.type_mismatch(
-        node_id, port.name, source=written, got=got, expected=expected
-    )
-
-
-def _type_in_message(value_type: Type, text: str) -> str:
-    """Names a type in a ``type_mismatch`` message, or a ``type_mismatch_...`` one: by its values when it names them, else as ``text``.
-
-    A ``Literal``, or a plain class with ``Param(choices=)``, is named by its values: ``Literal["ida", "bo"]`` is
-    ``"ida" or "bo"``, where its id, ``str``, would say nothing of which values it takes. An enum, and a ``Literal``
-    of an enum's members, keep their id, since the class is what an edge must give. Past five values the rest are
-    counted: ``"a", "b", "c", "d", "e" or 295 more``.
-
-    A type ``@node`` never read the choices of, like a host model's field, which is the host's own to check, is named
-    as ``text`` when its choices can't be read, since a message never raises.
-    """
-    if any(issubclass(named, Enum) for named in value_type.classes):
-        return text
-    try:
-        choices = value_type.choices
-    except NodeDeclarationError:
-        return text
-    return text if choices is None else choices_in_message(choices)
-
-
-def _field_type(value_type: Type, name: str) -> Type | None:
-    """Returns the type of the field ``name`` of a value of type ``value_type``.
-
-    Returns:
-        For a ``TypedDict``, dataclass or pydantic model, the field's declared type. For a mapping, its value type.
-        ``Any`` for a bare ``dict``, and for a value of any type. ``None`` when the type declares no such field,
-        or declares no fields.
-    """
-    one = value_type.options[0] if len(value_type.options) == 1 else None
-    if one is Any or one is dict:
-        return Type(Any)
-    if typing.get_origin(one) in (dict, Mapping):
-        return Type(typing.get_args(one)[1])
-    return Type(value_type.fields[name]) if name in value_type.fields else None
-
-
-def _with_switch(
-    node_id: str, node_record: NodeRecord, required_branches: frozenset[RequiredBranch | Switch]
-) -> frozenset[RequiredBranch | Switch]:
-    """Returns what a node needs to be called: what its inputs need, and its own ``Switch`` if the record switches
-    it off."""
-    if node_record.off:
-        return required_branches | {Switch((node_id,))}
-    return required_branches
-
-
-def _drawn_here(branches: frozenset[RequiredBranch | Switch]) -> frozenset[RequiredBranch | Switch]:
-    """Returns the branches of nodes drawn in the graph being compiled, leaving out those inside subgraph nodes."""
-    return frozenset(branch for branch in branches if not inside_a_subgraph_node(branch.node))
-
-
-def _never_together(
-    a: frozenset[RequiredBranch | Switch], b: frozenset[RequiredBranch | Switch]
-) -> bool:
-    """Whether two sets of required branches can never both be taken.
-
-    That's so when ``a`` needs one branch of a node and ``b`` a different branch of the same node. A ``Switch`` is
-    no branch, so only the branches are compared.
-    """
-    return any(
-        x.node == y.node and x.output != y.output
-        for x in a
-        if isinstance(x, RequiredBranch)
-        for y in b
-        if isinstance(y, RequiredBranch)
-    )
-
-
-def _reaches(start: str, goal: str, downstream: Mapping[str, list[str]], within: set[str]) -> bool:
-    """Whether ``goal`` is downstream of ``start``, following only edges through the nodes in ``within``."""
-    seen: set[str] = set()
-    stack = list(downstream[start])
-    while stack:
-        n = stack.pop()
-        if n == goal:
-            return True
-        if n in within and n not in seen:
-            seen.add(n)
-            stack.extend(downstream[n])
-    return False
