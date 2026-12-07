@@ -33,7 +33,7 @@ from conductor._internal.problem import (
     conductor_error,
     shape_error,
 )
-from conductor._internal.types import Type, read_as_output
+from conductor._internal.types import UNTYPED, read_as_output
 
 from .graph import GraphRecord
 
@@ -111,8 +111,10 @@ def refused_record(
 class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object], GraphRecord]):
     """A validator for a graph record a host hands in.
 
-    It returns a ``GraphRecord``. A ``GraphRecord`` is returned as it is. JSON text is parsed with ``read_json``.
-    Plain data, like what ``make_graph`` and ``registry.upgrade`` write, is checked as it is.
+    It returns a ``GraphRecord`` of its own. A ``GraphRecord`` is copied whole, since its maps are plain dicts the
+    caller may change later, and a graph or a subgraph that kept the caller's record would change with them. JSON
+    text is parsed with ``read_json``. Plain data, like what ``make_graph`` and ``registry.upgrade`` write, is
+    checked as it is.
 
     Raises (when called):
         InvalidCallError: One ``invalid_record`` problem per fault, each at ``("record", *where)``. The faults
@@ -136,7 +138,7 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
             InvalidCallError: See the class.
         """
         if isinstance(record, GraphRecord):
-            return record
+            return record.model_copy(deep=True)
         data = read_json(record) if isinstance(record, (str, bytes)) else record
         try:
             return GraphRecord.model_validate(data)
@@ -178,10 +180,10 @@ class WrittenValuesValidator(Validator[Mapping[str, Any], dict[str, JsonValue]])
         problems = []
         for name, value in values.items():
             try:
-                written[name] = plain_json(read_as_output(Type(Any), value))
+                written[name] = plain_json(read_as_output(UNTYPED, value))
             except ValidationError as error:
                 problems.append(
-                    compile_problems.invalid_value(self._node_id, name, **Type(Any).refusal(error))
+                    compile_problems.invalid_value(self._node_id, name, **UNTYPED.refusal(error))
                 )
         if problems:
             raise InvalidCallError(problems)

@@ -52,6 +52,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.table import json_fallback
 from conductor._internal.types import (
+    UNTYPED,
     Choice,
     NotBlank,
     Type,
@@ -66,9 +67,6 @@ from conductor._internal.types import (
 
 from .question import as_asked
 from .type import Ask
-
-#: Explains a fault no output's type explains, such as an answer of several questions that isn't a mapping.
-_ANY = Type(Any)
 
 #: Checks an ``Ask``'s prompt, the text a person reads: a ``str``, strictly, and not blank.
 _PROMPT = TypeAdapter(NotBlank, config=ConfigDict(strict=True))
@@ -430,7 +428,7 @@ def _refusals(
             place,
             value_type.refusal(error, under=place)
             if value_type
-            else _ANY.refusal(error, under=place, exactly=True),
+            else UNTYPED.refusal(error, under=place, exactly=True),
         )
         for place, value_type in by_place.items()
     ]
@@ -478,15 +476,17 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             answer = self._without_skipped(self._outputs, answer)
         try:
             return written_as_json(
-                _ANY.id,
+                UNTYPED.id,
                 answer,
-                lambda: validate_as_json(_ANY.output_validator, answer, fallback=json_fallback),
+                lambda: validate_as_json(UNTYPED.output_validator, answer, fallback=json_fallback),
             )
         except ValidationError as error:
             raise InvalidCallError(
                 [
                     call_problems.invalid_answer(
-                        *self._loc, waiting_id=self._waiting_id, **_ANY.refusal(error, exactly=True)
+                        *self._loc,
+                        waiting_id=self._waiting_id,
+                        **UNTYPED.refusal(error, exactly=True),
                     )
                 ]
             ) from None

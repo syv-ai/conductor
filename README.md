@@ -217,7 +217,7 @@ for waiting in run.waiting:
 # Approve Bo, 5500 kr.?
 ```
 
-A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function: a template or a helper it reads from outside isn't part of it, so after changing one, call the node again with `run.with_forgotten("approve")` (`python -m conductor.about running-again`).
+A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.with_forgotten("approve")` (`python -m conductor.about running-again`).
 
 ```python
 run = run.with_answers(run.waiting[0], True).again({"csv": edited + "Eva,7000\n"})
@@ -234,7 +234,7 @@ for waiting in run.waiting:
 - [A graph inside a graph](https://github.com/syv-ai/conductor/blob/main/docs/subgraphs.md): using a whole graph as one node of another.
 - [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md): a FastAPI router from `syv-conductor-providers`, on as many workers as you run.
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
-- [`examples/`](https://github.com/syv-ai/conductor/tree/main/examples): notebooks.
+- [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): how each part of the engine works, with diagrams and examples you can step through.
 - `python -m conductor.about`: the full reference, shipped in the package. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.
 - [`CHANGELOG.md`](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md): what changed between releases.
 

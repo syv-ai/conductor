@@ -11,8 +11,11 @@ each item, and its outputs become a Series in turn. A node that takes ``Series[T
     def shout(word: str) -> str:
         return word.upper()
 
-Wired ``words`` to ``shout``, the text ``"hi there"`` calls ``shout`` twice. This package has the hint and how
-a run stores a Series. The full rules are in the reference: ``python -m conductor.about one-or-many``.
+Wired ``words`` to ``shout``, the text ``"hi there"`` calls ``shout`` twice.
+
+The files: ``type.py`` has the hint and ``SeriesType``, how conductor reads it, ``read.py`` how a Series value is
+checked, and ``stored.py`` how a run stores what a node returned for a Series output. The full rules are in the
+reference: ``python -m conductor.about one-or-many``.
 """
 
 from .stored import SeriesItems, SeriesRows, StoredSeries

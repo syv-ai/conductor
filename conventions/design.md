@@ -80,3 +80,14 @@ if isinstance(value, list):
     return "rows"
 return None
 ```
+
+## Behaviour is a value, not a flag
+
+Let what a node does say how the engine treats it, through a value it returns or raises, and never put a role or a flag on a class for the engine to read.
+
+Why: a flag beside the behaviour is a second statement of it that can disagree; the value is the behaviour itself.
+
+```python
+class Approve(Node): is_human = True            # bad: the engine reads a flag
+def approve(invoice: str) -> bool: raise Ask(...)   # good: the node raises Ask; @node(asks=True) only declares it may
+```

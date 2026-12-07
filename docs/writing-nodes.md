@@ -728,7 +728,85 @@ The call failed twice and worked the third time. `Policy` has a few more setting
 
 By default a node has no such limit, so a server with ten runs open may call it ten times at once. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
 
-A node may run another graph inside its call, as an agent runs whole graphs as its tools. [`examples/07_a_node_that_runs_graphs.ipynb`](https://github.com/syv-ai/conductor/tree/main/examples/07_a_node_that_runs_graphs.ipynb) builds one, and `python -m conductor.about retries-and-timeouts` has the rules, under "A node that runs a graph".
+## A node that runs graphs
+
+A node's function may run another graph inside its call, as an agent offers whole graphs to its model as tools. Conductor has no feature for this, and needs none: the node runs each graph with the calls a host makes. Here the run's context (see [What the host gives the run](#what-the-host-gives-the-run)) holds the model the agent talks to and a cancel event, and a scripted model stands in for a real one:
+
+```python
+import threading
+from collections.abc import Callable
+from dataclasses import field
+from typing import Any
+
+from conductor import Context, InvalidCallError
+
+
+@dataclass(frozen=True)
+class Session:
+    model: Callable[[list[dict[str, Any]]], dict[str, Any]]
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+
+agents = NodeRegistry(context_type=Session)
+
+
+@agents.node("count_words", title="Count words", description="Counts the words in a text.")
+def count_words(text: str) -> int:
+    return len(text.split())
+
+
+TOOLS = {"count_words": Graph.compile(make_graph(count_words), agents)}
+assert all(tool.is_runnable and not tool.asks for tool in TOOLS.values())
+
+
+def tool_spec(name: str, graph: Graph[Session]) -> dict[str, Any]:
+    ports = graph.inputs.values()
+    return {
+        "name": name,
+        "parameters": {
+            "type": "object",
+            "properties": {port.name: port.json_schema for port in ports},
+            "required": [port.name for port in ports if port.required],
+        },
+    }
+
+
+ToolName = Annotated[str, Param(choices=[Choice("count_words", "Count words")])]
+
+
+@agents.node("agent", title="Agent", description="Answers a question with graphs as its tools.")
+def agent(ctx: Context[Session], question: str, tools: Annotated[list[ToolName], Param(constant_only=True)]) -> str:
+    messages: list[dict[str, Any]] = [
+        {"role": "tools", "content": [tool_spec(name, TOOLS[name]) for name in tools]},
+        {"role": "user", "content": question},
+    ]
+    while "tool" in (reply := ctx.model(messages)):
+        try:
+            run = TOOLS[reply["tool"]].run(reply["arguments"], context=ctx, cancel=ctx.cancel, timeout=30)
+        except InvalidCallError as error:
+            result: object = {"problems": [problem.model_dump(mode="json") for problem in error.problems]}
+        else:
+            result = run.outputs if run.cause is None else {"problem": run.cause.model_dump(mode="json")}
+        messages.append({"role": "tool", "content": result})
+    return str(reply["answer"])
+
+
+def scripted(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    last = messages[-1]
+    if last["role"] == "user":
+        return {"tool": "count_words", "arguments": {"words": last["content"]}}
+    if "problems" in last["content"]:
+        print([problem["type"] for problem in last["content"]["problems"]])  # ['unknown_graph_input', 'missing_input']
+        return {"tool": "count_words", "arguments": {"text": messages[1]["content"]}}
+    return {"answer": f"It has {last['content']['result']} words."}
+
+
+answered = Graph.compile(make_graph(agent, constants={"agent.tools": ["count_words"]}), agents)
+session = Session(scripted)
+print(answered.run({"question": "How many words is this?"}, context=session, cancel=session.cancel).outputs)  # {'result': 'It has 5 words.'}
+```
+
+The tool graphs are compiled once, outside the function, and the agent offers only one that can run and never asks a person: nothing outside the call could answer it. `graph.inputs` describes a graph's inputs with their JSON schemas, which are the tool's parameters. The agent reads each run as a host does: arguments the graph refuses raise `InvalidCallError`, a run that ended early has its `Problem` in `run.cause`, and a complete run has its values in `run.outputs`. Each goes back to the model. The host gives the outer run the cancel event it keeps in the context, so setting it stops both runs. The rules, with how reuse treats the inner graph, are in `python -m conductor.about retries-and-timeouts`, under "A node that runs a graph".
 
 ## A node that costs nothing
 
@@ -842,7 +920,7 @@ print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'ver
 
 Only the newest version goes on the registry. A saved graph keeps running the version it names, because compiling never upgrades. The host calls `registry.upgrade` and shows the graph's author the result. To tell an editor that a version is going away, and which node to use instead, pass `deprecation=Deprecation(...)`. The rules are in `python -m conductor.about versions-and-policies`.
 
-A new version is also how a run made from a previous one stops reusing a node's results after you change something its function reads from outside, such as a template or a helper. Reuse sees only the function's own source (`python -m conductor.about running-again`).
+A new version is also how a run made from a previous one stops reusing a node's results after you change something outside its code, such as a library or a data file it opens. Reuse sees the function's source and the source of the definitions of its own package it uses, such as a prompt template or a helper, so changing one of those calls the node again by itself (`python -m conductor.about running-again`).
 
 ## Test the whole registry
 

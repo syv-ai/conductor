@@ -246,7 +246,8 @@ def subgraph(
         enrich = subgraph("enrich", title="Enrich", description="Looks up and adds the company's details.")(record)
 
     The record can be a ``GraphRecord`` or its JSON text, as for ``Graph.compile``. Text of the wrong shape raises
-    ``InvalidCallError`` with ``invalid_record`` problems.
+    ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
+    change to the caller's ``GraphRecord`` doesn't reach it.
 
     The arguments mean the same as on ``@node``. There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
@@ -462,12 +463,18 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     typo renames nothing, so the rename is refused. A version with a ``compute_added_inputs`` hook may have inputs it
     doesn't declare, so a rename of its inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
 
+    Each input of the newer version takes what at most one old input got: renaming ``a`` to ``b`` while ``b`` stays
+    ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename
+    may end at a kept output, or two at one name, since it only moves the edges out of the old one onto it.
+
     Then each input the older version had and the newer one lacks needs a rename or a ``rewrite``, which rewrites the
     constants and defaults. A dropped output needs a rename, since what has to move is the edges out of it.
 
     Raises:
         NodeDeclarationError: ``upgrade_renames_unknown``, naming each rename that starts or ends at no declared
-            port. ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
+            port. ``upgrade_renames_collide``, naming an input of the newer version that would get what two
+            old inputs got.
+            ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
     """
     older = newer.replaces
     if older is None:
@@ -503,6 +510,18 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             newer.id,
             version=newer.version,
         )
+    sources: dict[str, list[str]] = {
+        name: [name] for name in older.input_names if name not in upgrade.renamed_inputs
+    }
+    for old, new in upgrade.renamed_inputs.items():
+        sources.setdefault(new, []).append(old)
+    for onto, ending_there in sources.items():
+        if len(ending_there) > 1:
+            raise NodeDeclarationError(
+                declaration_problems.upgrade_renames_collide(onto=onto, old=sorted(ending_there)),
+                newer.id,
+                version=newer.version,
+            )
     unexplained = gone_outputs(older, newer)
     if newer.upgrade.rewrite is None:
         unexplained |= gone_inputs(older, newer)

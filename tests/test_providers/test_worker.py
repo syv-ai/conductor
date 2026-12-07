@@ -115,6 +115,51 @@ async def test_a_run_created_from_a_previous_one_of_an_earlier_version_of_its_gr
         assert calls == ["square 0", "square 1", "square 2", "add 0", "add 1", "add 4"]
 
 
+async def test_a_waiting_run_moves_onto_an_edited_record_as_a_new_run_from_it_and_the_old_one_is_cancelled() -> (
+    None
+):
+    """A host moves a waiting run onto an edited record with ``create(..., previous=)``, then cancels the old run.
+
+    The new run asks nothing it was answered, its question waits under the old waiting id, and the old run, cancelled,
+    keeps its own record and question.
+    """
+    registry, store, calls = NodeRegistry(), MemoryStore(), []
+
+    @registry.node("names", title="Names", description="For a test.")
+    def names(text: str) -> Series[str]:
+        return text.split()
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(name: str) -> bool:
+        calls.append(name)
+        raise Ask(f"Pay {name}?")
+
+    @registry.node("tally", title="Tally", description="For a test.")
+    def tally(approved: Series[bool], prefix: str) -> str:
+        return f"{prefix}{sum(approved)} of {len(approved)}"
+
+    def drawn(prefix: str) -> GraphRecord:
+        return make_graph(names, approve, tally, constants={"tally.prefix": prefix})
+
+    worker = _worker(store, registry)
+    async with worker.serving():
+        old = await _started(worker, drawn("v1: "), {"text": "ida bo"})
+        first_waiting = (await store.ended(old)).waiting[0].id
+        await worker.answer(old, {first_waiting: True}, allows=EVERY_RUN)
+        still_waiting = [w.id for w in (await store.ended(old)).waiting]
+        calls.clear()
+
+        moved = await _started(worker, drawn("v2: "), {"text": "ida bo"}, previous=old)
+        assert (await store.ended(moved)).status == "waiting"
+        await worker.cancel(old, allows=EVERY_RUN)
+        cancelled = await store.ended(old)
+
+        assert calls == [] and [w.id for w in (await store.ended(moved)).waiting] == still_waiting
+        assert (cancelled.status, [w.id for w in cancelled.waiting]) == ("cancelled", still_waiting)
+        await worker.answer(moved, {still_waiting[0]: False}, allows=EVERY_RUN)
+        assert (await store.ended(moved)).outputs == {"result": "v2: 1 of 2"} and calls == []
+
+
 def _registry_that_drops_old() -> tuple[
     NodeRegistry[Any], NodeRegistry[Any], GraphRecord, GraphRecord
 ]:
@@ -2005,7 +2050,7 @@ async def test_a_reply_queued_for_a_run_whose_saved_run_cant_be_loaded_is_refuse
     left = left_running(
         "left", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="a-dead-worker"
     )
-    await store.create(dataclasses.replace(left, run='{"graph": "not this graph"}'))
+    await store.create(dataclasses.replace(left, run='{"format": 1, "graph": "not this graph"}'))
     assert (await worker.answer("left", {waiting_id: True}, allows=EVERY_RUN)).status == "running"
 
     async with worker.serving():

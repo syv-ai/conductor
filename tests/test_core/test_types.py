@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Dict, Literal, NotRequired, Tuple, TypedDict  # noqa: UP035
 from uuid import UUID
 
 import polars as pl
@@ -1382,3 +1382,164 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
     assert unknown.problems[0].ctx["outputs"] == ["make.result.value"]
+
+
+@pytest.mark.parametrize(
+    ("given", "takes", "value", "seen"),
+    [
+        (tuple[str, str, str], tuple[int, ...], ("a", "b", "c"), ["type_mismatch"]),
+        (tuple[str], tuple[int, int], ("a",), ["type_mismatch"]),
+        (tuple[int, int, int], tuple[int, int], (1, 2, 3), ["type_mismatch"]),
+        (tuple[int, int], tuple[int, ...], (1, 2), 2),
+        (tuple[int, ...], tuple[float, ...], (1, 2, 3), 3),
+        (tuple[int, str], tuple[int | str, ...], (1, "a"), 2),
+        (tuple[int, ...], tuple[int, int], (1, 2), 2),
+        (tuple[int, ...], tuple[int, int], (1, 2, 3), "invalid_edge_value"),
+        (tuple[int, ...], tuple[str, str], (1, 2), ["type_mismatch"]),
+        (tuple[int, int], tuple[()], (1, 2), ["type_mismatch"]),
+        (tuple[()], tuple[()], (), 0),
+        (tuple[int, int], Tuple, (1, 2), 2),
+        (Tuple, tuple[int, int], (1, 2), 2),
+    ],
+    ids=[
+        "texts into any number of numbers",
+        "one item into two",
+        "three items into two",
+        "two items into any number",
+        "any number into any number",
+        "each item fits the one repeated",
+        "any number into two, given two",
+        "any number into two, given three",
+        "any number of numbers into two texts",
+        "two items into none",
+        "none into none",
+        "two items into a bare typing.Tuple",
+        "a bare typing.Tuple into two items",
+    ],
+)
+def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
+    given: Any, takes: Any, value: tuple[Any, ...], seen: Any
+) -> None:
+    """A fixed tuple holds exactly its items; ``tuple[X, ...]`` holds any number of ``X``.
+
+    Tuples of different lengths were always taken, so ``tuple[str, str, str]`` into ``tuple[int, ...]`` compiled and
+    the node was given texts, while ``tuple[int, int]`` was refused by ``tuple[int, ...]``. A tuple of any length
+    may go to a fixed one, and its length is checked on each call.
+    """
+
+    def make() -> Any:
+        return value
+
+    make.__annotations__ = {"return": given}
+
+    def use(xs: Any) -> int:
+        return len(xs)
+
+    use.__annotations__ = {"xs": takes, "return": int}
+    mk, user = _declared("mk", make), _declared("use", use)
+    graph = Graph.compile(
+        make_graph(mk, user, edges=[("mk.result", "use.xs")]), registry_of(mk, user)
+    )
+    if isinstance(seen, list):
+        assert [problem.type for problem in graph.problems] == seen
+        return
+    assert graph.problems == []
+    run = graph.run({}).resume()
+    if isinstance(seen, int):
+        assert run.results["use"]["result"] == seen
+    else:
+        assert (run.status, run.cause.type) == ("failed", seen)
+
+
+def test_a_node_declared_to_return_a_bare_typing_tuple_returns_any_tuple() -> None:
+    """A node declared ``-> typing.Tuple`` returns any tuple, as one declared ``-> tuple`` does.
+
+    ``typing.Tuple``'s origin is ``tuple`` and its arguments are ``()``, as ``tuple[()]``'s are, so it was read as
+    the empty tuple, and its node failed its own output check on ``(1, 2)``.
+    """
+
+    def pair() -> Tuple:
+        return (1, 2)
+
+    made = _declared("pair", pair)
+    run = Graph.compile(make_graph(made), registry_of(made)).run({})
+    assert run.status == "complete"
+    assert run.results["pair"]["result"] == (1, 2)
+
+
+def test_a_field_of_a_bare_typing_dict_wires_as_one_of_a_dict() -> None:
+    """An edge from a key of an output declared ``-> typing.Dict`` compiles and runs, as from ``-> dict``.
+
+    ``typing.Dict``'s arguments are ``()``, so it was read as a ``dict`` whose value type is its second argument,
+    and compiling failed with an ``IndexError``.
+    """
+
+    def lookup() -> Dict:
+        return {"name": "Ida"}
+
+    def greet(name: str) -> str:
+        return f"Hi {name}"
+
+    made, user = _declared("lookup", lookup), _declared("greet", greet)
+    graph = Graph.compile(
+        make_graph(made, user, edges=[("lookup.result.name", "greet.name")]),
+        registry_of(made, user),
+    )
+    assert graph.problems == []
+    assert graph.run({}).results["greet"]["result"] == "Hi Ida"
+
+
+_A_NODE_WITH_A_SERIES_OF_A_LITERAL = """
+import sys
+from typing import Literal
+
+from conductor import Graph, NodeRegistry, Run, Series, make_graph
+
+calls = []
+registry = NodeRegistry()
+
+if sys.argv[2] == "earlier":
+    # Python's typing cache counts Literal["s", "m"] equal to Literal["m", "s"], so the Series below is this one
+    @registry.node("other", title="Other", description="For a test.")
+    def other(sizes: Series[Literal["s", "m"]]) -> int:
+        return 0
+
+
+@registry.node("count", title="Count", description="For a test.")
+def count(sizes: Series[Literal["m", "s"]]) -> int:
+    calls.append(sizes)
+    return len(sizes)
+
+
+graph = Graph.compile(make_graph(count), registry)
+if sys.argv[2] == "alone":
+    open(sys.argv[1], "w").write(graph.run({"sizes": ["m", "s"]}).to_json())
+else:
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"sizes": ["m", "s"]})
+    print(again.outputs, "calls:", len(calls))
+"""
+
+
+def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_literal_was_first_written_in(
+    tmp_path: Any,
+) -> None:
+    """A ``Literal``'s values are in a call's hash in one order, whichever order Python's typing cache gives them in.
+
+    ``Series[Literal["m", "s"]]`` is the ``Series[Literal["s", "m"]]`` made earlier in the process, values in that
+    order, so a run saved where it came first was called again where the other did.
+    """
+    import subprocess
+    import sys
+
+    program, saved = tmp_path / "count.py", tmp_path / "run.json"
+    program.write_text(_A_NODE_WITH_A_SERIES_OF_A_LITERAL)
+    for order, printed in (("alone", ""), ("earlier", "{'result': 2} calls: 0\n")):
+        child = subprocess.run(
+            [sys.executable, str(program), str(saved), order],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert child.returncode == 0, child.stderr
+        assert child.stdout == printed

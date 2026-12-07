@@ -22,6 +22,7 @@ from . import call_problems, compile_problems, declaration_problems, run_problem
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
 from .errors import (
+    LOGGER,
     OWN_MESSAGE,
     ExternalError,
     InvalidCallError,
@@ -45,6 +46,7 @@ __all__ = [
     "DECLARATION_PROBLEMS",
     "ExternalError",
     "InvalidCallError",
+    "LOGGER",
     "NodeDeclarationError",
     "NodeError",
     "OWN_MESSAGE",

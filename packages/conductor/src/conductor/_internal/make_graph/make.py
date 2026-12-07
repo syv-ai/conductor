@@ -111,7 +111,7 @@ def make_graph(
             ``graph_input_given_two_defaults``: ``defaults=`` gives two inputs of one graph input different
             defaults, and a graph input has one.
             ``input_given_two_ways``: one input is given two of a constant, a graph input and edges, such as an
-            edge in ``edges`` and a graph input in ``inputs``.
+            edge in ``edges`` and a graph input in ``inputs``, or is named under two graph inputs in ``inputs``.
             ``invalid_record``: the record itself is refused. For example, an edge is written twice, one id is
             given to two nodes, or a name isn't a valid name.
             ``not_a_chain``: there are no ``edges``, and the nodes can't be chained. The automatic graph
@@ -136,7 +136,8 @@ def make_graph(
     definitions = _by_id(arguments["nodes"], problems)
     constant_of = _values_by_place("constants", arguments["constants"], definitions, problems)
     default_of = _values_by_place("defaults", arguments["defaults"], definitions, problems)
-    named_of = _named_inputs(arguments["inputs"], definitions, problems)
+    names_of = _named_inputs(arguments["inputs"], definitions, problems)
+    named_of = {place: names[0] for place, names in names_of.items()}
     # A chain with a gap, or an edge that can't be written, leaves inputs unwired and outputs unread. The automatic
     # graph inputs and outputs made from those would clash for that alone. So no automatic inputs are made then,
     # and automatic outputs only for the last node of a chain; inputs=, outputs= and defaults= are still checked.
@@ -180,16 +181,13 @@ def make_graph(
         node_id, name = place
         # an input gets one thing: a constant, a graph input or the edges into it
         kinds = [kind for kind in (constant_of, graph_input_of, sources_of) if place in kind]
-        if len(kinds) > 1:
+        names = names_of.get(place, [])
+        if len(kinds) > 1 or len(names) > 1:
             ways = [
-                way
-                for way, given in (
-                    ("constants", constant_of),
-                    ("defaults", default_of),
-                    ("inputs", named_of),
-                    ("edges", sources_of),
-                )
-                if place in given
+                *(["constants"] if place in constant_of else []),
+                *(["defaults"] if place in default_of else []),
+                *(["inputs"] if len(names) == 1 else [f'inputs["{name}"]' for name in names]),
+                *(["edges"] if place in sources_of else []),
             ]
             problems.append(
                 call_problems.input_given_two_ways(
@@ -308,19 +306,22 @@ def _named_inputs(
     named: Mapping[str, Sequence[str]],
     definitions: Mapping[str, NodeDefinition],
     problems: list[Problem],
-) -> dict[tuple[str, str], str]:
-    """Returns the graph input that ``make_graph``'s ``inputs`` gives each input, keyed by place.
+) -> dict[tuple[str, str], list[str]]:
+    """Returns the graph inputs that ``make_graph``'s ``inputs`` names each input under, keyed by place.
 
-    ``inputs={"line": ["strip.line", "shout.line"]}`` gives ``{("strip", "line"): "line", ("shout", "line"):
-    "line"}``. A place that ``_place`` refuses is left out, and its problem goes to ``problems``.
+    ``inputs={"line": ["strip.line", "shout.line"]}`` gives ``{("strip", "line"): ["line"], ("shout", "line"):
+    ["line"]}``. A place that ``_place`` refuses is left out, and its problem goes to ``problems``. A place named
+    under two graph inputs keeps both, in the order ``inputs`` gives them, so ``input_given_two_ways`` names each.
     """
-    named_of: dict[tuple[str, str], str] = {}
+    names_of: dict[tuple[str, str], list[str]] = {}
     for name, texts in named.items():
         for text in texts:
             place = _place(text, ("inputs", name), definitions, problems)
-            if place is not None:
-                named_of[(place[0], place[1])] = name
-    return named_of
+            if place is not None and name not in (
+                names := names_of.setdefault((place[0], place[1]), [])
+            ):
+                names.append(name)
+    return names_of
 
 
 def _graph_inputs(

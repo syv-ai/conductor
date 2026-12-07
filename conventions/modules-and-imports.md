@@ -2,9 +2,9 @@
 
 ## A concept is a package
 
-Put each concept of `_internal/` in its own package, its surface in `__init__.py` with `__all__`, and name its files by job (`type.py` the class, `read.py` its schema for untyped data, `write.py` its JSON form, `stored.py` how a run stores it, `describe.py` what a host is shown, `validator.py` its validators) or by the noun they are about.
+Put each concept of `_internal/` in its own package, its surface in `__init__.py` with `__all__`, and name its files by job (`type.py` the class, `read.py` its schema for untyped data, `write.py` its JSON form, `stored.py` how a run stores it, `describe.py` what a host is shown, `validator.py` its validators) or by the noun they are about. A file exists only when the concept has that job. A concept with one job is one file, not a package, and a class whose methods share its state stays one file.
 
-Why: a few large files mix many jobs; a package per concept lets each module have one reason to change.
+Why: a few large files mix many jobs; a package per concept lets each module have one reason to change, and a file or package with no job of its own is one more place to look.
 
 ```text
 Bad:  _internal/node_definition.py holds the declaration, the definition, its policy and its palette form.
@@ -13,12 +13,13 @@ Good: _internal/node/declare.py, type.py, policy.py, describe.py.
 
 ## Imports go through a package's surface
 
-Import another package only through its `__init__.py` and only from a lower layer, your own package's modules by a relative name, never `*`, a name with a leading underscore from another module or an attribute with one from another package, and register nothing at import.
+Import another package only through its `__init__.py`, only a name its `__all__` lists, and only from a lower layer; your own package's modules by a relative name; never `*`, a name with a leading underscore from another module or an attribute with one from another package; and register nothing at import. `_internal` imports no public module, and code outside the core imports only the public modules.
 
-Why: a module that reaches into another package's files ties the two together and mixes layers.
+Why: a module that reaches into another package's files, or takes a name its surface doesn't list, ties the two together and mixes layers.
 
 ```python
 from conductor._internal.run.outcome import Done   # bad: a file inside another package
+from conductor.widgets import Widget               # bad: in _internal/, a public module
 from conductor._internal.run import Done           # good; inside run/: from .outcome import Done
 ```
 

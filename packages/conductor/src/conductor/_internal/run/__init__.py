@@ -25,6 +25,9 @@ The files, roughly in the order a run uses them:
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
   and ``ForgetValidator``, which checks the node ids a host gives ``run.with_forgotten``.
 - ``json/``: saving a run as JSON and reading it back.
+
+Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's
+``RunOutcomes`` and the parts it reads, never the ``Run``.
 """
 
 from .asked import Asked

@@ -516,14 +516,15 @@ graph = Graph.compile(record, registry)</pre>
     <div class="stack">
       <p class="eyebrow">A run as JSON</p>
       <h2 id="saved-text-h">The finished run as saved</h2>
-      <p class="muted">This run was made on <code>"a\nb\nc"</code> and then saved. <code>to_json()</code> writes it on one line; the sample prints its length first. The sample prints it with <code>dumps</code>, a small helper that indents by 2 and keeps a list that fits on one line on one line. Each entry under <code>fingerprints</code> is a call's fingerprint, taken when the call was made: a hash of the node's code fingerprint and the call's arguments. The code fingerprint hashes the node's id, version, ports, <a href="series-and-tables.html#loop">loops</a> and whether it asks, with the function's parsed source, so it is the same on any Python version. So is the graph fingerprint, which holds no code.</p>
+      <p class="muted">This run was made on <code>"a\nb\nc"</code> and then saved. <code>to_json()</code> writes it on one line; the sample prints its length first. Its <code>format</code> comes first: a conductor that writes runs in another format refuses it as <code>saved_run_of_another_format</code>, so a save from another version is told apart from a broken one. The sample prints it with <code>dumps</code>, a small helper that indents by 2 and keeps a list that fits on one line on one line. Each entry under <code>fingerprints</code> is a call's fingerprint, taken when the call was made: a hash of the node's code fingerprint and the call's arguments. The code fingerprint hashes the node's id, version, ports, <a href="series-and-tables.html#loop">loops</a> and whether it asks, with the function's parsed source, so it is the same on any Python version. So is the graph fingerprint, which holds no code.</p>
       <pre data-lang="py">run = graph.run({"text": "a\nb\nc"})
 saved = run.to_json()
 print(len(saved))
 print(dumps(json.loads(saved)))</pre>
     </div>
-    <pre data-lang="json" class="out cols">547
+    <pre data-lang="json" class="out cols">558
 {
+  "format": 1,
   "graph": "834e65c8c11714cd",
   "ended_early": null,
   "max_items": null,
@@ -829,11 +830,11 @@ print(took(), fourth.outputs)</pre>
     </div>
     <figure>
       <div class="diagram">
-        <svg viewBox="0 0 560 300" style="min-width:560px" role="img" aria-label="The code fingerprint hashes the node's id, version, function code, port types, loops and asks. The call fingerprint hashes the code fingerprint with the call's arguments as JSON with sorted keys. A call looks up that fingerprint among the previous run's outcomes.">
+        <svg viewBox="0 0 560 300" style="min-width:560px" role="img" aria-label="The code fingerprint hashes the node's id, version, function code with the code it uses from its own package, port types, loops and asks. The call fingerprint hashes the code fingerprint with the call's arguments as JSON with sorted keys. A call looks up that fingerprint among the previous run's outcomes.">
           <defs><marker id="ch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="d-head" d="M0 0 L10 5 L0 10 z"/></marker></defs>
           <text class="d-title" x="16" y="22">what the call is matched by · the node's code</text>
           <rect class="d-box" x="16" y="32" width="528" height="56" rx="8"/>
-          <text class="d-sub" x="30" y="54">id · version · the function's parsed source (no name, comments or docstrings)</text>
+          <text class="d-sub" x="30" y="54">id · version · parsed source (no comments, docstrings) · the source it uses from its package</text>
           <text class="d-sub" x="30" y="72">its inputs' and outputs' types, and which outputs are branches · its loops · asks</text>
           <path class="d-edge" d="M130 92 L 130 120" marker-end="url(#ch)"/>
           <text class="d-title" x="16" y="140">call fingerprint · 24 hex · kept on the outcome</text>

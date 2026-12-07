@@ -312,7 +312,7 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
 
 def test_a_node_already_at_its_latest_version_returns_the_graph_unchanged():
     graph = _graph(version=3)
-    assert _registry().upgrade(graph, "r") is graph
+    assert _registry().upgrade(graph, "r") == graph
 
 
 def _versions_of_summed(kind: str, upgrade: Upgrade | None):
@@ -1106,3 +1106,127 @@ def test_a_rewrite_giving_a_value_to_an_input_with_edges_or_a_graph_input_is_ref
         "the Upgrade of 'fed' to version 2",
     )
     assert problem.msg.endswith("Fix the Upgrade of 'fed' to version 2.")
+
+
+@dataclass(frozen=True)
+class _AB:
+    a: Txt
+    b: Txt
+
+
+@dataclass(frozen=True)
+class _BC:
+    b: Txt
+    c: Txt
+
+
+def _takes_a_b(a: Txt, b: Txt) -> Txt:
+    return a
+
+
+def _takes_b_c(b: Txt, c: Txt = Txt("")) -> Txt:
+    return b
+
+
+def _gives_a_b() -> _AB:
+    return _AB(Txt(""), Txt(""))
+
+
+def _gives_b_c() -> _BC:
+    return _BC(Txt(""), Txt(""))
+
+
+def test_an_input_rename_onto_an_input_the_replaced_version_keeps_is_refused_where_it_is_declared():
+    """Version 1 has ``a`` and ``b``, and version 2 ``b`` and ``c``. Renaming ``a`` to ``b`` gives ``b`` two values.
+
+    Upgrading ``{a: graph input x, b: graph input y}`` gave ``{b: graph input y}``: the rename was lost and graph
+    input ``x`` was deleted, with no error. So the rename is refused where it is declared. An output renamed onto a
+    kept output only moves its edges there, so it is taken.
+    """
+    with pytest.raises(NodeDeclarationError) as raised:
+        node(
+            "ab",
+            title="Newer",
+            description="For a test.",
+            replaces=node("ab", title="Older", description="For a test.")(_takes_a_b),
+            upgrade=Upgrade(renamed_inputs={"a": "b"}),
+        )(_takes_b_c)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.loc, problem.ctx) == (
+        "upgrade_renames_collide",
+        ("ab",),
+        {"onto": "b", "old": ["a", "b"]},
+    )
+    merged = node(
+        "ab",
+        title="Newer",
+        description="For a test.",
+        replaces=node("ab", title="Older", description="For a test.")(_gives_a_b),
+        upgrade=Upgrade(renamed_outputs={"a": "b"}),
+    )(_gives_b_c)
+    assert merged.output_names == ("b", "c")
+
+
+def test_a_swap_of_two_inputs_and_two_outputs_moves_each_to_the_other():
+    def swap_v1(a: Txt, b: Txt) -> _AB:
+        return _AB(a, b)
+
+    @node(
+        "swap",
+        title="Swap",
+        description="For a test.",
+        replaces=node("swap", title="Swap v1", description="For a test.")(swap_v1),
+        upgrade=Upgrade(renamed_inputs={"a": "b", "b": "a"}, renamed_outputs={"a": "b", "b": "a"}),
+    )
+    def swap(a: Txt, b: Txt) -> _AB:
+        return _AB(a, b)
+
+    registry = registry_of(echo, swap)
+    graph = GraphRecord.model_validate(
+        {
+            "nodes": {
+                "s": {
+                    "node": "swap",
+                    "version": 1,
+                    "inputs": {"a": {"constant": "one"}, "b": {"constant": "two"}},
+                },
+                "e": {
+                    "node": "echo",
+                    "inputs": {"text": {"sources": [{"node": "s", "output": "a"}]}},
+                },
+            }
+        }
+    )
+
+    upgraded = registry.upgrade(graph, "s")
+
+    assert _inputs(upgraded, "s") == {"b": {"constant": "one"}, "a": {"constant": "two"}}
+    assert _inputs(upgraded, "e") == {"text": {"sources": [{"node": "s", "output": "b"}]}}
+
+
+def test_two_inputs_renamed_onto_one_new_name_are_refused_where_it_is_declared():
+    """Renaming ``a`` and ``b`` both to ``c`` gives ``c`` two values.
+
+    Upgrading ``{a: graph input x, b: graph input y}`` gave ``{c: graph input y}``: graph input ``x`` was deleted,
+    with no error. So the renames are refused where they are declared.
+    """
+
+    def joined(c: Txt) -> Txt:
+        return c
+
+    with pytest.raises(NodeDeclarationError) as raised:
+        node(
+            "ab",
+            title="Newer",
+            description="For a test.",
+            replaces=node("ab", title="Older", description="For a test.")(_takes_a_b),
+            upgrade=Upgrade(renamed_inputs={"a": "c", "b": "c"}),
+        )(joined)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.loc, problem.ctx) == (
+        "upgrade_renames_collide",
+        ("ab",),
+        {"onto": "c", "old": ["a", "b"]},
+    )
