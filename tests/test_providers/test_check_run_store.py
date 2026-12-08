@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from conductor import NodeRegistry
@@ -20,7 +21,7 @@ from conductor_providers.fastapi import RunChanges, StoredRun, Worker
 from conductor_providers.fastapi.testing import check_run_store
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import MemoryStore
+from tests.test_providers.in_memory import MemoryStore, asking
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
@@ -29,9 +30,8 @@ async def test_the_store_in_memory_does_all_the_worker_relies_on() -> None:
     assert await check_run_store(MemoryStore()) == []
 
 
-async def test_the_pages_test_of_its_sqlite_store_passes(
-    monkeypatch: MonkeyPatch, tmp_path: Path
-) -> None:
+def _store_section(monkeypatch: MonkeyPatch) -> ModuleType:
+    """The Python of the page's section on writing a store, run as one module."""
     text = PAGE.read_text()
     section = text[text.index("## Writing a store") : text.index("## The smallest app")]
     page = ModuleType("serving_runs_page")
@@ -44,8 +44,34 @@ async def test_the_pages_test_of_its_sqlite_store_passes(
         ),
         page.__dict__,
     )  # noqa: S102
+    return page
 
-    await page.test_run_store(tmp_path)
+
+async def test_the_pages_test_of_its_sqlite_store_passes(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    await _store_section(monkeypatch).test_run_store(tmp_path)
+
+
+async def test_the_pages_store_reads_what_waits_from_the_outcome_by_its_public_type(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    page = _store_section(monkeypatch)
+    store = page.WaitingSinceStore(str(tmp_path / "waiting.db"))
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
+    anyone = lambda metadata: True  # noqa: E731
+
+    async with worker.serving():
+        created = await worker.create(graph, inputs, {"user": "anna"}, allows=anyone)
+        await worker.resume(created.id, allows=anyone)
+        async with asyncio.timeout(10):
+            while (await worker.read(created.id, allows=anyone)).status != "waiting":
+                await asyncio.sleep(0.01)
+
+    noted = await store.sql("SELECT run_id, waiting_id FROM waiting_since")
+    assert noted == [(created.id, waiting_id)]
 
 
 async def test_runs_of_the_hosts_own_in_the_store_are_left_out() -> None:
