@@ -46,8 +46,9 @@ class StoredRun:
     """One run as the store keeps it.
 
     A store acts on ``id``, ``rev``, ``owner`` and ``lease_until``. ``status`` and ``metadata`` are columns for the
-    host's own queries. The other four are text the router writes and reads, which a store only keeps. ``id``,
-    ``graph`` and ``metadata`` are written once, by ``create``, and no ``update`` changes them.
+    host's own queries. The other four are text the router writes and reads, which a store keeps. Of those, a store
+    may read ``outcome``, as a ``RunOutcome``. ``id``, ``graph`` and ``metadata`` are written once, by ``create``, and
+    no ``update`` changes them.
 
     ``graph``, ``metadata``, ``run``, ``state`` and ``outcome`` are JSON, and so is an event's body. A store may keep
     them in any form that reads back as the same JSON value, such as a Postgres ``jsonb`` column, which orders keys and

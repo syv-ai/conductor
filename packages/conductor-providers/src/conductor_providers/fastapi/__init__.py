@@ -14,7 +14,7 @@ worker that died, and a worker that shuts down hands its runs back.
 
 from conductor_providers.fastapi.problems import SERVING_PROBLEMS
 from conductor_providers.fastapi.router import RefusalRoute, run_router
-from conductor_providers.fastapi.state import RunView
+from conductor_providers.fastapi.state import RunOutcome, RunView
 from conductor_providers.fastapi.store import RunChanges, RunStore, StoredRun, StoreFailedError
 from conductor_providers.fastapi.worker import Worker
 
@@ -27,5 +27,6 @@ __all__ = [
     "RunChanges",
     "StoreFailedError",
     "RunView",
+    "RunOutcome",
     "SERVING_PROBLEMS",
 ]
