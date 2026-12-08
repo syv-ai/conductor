@@ -604,7 +604,7 @@ body { margin: 0; }
   <div class="section-head">
     <p class="eyebrow">store.py, state.py</p>
     <h2 id="row-h">A run is one row</h2>
-    <p class="muted">A run is kept as one <code>StoredRun</code> of text and numbers, so any database holds it. What is inside <code>state</code> and <code>outcome</code> is internal. Tap a column.</p>
+    <p class="muted">A run is kept as one <code>StoredRun</code> of text and numbers, so any database holds it. What is inside <code>state</code> is internal; <code>outcome</code> reads as the public <code>RunOutcome</code>. Tap a column.</p>
   </div>
   <div class="row-grid">
     <div class="cols" id="cols">
@@ -1363,7 +1363,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   /* names the page marks internal wherever a caption writes them in backticks */
-  const INTERNAL = new Set(["HeldRun", "GuardedStore", "StoreFailedError", "RunState", "RunOutcome", "STATUS"]);
+  const INTERNAL = new Set(["HeldRun", "GuardedStore", "StoreFailedError", "RunState", "STATUS"]);
   /* backticks become code, and only [text](a page of the series) becomes a link; the rest stays escaped */
   const code = (t) => esc(t).replace(/`([^`]+)`/g, (m, n) => INTERNAL.has(n) ? '<code class="int" title="Internal">' + n + "</code>" : "<code>" + n + "</code>")
     .replace(/\[([^\]]+)\]\(([a-z0-9-]+\.html(?:#[\w-]+)?)\)/g, '<a href="$2">$1</a>');
@@ -1411,7 +1411,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
     { id: "graph", g: "json", what: "The [`GraphRecord`](graph-record-and-compiling.html#record) the run is of, as JSON. Written once by `create`.", writes: "`create` only.", reads: "Every load, as `Graph.compile(row.graph, nodes)`, [compiling](graph-record-and-compiling.html#compiling) it again." },
     { id: "run", g: "json", what: "[`run.to_json()`](saved-runs-and-reuse.html#saved), the last [checkpoint](running-and-streaming.html#checkpoint) while the run is running and the whole run once it stops.", writes: "`create`, each checkpoint, the end of a resume call that returned a run, a decline given with no resume call, and a claim that changed the run (answers given, ceiling raised).", reads: "Every load, as `Run.from_json(row.run, graph)`." },
     { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked. It is small however large the run is.", writes: "`create`, claims, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
-    { id: "outcome", g: "json", int: true, what: "A `RunOutcome` with what waits for a person, the outputs once complete, and the [progress](running-and-streaming.html#start). It can be megabytes.", writes: "`create`, then each time the run stops running, and its progress with each checkpoint.", reads: "`read` and every action's answer, as part of the `RunView`." },
+    { id: "outcome", g: "json", what: "A `RunOutcome` with what waits for a person, the outputs once complete, and the [progress](running-and-streaming.html#start). It can be megabytes.", writes: "`create`, then each time the run stops running, and its progress with each checkpoint.", reads: "`read` and every action's answer, as part of the `RunView`. Your store may read it too, as `RunOutcome.model_validate_json(...)`." },
   ];
   const panel = $("#col-panel");
   function pick(id) {

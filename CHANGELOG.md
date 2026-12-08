@@ -4,7 +4,13 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-Ships as 2.0.0, a new major. The node contract, the graph record, compiling and the engine are each replaced, and no alias keeps a 1.x name alive. Conductor depends on `polars>=2.0`, `pydantic>=2.14.2,<2.15` (2.14 is the first to export `MISSING`, which a record without a value is written with, and 2.14.2 the first that unpickles a `ValidationError` with an error type of its own, as an `InvalidCallError`'s are; below 2.15, since conductor walks the core schemas pydantic builds, whose contents pydantic's version policy lets a minor release change, and relies on two undocumented behaviours; a weekly CI job runs the suite against the newest pydantic, prereleases included, installed past the cap, and says when to move the cap) and `typing-extensions>=4.16`; `conductor-nodes` and `conductor-providers` ask for the same `pydantic>=2.14.2` and take the cap from the conductor they pin. The README walks through the design, and `python -m conductor.about` has every rule.
+## [2.0.1]
+
+- **`conductor_providers.fastapi.RunOutcome` is public (additive).** A `RunStore` may read a row's `outcome` in its `update`, as `RunOutcome.model_validate_json(changes["outcome"])`, such as to note when each question started waiting. It has `waiting`, `outputs` and `progress`. `docs/serving-runs.md` has the recipe.
+
+## [2.0.0]
+
+A new major. The node contract, the graph record, compiling and the engine are each replaced, and no alias keeps a 1.x name alive. Conductor depends on `polars>=2.0`, `pydantic>=2.14.2,<2.15` (2.14 is the first to export `MISSING`, which a record without a value is written with, and 2.14.2 the first that unpickles a `ValidationError` with an error type of its own, as an `InvalidCallError`'s are; below 2.15, since conductor walks the core schemas pydantic builds, whose contents pydantic's version policy lets a minor release change, and relies on two undocumented behaviours; a weekly CI job runs the suite against the newest pydantic, prereleases included, installed past the cap, and says when to move the cap) and `typing-extensions>=4.16`; `conductor-nodes` and `conductor-providers` ask for the same `pydantic>=2.14.2` and take the cap from the conductor they pin. The README walks through the design, and `python -m conductor.about` has every rule.
 
 What changes in how you work, before the name-by-name tables:
 
@@ -803,7 +809,9 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v1.12.2...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1
+[2.0.0]: https://github.com/syv-ai/conductor/compare/v1.12.2...v2.0.0
 [1.12.2]: https://github.com/syv-ai/conductor/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/syv-ai/conductor/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/syv-ai/conductor/compare/v1.11.0...v1.12.0

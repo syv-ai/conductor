@@ -4,7 +4,8 @@ A row's ``state`` is ``RunState``: where the run is, the replies queued while it
 small however large the run is. So queuing an answer or asking a cancel writes only it and the row's ``status``,
 though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
 person, the outputs, and how far the run is. It can be megabytes, so it is written only when the run stops and with
-each checkpoint. A store keeps both as text and never reads them.
+each checkpoint. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any
+release; it may read ``outcome``, as a ``RunOutcome``, which is public.
 
 Every change of a state is a method here that returns a new state, so a test can call it on a ``Run`` with no store
 at all. The two that take a run, ``ended_with`` and ``failed``, also return the row's ``run`` and ``outcome`` to write
@@ -41,6 +42,9 @@ _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
 
 class RunOutcome(BaseModel):
     """What a reader gets of a run without loading it: a row's ``outcome``, as JSON.
+
+    A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
+    to note when each question started waiting.
 
     Attributes:
         waiting: What waits for a person.

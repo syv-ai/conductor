@@ -111,6 +111,35 @@ async def test_run_store(tmp_path: Path) -> None:
     assert await check_run_store(SqliteRunStore(str(tmp_path / "check.db"))) == []
 ```
 
+### Reading what waits
+
+Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release.
+
+Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait:
+
+```python
+import time
+
+from conductor_providers.fastapi import RunOutcome
+
+
+class WaitingSinceStore(SqliteRunStore):
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        with closing(self.connect()) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS waiting_since"
+                " (run_id TEXT, waiting_id TEXT, since REAL, PRIMARY KEY (run_id, waiting_id))"
+            )
+
+    async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
+        written = await super().update(run_id, rev, changes, event)
+        if written and "outcome" in changes:  # a question that waits on is noted once, when it first waits
+            for waiting in RunOutcome.model_validate_json(changes["outcome"]).waiting:
+                await self.sql("INSERT OR IGNORE INTO waiting_since VALUES (?, ?, ?)", run_id, waiting.id, time.time())
+        return written
+```
+
 ## The smallest app
 
 With a store in hand, you need two more things: a worker, which does the real work, and the router, which puts routes in front of it.
