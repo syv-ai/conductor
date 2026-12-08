@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.0.1]
+
 - **`conductor_providers.fastapi.RunOutcome` is public (additive).** A `RunStore` may read a row's `outcome` in its `update`, as `RunOutcome.model_validate_json(changes["outcome"])`, such as to note when each question started waiting. It has `waiting`, `outputs` and `progress`. `docs/serving-runs.md` has the recipe.
 
 ## [2.0.0]
@@ -807,7 +809,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/syv-ai/conductor/compare/v1.12.2...v2.0.0
 [1.12.2]: https://github.com/syv-ai/conductor/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/syv-ai/conductor/compare/v1.12.0...v1.12.1

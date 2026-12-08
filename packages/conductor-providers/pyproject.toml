@@ -1,6 +1,6 @@
 [project]
 name = "syv-conductor-providers"
-version = "2.0.0"
+version = "2.0.1"
 description = "Conductor served over HTTP: a FastAPI router that starts, follows, answers, resumes and cancels runs on several workers."
 requires-python = ">=3.12"
 authors = [{ name = "Syvai", email = "billy@syv.ai" }]
@@ -16,7 +16,7 @@ classifiers = [
     "Framework :: FastAPI",
     "Typing :: Typed",
 ]
-dependencies = ["syv-conductor==2.0.0", "fastapi>=0.135", "pydantic>=2.14.2", "typing-extensions>=4.16"]
+dependencies = ["syv-conductor==2.0.1", "fastapi>=0.135", "pydantic>=2.14.2", "typing-extensions>=4.16"]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"
