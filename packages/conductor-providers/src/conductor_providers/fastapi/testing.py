@@ -41,7 +41,6 @@ from conductor.events import RunEnd
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
-from conductor_providers.fastapi.held_run import HeldRun
 from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
 from conductor_providers.fastapi.store import (
     RunChanges,
@@ -541,11 +540,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
             worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.
     """
-    store, settings = worker._store, worker._settings
-    due = next((row for row in await store.expired(time.time()) if row.stored.id == run_id), None)
-    taken = None if due is None else await store.update(due, holds=True)
-    if taken is not None:
-        await HeldRun(store, taken, settings).make_resume_calls()
+    await worker._resume_here(run_id)
     view = await worker.read(run_id, allows=lambda metadata: True)
     if not view.admitted:
         raise RuntimeError(
