@@ -1062,10 +1062,11 @@ async def test_an_attempt_that_timed_out_keeps_seeing_the_stop_event_of_its_resu
 
 
 async def test_two_workers_answering_one_run_at_once_start_one_resume_call() -> None:
-    """Both workers answer ``running``, but only one resume call starts for the two answers.
+    """One answer is taken, and only one resume call starts; the other answer is refused as ``not_waiting``.
 
-    The worker that loses the race to claim the run reads it again and finds it running, so it queues its answer.
-    The run then refuses that answer as ``not_waiting``, since the other worker already answered the question.
+    The worker that loses the race reads the run again. Before the winner claims it, no worker holds the run, so
+    the loser acts on it at once and is refused then. After the claim, it queues its answer, and the run refuses it
+    when it stops. Either way the question is answered once.
     """
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
@@ -1077,12 +1078,20 @@ async def test_two_workers_answering_one_run_at_once_start_one_resume_call() -> 
         outcomes = await asyncio.gather(
             one.answer(run_id, {waiting_id: True}, allows=EVERY_RUN),
             other.answer(run_id, {waiting_id: True}, allows=EVERY_RUN),
+            return_exceptions=True,
         )
 
-        assert [outcome.status for outcome in outcomes] == ["running", "running"]
         ended = await store.ended(run_id)
-        assert (ended.status, list(ended.refused)) == ("complete", [waiting_id])
-        assert [problem.type for problem in ended.refused[waiting_id]] == ["not_waiting"]
+        refused_at_once = [
+            [problem.type for problem in outcome.problems]
+            for outcome in outcomes
+            if isinstance(outcome, InvalidCallError)
+        ]
+        refused_later = [
+            [problem.type for problem in problems] for problems in ended.refused.values()
+        ]
+        assert ended.status == "complete"
+        assert refused_at_once + refused_later == [["not_waiting"]]
         assert await _resume_calls(store, run_id) == 2
 
 

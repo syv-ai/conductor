@@ -187,6 +187,17 @@ class RunState(BaseModel):
         """This state with a cancel asked."""
         return self.model_copy(update={"cancel_asked": True})
 
+    def cancelled_while_held(self) -> RunState:
+        """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
+
+        A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
+        and none is made. A held run takes every reply at once, so it holds no queue. Its run is left as it is, so a
+        ``resume`` goes on from it.
+        """
+        return self.model_copy(
+            update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}
+        )
+
     def answered(self, waiting_ids: Collection[str]) -> RunState:
         """This state once the run took answers to some questions: nothing is refused for them any more.
 
@@ -259,9 +270,8 @@ class RunState(BaseModel):
         outcome is kept, so a resume makes no call and completes the run. Like any row that isn't complete, it shows
         no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
 
-        The row shows the outcome of the run it keeps, the one given the queue. A run that is running again shows
-        the run as its call returned it instead, before the answers it took, so what a reader sees changes only when
-        the run stops again.
+        The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
+        to never shows as waiting, also while the run is running again.
 
         Args:
             run: The run that stopped; ``None`` when the row's run couldn't be loaded, for ``failed``.
@@ -300,8 +310,7 @@ class RunState(BaseModel):
         )
         if run is None or given is None:
             return state, None, RunOutcome(waiting=[], outputs=None, progress=None)
-        shown = run if state.is_running else given
-        return state, given.to_json() if taken else saved, RunOutcome.of(shown, status)
+        return state, given.to_json() if taken else saved, RunOutcome.of(given, status)
 
     def _given_to(self, run: Run[Any]) -> tuple[Run[Any], bool, dict[str, list[Problem]]]:
         """``run`` once it is given the queued replies, in the order they came.
@@ -343,19 +352,23 @@ class RunView(RunOutcome):
         id: The run's id.
         metadata: The run's metadata, as the JSON object the row keeps: what the host gave when the run started,
             written by alias. The worker reads it back by its ``metadata_type`` for the host's own code.
-        status: Where the run is: ``running`` while a worker resumes it or is about to, ``waiting`` for answers,
+        status: Where the run is: ``running`` while a worker resumes it or is about to, or while it is held (see
+            ``admitted``), ``waiting`` for answers,
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
-        waiting: What waits for a person, as of when the run last stopped running; each ``id`` is what
-            ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
-            checkpoint.
+        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, or
+            took an answer while no worker held it, which drops the answered question at once. An answer queued
+            for a worker changes it only when the run stops again. Each ``id`` is what ``Worker.answer`` takes. When
+            the worker raised while resuming the run, what waits in the run's last checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
         progress: How many calls of each node have an outcome, and how many there will be, as ``run.progress``
             says it: as of the last checkpoint while the run is running.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
+        admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
+            the host admits it. ``True`` for every other run (provisional).
     """
 
     id: str
@@ -363,3 +376,4 @@ class RunView(RunOutcome):
     status: RunStatus
     cause: Problem | None
     refused: dict[str, list[Problem]]
+    admitted: bool = True

@@ -18,6 +18,8 @@ There is one rule that matters. `update(run_id, rev, changes)` writes only while
 
 Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
 
+The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
+
 Here is a store on SQLite, good for one machine with several workers. One on Postgres looks the same.
 
 ```python
@@ -28,6 +30,9 @@ from contextlib import closing
 from typing import Any
 
 from conductor_providers.fastapi import RunChanges, StoredRun
+
+#: A StoredRun's ten columns, by name, so a table may have columns of yours beside them
+COLUMNS = ", ".join(field.name for field in dataclasses.fields(StoredRun))
 
 
 class SqliteRunStore:
@@ -54,10 +59,10 @@ class SqliteRunStore:
         return await asyncio.to_thread(execute)
 
     async def create(self, run: StoredRun) -> None:
-        await self.sql("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
+        await self.sql(f"INSERT INTO runs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
 
     async def get(self, run_id: str) -> StoredRun | None:
-        found = await self.sql("SELECT * FROM runs WHERE id = ?", run_id)
+        found = await self.sql(f"SELECT {COLUMNS} FROM runs WHERE id = ?", run_id)
         return StoredRun(*found[0]) if found else None
 
     async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
@@ -80,7 +85,7 @@ class SqliteRunStore:
         return await asyncio.to_thread(write)
 
     async def expired(self, now: float) -> list[StoredRun]:
-        return [StoredRun(*values) for values in await self.sql("SELECT * FROM runs WHERE lease_until < ?", now)]
+        return [StoredRun(*values) for values in await self.sql(f"SELECT {COLUMNS} FROM runs WHERE lease_until < ?", now)]
 
     async def add_event(self, run_id: str, owner: str, body: str) -> bool:
         added = await self.sql(  # numbered after what is there, and only while `owner` holds the run
@@ -97,6 +102,12 @@ class SqliteRunStore:
 
 A store raises only when the database fails, since the worker takes an exception for an outage. It never deletes a run whose `status` is `running`. Deleting old runs is up to you.
 
+Each method is one statement, at READ COMMITTED, or your database's default where it has none, as SQLite's; an `update` with an event is one transaction. No stronger isolation is needed: the `rev` compare-and-set makes every `update` correct, and `add_event` is made correct by its owner check, inside its one statement. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours.
+
+A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits `resume_here`, below, but not `check_run_store`.
+
+A run's `run` column can be megabytes. Once a run is `complete` or `declined`, nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
+
 `update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
 
 Test your store with one line, on an empty database of the test's own. `check_run_store` gives one plain message per fault it finds, such as `"update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given"`.
@@ -111,13 +122,16 @@ async def test_run_store(tmp_path: Path) -> None:
     assert await check_run_store(SqliteRunStore(str(tmp_path / "check.db"))) == []
 ```
 
+The check creates its runs with the metadata `{"user": "Zoë"}`. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
+
 ### Reading what waits
 
-Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
+Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops and each time a run takes an answer, and its progress with each checkpoint. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
 
-Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait:
+Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. It notes each call once, the first time an outcome lists it, and never deletes a note. A call that was answered never asks again in its run, so its note is never needed again. A waiting id ends in `~` and a hash of the call, which a deploy that changes the node's code changes. So the note is keyed by the call, the part before the `~`, and the question keeps waiting since the same time across the deploy. `overdue` reads the run's current `outcome` too, so an answered question, or one whose run ended, drops out on its own.
 
 ```python
+import json
 import time
 
 from conductor_providers.fastapi import RunOutcome
@@ -128,16 +142,27 @@ class WaitingSinceStore(SqliteRunStore):
         super().__init__(path)
         with closing(self.connect()) as connection:
             connection.execute(
-                "CREATE TABLE IF NOT EXISTS waiting_since"
-                " (run_id TEXT, waiting_id TEXT, since REAL, PRIMARY KEY (run_id, waiting_id))"
+                "CREATE TABLE IF NOT EXISTS waiting_since (run_id TEXT, call TEXT, since REAL, PRIMARY KEY (run_id, call))"
             )
 
     async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
         written = await super().update(run_id, rev, changes, event)
-        if written and "outcome" in changes:  # a question that waits on is noted once, when it first waits
-            for waiting in RunOutcome.model_validate_json(changes["outcome"]).waiting:
-                await self.sql("INSERT OR IGNORE INTO waiting_since VALUES (?, ?, ?)", run_id, waiting.id, time.time())
+        if written and "outcome" in changes:  # each call is noted once, when an outcome first lists it
+            waiting = RunOutcome.model_validate_json(changes["outcome"]).waiting
+            calls = json.dumps([question.id.split("~")[0] for question in waiting])
+            await self.sql("INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), calls)
         return written
+
+    async def overdue(self, seconds: float) -> list[tuple[str, str]]:
+        """The questions that wait now and started waiting more than `seconds` ago, as (run id, waiting id)."""
+        noted = {(run_id, call): since for run_id, call, since in await self.sql("SELECT * FROM waiting_since")}
+        found = []
+        for run_id, outcome in await self.sql("SELECT id, outcome FROM runs WHERE status = 'waiting'"):
+            for question in RunOutcome.model_validate_json(outcome).waiting:
+                since = noted.get((run_id, question.id.split("~")[0]))
+                if since is not None and since < time.time() - seconds:
+                    found.append((run_id, question.id))
+        return found
 ```
 
 ## The smallest app
@@ -243,7 +268,7 @@ The routes that take any graph (`POST /runs`, `/estimate`, `/compile` and `/node
 
 ## The routes
 
-Every route under `/runs` but the events route answers with the run as it is after the call: its `id`, `metadata`, `status`, `cause`, `waiting`, `outputs`, `progress` and `refused`. Its `metadata` is the JSON the run keeps, whatever type you gave the worker.
+Every route under `/runs` but the events route answers with the run as it is after the call: its `id`, `metadata`, `status`, `cause`, `waiting`, `outputs`, `progress`, `refused` and `admitted`, which is `false` only for a run held [until you admit it](#starting-runs-when-you-choose). Its `metadata` is the JSON the run keeps, whatever type you gave the worker.
 
 | Route | What it does |
 |---|---|
@@ -259,7 +284,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
 | `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say). Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. |
 
-Answers and declines sent while a run is running are queued and given to the run when it stops, in the order they came. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
+Answers and declines sent while a worker is running a run are queued and given to the run when it stops, in the order they came. A running run no worker holds yet, such as one just stored, takes them at once. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
 
 A decline sent while a run is running is taken when the resume call stops, so the calls that resume call is making go on until then. To stop them at once as well, also send `POST /runs/{id}/cancel`.
 
@@ -375,7 +400,7 @@ The new run makes no call that the edit left under the same node id with the sam
 
 **A store outage.** If your store raises, the worker never fails the run for it. It stops the run and lets the lease run out. Once the store is back, a worker goes on from the last checkpoint.
 
-**Two answers at once.** Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If the run is still running, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If the run has already finished, the second answer is a 422 with the same code. Either way, the question was answered once.
+**Two answers at once.** Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same code, at once. Either way, the question was answered once.
 
 The worker's docstrings have the finer points, such as a cancel during a take-over, a run that can't be saved, or an answer that lands while a run's end is being written.
 
@@ -433,3 +458,165 @@ async def print_events(run_id: str) -> None:
 ```
 
 Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
+
+A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Call the store-only methods, then `resume_here(worker, run_id)` from `conductor_providers.fastapi.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
+
+```python
+from conductor_providers.fastapi.testing import resume_here
+
+
+async def approve_in_a_test(graph: GraphRecord, inputs: dict[str, object]) -> RunView:
+    stored = await worker.create(graph, inputs, {"user": "anna"}, allows=lambda metadata: True)
+    waiting = await resume_here(worker, stored.id)  # the run asks; nothing is committed
+    await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
+    return await resume_here(worker, stored.id)  # complete
+```
+
+## One table: the host's writes in its own transaction
+
+Conductor owns ten columns, not a table. Your runs can live in a table of your own, with typed columns of yours beside the ten, such as who asked for a run and how urgent it is. Then a run is one row you can query, join and index like any other.
+
+Two kinds of write reach that row:
+
+- **Your writes.** You create a run, answer or decline what waits in it, cancel it, or admit it. These belong in your own transaction, beside your other rows. `worker.writes` works each of them out as plain, sync Python, with no I/O, and you apply the result yourself.
+- **The worker's writes.** It claims a run, saves checkpoints, renews its lease, writes the end of a resume call and adds events. These stay on your `RunStore`, which the worker calls on its own.
+
+Here the store keeps runs in a table that has two columns of yours, `requested_by` and `priority`, created before the store's own `CREATE TABLE IF NOT EXISTS`, which then does nothing:
+
+```python
+class TicketStore(SqliteRunStore):
+    def __init__(self, path: str) -> None:
+        with closing(sqlite3.connect(path)) as connection:  # your table: your columns beside conductor's ten
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, requested_by TEXT, priority INTEGER, graph TEXT,"
+                " metadata TEXT, run TEXT, status TEXT, state TEXT, outcome TEXT, rev INTEGER, owner TEXT, lease_until REAL)"
+            )
+        super().__init__(path)
+```
+
+The store names the ten columns in every statement, so it reads and writes them alone and leaves yours to you.
+
+### Your writes
+
+Each method of `worker.writes` takes the action's arguments and, all but `create`, the row you read, as a `StoredRun`:
+
+- `create(graph, inputs, metadata, run_id=..., previous=None, start=True)` and `again(row, inputs, metadata, run_id=..., start=True)` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
+- `answer(row, answers, start=True)`, `decline(row, waiting_id, reason=None)`, `cancel(row)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
+
+A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, then write through your store. Its `answer`, `cancel` and `admit` then resume the run, unless you pass `resume=False`.
+
+A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
+
+```python
+from conductor_providers.fastapi import RunWrite
+
+
+def read_run(connection: sqlite3.Connection, run_id: str) -> StoredRun | None:
+    found = connection.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return StoredRun(*found) if found else None
+
+
+def apply_run_write(connection: sqlite3.Connection, run_id: str, write: RunWrite) -> bool:
+    """Apply one write inside your open transaction; False when another writer moved the row on first."""
+    assignments = "".join(f"{name} = ?, " for name in write.changes)
+    changed = connection.execute(
+        f"UPDATE runs SET {assignments}rev = rev + 1 WHERE id = ? AND rev = ?", (*write.changes.values(), run_id, write.rev)
+    ).rowcount
+    if changed and write.event is not None:  # numbered as add_event numbers one
+        connection.execute(
+            "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?",
+            (run_id, run_id, write.event),
+        )
+    return bool(changed)
+```
+
+Here a new ticket and its run are one row, written in one transaction with whatever else the request writes:
+
+```python
+import uuid
+
+from conductor import GraphRecord
+
+
+def open_ticket(path: str, graph: GraphRecord, inputs: dict[str, object], user: str, priority: int) -> str:
+    stored = worker.writes.create(graph, inputs, {"user": user}, run_id=uuid.uuid4().hex, start=False)
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            f"INSERT INTO runs (requested_by, priority, {COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user, priority, *dataclasses.astuple(stored)),
+        )
+        # yours: the other rows of the same request
+        connection.execute("COMMIT")
+    return stored.id
+```
+
+### When a write misses
+
+A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
+
+```python
+def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        while True:
+            connection.execute("BEGIN IMMEDIATE")
+            row = read_run(connection, run_id)
+            if row is None:
+                connection.execute("ROLLBACK")
+                raise LookupError(run_id)  # yours: your 404
+            write = worker.writes.answer(row, answers)
+            if write is None or apply_run_write(connection, run_id, write):
+                connection.execute("COMMIT")
+                return
+            connection.execute("ROLLBACK")  # the row moved on: read it again
+```
+
+Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your transaction began makes the `UPDATE` fail with a serialization error rather than miss. Retry the whole transaction then, as you retry any. A `SELECT ... FOR UPDATE` on the row first keeps the worker from writing it until you commit, which you may do, but nothing needs it. Keep the worker's own store out of a `SERIALIZABLE` transaction: its compare-and-set already settles a race, and a serialization error there reads as an outage.
+
+Test your applier once, as you test your store. `check_run_writes` takes the store over the same table and a function that applies one write in a transaction of its own. A sync one is fine:
+
+```python
+from conductor_providers.fastapi.testing import check_run_writes
+
+
+async def test_run_writes(tmp_path: Path) -> None:
+    store = TicketStore(str(tmp_path / "check.db"))
+
+    def apply(run_id: str, write: RunWrite) -> bool:
+        with closing(store.connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            written = apply_run_write(connection, run_id, write)
+            connection.execute("COMMIT")
+            return written
+
+    assert await check_run_writes(store, apply) == []
+```
+
+### Starting runs when you choose
+
+`create`, `again`, `answer` and `resume` take `start`, and so does `run_router`, which passes it to every route that starts a run. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`. A `resume` of a run that ended early, such as that cancelled one, starts it with `start=True`, and stores it held again with `start=False`. So a host that gates serves `run_router(worker, ..., start=False)`, and no route starts a run it hasn't admitted.
+
+`admit` lets a held run go: it writes the run's lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
+
+```python
+def admit_tickets(path: str, per_user: int) -> list[str]:
+    admitted = []
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")  # one admitter at a time, so the counts hold
+        held = connection.execute(
+            "SELECT id, requested_by FROM runs WHERE status = 'running' AND lease_until IS NULL ORDER BY priority DESC"
+        ).fetchall()
+        for run_id, user in held:
+            (running,) = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE requested_by = ? AND status = 'running' AND lease_until IS NOT NULL",
+                (user,),
+            ).fetchone()
+            row = read_run(connection, run_id)
+            write = None if row is None or running >= per_user else worker.writes.admit(row)
+            if write is not None and apply_run_write(connection, run_id, write):
+                admitted.append(run_id)
+        connection.execute("COMMIT")
+    return admitted  # yours: `await worker.resume(run_id, ...)` each after the commit, or leave them to the sweep
+```
+
+An admit writes only `owner` and `lease_until`, as `None` and `0` (the lease of a run any worker may take), and moves `rev` on, so one set-based `UPDATE` can admit many runs at once in the same way. A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.

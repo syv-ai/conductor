@@ -29,4 +29,4 @@ def mount(app: FastAPI, store: RunStore, registry: NodeRegistry) -> None:
     app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
 ```
 
-Each run keeps its metadata, and the filter decides who sees it. The guide, [serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md), has a store on SQLite, the routes, and what happens when a worker dies.
+Each run keeps its metadata, and the filter decides who sees it. The guide, [serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md), has a store on SQLite, the routes, what happens when a worker dies, and how runs share one table with columns of your own.
