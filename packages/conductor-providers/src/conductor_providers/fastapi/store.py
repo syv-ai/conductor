@@ -452,6 +452,7 @@ class GuardedStore(Generic[M]):
                 log.exception(
                     "run %s, whose lease ran out, was not taken over; the next sweep tries again",
                     stored.id,
+                    extra={"run_id": stored.id},
                 )
         return rows
 

@@ -284,7 +284,7 @@ def test_every_code_is_translated(translations: dict[str, str]) -> None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -329,21 +329,17 @@ Raise when you stop, and never return what you have so far. A value a node retur
 
 Tracing, a usage record per run and a failure log each need the run's id. While a worker resumes a run, `current_run_id()` gives it: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`. The smallest app above puts it in the context, so a node reads `ctx.run_id`.
 
-The worker's own log records, on the `conductor_providers.fastapi` logger, and conductor's, on the `conductor` logger, carry it as `record.run_id`. To give your own records the same, add a filter to your log handler:
+To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
 
 ```python
 import logging
 
-
-def with_run_id(record: logging.LogRecord) -> bool:
-    record.run_id = current_run_id()
-    return True
-
+from conductor_providers.fastapi import run_id_filter
 
 handler = logging.StreamHandler()
-handler.addFilter(with_run_id)
+handler.addFilter(run_id_filter)
 handler.setFormatter(logging.Formatter("%(levelname)s %(name)s run=%(run_id)s %(message)s"))
-logging.getLogger("my_nodes").addHandler(handler)  # yours: the logger your nodes write to
+logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to tag every record
 ```
 
 ## Many workers

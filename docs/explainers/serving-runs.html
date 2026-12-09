@@ -825,7 +825,7 @@ events:
     <p class="eyebrow">worker.py, held_run.py</p>
     <h2 id="load-h">Every load compiles the graph again</h2>
     <p class="muted">No worker keeps a compiled graph or a <code>Run</code> in memory between calls. Each time it needs the run, it builds it from the row with <code>Run.from_json(row.run, Graph.compile(row.graph, nodes))</code>. So any worker can pick up any run. <a href="saved-runs-and-reuse.html#saved">Saved runs and reuse</a> explains <code>to_json</code> and <code>from_json</code>.</p>
-    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run sets the run's id before it starts, and <code>current_run_id()</code> gives it to both, to every node call on any thread, and to every record of the worker's and conductor's loggers, as <code>record.run_id</code>.</p>
+    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run sets the run's id before it starts, and <code>current_run_id()</code> gives it to both, and to every node call on any thread. <code>run_id_filter</code>, added to your log handler, puts it on each record as <code>record.run_id</code>. Calling them on a thread is a change from 2.0: one that needs the running loop now fails.</p>
   </div>
   <figure>
     <div class="fig">

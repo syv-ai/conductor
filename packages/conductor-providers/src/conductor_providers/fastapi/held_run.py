@@ -109,10 +109,14 @@ class HeldRun:
         self, store: GuardedStore[Any], row: RunRow[Any], settings: ResumeSettings
     ) -> None:
         self.run_id = row.stored.id
+        # what each of its log records carries, so a host's handler can show the run's id
+        self._run_id = {"run_id": self.run_id}
         self._store = store
         self._settings = settings
         # the row as last read or written
         self._row = row
+        # the rev of the row the current resume call started from: a cancel in an older row was for an earlier call
+        self._call_rev = row.stored.rev
         # set to end the resume call before its next node call: a cancel was asked, another worker took the run, or
         # the store failed. The same event goes to the host's ``context``, so a node can stop a slow call too.
         self._stop = Event()
@@ -146,23 +150,29 @@ class HeldRun:
             log.exception(
                 "the store raised while run %s was resumed; a worker resumes the run once its lease runs out",
                 self.run_id,
+                extra=self._run_id,
             )
         except Exception:
             self._stop.set()
             log.exception(
                 "the worker stopped resuming run %s, and left it as the store has it; read its row to see why",
                 self.run_id,
+                extra=self._run_id,
             )
         finally:
             renewing.cancel()
 
-    def cancel(self) -> None:
-        """End the resume call before its next node call: the worker has just written a cancel into the run's row.
+    def cancel(self, row: RunRow[Any]) -> None:
+        """End the resume call before its next node call, if ``row`` asks a cancel of it.
+
+        The worker calls it with a row it has just read or written. A row older than the one the current resume call
+        started from may hold a cancel an earlier call has already ended on, so it is ignored.
 
         It takes no lock, so a cancel is answered at once, even while the end of a resume call is being written.
         The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
         """
-        self._stop.set()
+        if row.state.cancel_asked and row.stored.rev >= self._call_rev:
+            self._stop.set()
 
     async def _resume_call(
         self,
@@ -223,10 +233,16 @@ class HeldRun:
                 f"{problem.type} at {'.'.join(map(str, problem.loc))}: {problem.msg}"
                 for problem in refusal.problems
             )
-            log.error("resuming run %s was refused: %s", self.run_id, every, exc_info=True)
+            log.error(
+                "resuming run %s was refused: %s",
+                self.run_id,
+                every,
+                exc_info=True,
+                extra=self._run_id,
+            )
             cause: Problem = refusal.problems[0]  # a cause is one problem; the log has them all
         except Exception as error:
-            log.exception("resuming run %s failed", self.run_id)
+            log.exception("resuming run %s failed", self.run_id, extra=self._run_id)
             cause = raised_outside_a_node(error=type(error).__name__)
         return None, (cause, last)
 
@@ -267,6 +283,7 @@ class HeldRun:
             )
             if written is not None:
                 self._released = not goes_on
+                self._call_rev = written.stored.rev
                 if not state.cancel_asked:
                     # the cancel that stopped this resume call doesn't stop the next; a call of this one still on
                     # its thread past its attempt_timeout goes on seeing it set
@@ -301,11 +318,14 @@ class HeldRun:
                 log.error(
                     "the store did not answer a renewal of the lease of run %s; the next is made at once",
                     self.run_id,
+                    extra=self._run_id,
                 )
                 wait = 0.0
             except StoreFailedError:
                 log.exception(
-                    "the lease of run %s was not renewed; the next renewal tries again", self.run_id
+                    "the lease of run %s was not renewed; the next renewal tries again",
+                    self.run_id,
+                    extra=self._run_id,
                 )
 
     async def _write(

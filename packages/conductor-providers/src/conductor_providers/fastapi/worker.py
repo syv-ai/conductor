@@ -26,7 +26,7 @@ from pydantic_core import from_json
 from typing_extensions import TypeVar
 
 from conductor_providers.fastapi.held_run import HeldRun, ResumeSettings
-from conductor_providers.fastapi.log import log, tag_records_with_run_id
+from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import (
     RESUMABLE,
     no_such_run,
@@ -110,7 +110,6 @@ class Worker(Generic[M, X]):
                 limit.
             poll: The seconds between a follower's reads of new events.
         """
-        tag_records_with_run_id()
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
         self._settings = ResumeSettings(
@@ -706,14 +705,15 @@ class Worker(Generic[M, X]):
         return written
 
     def _stop_if_asked(self, row: RunRow[M]) -> None:
-        """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to.
+        """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to
+        (``HeldRun.cancel``).
 
         It is how a cancel is heard at once by the worker that holds the run. Another worker hears it at its next
         checkpoint or lease renewal.
         """
-        if row.state.cancel_asked and row.stored.id in self._held:
+        if row.stored.id in self._held:
             held, _ = self._held[row.stored.id]
-            held.cancel()
+            held.cancel(row)
 
     async def _reply(
         self,

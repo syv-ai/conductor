@@ -3,10 +3,9 @@
 While a worker resumes a run, it keeps the run's id in a context variable. Conductor passes context variables on to
 every thread it calls a node on, so the id is there in the run's node calls, in ``nodes_for`` and ``context`` called
 for that resume call, and in anything they log. ``current_run_id`` reads it for the host, such as to put it in the
-run's context for tracing.
+run's context for tracing, and ``run_id_filter`` puts it on log records.
 
-Every record of the worker's logger, ``conductor_providers.fastapi``, and of conductor's own logger, ``conductor``,
-carries it as ``record.run_id``: ``None`` outside a resume call.
+The worker's own records about one run carry its id as ``record.run_id``.
 """
 
 import logging
@@ -35,17 +34,20 @@ def current_run_id() -> str | None:
     return RUN_ID.get()
 
 
-def _with_run_id(record: LogRecord) -> bool:
-    """Give a log record the id of the run being resumed, as ``record.run_id``, unless it names one itself.
+def run_id_filter(record: LogRecord) -> bool:
+    """A log filter that gives a record the id of the run being resumed, as ``record.run_id``.
 
-    It drops no record.
+    Add it to your log handler, ``handler.addFilter(run_id_filter)``, and every record the handler gets carries the
+    id: the worker's, conductor's and your nodes' own. A record that names a ``run_id`` already keeps it, so the
+    worker's records about a run it isn't resuming, such as one the sweep failed to take, keep that run's id. The id
+    is ``current_run_id()``, ``None`` outside a resume call. It drops no record.
+
+    Args:
+        record: The log record.
+
+    Returns:
+        ``True``, so the record is handled.
     """
     if not hasattr(record, "run_id"):
-        record.run_id = RUN_ID.get()
+        record.run_id = current_run_id()
     return True
-
-
-def tag_records_with_run_id() -> None:
-    """Make every record of the worker's logger and of conductor's carry ``run_id``. Adding it again changes nothing."""
-    for logger in (log, logging.getLogger("conductor")):
-        logger.addFilter(_with_run_id)

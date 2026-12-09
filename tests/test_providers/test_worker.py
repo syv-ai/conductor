@@ -43,6 +43,7 @@ from conductor_providers.fastapi import (
     StoreFailedError,
     Worker,
     current_run_id,
+    run_id_filter,
 )
 from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler
 from pydantic_core import core_schema
@@ -3720,6 +3721,55 @@ async def test_a_cancel_that_only_stores_is_heard_by_the_running_run_at_the_resu
     assert graph.seen == [True]
 
 
+class _OneStaleRead(MemoryStore):
+    """A ``MemoryStore`` whose next ``get`` gives ``stale``, once it is set: a row as it was some writes ago, as a
+    read replica that lags gives it."""
+
+    stale: StoredRun | None = None
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        stale, self.stale = self.stale, None
+        return stale if stale is not None else await super().get(run_id)
+
+
+async def test_a_resume_that_reads_a_cancel_an_earlier_resume_call_ended_on_leaves_the_current_call_going() -> (
+    None
+):
+    """A cancel ends the first resume call, and an answer queued during it starts the next. A ``resume`` whose read
+    of the row is older than that next call still shows the cancel, and leaves the call going."""
+    registry, graph, gates, calls = gated()
+    inputs = {"csv": "a,b", "text": "x", "question": "y"}
+    for gate in ("first", "second"):
+        gates[gate].set()
+    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    for gate in gates.values():
+        gate.clear()
+    calls.clear()
+    store = _OneStaleRead()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        async with asyncio.timeout(5):
+            while not any(
+                event["type"] == "node_start" and "busy" in json.dumps(event)
+                for event in await store.stored_events(run_id)
+            ):
+                await asyncio.sleep(0.01)
+        await worker.answer(run_id, {waiting.id: True}, allows=EVERY_RUN)
+        await worker.cancel(run_id, allows=EVERY_RUN)
+        with_the_cancel = store.rows[run_id]
+        gates["first"].set()
+        await asyncio.to_thread(gates["per_item_called"].wait, 5)
+
+        store.stale = with_the_cancel
+        assert (await worker.resume(run_id, allows=EVERY_RUN)).status == "running"
+        gates["second"].set()
+        ended = await store.ended(run_id)
+
+    ends = [e["status"] for e in await store.stored_events(run_id) if e["type"] == "run_end"]
+    assert (ended.status, ends, calls) == ("complete", ["cancelled", "complete"], ["a", "b"])
+
+
 # -- the host's functions, off the event loop -----------------------------------------------------
 
 
@@ -3785,17 +3835,22 @@ async def test_the_context_and_every_node_call_of_a_resumed_run_see_its_id_and_a
         description="For a test.",
         policy=Policy(concurrency=2, costs_nothing=True),
     )
-    def on_threads(text: str) -> str:
+    def on_threads(word: str) -> str:
         seen.append(("on threads", current_run_id()))
-        return text
+        return word
 
-    graph = make_graph(with_context, on_threads)
+    graph = make_graph(
+        with_context,
+        on_threads,
+        edges=[],
+        outputs={"with_context": "with_context.result", "on_threads": "on_threads.result"},
+    )
     store = MemoryStore()
     worker = _worker(store, registry, context=traced)
     async with worker.serving():
-        await worker.estimate(make_graph(on_threads), {"text": "x"}, ANNA, allows=EVERY_RUN)
+        await worker.estimate(graph, {"text": "x", "word": "y"}, ANNA, allows=EVERY_RUN)
         estimated, seen[:] = sorted(seen), []
-        run_id = await _started(worker, graph, {"text": "x"})
+        run_id = await _started(worker, graph, {"text": "x", "word": "y"})
         assert (await store.ended(run_id)).status == "complete"
 
     assert estimated == [("context", None), ("on threads", None)]
@@ -3808,11 +3863,12 @@ async def test_the_context_and_every_node_call_of_a_resumed_run_see_its_id_and_a
     assert current_run_id() is None
 
 
-async def test_the_workers_records_and_conductors_records_made_during_a_resume_call_carry_its_run_id(
+async def test_a_handler_with_the_run_id_filter_gets_the_run_id_on_conductors_and_the_workers_records(
     caplog: LogCaptureFixture,
 ) -> None:
     """A node that raises is logged on conductor's logger, from the run's thread, and the run's failed resume call on
-    the worker's. Both records carry the run's id as ``record.run_id``, so a host's log handler can show it."""
+    the worker's. A handler with ``run_id_filter`` gets both with the run's id as ``record.run_id``; a record made
+    outside a resume call gets ``None``. The worker adds no filter of its own to any logger."""
     registry, store = NodeRegistry(), MemoryStore()
 
     @registry.node("breaks", title="Breaks", description="For a test.")
@@ -3821,6 +3877,7 @@ async def test_the_workers_records_and_conductors_records_made_during_a_resume_c
 
     shout_registry, shout_graph = _shout()
     caplog.set_level(logging.ERROR)
+    caplog.handler.addFilter(run_id_filter)
     worker = _worker(store, registry)
     failing = _worker(store, shout_registry, context=_context_raises)
     async with worker.serving(), failing.serving():
@@ -3829,6 +3886,11 @@ async def test_the_workers_records_and_conductors_records_made_during_a_resume_c
         raised = await _started(failing, shout_graph, {"text": "x"})
         assert (await store.ended(raised)).status == "failed"
 
+    logging.getLogger("my_nodes").error("outside any run")
+
     by_logger = {(record.name, getattr(record, "run_id", "missing")) for record in caplog.records}
     assert ("conductor", broken) in by_logger
     assert ("conductor_providers.fastapi", raised) in by_logger
+    assert ("my_nodes", None) in by_logger
+    assert logging.getLogger("conductor").filters == []
+    assert logging.getLogger("conductor_providers.fastapi").filters == []
