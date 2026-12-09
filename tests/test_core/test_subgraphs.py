@@ -31,6 +31,7 @@ from conductor import (
     Ask,
     ExternalError,
     Graph,
+    GraphInputRecord,
     GraphRecord,
     InvalidCallError,
     NodeError,
@@ -1870,31 +1871,32 @@ def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports
     assert _labels(outer.inputs["text"]) == ("Text", "One line.", {})
 
 
-@pytest.mark.parametrize(
-    ("right_labels", "problems"),
-    [({"display": {"x": 2}}, []), ({"title": "Words"}, ["graph_input_used_two_ways"])],
-    ids=["another-display", "another-title"],
-)
-def test_two_subgraph_inputs_share_one_graph_input_unless_they_are_shown_differently(
-    right_labels, problems
-):
-    """Two inputs that take one graph input must be shown the same way, so a title the subgraph's record gives
-    counts. Conductor never reads ``display``, so two inputs that differ only in it still agree."""
+def test_two_subgraph_inputs_with_other_labels_share_one_graph_input_titled_by_the_outer_record_or_their_agreement():
+    """Labels never stop a graph from compiling. Two subgraph inputs whose records give one graph input other
+    titles and displays still share it. It shows the outer record's title, else the title both give, else none."""
     registry = registry_of(shout_labelled)
     registry.subgraph("left", title="Left", description="For a test.")(
-        _labelled_record(display={"x": 1})
+        _labelled_record(title="Text", display={"x": 1})
     )
     registry.subgraph("right", title="Right", description="For a test.")(
-        _labelled_record(**right_labels)
+        _labelled_record(title="Words")
     )
-    record = make_graph(
-        registry["left"],
-        registry["right"],
-        edges=[],
-        inputs={"text": ("left.text", "right.text")},
-        outputs={"left": "left.result", "right": "right.result"},
+    registry.subgraph("same", title="Same", description="For a test.")(
+        _labelled_record(title="Text")
     )
 
-    graph = Graph.compile(record, registry)
+    def sharing(other: str, **outer_labels: Any) -> Graph[None]:
+        record = make_graph(
+            registry["left"],
+            registry[other],
+            edges=[],
+            inputs={"text": ("left.text", f"{other}.text")},
+            outputs={"left": "left.result", other: f"{other}.result"},
+        )
+        labelled = record.model_copy(update={"inputs": {"text": GraphInputRecord(**outer_labels)}})
+        return Graph.compile(labelled, registry)
 
-    assert [problem.type for problem in graph.problems] == problems
+    assert [graph.problems for graph in (sharing("right"), sharing("same"))] == [[], []]
+    assert sharing("right").inputs["text"].title is None
+    assert sharing("same").inputs["text"].title == "Text"
+    assert sharing("right", title="Input").inputs["text"].title == "Input"
