@@ -12,8 +12,13 @@ reads the row's JSON into its types. It writes a row's changes back as text, and
 into one exception, ``StoreFailedError``, which names the method. ``check_run_store`` calls a store with
 ``guarded`` alone, since it checks the text a store keeps.
 
-``GuardedStore`` also writes a row's ``owner`` and ``lease_until`` itself, from the row's state and whether the
-worker holds the run. A row whose state stops the run holds no lease, so no sweep takes it again.
+A host makes some writes itself, in a transaction of its own: it creates a run, answers, declines, cancels or admits
+one. For each it calls a function of ``HostWrites`` (``worker.writes``), which returns the ``StoredRun`` to insert or
+a ``RunWrite`` to apply. ``run_write`` works out every write, the host's and the worker's, from what it changes: one
+place writes a row's ``status`` from its state, its ``owner`` and ``lease_until`` from who may take the run, and the
+``run_end`` of a run that stops. A row whose state stops the run holds no lease, so no sweep takes it again. A
+running row with no lease at all is held: the host stored it to start later, and no worker takes it until the host
+admits it.
 """
 
 from __future__ import annotations
@@ -75,7 +80,8 @@ class StoredRun:
         rev: Moved one on by every ``update``.
         owner: The worker resuming it.
         lease_until: Until when the owner's lease holds, as seconds since the epoch; a time already past for a run
-            handed back for any worker to go on with; ``None`` when the run is not running.
+            handed back for any worker to go on with; ``None`` when the run is not running, and for a held run: one
+            that is running, and that no worker takes until the host admits it.
     """
 
     id: str
@@ -110,6 +116,39 @@ class RunRow(Generic[M]):
     state: RunState
     metadata_type: TypeAdapter[M] = field(repr=False, compare=False)
 
+    @classmethod
+    def of(cls, stored: StoredRun, metadata_type: TypeAdapter[M]) -> RunRow[M]:
+        """The row ``stored``, with its state read; its metadata and outcome are read when they are first asked for.
+
+        Raises:
+            ValidationError: The row's state can't be read.
+        """
+        return cls(stored, RunState.model_validate_json(stored.state), metadata_type)
+
+    @property
+    def held(self) -> bool:
+        """Whether the run is held: running, with no lease at all, so no worker takes it until the host admits it."""
+        return self.state.is_running and self.stored.lease_until is None
+
+    @property
+    def queues(self) -> bool:
+        """Whether a reply to the run waits in its state's queue: the run is running and a worker holds it, so that
+        worker gives it the queue when its resume call ends.
+
+        A run no worker holds takes an answer or a decline at once instead: one that isn't running, a held one, and
+        one that is free for any worker to take.
+        """
+        return self.state.is_running and self.stored.owner is not None
+
+    @property
+    def free(self) -> bool:
+        """Whether a worker may take the run now: running, held by no worker, and not held for the host to admit."""
+        return (
+            self.state.is_running
+            and self.stored.owner is None
+            and self.stored.lease_until is not None
+        )
+
     @cached_property
     def metadata(self) -> M:
         """The run's metadata, read by its type the first time it is asked for.
@@ -138,6 +177,78 @@ class RunChanges(TypedDict, total=False):
     outcome: str
     owner: str | None
     lease_until: float | None
+
+
+@dataclass(frozen=True)
+class RunWrite:
+    """One change to a run's row, for the host to apply in a transaction of its own (provisional).
+
+    ``worker.writes`` gives one for an answer, a decline, a cancel or an admit. The host applies it as
+    ``RunStore.update`` would: it writes ``changes`` and moves ``rev`` one on, only while the row is still at ``rev``,
+    and appends ``event`` in the same transaction. In SQL that is ``UPDATE runs SET ..., rev = rev + 1 WHERE id = ?
+    AND rev = ?``. When no row is written, another writer moved the row on first: read the row again, and call the
+    same function on what was read.
+
+    Attributes:
+        rev: The ``rev`` of the row the write was worked out from.
+        changes: The columns to write.
+        event: The event to append with the write, as JSON, numbered as ``add_event`` numbers one; ``None`` for
+            none. It is the ``run_end`` of a run the write stops.
+    """
+
+    rev: int
+    changes: RunChanges
+    event: str | None
+
+
+#: The ``owner`` and ``lease_until`` of a run that is to go on, held by no worker: its lease has already run out, so
+#: the next sweep of any worker, or a ``resume``, takes it.
+ANY_WORKER: tuple[str | None, float | None] = (None, 0.0)
+
+#: The ``owner`` and ``lease_until`` of a held run: running, with no lease at all, so no sweep takes it, and no
+#: ``resume`` either, until the host admits it.
+HELD: tuple[str | None, float | None] = (None, None)
+
+
+def run_write(
+    rev: int,
+    *,
+    state: RunState | None = None,
+    run: str | None = None,
+    outcome: RunOutcome | None = None,
+    lease: tuple[str | None, float | None] | None = None,
+    call_end: RunEnd | None = None,
+) -> RunWrite:
+    """The write that changes some columns of a row at ``rev``: the one place a row's columns are worked out.
+
+    ``status`` is written with ``state``, from it. A state that stops the run writes no ``owner`` and no
+    ``lease_until``, whatever ``lease`` says: a stopped row holds no lease, or every sweep would take it again. It also
+    appends a ``run_end`` that says what the state says, so a row that stops always carries a matching ``run_end``.
+    A write that leaves the run running appends ``call_end``, if it is given.
+
+    Args:
+        rev: The ``rev`` of the row as read.
+        state: The row's new state; ``None`` to leave it and its ``status``.
+        run: The row's new ``run``, as JSON; ``None`` to leave it.
+        outcome: The row's new outcome; ``None`` to leave it.
+        lease: The row's new ``owner`` and ``lease_until``: a worker's id and until when it holds the run,
+            ``ANY_WORKER`` or ``HELD``; ``None`` to leave both.
+        call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None`` for
+            none.
+    """
+    changes: RunChanges = {}
+    if state is not None:
+        changes["status"], changes["state"] = state.status, state.model_dump_json()
+    if run is not None:
+        changes["run"] = run
+    if outcome is not None:
+        changes["outcome"] = outcome.model_dump_json()
+    if state is not None and not state.is_running:
+        lease, call_end = (None, None), RunEnd(status=state.status, cause=state.cause)
+    if lease is not None:
+        changes["owner"], changes["lease_until"] = lease
+    event = None if call_end is None else call_end.model_dump_json()
+    return RunWrite(rev, changes, event)
 
 
 class RunStore(Protocol):
@@ -205,8 +316,8 @@ class RunStore(Protocol):
             now: The time, as seconds since the epoch.
 
         Returns:
-            The runs whose ``lease_until`` is before ``now``. A run that is not running has no ``lease_until``, so
-            it is never one of them.
+            The runs whose ``lease_until`` is before ``now``. A run that is not running has no ``lease_until``, and
+            neither has a held one, so neither is ever one of them.
         """
         ...
 
@@ -295,14 +406,14 @@ def refuse_an_update_without_an_event(store: RunStore) -> None:
 class GuardedStore(Generic[M]):
     """A host's store as the worker uses it: rows read into ``RunRow``, and outages raised as ``StoreFailedError``.
 
-    It has the six methods of ``RunStore``. ``get`` and ``expired`` wrap each row in a ``RunRow``. ``create`` and
-    ``update`` take the columns they write as their types, write them as text, and give the row as written.
-    ``change`` tries a write again until it lands. Code that holds a ``GuardedStore`` works on a row's metadata,
-    state and outcome as their types, and can tell an outage apart from a fault in its own code by the exception's
-    class alone.
+    It has the six methods of ``RunStore``. ``get`` and ``expired`` wrap each row in a ``RunRow``. ``create`` inserts
+    a ``StoredRun``, and ``write`` applies a ``RunWrite``, as ``HostWrites`` makes them. ``update`` takes the columns
+    it writes as their types and works the write out with ``run_write``. Each gives the row as written. ``change``
+    tries a write again until it lands. Code that holds a ``GuardedStore`` works on a row's metadata, state and
+    outcome as their types, and can tell an outage apart from a fault in its own code by the exception's class alone.
 
-    It acts for one worker. It writes the row's ``owner`` and ``lease_until`` from the row's state and whether this
-    worker holds the run, and adds events as this worker. So the lease columns are written in one place.
+    It acts for one worker: ``update`` writes this worker as the ``owner`` of a run it holds, and it adds events as
+    this worker.
 
     Args:
         store: The host's store.
@@ -326,38 +437,14 @@ class GuardedStore(Generic[M]):
         self._worker_id = worker_id
         self.lease = lease
 
-    async def create(
-        self,
-        run_id: str,
-        graph: str,
-        metadata: M,
-        *,
-        state: RunState,
-        run: str,
-        outcome: RunOutcome,
-    ) -> RunRow[M]:
-        """Insert a new run: ``RunStore.create`` with the row written as text, held by no worker.
-
-        Args:
-            run_id: The run's id.
-            graph: The ``GraphRecord`` the run is of, as JSON.
-            metadata: The run's metadata, written by alias.
-            state: The row's state, written as its ``state`` and ``status``.
-            run: The row's ``run``, as JSON.
-            outcome: The row's outcome.
+    async def create(self, stored: StoredRun) -> RunRow[M]:
+        """``RunStore.create``.
 
         Returns:
             The row as written.
         """
-        stored = StoredRun(
-            id=run_id,
-            graph=graph,
-            metadata=self._metadata.dump_json(metadata, by_alias=True).decode(),
-            rev=0,
-            **await self._columns(holds=False, state=state, run=run, outcome=outcome),
-        )
         await guarded("create", self._store.create(stored))
-        return RunRow(stored, state, self._metadata)
+        return RunRow.of(stored, self._metadata)
 
     async def get(self, run_id: str) -> RunRow[M] | None:
         """``RunStore.get``, its row read.
@@ -366,7 +453,25 @@ class GuardedStore(Generic[M]):
             ValidationError: The row's state can't be read.
         """
         stored = await guarded("get", self._store.get(run_id))
-        return None if stored is None else self._read(stored)
+        return None if stored is None else RunRow.of(stored, self._metadata)
+
+    async def write(self, row: RunRow[M], write: RunWrite) -> RunRow[M] | None:
+        """``RunStore.update`` with ``write``, worked out from ``row``. Of two writers at one ``rev``, one wins.
+
+        Returns:
+            The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.
+        """
+        stored = row.stored
+        if not await guarded(
+            "update", self._store.update(stored.id, write.rev, write.changes, write.event)
+        ):
+            return None
+        written = replace(stored, **write.changes, rev=write.rev + 1)
+        return (
+            RunRow.of(written, self._metadata)
+            if "state" in write.changes
+            else replace(row, stored=written)
+        )
 
     async def update(
         self,
@@ -378,12 +483,7 @@ class GuardedStore(Generic[M]):
         outcome: RunOutcome | None = None,
         call_end: RunEnd | None = None,
     ) -> RunRow[M] | None:
-        """``RunStore.update`` at the ``rev`` of ``row``: write some of its columns, and a ``run_end`` with them.
-
-        Of two writers at one ``rev``, one wins. A write whose state stops the run appends a ``run_end`` that says
-        what the state says, so a row that stops always carries a matching ``run_end``. A write that leaves the run
-        running appends ``call_end``, the ``run_end`` of a resume call that ended with its run going on. The columns
-        and the event are one ``update``, so both land or neither does.
+        """Write some columns of ``row``, and a ``run_end`` with them, as ``run_write`` works the write out.
 
         Args:
             row: The run's row as read.
@@ -392,22 +492,27 @@ class GuardedStore(Generic[M]):
                 are. A state that stops the run always writes no owner and no lease.
             state: The row's new state, written as its ``state`` and ``status``; ``None`` to leave both.
             run: The row's new ``run``, as JSON; ``None`` to leave it.
-            outcome: The row's new outcome; ``None`` to leave it.
+            outcome: The row's new outcome; ``None`` to leave it. It can be megabytes, so the write is worked out on
+                a thread.
             call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None``
                 for none.
 
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.
         """
-        columns = await self._columns(holds=holds, state=state, run=run, outcome=outcome)
-        if state is not None and not state.is_running:
-            call_end = RunEnd(status=state.status, cause=state.cause)
-        event = None if call_end is None else call_end.model_dump_json()
-        stored = row.stored
-        if not await guarded("update", self._store.update(stored.id, stored.rev, columns, event)):
-            return None
-        written = replace(stored, **columns, rev=stored.rev + 1)
-        return RunRow(written, row.state if state is None else state, self._metadata)
+        lease = None
+        if holds is not None:
+            lease = (self._worker_id, time.time() + self.lease) if holds else ANY_WORKER
+        write = await asyncio.to_thread(
+            run_write,
+            row.stored.rev,
+            state=state,
+            run=run,
+            outcome=outcome,
+            lease=lease,
+            call_end=call_end,
+        )
+        return await self.write(row, write)
 
     async def change(
         self,
@@ -419,8 +524,8 @@ class GuardedStore(Generic[M]):
         """Change a run's row by ``step``, trying again each time another writer moved its ``rev`` on first.
 
         ``step`` is one try. It is given the row as read, works out what to write from it, and writes it with
-        ``update``. When ``update`` loses, the row is read again and ``step`` is called on what was read, so a
-        change made meanwhile, such as a cancel, is never written over.
+        ``update`` or ``write``. When the write loses, the row is read again and ``step`` is called on what was read,
+        so a change made meanwhile, such as a cancel, is never written over.
 
         Args:
             row: The run's row as read.
@@ -462,7 +567,7 @@ class GuardedStore(Generic[M]):
         rows = []
         for stored in await guarded("expired", self._store.expired(now)):
             try:
-                rows.append(self._read(stored))
+                rows.append(RunRow.of(stored, self._metadata))
             except ValidationError:
                 log.exception(
                     "run %s, whose lease ran out, was not taken over; the next sweep tries again",
@@ -482,37 +587,3 @@ class GuardedStore(Generic[M]):
     async def events(self, run_id: str, after: int) -> list[tuple[int, str]]:
         """``RunStore.events``."""
         return await guarded("events", self._store.events(run_id, after))
-
-    def _read(self, stored: StoredRun) -> RunRow[M]:
-        """A row with its state read; its metadata and outcome are read when they are first asked for."""
-        return RunRow(stored, RunState.model_validate_json(stored.state), self._metadata)
-
-    async def _columns(
-        self,
-        *,
-        holds: bool | None,
-        state: RunState | None,
-        run: str | None,
-        outcome: RunOutcome | None,
-    ) -> RunChanges:
-        """The columns a write changes, as the store keeps them: the one place the worker writes a row's JSON.
-
-        ``status`` is written with ``state``, from it. So are ``owner`` and ``lease_until`` when the state stops the
-        run: a stopped row holds no lease, or every sweep would take it again. Else ``holds`` decides them. A run that
-        no worker holds but that is to go on has a lease already run out, so the next sweep of any worker takes it.
-        An outcome can be megabytes, so it is written on a thread.
-        """
-        columns: RunChanges = {}
-        if state is not None:
-            columns["status"], columns["state"] = state.status, state.model_dump_json()
-        if run is not None:
-            columns["run"] = run
-        if outcome is not None:
-            columns["outcome"] = await asyncio.to_thread(outcome.model_dump_json)
-        if state is not None and not state.is_running:
-            columns["owner"], columns["lease_until"] = None, None
-        elif holds:
-            columns["owner"], columns["lease_until"] = self._worker_id, time.time() + self.lease
-        elif holds is not None:
-            columns["owner"], columns["lease_until"] = None, 0.0
-        return columns

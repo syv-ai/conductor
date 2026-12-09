@@ -711,7 +711,7 @@ ForgetsTheRev: update: wrote at rev 1 while the run was at rev 2; write only whi
       <p class="label">one_run.py</p>
       <script type="text/x-python">
 from conductor import Ask, Graph, NodeRegistry, make_graph
-from conductor_providers.fastapi import Worker
+from conductor_providers.fastapi import RunView, Worker
 
 
 def dumps(value):
@@ -879,7 +879,7 @@ events:
   </div>
     <figure>
       <div class="fig">
-        <svg viewBox="0 0 560 300" role="img" aria-label="Two workers read a waiting run at rev 2. Both try to claim it at rev 2. One claim is written and the row moves to rev 3. The other is refused, reads the row again, finds it running, and queues its answer at rev 3.">
+        <svg viewBox="0 0 560 300" role="img" aria-label="Two workers read a waiting run at rev 2. Both try to answer it at rev 2. One answer is written and the row moves to rev 3, running, and that worker claims it. The other is refused, reads the row again, finds the question answered and the run held by no worker, and is refused as not_waiting at once.">
           <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="s-arrowhead"/></marker></defs>
           <text class="s-label" x="80" y="26" text-anchor="middle">worker one</text>
           <text class="s-label" x="280" y="26" text-anchor="middle">the row</text>
@@ -889,36 +889,39 @@ events:
           <line x1="480" y1="36" x2="480" y2="290" stroke="var(--rule)" stroke-width="2"/>
           <rect class="s-box" x="236" y="46" width="88" height="26" rx="6"/><text class="s-label" x="280" y="64" text-anchor="middle">rev 2 waiting</text>
           <path class="s-line" d="M84 92 H270" marker-end="url(#ah3)"/>
-          <text class="s-tiny" x="176" y="86" text-anchor="middle">claim at rev 2</text>
+          <text class="s-tiny" x="176" y="86" text-anchor="middle">answer at rev 2</text>
           <path class="s-line" d="M476 102 H290" marker-end="url(#ah3)"/>
-          <text class="s-tiny" x="384" y="96" text-anchor="middle">claim at rev 2</text>
+          <text class="s-tiny" x="384" y="96" text-anchor="middle">answer at rev 2</text>
           <rect class="s-ours" x="236" y="118" width="88" height="26" rx="6"/><text class="s-label" x="280" y="136" text-anchor="middle">rev 3 running</text>
           <text class="s-sub" x="176" y="134" text-anchor="middle" fill="var(--ok)">written</text>
           <text class="s-sub" x="384" y="134" text-anchor="middle">refused</text>
           <path class="s-line" d="M84 166 H120" />
-          <text class="s-tiny" x="90" y="186">resumes the run</text>
+          <text class="s-tiny" x="90" y="186">claims, resumes</text>
           <path class="s-line" d="M290 200 H476" marker-end="url(#ah3)" style="stroke-dasharray:3 3"/>
-          <text class="s-tiny" x="384" y="194" text-anchor="middle">reads again: running</text>
+          <text class="s-tiny" x="384" y="194" text-anchor="middle">reads again: answered</text>
           <path class="s-line" d="M476 236 H290" marker-end="url(#ah3)"/>
-          <text class="s-tiny" x="384" y="230" text-anchor="middle">queue its answer at rev 3</text>
-          <rect class="s-ours" x="236" y="252" width="88" height="26" rx="6"/><text class="s-label" x="280" y="270" text-anchor="middle">rev 3 running</text>
+          <text class="s-tiny" x="384" y="230" text-anchor="middle">refused: not_waiting</text>
+          <rect class="s-ours" x="236" y="252" width="88" height="26" rx="6"/><text class="s-label" x="280" y="270" text-anchor="middle">answered once</text>
         </svg>
       </div>
-      <figcaption>Two workers answer one waiting question at once. One answer starts a resume call. The other waits in the row's <code>state</code> until that call ends, and is then refused as <a href="asking-a-person.html#ids"><code>not_waiting</code></a>.</figcaption>
+      <figcaption>Two workers answer one waiting question at once. One answer is written, and its worker claims the run and starts a resume call. The other reads the row again before the claim: no worker holds the run, so it acts on it at once, and is refused as <a href="asking-a-person.html#ids"><code>not_waiting</code></a>. Had the claim come first, it would wait in the row's <code>state</code> until that call ends, and be refused then.</figcaption>
     </figure>
     </div>
     <div class="sample dense">
-      <p class="label">Sample 3, race.py, where both workers answer at once and the store logs each claim and each write of <code>state</code> · the <code>queued</code> lines <span class="lvl int">Internal</span></p>
+      <p class="label">Sample 3, race.py, where both workers answer at once and the store logs each answer and each claim · the <code>queued</code> lines <span class="lvl int">Internal</span></p>
       <script type="text/x-python">
 every = lambda metadata: True
 
 
 def log(run_id, rev, changes, written):
-    """Prints each claim (a write of owner) and each write of state alone."""
+    """Prints each answer given to the run, each claim (a write of owner) and each answer queued in state."""
+    result = "written" if written else "refused, the row had moved on"
     if changes.get("owner") is not None:
-        print(f"  claim at rev {rev}: " + ("written" if written else "refused, the row had moved on"))
-    elif "state" in changes and "owner" not in changes:
-        print(f"  write of state at rev {rev}: " + ("written" if written else "refused") + " -> queued:")
+        print(f"  claim at rev {rev}: {result}")
+    elif "run" in changes:
+        print(f"  answer at rev {rev}: {result}")
+    elif "state" in changes:
+        print(f"  answer queued at rev {rev}: {result} -> queued:")
         print(json.dumps(json.loads(changes["state"])["queued"]))
 </script>
       <pre data-lang="py">store = DictStore()
@@ -931,28 +934,28 @@ async def race():
         await one.resume(view.id, allows=every)
         waiting_id = (view := await until_stopped(one, view.id)).waiting[0].id
         store.log = log  # from here on, the store prints what it is asked to write
-        a, b = await asyncio.gather(
+        answered = await asyncio.gather(
             one.answer(view.id, {waiting_id: True}, allows=every),
             other.answer(view.id, {waiting_id: True}, allows=every),
+            return_exceptions=True,
         )
         store.log = None
-        print("both answered:", a.status, b.status)
+        for each in answered:
+            print("answered:", each.status if isinstance(each, RunView) else [p.type for p in each.problems])
         view = await until_stopped(one, view.id)
-        print("ended:", view.status, view.outputs)
-        print("refused:", {k: [p.type for p in v] for k, v in view.refused.items()})
+        print("ended:", view.status, view.outputs, "refused:", dict(view.refused))
 
 asyncio.run(race())</pre>
     </div>
     <div class="sample dense">
       <p class="label">What it printed</p>
-      <pre class="out">  claim at rev 2: written
-  claim at rev 2: refused, the row had moved on
-  write of state at rev 3: written -&gt; queued:
-[{"kind": "answer", "waiting_id": "approve~60a01e27", "answer": true}]
-both answered: running running
-ended: complete {'result': True}
-refused: {'approve~60a01e27': ['not_waiting']}</pre>
-      <p class="muted">Each answer loads the run on a thread before it claims, so either worker can win, even on one event loop. Both give the same answer here, so the outcome is the same whichever wins: one claim written, one resume call, and one answer queued and refused. <code>check_run_store</code> sends updates at one <code>rev</code> at once, several times over, and fails a store that lets more than one through.</p>
+      <pre class="out">  answer at rev 2: written
+  answer at rev 2: refused, the row had moved on
+  claim at rev 3: written
+answered: running
+answered: ['not_waiting']
+ended: complete {'result': True} refused: {}</pre>
+      <p class="muted">Each answer loads the run on a thread before it writes, so either worker can win, even on one event loop. The winner's answer makes the run running for any worker, and the winner then claims it. The loser reads the row again before the claim lands: the run is running, but no worker holds it, so the loser acts on it at once, finds the question answered, and raises <code>not_waiting</code>, a 422 over HTTP. Read after the claim, it would queue its answer instead, for the run to refuse when its resume call ends. Either way: one answer given, one claim, one resume call, and the other answer refused. <code>check_run_store</code> sends updates at one <code>rev</code> at once, several times over, and fails a store that lets more than one through.</p>
     </div>
   </div>
 </section>
@@ -1111,7 +1114,7 @@ run_start events: 2  run_end events: 1</pre>
   <div class="section-head">
     <p class="eyebrow">Answer, decline, cancel, resume</p>
     <h2 id="actions-h">What a call does depends on where the run is</h2>
-    <p class="muted">Each method that acts on a run reads its row, acts on it as it is, and returns the run as written. A running run queues an answer or a decline in its row's <code>state</code>, as <a href="#rev">sample 3</a> shows, and is given the queue when its resume call ends. A run that isn't running takes a reply at once: <a href="#routes">sample 4</a> declines a waiting run and gets it back <code>declined</code>, for good.</p>
+    <p class="muted">Each method that acts on a run reads its row, acts on it as it is, and returns the run as written. A run a worker holds queues an answer or a decline in its row's <code>state</code>, and is given the queue when its resume call ends. A run no worker holds, as the loser of <a href="#rev">sample 3</a> finds, takes a reply at once, and so does a run that isn't running: <a href="#routes">sample 4</a> declines a waiting run and gets it back <code>declined</code>, for good.</p>
     <p class="muted">Some calls only write the row, so they fit in a database transaction of yours: <code>create</code>, <code>again</code>, <code>decline</code>, and <code>answer</code> and <code>cancel</code> with <code>resume=False</code>. A run they leave to go on is <code>running</code> and held by no worker, for <code>resume</code> after your commit, or for the next sweep.</p>
     <p class="muted">The rules for each call on a run in each state are written once. <code>python -m conductor.about answers-and-declines</code> has the queue's, and <code>python -m conductor.about serving-runs</code> has a cancel's and a resume's (its parts "Cancelling" and "Refusals"). <a href="../serving-runs/#the-routes">Serving runs over HTTP</a> walks through them. The engine's side is in <a href="asking-a-person.html#answering">asking a person</a> and <a href="running-and-streaming.html#stream">running and streaming</a>.</p>
   </div>
@@ -1238,7 +1241,7 @@ print("STATUS:", STATUS)</pre>
     </div>
     <div class="sample dense">
       <p class="label">What it printed · the <code>STATUS</code> line <span class="lvl int">Internal</span></p>
-      <pre class="out">POST /runs 202 keys: ['waiting', 'outputs', 'progress', 'id', 'metadata', 'status', 'cause', 'refused'] status: running
+      <pre class="out">POST /runs 202 keys: ['waiting', 'outputs', 'progress', 'id', 'metadata', 'status', 'cause', 'refused', 'admitted'] status: running
 GET /runs/{id}, four of its keys:
 {
   "status": "waiting",
@@ -1407,11 +1410,11 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
     { id: "id", g: "acts", what: "The run's id, a uuid hex the worker makes in `create` and `again`.", writes: "`create` only.", reads: "Every worker method that acts on a run, by id." },
     { id: "rev", g: "acts", what: "Moved one on by every `update`. A write is made only while the row is still at the rev its writer read.", writes: "The store, on each `update` it lets through.", reads: "Every writer, to write at the rev it read." },
     { id: "owner", g: "acts", what: "The worker resuming the run. `add_event` appends only while the owner given is the row's owner.", writes: "`create` (`None`: no worker holds a run just created), a claim and each renewal (this worker's id), the end of a resume call (`None`, or this worker's id again when the run goes on at once), a [hand-back](running-and-streaming.html#stream) (`None`), and a decline given with no resume call.", reads: "`add_event`, and a held run, which stops when it reads another owner." },
-    { id: "lease_until", g: "acts", what: "Until when the owner's lease holds, in seconds since the epoch. `0.0` for a run handed back. `None` when the run isn't running.", writes: "`create` and a claim (now + `lease`), each renewal, a hand-back (`0.0`), the end of a resume call (`None`, or a new lease when the run goes on at once), and a decline given with no resume call.", reads: "`expired(now)`, which gives the rows whose lease_until is before now, for the sweep." },
+    { id: "lease_until", g: "acts", what: "Until when the owner's lease holds, in seconds since the epoch. `0.0` for a run handed back. `None` when the run isn't running, and for a run held until the host admits it.", writes: "`create` (`0.0`, or `None` with `start=False`), an answer to a run that wasn't running, an `admit` (`0.0`), a claim (now + `lease`), each renewal, a hand-back (`0.0`), the end of a resume call (`None`, or a new lease when the run goes on at once), and a decline given with no resume call.", reads: "`expired(now)`, which gives the rows whose lease_until is before now, for the sweep." },
     { id: "status", g: "query", what: "`running` while a worker resumes the run or is about to, else how the run was left. Written in the same `update` as `state`, from it.", writes: "With every write of `state`.", reads: "Your own queries only. The worker and the routes read `state`. A test has a store that drops this column, and the worker still works." },
     { id: "metadata", g: "query", what: "What you keep on the run, such as who started it, as JSON written by alias. Written once by `create`.", writes: "`create` only.", reads: "The run filter, `nodes_for` and `context` on every resume, and your own queries." },
     { id: "graph", g: "json", what: "The [`GraphRecord`](graph-record-and-compiling.html#record) the run is of, as JSON. Written once by `create`.", writes: "`create` only.", reads: "Every load, as `Graph.compile(row.graph, nodes)`, [compiling](graph-record-and-compiling.html#compiling) it again." },
-    { id: "run", g: "json", what: "[`run.to_json()`](saved-runs-and-reuse.html#saved), the last [checkpoint](running-and-streaming.html#checkpoint) while the run is running and the whole run once it stops.", writes: "`create`, each checkpoint, the end of a resume call that returned a run, a decline given with no resume call, and a claim that changed the run (answers given, ceiling raised).", reads: "Every load, as `Run.from_json(row.run, graph)`." },
+    { id: "run", g: "json", what: "[`run.to_json()`](saved-runs-and-reuse.html#saved), the last [checkpoint](running-and-streaming.html#checkpoint) while the run is running and the whole run once it stops.", writes: "`create`, each checkpoint, the end of a resume call that returned a run, a decline given with no resume call, an answer given to a run that wasn't running, and a claim that raised the run's ceiling.", reads: "Every load, as `Run.from_json(row.run, graph)`." },
     { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked. It is small however large the run is.", writes: "`create`, claims, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
     { id: "outcome", g: "json", what: "A `RunOutcome` with what waits for a person, the outputs once complete, and the [progress](running-and-streaming.html#start). It can be megabytes.", writes: "`create`, then each time the run stops running, and its progress with each checkpoint.", reads: "`read` and every action's answer, as part of the `RunView`. Your store may read it too, as `RunOutcome.model_validate_json(...)`." },
   ];

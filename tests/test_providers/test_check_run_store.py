@@ -388,7 +388,7 @@ class _ExpiredGivesNoMetadata(MemoryStore):
         (_ReadsThenWrites, "update: 8 of 8 updates at one rev, sent at once, were written"),
         (_ZeroIsNoLease, "expired: left out a run whose lease_until, 0.0, is before now"),
         (_AnHourOut, "expired: gave a run whose lease_until, "),
-        (_NoLeaseIsZero, "expired: gave a run whose lease_until is None"),
+        (_NoLeaseIsZero, "expired: gave a run with no lease_until"),
         (_RefusesEveryEvent, "add_event: gave False for the run's owner"),
         (
             _AnyoneMayAddOnAStoppedRun,

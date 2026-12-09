@@ -137,7 +137,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 | What an editor draws from | `graph.describe()`, and `registry.describe()` for the palette |
 | A registry for one request | `per_request = NodeRegistry()`, `per_request.add_subregistry(registry)`, `per_request.add(*definitions)` |
 | HTTP routes | `worker = Worker(store, nodes_for=)`, then `app.include_router(run_router(worker, metadata=, run_filter=))`, both from `conductor_providers.fastapi`. See `docs/serving-runs.md` |
-| HTTP routes of your own | the same `Worker`, called from your routes and entered with `worker.serving()` in the lifespan, on `APIRouter(route_class=RefusalRoute)` so they refuse a call as the router does. Inside a database transaction, `create`, `again`, `decline`, and `answer` or `cancel` with `resume=False` only write; call `resume` after the commit. `current_run_id()` gives the run's id to your `context`, and `handler.addFilter(run_id_filter)` puts it on log records. See `docs/serving-runs.md#your-own-routes` |
+| HTTP routes of your own | the same `Worker`, called from your routes and entered with `worker.serving()` in the lifespan, on `APIRouter(route_class=RefusalRoute)` so they refuse a call as the router does. Inside a database transaction, `create`, `again`, `decline`, and `answer`, `cancel` or `admit` with `resume=False` only write; call `resume` after the commit. Runs in a table of your own: `worker.writes` gives each host write as a sync `StoredRun` or `RunWrite` you apply yourself, and `start=False` (on `run_router` too) holds a run until `admit`. `current_run_id()` gives the run's id to your `context`, and `handler.addFilter(run_id_filter)` puts it on log records. See `docs/serving-runs.md#your-own-routes` |
 
 ## Common mistakes
 
