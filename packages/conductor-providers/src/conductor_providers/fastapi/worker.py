@@ -318,8 +318,9 @@ class Worker(Generic[M, X]):
     ) -> RunView:
         """Answer what waits in a run, by waiting id.
 
-        A running run queues the answers until its resume call ends. A run that isn't running takes them as
-        ``run.with_answers`` does, whatever its status, and is resumed. A ``declined`` run waits on nothing, so it
+        A running run queues the answers until its resume call ends. A run no worker holds, because it isn't running
+        or is held, takes them as ``run.with_answers`` does, whatever its status, and is resumed; its outcome is
+        written from the answered run, so an answered question no longer shows as waiting. A ``declined`` run waits on nothing, so it
         refuses every answer as ``not_waiting``. No answers at all change nothing. The queue's rules are in
         ``python -m conductor.about answers-and-declines``.
 
@@ -361,7 +362,8 @@ class Worker(Generic[M, X]):
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
         answer, decline or resume is refused. A running run queues the decline as it queues an answer, and takes it
-        when its resume call ends. A run that isn't running takes it here, with no resume call, so this needs no
+        when its resume call ends. A run no worker holds, because it isn't running or is held, takes it here, with no
+        resume call, so this needs no
         serving worker. Either way it only writes to the store, so it fits in a host's transaction as it is. To stop
         a running run's calls at once too, ``cancel`` it as well. The queue's rules are in
         ``python -m conductor.about answers-and-declines``.

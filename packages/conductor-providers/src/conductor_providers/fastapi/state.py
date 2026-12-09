@@ -191,19 +191,11 @@ class RunState(BaseModel):
         """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
 
         A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
-        and none is made. Its run is left as it is, so a ``resume`` goes on from it. Nothing is given what was queued
-        while it was held: each queued reply is refused with the cancel as its cause, in ``refused`` by its waiting id.
+        and none is made. A held run takes every reply at once, so it holds no queue. Its run is left as it is, so a
+        ``resume`` goes on from it.
         """
-        cause = _RUN_CANCELLED()
-        refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
         return self.model_copy(
-            update={
-                "status": "cancelled",
-                "cause": cause,
-                "queued": [],
-                "refused": refused,
-                "cancel_asked": False,
-            }
+            update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}
         )
 
     def answered(self, waiting_ids: Collection[str]) -> RunState:
@@ -278,9 +270,8 @@ class RunState(BaseModel):
         outcome is kept, so a resume makes no call and completes the run. Like any row that isn't complete, it shows
         no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
 
-        The row shows the outcome of the run it keeps, the one given the queue. A run that is running again shows
-        the run as its call returned it instead, before the answers it took, so what a reader sees changes only when
-        the run stops again.
+        The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
+        to never shows as waiting, also while the run is running again.
 
         Args:
             run: The run that stopped; ``None`` when the row's run couldn't be loaded, for ``failed``.
@@ -319,8 +310,7 @@ class RunState(BaseModel):
         )
         if run is None or given is None:
             return state, None, RunOutcome(waiting=[], outputs=None, progress=None)
-        shown = run if state.is_running else given
-        return state, given.to_json() if taken else saved, RunOutcome.of(shown, status)
+        return state, given.to_json() if taken else saved, RunOutcome.of(given, status)
 
     def _given_to(self, run: Run[Any]) -> tuple[Run[Any], bool, dict[str, list[Problem]]]:
         """``run`` once it is given the queued replies, in the order they came.
@@ -367,8 +357,8 @@ class RunView(RunOutcome):
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
-        waiting: What waits for a person, as of when the run last stopped running; each ``id`` is what
-            ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
+        waiting: What waits for a person, as of when the run last stopped running or was last answered; each
+            ``id`` is what ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
             checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.

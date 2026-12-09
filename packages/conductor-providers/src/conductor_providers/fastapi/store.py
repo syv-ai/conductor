@@ -131,6 +131,15 @@ class RunRow(Generic[M]):
         return self.state.is_running and self.stored.lease_until is None
 
     @property
+    def queues(self) -> bool:
+        """Whether a reply to the run waits in its state's queue: the run is running and not held, so a worker resumes
+        it or is about to, and gives it the queue when its resume call ends.
+
+        A run no worker holds, because it isn't running or is held, takes an answer or a decline at once instead.
+        """
+        return self.state.is_running and not self.held
+
+    @property
     def free(self) -> bool:
         """Whether a worker may take the run now: running, held by no worker, and not held for the host to admit."""
         return (

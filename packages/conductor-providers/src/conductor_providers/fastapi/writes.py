@@ -128,8 +128,9 @@ class HostWrites(Generic[M]):
     ) -> RunWrite | None:
         """The write that answers what waits in the run ``stored`` is, as ``Worker.answer`` writes it.
 
-        A running run queues the answers, and a held one stays held. A run that isn't running takes them, and is
-        written running, for a worker to take.
+        A run a worker resumes, or is about to, queues the answers (``RunRow.queues``). Any other run takes them at
+        once, and is written running with the outcome of the answered run, so no answered question shows as waiting.
+        A held run stays held.
 
         Args:
             stored: The run's row as read.
@@ -147,21 +148,23 @@ class HostWrites(Generic[M]):
         row = RunRow.of(stored, self._metadata)
         graph = self._settings.graph(stored, row.metadata)
         queued = row.state.with_queued(graph.answers_as_json(answers))
-        if row.state.is_running:
+        if row.queues:
             return run_write(stored.rev, state=queued)
         answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
+        running = row.state.answered(answers.keys()).running()
         return run_write(
             stored.rev,
-            state=row.state.answered(answers.keys()).running(),
+            state=running,
             run=answered.to_json(),
-            lease=ANY_WORKER if start else HELD,
+            outcome=RunOutcome.of(answered, running.status),
+            lease=ANY_WORKER if start and not row.held else HELD,
         )
 
     def decline(self, stored: StoredRun, waiting_id: str, *, reason: str | None = None) -> RunWrite:
         """The write that declines a question that waits in the run ``stored`` is, as ``Worker.decline`` writes it.
 
-        A running run, a held one included, queues the decline. A run that isn't running takes it, and ends
-        ``declined``, with its ``run_end`` in the same write.
+        A run a worker resumes, or is about to, queues the decline (``RunRow.queues``). Any other run, a held one
+        included, takes it at once, and ends ``declined``, with its ``run_end`` in the same write.
 
         Args:
             stored: The run's row as read.
@@ -172,7 +175,7 @@ class HostWrites(Generic[M]):
             InvalidCallError: As ``Worker.decline`` refuses the same decline.
         """
         row = RunRow.of(stored, self._metadata)
-        if row.state.is_running:
+        if row.queues:
             reasons = Run.declines_as_json({waiting_id: reason})
             return run_write(stored.rev, state=row.state.with_queued(declines=reasons))
         declined = self._settings.loaded(stored, row.metadata).with_decline(

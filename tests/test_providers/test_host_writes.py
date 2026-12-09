@@ -17,8 +17,8 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from conductor import GraphRecord, NodeRegistry
-from conductor_providers.fastapi import RunWrite, StoredRun, Worker
+from conductor import GraphRecord, InvalidCallError, NodeRegistry
+from conductor_providers.fastapi import RunOutcome, RunWrite, StoredRun, Worker
 from conductor_providers.fastapi.testing import check_run_store, check_run_writes
 from pytest import MonkeyPatch
 
@@ -251,7 +251,7 @@ async def test_an_admit_without_resume_lets_the_run_go_for_the_next_sweep() -> N
         assert (await store.ended(held.id)).status == "waiting"
 
 
-async def test_an_answer_with_start_false_holds_the_run_and_a_held_run_stays_held_through_an_answer() -> (
+async def test_an_answer_with_start_false_holds_the_run_and_its_outcome_no_longer_lists_the_answered_call() -> (
     None
 ):
     registry, graph, gate, inputs, waiting_id = asking()
@@ -260,20 +260,41 @@ async def test_an_answer_with_start_false_holds_the_run_and_a_held_run_stays_hel
     run_id = await _waiting(store, registry, graph, inputs)
     worker = _worker(store, registry)
 
+    answered = await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+
+    assert (answered.status, answered.admitted, answered.waiting) == ("running", False, [])
+    assert RunOutcome.model_validate_json(store.rows[run_id].outcome).waiting == []
+
+
+async def test_a_held_run_takes_an_answer_or_a_decline_at_once_and_stays_held() -> None:
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+    held = store.rows[run_id]
+
+    # no worker holds it, so nothing is queued: the run is asked at once, and nothing waits in it any more
+    for late in (
+        worker.answer(run_id, {waiting_id: False}, allows=EVERY_RUN),
+        worker.decline(run_id, waiting_id, allows=EVERY_RUN),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            await late
+        assert [problem.type for problem in refused.value.problems] == ["not_waiting"]
+    assert store.rows[run_id] == held
+
     async with worker.serving():
-        answered = await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
-        assert (answered.status, answered.admitted) == ("running", False)
-        # an answer to a held run is queued, and the run stays held, whatever its start
-        again = await worker.answer(run_id, {waiting_id: False}, allows=EVERY_RUN)
-        assert not again.admitted and store.rows[run_id].lease_until is None
         await store.swept.wait()
         assert not (await worker.resume(run_id, allows=EVERY_RUN)).admitted
-
         await worker.admit(run_id, allows=EVERY_RUN)
         ended = await store.ended(run_id)
-
-    assert (ended.status, ended.outputs) == ("complete", {"busy": "x", "after": True})
-    assert [problem.type for problem in ended.refused[waiting_id]] == ["not_waiting"]
+    assert (ended.status, ended.outputs, ended.refused) == (
+        "complete",
+        {"busy": "x", "after": True},
+        {},
+    )
 
 
 async def test_a_cancel_of_a_held_run_ends_it_cancelled_at_once_with_its_run_end() -> None:
@@ -283,9 +304,6 @@ async def test_a_cancel_of_a_held_run_ends_it_cancelled_at_once_with_its_run_end
     run_id = await _waiting(store, registry, graph, inputs)
     worker = _worker(store, registry)
     await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
-    await worker.decline(
-        run_id, waiting_id, allows=EVERY_RUN
-    )  # queued, since a held run is running
     events = len(store.written[run_id])
 
     # a worker that never served: the cancel resumes nothing
@@ -297,8 +315,7 @@ async def test_a_cancel_of_a_held_run_ends_it_cancelled_at_once_with_its_run_end
         "run_cancelled",
         True,
     )
-    assert (row.owner, row.lease_until) == (None, None)
-    assert [problem.type for problem in cancelled.refused[waiting_id]] == ["run_cancelled"]
+    assert (row.owner, row.lease_until, cancelled.waiting) == (None, None, [])
     assert [
         (event["type"], event["status"]) for event in (await store.stored_events(run_id))[events:]
     ] == [("run_end", "cancelled")]
