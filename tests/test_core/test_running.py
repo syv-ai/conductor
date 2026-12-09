@@ -13,6 +13,7 @@ A node's ``Policy`` decides how it is called. Either it is called one item at a 
 
 import asyncio
 import contextlib
+import contextvars
 import gc
 import math
 import threading
@@ -21,6 +22,7 @@ from asyncio import CancelledError
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from decimal import Decimal
 from threading import Barrier, Condition, Thread
 from threading import Event as ThreadEvent
@@ -444,6 +446,46 @@ def test_nodes_at_concurrency_one_are_all_called_on_the_callers_thread():
 
     assert graph.run().status == "complete"
     assert seen == {threading.get_ident()}
+
+
+#: A context variable a host sets around a run, such as the id of a trace.
+_SET_BY_HOST: ContextVar[str] = ContextVar("set_by_host", default="not set")
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [Policy(), Policy(concurrency=2), Policy(attempt_timeout=BOUND)],
+    ids=["in order", "concurrency", "timeout"],
+)
+def test_a_call_sees_the_context_variables_of_the_code_that_resumes_or_streams_its_run_on_any_thread(
+    policy: Policy,
+) -> None:
+    """A node reads what the host set around ``resume()`` or ``stream()``, on the run's thread or a pool thread.
+
+    The scheduler's thread and each pool thread get a copy of the caller's context variables, as
+    ``asyncio.to_thread`` gives them. So a trace's id or a run's id set by the host reaches every call.
+    """
+    seen: list[str] = []
+
+    @node("read_variable", title="Read variable", description="For a test.", policy=policy)
+    def read_variable(text: str) -> str:
+        seen.append(_SET_BY_HOST.get())
+        return text
+
+    graph = Graph.compile(make_graph(read_variable), registry_of(read_variable))
+
+    def resumed() -> None:
+        _SET_BY_HOST.set("resumed")
+        graph.run({"text": "x"})
+
+    async def streamed() -> None:
+        _SET_BY_HOST.set("streamed")
+        async for _ in graph.with_inputs({"text": "x"}).stream():
+            pass
+
+    contextvars.copy_context().run(resumed)
+    asyncio.run(streamed())
+    assert seen == ["resumed", "streamed"]
 
 
 def test_the_retry_delay_doubles_each_time_and_another_item_is_called_while_a_retry_waits():

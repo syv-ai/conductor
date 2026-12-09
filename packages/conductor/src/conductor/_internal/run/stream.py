@@ -3,12 +3,14 @@
 A host iterates the stream with ``async for``, on an asyncio event loop. The nodes themselves are plain functions,
 and some are slow. So the scheduler runs on a thread of its own, and calls the nodes there. Each event it makes is
 handed to an asyncio queue, and the stream gives them out from that queue. That way a slow node never blocks the
-host's event loop.
+host's event loop. The thread gets a copy of the context variables of the code that iterates the stream, as
+``asyncio.to_thread`` passes them on, so a node reads them as the host set them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from asyncio import AbstractEventLoop, Queue
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncGenerator, Callable
@@ -53,7 +55,13 @@ async def stream(
         finally:
             _hand_over(loop, events, None)
 
-    thread = Thread(target=call_scheduler, name="conductor-scheduler", daemon=True)
+    # the scheduler sees the context variables of the code that iterates the stream, as asyncio.to_thread passes them on
+    thread = Thread(
+        target=contextvars.copy_context().run,
+        args=(call_scheduler,),
+        name="conductor-scheduler",
+        daemon=True,
+    )
     thread.start()
     try:
         while (event := await events.get()) is not None:

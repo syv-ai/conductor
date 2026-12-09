@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from asyncio import Event as AsyncioEvent
 from asyncio import Lock
 from collections.abc import Awaitable, Callable
@@ -25,10 +24,9 @@ from typing import Any
 from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run
 from conductor.events import RunCheckpoint, RunEnd
 
+from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoreFailedError
-
-log = logging.getLogger("conductor_providers.fastapi")
 
 
 @dataclass(frozen=True)
@@ -53,15 +51,16 @@ class ResumeSettings:
     handing_back: AsyncioEvent
 
     async def graph(self, row: RunRow[Any], metadata: Any) -> Graph[Any]:
-        """The graph ``row`` keeps, compiled on a thread on the registry for ``metadata``.
+        """The graph ``row`` keeps, compiled on the registry for ``metadata``, both on a thread.
 
         An answer to a run is read by it (``graph.answers_as_json``), and ``load`` reads the row's run on it.
 
         Raises:
             InvalidCallError: The row's graph isn't a graph record.
         """
-        nodes = self.nodes_for(metadata)
-        return await asyncio.to_thread(Graph.compile, row.stored.graph, nodes)
+        return await asyncio.to_thread(
+            lambda: Graph.compile(row.stored.graph, self.nodes_for(metadata))
+        )
 
     async def load(
         self, row: RunRow[Any], metadata: Any, graph: Graph[Any] | None = None
@@ -84,7 +83,10 @@ class ResumeSettings:
         return await asyncio.to_thread(Run.from_json, row.stored.run, graph)
 
     def context_for(self, metadata: Any, stop: Event) -> Any:
-        """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none."""
+        """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none.
+
+        Call it on a thread: the host's ``context`` may read a database.
+        """
         return None if self.context is None else self.context(metadata, stop)
 
 
@@ -130,7 +132,11 @@ class HeldRun:
 
         Anything else that raises here is a fault the run can't be failed with, such as a row whose JSON the worker
         can't read. It is logged with the run's id, and the run is left as the store has it.
+
+        The run's id is set for ``current_run_id`` first. The worker runs this as a task of its own, which has its own
+        copy of the context variables, so the id is set for this task and what it starts alone.
         """
+        RUN_ID.set(self.run_id)
         renewing = asyncio.create_task(self._renew())
         try:
             while not self._released:
@@ -181,8 +187,9 @@ class HeldRun:
         try:
             run = await settings.load(row, row.metadata)
             last = run
+            context = await asyncio.to_thread(settings.context_for, row.metadata, self._stop)
             stream = run.stream(
-                context=settings.context_for(row.metadata, self._stop),
+                context=context,
                 timeout=settings.resume_timeout,
                 cancel=self._stop,
                 hand_back=settings.handing_back,

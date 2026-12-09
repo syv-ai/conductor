@@ -825,6 +825,7 @@ events:
     <p class="eyebrow">worker.py, held_run.py</p>
     <h2 id="load-h">Every load compiles the graph again</h2>
     <p class="muted">No worker keeps a compiled graph or a <code>Run</code> in memory between calls. Each time it needs the run, it builds it from the row with <code>Run.from_json(row.run, Graph.compile(row.graph, nodes))</code>. So any worker can pick up any run. <a href="saved-runs-and-reuse.html#saved">Saved runs and reuse</a> explains <code>to_json</code> and <code>from_json</code>.</p>
+    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run sets the run's id before it starts, and <code>current_run_id()</code> gives it to both, to every node call on any thread, and to every record of the worker's and conductor's loggers, as <code>record.run_id</code>.</p>
   </div>
   <figure>
     <div class="fig">
@@ -1111,6 +1112,7 @@ run_start events: 2  run_end events: 1</pre>
     <p class="eyebrow">Answer, decline, cancel, resume</p>
     <h2 id="actions-h">What a call does depends on where the run is</h2>
     <p class="muted">Each method that acts on a run reads its row, acts on it as it is, and returns the run as written. A running run queues an answer or a decline in its row's <code>state</code>, as <a href="#rev">sample 3</a> shows, and is given the queue when its resume call ends. A run that isn't running takes a reply at once: <a href="#routes">sample 4</a> declines a waiting run and gets it back <code>declined</code>, for good.</p>
+    <p class="muted">Some calls only write the row, so they fit in a database transaction of yours: <code>create</code>, <code>again</code>, <code>decline</code>, and <code>answer</code> and <code>cancel</code> with <code>resume=False</code>. A run they leave to go on is <code>running</code> and held by no worker, for <code>resume</code> after your commit, or for the next sweep.</p>
     <p class="muted">The rules for each call on a run in each state are written once. <code>python -m conductor.about answers-and-declines</code> has the queue's, and <code>python -m conductor.about serving-runs</code> has a cancel's and a resume's (its parts "Cancelling" and "Refusals"). <a href="../serving-runs/#the-routes">Serving runs over HTTP</a> walks through them. The engine's side is in <a href="asking-a-person.html#answering">asking a person</a> and <a href="running-and-streaming.html#stream">running and streaming</a>.</p>
   </div>
 </section>

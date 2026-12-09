@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -32,13 +31,12 @@ from conductor.events import RunEnd
 from pydantic import TypeAdapter, ValidationError
 from typing_extensions import TypeVar
 
+from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import no_such_run
 from conductor_providers.fastapi.state import RunOutcome, RunState
 
 #: The type of a run's metadata: what the host keeps on it. ``dict[str, str]`` unless the host names a model.
 M = TypeVar("M", default=dict[str, str])
-
-log = logging.getLogger("conductor_providers.fastapi")
 
 
 @dataclass(frozen=True)
