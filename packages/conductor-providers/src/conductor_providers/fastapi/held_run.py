@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from asyncio import Event as AsyncioEvent
 from asyncio import Lock
 from collections.abc import Awaitable, Callable
@@ -25,10 +24,9 @@ from typing import Any
 from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run
 from conductor.events import RunCheckpoint, RunEnd
 
+from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoreFailedError
-
-log = logging.getLogger("conductor_providers.fastapi")
 
 
 @dataclass(frozen=True)
@@ -53,15 +51,16 @@ class ResumeSettings:
     handing_back: AsyncioEvent
 
     async def graph(self, row: RunRow[Any], metadata: Any) -> Graph[Any]:
-        """The graph ``row`` keeps, compiled on a thread on the registry for ``metadata``.
+        """The graph ``row`` keeps, compiled on the registry for ``metadata``, both on a thread.
 
         An answer to a run is read by it (``graph.answers_as_json``), and ``load`` reads the row's run on it.
 
         Raises:
             InvalidCallError: The row's graph isn't a graph record.
         """
-        nodes = self.nodes_for(metadata)
-        return await asyncio.to_thread(Graph.compile, row.stored.graph, nodes)
+        return await asyncio.to_thread(
+            lambda: Graph.compile(row.stored.graph, self.nodes_for(metadata))
+        )
 
     async def load(
         self, row: RunRow[Any], metadata: Any, graph: Graph[Any] | None = None
@@ -84,7 +83,10 @@ class ResumeSettings:
         return await asyncio.to_thread(Run.from_json, row.stored.run, graph)
 
     def context_for(self, metadata: Any, stop: Event) -> Any:
-        """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none."""
+        """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none.
+
+        Call it on a thread: the host's ``context`` may read a database.
+        """
         return None if self.context is None else self.context(metadata, stop)
 
 
@@ -107,10 +109,14 @@ class HeldRun:
         self, store: GuardedStore[Any], row: RunRow[Any], settings: ResumeSettings
     ) -> None:
         self.run_id = row.stored.id
+        # what each of its log records carries, so a host's handler can show the run's id
+        self._log_extra = {"run_id": self.run_id}
         self._store = store
         self._settings = settings
         # the row as last read or written
         self._row = row
+        # the rev of the row the current resume call started from: a cancel in an older row was for an earlier call
+        self._call_rev = row.stored.rev
         # set to end the resume call before its next node call: a cancel was asked, another worker took the run, or
         # the store failed. The same event goes to the host's ``context``, so a node can stop a slow call too.
         self._stop = Event()
@@ -130,7 +136,11 @@ class HeldRun:
 
         Anything else that raises here is a fault the run can't be failed with, such as a row whose JSON the worker
         can't read. It is logged with the run's id, and the run is left as the store has it.
+
+        The run's id is set for ``current_run_id`` first. The worker runs this as a task of its own, which has its own
+        copy of the context variables, so the id is set for this task and what it starts alone.
         """
+        RUN_ID.set(self.run_id)
         renewing = asyncio.create_task(self._renew())
         try:
             while not self._released:
@@ -140,23 +150,29 @@ class HeldRun:
             log.exception(
                 "the store raised while run %s was resumed; a worker resumes the run once its lease runs out",
                 self.run_id,
+                extra=self._log_extra,
             )
         except Exception:
             self._stop.set()
             log.exception(
                 "the worker stopped resuming run %s, and left it as the store has it; read its row to see why",
                 self.run_id,
+                extra=self._log_extra,
             )
         finally:
             renewing.cancel()
 
-    def cancel(self) -> None:
-        """End the resume call before its next node call: the worker has just written a cancel into the run's row.
+    def cancel(self, row: RunRow[Any]) -> None:
+        """End the resume call before its next node call, if ``row`` asks a cancel of it.
+
+        The worker calls it with a row it has just read or written. A row older than the one the current resume call
+        started from may hold a cancel an earlier call has already ended on, so it is ignored.
 
         It takes no lock, so a cancel is answered at once, even while the end of a resume call is being written.
         The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
         """
-        self._stop.set()
+        if row.state.cancel_asked and row.stored.rev >= self._call_rev:
+            self._stop.set()
 
     async def _resume_call(
         self,
@@ -181,8 +197,9 @@ class HeldRun:
         try:
             run = await settings.load(row, row.metadata)
             last = run
+            context = await asyncio.to_thread(settings.context_for, row.metadata, self._stop)
             stream = run.stream(
-                context=settings.context_for(row.metadata, self._stop),
+                context=context,
                 timeout=settings.resume_timeout,
                 cancel=self._stop,
                 hand_back=settings.handing_back,
@@ -216,10 +233,16 @@ class HeldRun:
                 f"{problem.type} at {'.'.join(map(str, problem.loc))}: {problem.msg}"
                 for problem in refusal.problems
             )
-            log.error("resuming run %s was refused: %s", self.run_id, every, exc_info=True)
+            log.error(
+                "resuming run %s was refused: %s",
+                self.run_id,
+                every,
+                exc_info=True,
+                extra=self._log_extra,
+            )
             cause: Problem = refusal.problems[0]  # a cause is one problem; the log has them all
         except Exception as error:
-            log.exception("resuming run %s failed", self.run_id)
+            log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             cause = raised_outside_a_node(error=type(error).__name__)
         return None, (cause, last)
 
@@ -260,6 +283,7 @@ class HeldRun:
             )
             if written is not None:
                 self._released = not goes_on
+                self._call_rev = written.stored.rev
                 if not state.cancel_asked:
                     # the cancel that stopped this resume call doesn't stop the next; a call of this one still on
                     # its thread past its attempt_timeout goes on seeing it set
@@ -294,11 +318,14 @@ class HeldRun:
                 log.error(
                     "the store did not answer a renewal of the lease of run %s; the next is made at once",
                     self.run_id,
+                    extra=self._log_extra,
                 )
                 wait = 0.0
             except StoreFailedError:
                 log.exception(
-                    "the lease of run %s was not renewed; the next renewal tries again", self.run_id
+                    "the lease of run %s was not renewed; the next renewal tries again",
+                    self.run_id,
+                    extra=self._log_extra,
                 )
 
     async def _write(

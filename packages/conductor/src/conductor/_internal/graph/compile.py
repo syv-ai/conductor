@@ -23,10 +23,10 @@ take and the problems.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, Literal, TypeVar, assert_never
+from typing import Annotated, Any, Literal, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
@@ -40,12 +40,16 @@ from conductor._internal.node import (
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
+    PORT_LABELS,
     ConstantEntry,
     GraphInputEntry,
+    GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     NodeRecord,
     SourcesEntry,
 )
+from conductor._internal.types import Param
 
 from .branches import conflicting_edges, required_branches
 from .edge_types import (
@@ -117,9 +121,9 @@ class Compiler:
             once.
         problems: The problems found so far.
         nodes: Each node compiled so far, by id.
-        taken_first: Each graph input found so far, by name, in the order found, with the first input that takes
-            it: its node's id and its port. That port gives the graph input its type.
-        used_two_ways: The graph inputs that two inputs take with types or descriptions that disagree.
+        taken_by: Each graph input found so far, by name, in the order found, with each input that takes it and
+            agrees with the first: its node's id and its port. The first port gives the graph input its type.
+        used_two_ways: The graph inputs that two inputs take with a type or widget that disagree.
         record: The graph record being compiled.
         position: Each node's index among the record's node ids, sorted. It breaks ties in the order of the nodes.
     """
@@ -135,7 +139,7 @@ class Compiler:
         self.inside_subgraphs, self.compiled_subgraphs = inside_subgraphs, compiled_subgraphs
         self.problems: list[Problem] = []
         self.nodes: dict[str, CompiledNode] = {}
-        self.taken_first: dict[str, tuple[str, Port]] = {}
+        self.taken_by: dict[str, list[tuple[str, Port]]] = {}
         self.used_two_ways: set[str] = set()
         # the record doesn't order its nodes, so ties go by id
         self.position = {node_id: i for i, node_id in enumerate(sorted(record.nodes))}
@@ -182,7 +186,8 @@ class Compiler:
         """
         ports: dict[str, Port] = {}
         offered = self.record.inputs_offered
-        for name, (node_id, port) in self.taken_first.items():
+        for name, takers in self.taken_by.items():
+            node_id, port = takers[0]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and name not in self.used_two_ways:
                 try:
@@ -190,7 +195,9 @@ class Compiler:
                 except InvalidCallError as refused:
                     self.problems += refused.problems
             if name in offered:
-                ports[name] = Port(name, port.hint, default, is_output=False)
+                ports[name] = _graph_port(
+                    name, [taker for _, taker in takers], default, offered[name]
+                )
         return ports
 
     def _graph_inputs_not_used(self) -> None:
@@ -220,9 +227,7 @@ class Compiler:
             node = self.nodes.get(source.node)
             if node is not None and source.output in node.outputs:
                 if name in offered:
-                    ports[name] = Port(
-                        name, node.outputs[source.output].hint, REQUIRED, is_output=True
-                    )
+                    ports[name] = _graph_port(name, [node.outputs[source.output]], REQUIRED, source)
                 continue
             if node is None and source.node in self.record.nodes:
                 continue  # the node didn't compile, and has a problem saying why
@@ -517,7 +522,7 @@ class Compiler:
 
     def _graph_input(self, node_id: str, port: Port, name: str) -> GraphInput | MissingInput:
         """Returns the compiled input of ``port`` on ``node_id``, whose value the caller gives as the graph input
-        ``name``, and keeps the first input that takes each graph input in ``taken_first``.
+        ``name``, and keeps each input that takes a graph input in ``taken_by``.
 
         The record declares the graph input, with its default if it has one. The first input that names it gives it
         its type. Its default is read once every input that takes it is known (``_graph_inputs``). A graph input the
@@ -528,11 +533,13 @@ class Compiler:
         caller's ``line="a"`` is the value of both. For that to work, the inputs must agree:
 
         - They read the same type from their hints, limits, choices and validators included (one ``Type``).
-        - A host is shown them the same way (one ``description``, apart from the default).
+        - A host edits them the same way (one widget, and both take only a constant or neither).
 
         If they don't agree, the graph gets ``graph_input_used_two_ways``, and the later input gets no value.
         ``int`` and ``Annotated[int, Param()]`` agree, and so do ``Annotated[int, Ge(0)]`` and
-        ``Annotated[int, Param(ge=0)]``. ``int`` and ``Annotated[int, Param(title="Count")]`` don't.
+        ``Annotated[int, Param(ge=0)]``. So do ``int`` and ``Annotated[int, Param(title="Count")]``: a title or a
+        description never stops a graph from compiling. The graph input shows the one they agree on, if any
+        (``_graph_port``).
         """
         declared = self.record.inputs.get(name)
         if declared is None:
@@ -542,13 +549,14 @@ class Compiler:
                 )
             )
             return MissingInput(port)
-        first = self.taken_first.setdefault(name, (node_id, port))[1]
-        if not _same_graph_input(first, port):
+        takers = self.taken_by.setdefault(name, [])
+        if takers and not _same_graph_input(takers[0][1], port):
             self.problems.append(
                 compile_problems.graph_input_used_two_ways(node_id, port.name, graph_input=name)
             )
             self.used_two_ways.add(name)
             return MissingInput(port)
+        takers.append((node_id, port))
         return GraphInput(port, name)
 
     def _constant_inputs(
@@ -775,17 +783,55 @@ def _edges_into(node_record: NodeRecord) -> dict[str, tuple[Source, ...]]:
     }
 
 
+def _graph_port(
+    name: str, behind: Sequence[Port], default: Any, declared: GraphInputRecord | GraphOutputRecord
+) -> Port:
+    """Returns the port a graph offers as its input or output ``name``, made from the node ports ``behind`` it.
+
+    It has the first port's type and widget, so it reads and writes the same values. Its title is the record's,
+    when the record gives one. Otherwise it is the title the ports behind it agree on, and none when they don't, so
+    an editor shows the name. Its description follows the same rule. Say ``shout`` and ``whisper`` take the graph
+    input ``line``, titled "Line" and "Text". The graph input has no title, unless the record gives it one, as in
+    ``{"title": "Text"}``. Had both been titled "Line", it would be "Line". The record's ``display`` is passed on as
+    it is.
+
+    Args:
+        name: The graph input's or output's name.
+        behind: Each node input that takes the graph input, or the one node output the graph output is.
+        default: The graph input's default, ``REQUIRED`` for one with none and for every graph output.
+        declared: What the record declares for the graph input or output.
+    """
+    first = behind[0]
+    titles = {port.param.title for port in behind}
+    descriptions = {port.param.description for port in behind}
+    shown = Param(
+        title=declared.title or (titles.pop() if len(titles) == 1 else None),
+        description=declared.description
+        or (descriptions.pop() if len(descriptions) == 1 else None),
+        widget=first.param.widget,
+    )
+    return Port(
+        name,
+        Annotated[first.whole.hint, shown],
+        default,
+        is_output=first.is_output,
+        display=declared.display,
+    )
+
+
 def _same_graph_input(first: Port, other: Port) -> bool:
     """Whether two inputs that name one graph input agree, so they can share the caller's one value.
 
-    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part.
+    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor do what
+    only a person reads or the host keeps (``PORT_LABELS``): a title, a description and a subgraph record's
+    ``display``.
 
     Args:
         first: The first input that takes the graph input.
         other: One more input that takes it.
     """
     shown, shown_again = (
-        port.description.model_dump(exclude={"name", "default", "required"})
+        port.description.model_dump(exclude={"name", "default", "required", *PORT_LABELS})
         for port in (first, other)
     )
     return first.whole.hint == other.whole.hint and shown == shown_again

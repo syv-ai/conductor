@@ -53,7 +53,7 @@ print(run.results["shout"])  # {'result': 'HI THERE!'}
 print(run.outputs)           # {'result': 7}
 ```
 
-`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name.
+`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name. `run.outputs_to_json()` and `run.results_to_json()` write them as JSON, each value by its type.
 
 You can also say exactly how a graph is wired. Each place in it is written `"node.name"`:
 
@@ -226,7 +226,7 @@ print(city.describe().inputs[0].type)                       # address
 
 Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails where it is declared, with `type_not_named`, and the message gives a line to paste, such as `@host_type("invoice-line", title="Invoice line")` for `InvoiceLine`. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is declared frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, since a node never changes a value it is given (the rule is in `python -m conductor.about types`); one that isn't is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `type_not_frozen`). A node that needs a changed value makes one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
 
-Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". Pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime`, `pathlib.Path` and `ipaddress.IPv4Address`, are conductor's own too, and need no declaration; a library's class, such as one from pydantic-extra-types, does. To give one of them an id of your own, declare a subclass of it, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`; `@host_type` on conductor's own class is refused. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
+Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". Pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime`, `pathlib.Path` and `ipaddress.IPv4Address`, are conductor's own too, and need no declaration; a library's class, such as one from pydantic-extra-types, does. To give one of them an id of your own, declare a subclass of it, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`; `@host_type` on conductor's own class is refused. To show their titles in your own words, as in another language, give the registry a title per id: `NodeRegistry(type_titles={"str": "Tekst", "int": "Heltal"})`, and `registry.describe().types` shows those. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 
 A few types mean something special:
 

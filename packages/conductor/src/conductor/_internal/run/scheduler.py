@@ -51,7 +51,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    An attempt runs on a pool thread when its node has ``concurrency`` above 1 or an ``attempt_timeout``, and comes
    back through ``returned``. Any other attempt is made on the scheduler's own thread. A call counts as running
-   until its function returns, whatever thread it runs on.
+   until its function returns, whatever thread it runs on. An attempt on a pool thread runs in a copy of the
+   scheduler thread's context variables, so every call sees the ones the host set.
 
    When an attempt fails and the policy retries the error, the attempt is made again after ``retry_delay`` seconds,
    doubled for each attempt before it. It doesn't count as running while it waits.
@@ -100,6 +101,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
 from __future__ import annotations
 
+import contextvars
 import heapq
 import itertools
 import logging
@@ -686,7 +688,10 @@ class Scheduler:
                         self.pool = ThreadPoolExecutor(self.threads, "conductor")
                     self.on_threads[attempt] = running_calls
                     counted_here = None
-                    attempt.future = self.pool.submit(self._on_thread, attempt)
+                    # a copy for each attempt: a node's call sees the context variables of the run's thread
+                    attempt.future = self.pool.submit(
+                        contextvars.copy_context().run, self._on_thread, attempt
+                    )
                 else:
                     outputs, error = call(node, attempt.arguments, self.context)
             except BaseException:

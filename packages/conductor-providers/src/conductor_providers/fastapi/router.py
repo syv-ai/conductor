@@ -5,6 +5,7 @@ Each route reads its request, calls one method of the worker and answers with wh
 the real work: it keeps runs in the store, resumes them, and takes over the runs of a worker that died.
 """
 
+import asyncio
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Coroutine
 from operator import attrgetter
 from typing import Annotated, Any
@@ -136,6 +137,7 @@ def run_router(
         """The run's events, checked before the stream starts, so a run the request may not see is a 404."""
         return await worker.events(run_id, last_event_id, allows=allows)
 
+    # a plain def, so FastAPI calls it on a thread, and nodes_for may read a database
     @router.get("/nodes")
     def list_nodes(requester: Annotated[M, Depends(metadata)]) -> RegistryDescription:
         """The nodes this request may use, as an editor's palette reads them."""
@@ -147,7 +149,10 @@ def run_router(
     ) -> GraphDescription:
         """Compile the graph record and describe the result: each node's inputs and outputs, how often it is called,
         and every problem. Nothing is run or stored."""
-        return Graph.compile(await request.body(), worker.nodes_for(requester)).describe()
+        body = await request.body()
+        return await asyncio.to_thread(
+            lambda: Graph.compile(body, worker.nodes_for(requester)).describe()
+        )
 
     @router.post(
         "/runs", status_code=202, openapi_extra=start_body, responses=_refusals(no_such_run)

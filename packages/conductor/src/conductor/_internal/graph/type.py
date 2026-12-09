@@ -288,8 +288,9 @@ class Graph[C]:
     def fingerprint(self) -> str:
         """A short hash of the graph's shape.
 
-        It covers the graph record, without each node's ``display`` (which conductor never reads), and the
-        fingerprint of every subgraph used in it. Keys are sorted first. So a record that comes back from a JSON
+        It covers the graph record, without what conductor never reads (``GraphRecord.shape``): each node's
+        ``display``, and the ``title``, ``description`` and ``display`` of each graph input and output. It covers the
+        fingerprint of every subgraph used in it too. Keys are sorted first. So a record that comes back from a JSON
         store with its keys in another order has the same fingerprint.
 
         A saved run stores the fingerprint. Loading a saved run into a graph with a different one is refused.
@@ -297,7 +298,7 @@ class Graph[C]:
         The code of the nodes' functions isn't part of it. A run checks that per call instead, and reuses an
         earlier call's outcome only when the node's code is the same.
         """
-        own = self.record.model_dump(mode="json", exclude={"nodes": {"__all__": {"display"}}})
+        own = self.record.shape()
         subgraph_fingerprints = {
             p.id: p.inner.fingerprint
             for p in self._nodes.values()

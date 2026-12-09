@@ -27,6 +27,7 @@ from conductor import (
     Ask,
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -233,6 +234,68 @@ def test_a_float_column_keeps_nan_infinity_and_null():
     column = _round_trip(run).results["table"]["result"]["value"].to_list()
 
     assert math.isnan(column[0]) and column[1:] == [math.inf, -math.inf, None]
+
+
+def test_results_to_json_writes_every_nodes_results_by_type_with_null_where_results_show_none():
+    """``run.results_to_json()`` writes ``run.results`` as a saved run writes each value: a table as its columns, bytes
+    as URL-safe base64 and a node called per item as a list with one entry per item. A call with no value, waiting
+    or not made yet, is ``null``, as ``run.results`` shows ``None``. It works on a run that isn't complete, and a run
+    read back writes the same."""
+
+    @node("cut", title="Cut", description="For a test.")
+    def cut(text: str) -> Series[str]:
+        return text.split(",")
+
+    @node("measure", title="Measure", description="For a test.")
+    def measure(word: str) -> Table[Reading]:
+        return pl.DataFrame({"value": [float(len(word)), math.inf]})
+
+    @node("encode", title="Encode", description="For a test.")
+    def encode(word: str) -> bytes:
+        return word.encode() + b"\xff"
+
+    @node("vouch", title="Vouch", description="For a test.", asks=True)
+    def vouch(data: bytes) -> bool:
+        if data.startswith(b"a"):
+            return True
+        raise Ask("Vouch?")
+
+    @node("tally", title="Tally", description="For a test.")
+    def tally(vouched: Series[bool]) -> int:
+        return sum(vouched)
+
+    graph = Graph.compile(
+        make_graph(
+            cut,
+            measure,
+            encode,
+            vouch,
+            tally,
+            edges=[
+                ("cut.result", "measure.word"),
+                ("cut.result", "encode.word"),
+                ("encode.result", "vouch.data"),
+                ("vouch.result", "tally.vouched"),
+            ],
+            outputs={"tally": "tally.result"},
+        ),
+        registry_of(cut, measure, encode, vouch, tally),
+    )
+    run = graph.run({"text": "a,bc"})
+
+    assert run.status == "waiting"
+    columns = [
+        {"columns": [{"name": "value", "type": "float", "values": [1.0, "Infinity"]}]},
+        {"columns": [{"name": "value", "type": "float", "values": [2.0, "Infinity"]}]},
+    ]
+    assert json.loads(run.results_to_json()) == {
+        "cut": {"result": ["a", "bc"]},
+        "measure": {"result": columns},
+        "encode": {"result": ["Yf8=", "YmP_"]},
+        "vouch": {"result": [True, None]},
+        "tally": {"result": None},
+    }
+    assert _round_trip(run).results_to_json() == run.results_to_json()
 
 
 def test_none_returned_for_an_output_typed_series_or_none_reads_back_as_none():
@@ -1956,6 +2019,45 @@ def test_a_saved_run_is_refused_by_an_edited_graph_but_not_by_a_change_of_displa
     assert Run.from_json(saved, Graph.compile(moved, registry_of(shout))).results == {
         "s": {"result": "A"}
     }
+
+
+def test_relabelling_a_graphs_own_ports_keeps_its_fingerprint_so_a_saved_run_still_loads():
+    """A graph input's or output's ``title``, ``description`` and ``display`` are only what a person reads or the
+    host keeps, so a host can rename a port in its editor without breaking a run saved before. The same holds for a
+    subgraph's ports, whose fingerprint is part of the outer graph's."""
+
+    @node("shout", title="Shout", description="For a test.")
+    def shout(text: str) -> str:
+        return text.upper()
+
+    def labelled(**labels: Any) -> GraphRecord:
+        return GraphRecord(
+            inputs={"text": GraphInputRecord(**labels)},
+            nodes={
+                "s": NodeRecord(node="shout", inputs={"text": input_entry({"graph_input": "text"})})
+            },
+            outputs={"result": GraphOutputRecord(node="s", output="result", **labels)},
+        )
+
+    def outer(inner: GraphRecord) -> Graph[None]:
+        registry = registry_of(
+            shout, subgraph("loud", title="Loud", description="For a test.")(inner)
+        )
+        return Graph.compile(make_graph(registry["loud"]), registry)
+
+    plain = labelled()
+    relabelled = labelled(title="Tekst", description="Det der råbes.", display={"x": 1})
+    saved = Graph.compile(plain, registry_of(shout)).run({"text": "a"}).to_json()
+    saved_outer = outer(plain).run({"text": "a"}).to_json()
+
+    assert (
+        Graph.compile(relabelled, registry_of(shout)).fingerprint
+        == Graph.compile(plain, registry_of(shout)).fingerprint
+    )
+    assert Run.from_json(saved, Graph.compile(relabelled, registry_of(shout))).outputs == {
+        "result": "A"
+    }
+    assert Run.from_json(saved_outer, outer(relabelled)).outputs == {"result": "A"}
 
 
 @pytest.mark.parametrize(

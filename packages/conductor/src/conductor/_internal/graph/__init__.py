@@ -21,7 +21,9 @@ Code outside this package imports from here only. The graph record itself is in 
 
 from .describe import (
     GraphDescription,
+    GraphNodeDescription,
     InputSource,
+    NodeInputDescription,
 )
 from .input import (
     CollectingInput,
@@ -51,10 +53,12 @@ __all__ = [
     "Graph",
     "GraphDescription",
     "GraphInput",
+    "GraphNodeDescription",
     "Input",
     "InputSource",
     "LimitsValidator",
     "MissingInput",
+    "NodeInputDescription",
     "loops_in_outer_graph",
     "path_in_outer_graph",
 ]

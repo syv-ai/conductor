@@ -47,7 +47,7 @@ from .events import (
     RunStart,
     with_run,
 )
-from .json import outputs_to_json, run_from_json, run_to_json
+from .json import outputs_to_json, results_to_json, run_from_json, run_to_json
 from .node_events import NodeEvents
 from .outcome import Done, NoneInput, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes
@@ -775,6 +775,19 @@ class Run[C]:
                 if a value can't be written as JSON.
         """
         return outputs_to_json(self)
+
+    def results_to_json(self) -> str:
+        """Returns ``run.results`` as JSON text, by node id and output name, whatever the run's status.
+
+        Each value is written by its output's type, as ``outputs_to_json`` writes a graph output: a table as its
+        columns, bytes as base64 text, and a node called per item as a list with one entry per item. A value
+        ``run.results`` shows as ``None`` is ``null``: a call not made yet, waiting, failed, skipped or not made for
+        a ``None`` input.
+
+        Raises:
+            InvalidCallError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
+        """
+        return results_to_json(self)
 
     # -- JSON -------------------------------------------------------------------
 

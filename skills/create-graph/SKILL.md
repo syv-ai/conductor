@@ -71,6 +71,8 @@ An editor writes the same record as JSON, and a host stores that:
 
 A graph declares what it takes and returns, the way a function declares its parameters and return value. Each graph input is declared once in `inputs`, with its `default` if it has one (`{"text": {"default": "a,b"}}`), and an entry names it. A graph output exists only in `outputs`. A declared graph input no entry names is `graph_input_not_used`, and an entry naming one the record doesn't declare is `graph_input_not_declared`.
 
+A graph input or output may also carry a `title`, a `description` and the host's `display` (`{"text": {"title": "Text to split"}}`, `{"result": {"node": "join", "output": "result", "title": "Joined"}}`). `graph.inputs`, `graph.outputs` and a subgraph node's ports show them, and a port without its own shows the node port's. They aren't in `graph.fingerprint`, so relabelling a port keeps saved runs.
+
 ## What an input gets
 
 Each input the record lists gets exactly one of:
@@ -135,7 +137,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 | What an editor draws from | `graph.describe()`, and `registry.describe()` for the palette |
 | A registry for one request | `per_request = NodeRegistry()`, `per_request.add_subregistry(registry)`, `per_request.add(*definitions)` |
 | HTTP routes | `worker = Worker(store, nodes_for=)`, then `app.include_router(run_router(worker, metadata=, run_filter=))`, both from `conductor_providers.fastapi`. See `docs/serving-runs.md` |
-| HTTP routes of your own | the same `Worker`, called from your routes and entered with `worker.serving()` in the lifespan, on `APIRouter(route_class=RefusalRoute)` so they refuse a call as the router does. See `docs/serving-runs.md#your-own-routes` |
+| HTTP routes of your own | the same `Worker`, called from your routes and entered with `worker.serving()` in the lifespan, on `APIRouter(route_class=RefusalRoute)` so they refuse a call as the router does. Inside a database transaction, `create`, `again`, `decline`, and `answer` or `cancel` with `resume=False` only write; call `resume` after the commit. `current_run_id()` gives the run's id to your `context`, and `handler.addFilter(run_id_filter)` puts it on log records. See `docs/serving-runs.md#your-own-routes` |
 
 ## Common mistakes
 

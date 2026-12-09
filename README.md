@@ -178,7 +178,7 @@ for waiting in run.waiting:
 # Approve Bo, 5000 kr.?
 ```
 
-The node approved Ida's invoice by itself. Bo's waits for a person, and so does `summary`, since it needs every answer. Each entry in `run.waiting` has `questions`, one per output, each with a JSON schema you can draw a form from.
+The node approved Ida's invoice by itself. Bo's waits for a person, and so does `summary`, since it needs every answer. Each entry in `run.waiting` names the `node` that asked and has `questions`, one per output, each with a JSON schema you can draw a form from.
 
 ## Save it, and answer later
 

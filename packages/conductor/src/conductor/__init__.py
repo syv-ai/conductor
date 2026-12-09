@@ -22,12 +22,14 @@ Everything in ``conductor._internal`` is private and may change.
 from typing import TYPE_CHECKING
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import JSON_CONFIG, SKIPPED, Source
+from conductor._internal.base import JSON_CONFIG, SKIPPED, Name, Source
 from conductor._internal.context import Context
 from conductor._internal.graph import (
     Graph,
     GraphDescription,
+    GraphNodeDescription,
     InputSource,
+    NodeInputDescription,
 )
 from conductor._internal.make_graph import make_graph
 from conductor._internal.node import (
@@ -54,10 +56,14 @@ from conductor._internal.problem import (
     ProblemKind,
 )
 from conductor._internal.record import (
+    ConstantEntry,
+    GraphInputEntry,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InputEntry,
     NodeRecord,
+    SourcesEntry,
     read_json,
 )
 from conductor._internal.registry import NodeRegistry, RegistryDescription, TypeDescription
@@ -103,9 +109,14 @@ __all__ = [
     # A graph
     "GraphRecord",
     "GraphInputRecord",
+    "GraphOutputRecord",
     "NodeRecord",
     "InputEntry",
+    "ConstantEntry",
+    "GraphInputEntry",
+    "SourcesEntry",
     "Source",
+    "Name",
     "JSON_CONFIG",
     "make_graph",
     "Graph",
@@ -125,6 +136,8 @@ __all__ = [
     "RegistryDescription",
     "TypeDescription",
     "GraphDescription",
+    "GraphNodeDescription",
+    "NodeInputDescription",
     "InputSource",
     # Errors
     "NodeDeclarationError",
