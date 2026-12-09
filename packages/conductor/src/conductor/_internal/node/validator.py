@@ -75,7 +75,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank
+from conductor._internal.types import NotBlank, TitledTypeId
 
 from .policy import Deprecation, Policy
 from .type import (
@@ -416,7 +416,7 @@ class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, and a registry only
-    ``category``, ``tags`` and ``extra``. Each argument's default is in its caller's signature. The id is a name, as a
+    ``category``, ``tags``, ``extra`` and ``type_titles``. Each argument's default is in its caller's signature. The id is a name, as a
     node's id in a graph record is, and the title and description are text a person reads, so they aren't blank.
     """
 
@@ -435,6 +435,7 @@ class DeclarationArguments(TypedDict, total=False):
     replaces: Annotated[NodeDefinition, PlainValidator(_a_definition)] | None
     upgrade: Upgrade | None
     asks: bool
+    type_titles: Mapping[TitledTypeId, NotBlank]
 
 
 _DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)

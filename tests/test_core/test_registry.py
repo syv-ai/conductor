@@ -591,6 +591,56 @@ def test_a_hosts_type_is_described_by_the_id_and_title_it_declares_and_conductor
     assert {t.id: t.title for t in registry.describe().types} == {"str": "Text", "money": "Beløb"}
 
 
+@node("weigh-text", title="Weigh text", description="For a test.")
+def weigh_text(text: str, times: int = 1) -> list[float]:
+    return [float(len(text))] * times
+
+
+def test_a_registry_titles_conductors_own_types_as_its_type_titles_say():
+    """A host may title conductor's own types in its own words, as in another language. Each type it leaves out
+    keeps conductor's title, and the nested ``float`` of ``list[float]`` is a type of its own."""
+    registry = NodeRegistry(type_titles={"str": "Tekst", "float": "Tal"})
+    registry.add(weigh_text)
+
+    assert {t.id: t.title for t in registry.describe().types} == {
+        "str": "Tekst",
+        "int": "Whole number",
+        "list": "List",
+        "float": "Tal",
+    }
+
+
+@pytest.mark.parametrize(
+    ("type_titles", "fault"),
+    [
+        ({"money": "Beløb"}, ("not_conductors_own_type_id", ["type_titles", "money", "[key]"])),
+        ({"Series": "Serie"}, ("not_conductors_own_type_id", ["type_titles", "Series", "[key]"])),
+        ({"str": " "}, ("blank_text", ["type_titles", "str"])),
+    ],
+    ids=["a-hosts-type", "a-kind-conductor-titles-no-type-of", "a-blank-title"],
+)
+def test_a_type_title_for_no_type_conductor_titles_itself_is_refused(type_titles, fault):
+    """A host's own type takes its title from its ``@host_type``, so ``type_titles`` names only conductor's."""
+    with pytest.raises(NodeDeclarationError) as refused:
+        NodeRegistry(type_titles=type_titles)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "invalid_declaration_argument"
+    assert [(error["type"], error["loc"]) for error in problem.ctx["errors"]] == [fault]
+
+
+def test_a_subregistrys_type_titles_come_along_and_the_registrys_own_win():
+    sub = NodeRegistry(type_titles={"str": "Streng", "int": "Heltal"})
+    sub.add(weigh_text)
+    registry = NodeRegistry(type_titles={"str": "Tekst"})
+    registry.add_subregistry(sub)
+
+    titles = {"str": "Tekst", "int": "Heltal", "list": "List", "float": "Number"}
+    assert {t.id: t.title for t in registry.describe().types} == titles
+    assert {t.id: t.title for t in registry.filter(lambda _: True).describe().types} == titles
+    assert {t.id: t.title for t in sub.describe().types}["str"] == "Streng"
+
+
 @host_type("customer", title="Customer")
 @dataclass(frozen=True)
 class Customer:

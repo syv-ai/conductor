@@ -780,7 +780,9 @@ def invalid_declaration_argument(
     ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A
     type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
-    of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A title or description is what a
+    of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of a registry's
+    ``type_titles`` is the other way round: it is the id of one of conductor's own types, since a host's own type takes
+    its title from its ``@host_type`` (``not_conductors_own_type_id``). A title or description is what a
     person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class
     conductor names itself, such as ``HttpUrl``, is refused too (``conductors_own_type``, at ``loc`` ``["cls"]``, the
     class): declare a subclass of it to give it an id of your own. So is ``@host_type`` put above a dataclass that

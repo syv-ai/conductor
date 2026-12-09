@@ -89,6 +89,7 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
+        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: None = None,
     ) -> None: ...
 
@@ -100,6 +101,7 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
+        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C],
     ) -> None: ...
 
@@ -110,6 +112,7 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
+        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C] | None = None,
     ) -> None:
         """Makes an empty registry.
@@ -119,20 +122,27 @@ class NodeRegistry[C]:
             tags: Tags every node gets, before its own.
             extra: ``extra`` keys every node gets, unless it sets the same key itself.
             types: Host types to offer, whether or not a node uses them.
+            type_titles: A title of the host's own for any of conductor's own types, by the type's id, as in
+                ``{"str": "Tekst", "int": "Heltal"}``. ``describe()`` shows it in place of conductor's. A host's own
+                type keeps the title its ``@host_type`` declares.
             context_type: The class of the object the host passes as ``context=`` to every run of a graph compiled
                 here. Each node's ``Context[X]`` is checked against it when a graph is compiled.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags`` or ``extra`` isn't of the
-                type the signature says, as ``@node`` holds its own.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
+                ``type_titles`` isn't of the type the signature says, as ``@node`` holds its own. A key of
+                ``type_titles`` that isn't the id of one of conductor's own types is ``not_conductors_own_type_id``
+                in its ``ctx.errors``, and a blank title ``blank_text``.
         """
         read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra}
+            {"category": category, "tags": tags, "extra": extra, "type_titles": type_titles}
         )
         self._context_type = context_type
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
+        #: The host's titles for conductor's own types, by id. Never changed in place, so a copy may share it.
+        self._type_titles = dict(read["type_titles"])
         #: The types the host named, whether or not a node uses them.
         self._named_types = tuple(types)
         #: The nodes, by id, in the order they were added.
@@ -255,6 +265,9 @@ class NodeRegistry[C]:
         ``subregistry`` must name the same ``context_type`` as this registry, or none, as a registry of pre-built
         nodes does. Its nodes are checked against this registry's class when a graph is compiled.
 
+        Its ``type_titles`` are added too. Where both title one type, this registry's title wins, as its defaults
+        do.
+
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
                 names none. Name it here too.
@@ -278,11 +291,12 @@ class NodeRegistry[C]:
         )
         added = tuple(subregistry)
         self._set_contents(self._nodes_with(added), named)
+        self._type_titles = {**subregistry._type_titles, **self._type_titles}
 
     def filter(self, predicate: Callable[[NodeDefinition], bool]) -> NodeRegistry[C]:
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
-        It has the same defaults, named types and ``context_type`` as this one.
+        It has the same defaults, named types, ``type_titles`` and ``context_type`` as this one.
         """
         kept = copy.copy(self)
         nodes = {
@@ -352,7 +366,8 @@ class NodeRegistry[C]:
         ``check_registry`` reports its problems (``subgraph_broken``), and so does compiling a graph that uses it.
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
-        subclassing and each type's ``accepts``, so nobody keeps a table of it by hand.
+        subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
+        ``type_titles`` gives it, or else conductor's own or its ``@host_type``'s.
         """
         types = self._types.items()
         return RegistryDescription(
@@ -364,7 +379,7 @@ class NodeRegistry[C]:
             types=[
                 TypeDescription(
                     id=type_id_,
-                    title=Type(held).title,
+                    title=self._type_titles.get(type_id_, Type(held).title),
                     accepted_as=[
                         landing
                         for landing, target in types
