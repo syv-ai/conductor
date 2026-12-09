@@ -26,14 +26,14 @@ from conductor.events import RunCheckpoint, RunEnd
 
 from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
-from conductor_providers.fastapi.store import GuardedStore, RunRow, StoreFailedError
+from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
 
 
 @dataclass(frozen=True)
 class ResumeSettings:
     """What every resume call of one worker is made with.
 
-    The worker loads every stored run through ``load``, for a resume call and for any other call that needs the run
+    The worker loads every stored run through ``loaded``, for a resume call and for any other call that needs the run
     itself, so a run is compiled and read in one place.
 
     Attributes:
@@ -50,37 +50,35 @@ class ResumeSettings:
     resume_timeout: float | None
     handing_back: AsyncioEvent
 
-    async def graph(self, row: RunRow[Any], metadata: Any) -> Graph[Any]:
-        """The graph ``row`` keeps, compiled on the registry for ``metadata``, both on a thread.
+    def graph(self, stored: StoredRun, metadata: Any) -> Graph[Any]:
+        """The graph ``stored`` keeps, compiled on the registry for ``metadata``. Call it on a thread.
 
-        An answer to a run is read by it (``graph.answers_as_json``), and ``load`` reads the row's run on it.
+        An answer to a run is read by it (``graph.answers_as_json``), and ``loaded`` reads the row's run on it.
 
         Raises:
-            InvalidCallError: The row's graph isn't a graph record.
+            InvalidCallError: The row's graph isn't a graph record, or doesn't compile on that registry.
         """
-        return await asyncio.to_thread(
-            lambda: Graph.compile(row.stored.graph, self.nodes_for(metadata))
-        )
+        return Graph.compile(stored.graph, self.nodes_for(metadata))
 
-    async def load(
-        self, row: RunRow[Any], metadata: Any, graph: Graph[Any] | None = None
-    ) -> Run[Any]:
-        """The run ``row`` keeps, loaded on a thread on the registry for ``metadata``.
+    def loaded(self, stored: StoredRun, metadata: Any, graph: Graph[Any] | None = None) -> Run[Any]:
+        """The run ``stored`` keeps, loaded on the registry for ``metadata``. Call it on a thread.
 
         A resume call, an answer and a decline load a row on its own metadata. ``again`` and ``create`` with
         ``previous`` load it on the metadata of the run they start.
 
         Args:
-            row: The row.
+            stored: The row.
             metadata: The metadata whose registry the row's graph is compiled on.
             graph: The row's graph, when the caller has compiled it already (``graph``), so it isn't compiled twice.
 
         Raises:
             InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read.
         """
-        if graph is None:
-            graph = await self.graph(row, metadata)
-        return await asyncio.to_thread(Run.from_json, row.stored.run, graph)
+        return Run.from_json(stored.run, self.graph(stored, metadata) if graph is None else graph)
+
+    async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
+        """``loaded``, on a thread."""
+        return await asyncio.to_thread(self.loaded, row.stored, metadata)
 
     def context_for(self, metadata: Any, stop: Event) -> Any:
         """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none.

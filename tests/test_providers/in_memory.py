@@ -13,6 +13,7 @@ import json
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from threading import Event as ThreadEvent
+from threading import Lock
 from typing import Any
 
 from conductor import (
@@ -26,7 +27,7 @@ from conductor import (
     Series,
     make_graph,
 )
-from conductor_providers.fastapi import RunChanges, RunView, StoredRun, Worker
+from conductor_providers.fastapi import RunChanges, RunView, RunWrite, StoredRun, Worker
 
 #: The ``state`` column of a run that has just created, written out by hand as a host's database stores it. Tests that
 #: write a row the way an earlier worker left it use this text. If the stored form changes in a way that would break
@@ -46,6 +47,9 @@ class MemoryStore:
     A test can wait on this store instead of sleeping and reading again. ``until`` waits until a run's row meets a
     condition, and checks again after each write. ``swept`` is set once a worker has asked for the runs whose lease
     ran out.
+
+    ``apply`` is how a host applies a ``RunWrite`` in a transaction of its own: sync, and safe to call from several
+    threads at once. ``update`` is the same write.
     """
 
     def __init__(self) -> None:
@@ -53,6 +57,7 @@ class MemoryStore:
         self.written: dict[str, list[str]] = {}
         self._changed = AsyncioEvent()
         self.swept = AsyncioEvent()
+        self._lock = Lock()
 
     async def create(self, run: StoredRun) -> None:
         self.rows[run.id], self.written[run.id] = run, []
@@ -64,14 +69,21 @@ class MemoryStore:
     async def update(
         self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
     ) -> bool:
-        row = self.rows.get(run_id)
-        if row is None or row.rev != rev:
-            return False
-        self.rows[run_id] = dataclasses.replace(row, **changes, rev=rev + 1)
-        if event is not None:
-            self.written[run_id].append(event)
-        self._changed.set()
-        return True
+        written = self.apply(run_id, RunWrite(rev, changes, event))
+        if written:
+            self._changed.set()
+        return written
+
+    def apply(self, run_id: str, write: RunWrite) -> bool:
+        """Writes ``write`` and its event, only while the row is at its ``rev``; ``True`` when it was written."""
+        with self._lock:
+            row = self.rows.get(run_id)
+            if row is None or row.rev != write.rev:
+                return False
+            self.rows[run_id] = dataclasses.replace(row, **write.changes, rev=write.rev + 1)
+            if write.event is not None:
+                self.written[run_id].append(write.event)
+            return True
 
     async def expired(self, now: float) -> list[StoredRun]:
         self.swept.set()

@@ -407,6 +407,7 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
                 "waiting": [],
                 "outputs": None,
                 "refused": {},
+                "admitted": True,
             },
         )
         assert (progress["finished"], progress["waiting"]) == (
@@ -485,7 +486,17 @@ async def test_a_view_shows_no_queued_answer_nor_a_cancel_asked() -> None:
         gate.set()
         await store.ended(run_id)
 
-    fields = {"id", "metadata", "status", "cause", "waiting", "outputs", "progress", "refused"}
+    fields = {
+        "id",
+        "metadata",
+        "status",
+        "cause",
+        "waiting",
+        "outputs",
+        "progress",
+        "refused",
+        "admitted",
+    }
     assert set(queued) == set(cancelled) == fields
     assert set(app.openapi()["components"]["schemas"]["RunView"]["properties"]) == fields
 
