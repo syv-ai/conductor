@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from conductor import GraphRecord, InvalidCallError, NodeRegistry
 from conductor_providers.fastapi import RunOutcome, RunWrite, StoredRun, Worker
-from conductor_providers.fastapi.testing import check_run_store, check_run_writes
+from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
 from pytest import MonkeyPatch
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
@@ -336,6 +336,21 @@ async def test_a_resume_of_a_held_run_on_a_worker_that_never_served_returns_it_a
     with pytest.raises(RuntimeError, match=r"serving\(\)"):
         await worker.admit(held.id, allows=EVERY_RUN)
     assert store.rows[held.id].lease_until is None  # refused before anything was written
+
+
+async def test_resume_here_refuses_a_held_run_until_it_is_admitted() -> None:
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+
+    with pytest.raises(RuntimeError, match="is held: admit it first"):
+        await resume_here(worker, held.id)
+    assert store.rows[held.id].rev == 0
+
+    await worker.admit(held.id, allows=EVERY_RUN, resume=False)
+    assert (await resume_here(worker, held.id)).status == "waiting"
 
 
 # -- check_run_writes -------------------------------------------------------------------------------

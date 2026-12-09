@@ -537,8 +537,8 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
 
     Raises:
         InvalidCallError: No run has the id (``no_such_run``).
-        RuntimeError: The run is still running: a worker whose lease holds has it, or it was handed back since the
-            worker left ``serving()``.
+        RuntimeError: The run is held, stored with ``start=False`` and not admitted. Or it is still running: a
+            worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.
     """
     store, settings = worker._store, worker._settings
@@ -547,6 +547,11 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     if taken is not None:
         await HeldRun(store, taken, settings).make_resume_calls()
     view = await worker.read(run_id, allows=lambda metadata: True)
+    if not view.admitted:
+        raise RuntimeError(
+            f"run {run_id} is held: admit it first, with worker.admit(run_id, ..., resume=False) or "
+            "worker.writes.admit(row); resume_here takes no held run, as no sweep does"
+        )
     if view.status == "running":
         raise RuntimeError(
             f"run {run_id} is still running: a worker whose lease holds has it, or it was handed back as its "
