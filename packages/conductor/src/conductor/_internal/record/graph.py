@@ -16,10 +16,6 @@ from conductor._internal.types import NotBlank
 
 from .node import CARRIED, JSON_ONLY, GraphInputEntry, NodeRecord, empty
 
-#: The fields of a record that only a person reads or only the host keeps. Conductor never reads them, so a graph's
-#: fingerprint leaves them out (``GraphRecord.shape``).
-_UNREAD = {"title", "description", "display"}
-
 
 class _GraphPortRecord(ConductorModel):
     """What a graph record says about one of the graph's own inputs or outputs for a person to read.
@@ -43,6 +39,12 @@ class _GraphPortRecord(ConductorModel):
     display: Annotated[Mapping[str, JsonValue], CARRIED] = Field(
         default_factory=dict, exclude_if=empty
     )
+
+
+#: The names of the fields a graph input or output carries only for a person to read or the host to keep:
+#: ``title``, ``description`` and ``display``. Conductor never reads them, so a graph's fingerprint leaves them out
+#: (``GraphRecord.shape``), and they never decide whether two inputs agree on one graph input.
+PORT_LABELS = frozenset(_GraphPortRecord.model_fields)
 
 
 class GraphInputRecord(_GraphPortRecord):
@@ -131,9 +133,10 @@ class GraphRecord(ConductorModel):
         That leaves out each node's ``display``, and the ``title``, ``description`` and ``display`` of each graph
         input and output. A graph's fingerprint hashes this, so relabelling a port or moving a node keeps it.
         """
-        every = {"__all__": _UNREAD}
+        every = {"__all__": set(PORT_LABELS)}
         return self.model_dump(
-            mode="json", exclude={"inputs": every, "nodes": every, "outputs": every}
+            mode="json",
+            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
         )
 
     @property

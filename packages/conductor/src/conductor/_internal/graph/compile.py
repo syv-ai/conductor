@@ -40,6 +40,7 @@ from conductor._internal.node import (
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
+    PORT_LABELS,
     ConstantEntry,
     GraphInputEntry,
     GraphInputRecord,
@@ -122,7 +123,7 @@ class Compiler:
         nodes: Each node compiled so far, by id.
         taken_by: Each graph input found so far, by name, in the order found, with each input that takes it and
             agrees with the first: its node's id and its port. The first port gives the graph input its type.
-        used_two_ways: The graph inputs that two inputs take with types or descriptions that disagree.
+        used_two_ways: The graph inputs that two inputs take with a type or widget that disagree.
         record: The graph record being compiled.
         position: Each node's index among the record's node ids, sorted. It breaks ties in the order of the nodes.
     """
@@ -822,16 +823,15 @@ def _same_graph_input(first: Port, other: Port) -> bool:
     """Whether two inputs that name one graph input agree, so they can share the caller's one value.
 
     ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor do what
-    only a person reads or the host keeps: a title, a description and the ``display`` a subgraph's record gives.
+    only a person reads or the host keeps (``PORT_LABELS``): a title, a description and a subgraph record's
+    ``display``.
 
     Args:
         first: The first input that takes the graph input.
         other: One more input that takes it.
     """
     shown, shown_again = (
-        port.description.model_dump(
-            exclude={"name", "default", "required", "title", "description", "display"}
-        )
+        port.description.model_dump(exclude={"name", "default", "required", *PORT_LABELS})
         for port in (first, other)
     )
     return first.whole.hint == other.whole.hint and shown == shown_again

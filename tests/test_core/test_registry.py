@@ -615,9 +615,11 @@ def test_a_registry_titles_conductors_own_types_as_its_type_titles_say():
     [
         ({"money": "Beløb"}, ("not_conductors_own_type_id", ["type_titles", "money", "[key]"])),
         ({"Series": "Serie"}, ("not_conductors_own_type_id", ["type_titles", "Series", "[key]"])),
+        ({"Any": "Alt"}, ("not_conductors_own_type_id", ["type_titles", "Any", "[key]"])),
+        ({"None": "Intet"}, ("not_conductors_own_type_id", ["type_titles", "None", "[key]"])),
         ({"str": " "}, ("blank_text", ["type_titles", "str"])),
     ],
-    ids=["a-hosts-type", "a-kind-conductor-titles-no-type-of", "a-blank-title"],
+    ids=["a-hosts-type", "a-kind-conductor-titles-no-type-of", "any", "none", "a-blank-title"],
 )
 def test_a_type_title_for_no_type_conductor_titles_itself_is_refused(type_titles, fault):
     """A host's own type takes its title from its ``@host_type``, so ``type_titles`` names only conductor's."""

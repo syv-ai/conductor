@@ -149,9 +149,15 @@ NAMES: Mapping[Any, tuple[str, str]] = {
     ByteSize: ("ByteSize", "Size in bytes"),
 }
 
-#: The title conductor gives each of its own types, by id: ``{"int": "Whole number", "str": "Text", ...}``. A
-#: registry's ``type_titles`` may give any of them a title of its own.
-TITLES: Mapping[str, str] = dict(NAMES.values())
+#: The hints conductor names that are no class a value is checked by: ``Any`` and ``None``. A type names no class for
+#: them (``Type.classes``), so a registry never lists them among its types.
+NO_CLASS: tuple[Any, ...] = (Any, type(None))
+
+#: The title conductor gives each of its own types a registry can list, by id: ``{"int": "Whole number", "str":
+#: "Text", ...}``. A registry's ``type_titles`` may give any of them a title of its own.
+TITLES: Mapping[str, str] = dict(
+    named for named_class, named in NAMES.items() if named_class not in NO_CLASS
+)
 
 #: The ids a host can't declare, because conductor uses them. ``Type`` adds ``Series`` and ``Table`` here when
 #: their packages are imported.
@@ -217,8 +223,8 @@ def _titled_by_conductor(text: str) -> str:
     if text not in TITLES:
         raise conductor_error(
             "not_conductors_own_type_id",
-            "'{text}' isn't the id of one of conductor's own types, such as 'str'; a host's own type takes its "
-            "title from its @host_type",
+            "'{text}' isn't the id of one of conductor's own types a registry lists, such as 'str'; a host's own "
+            "type takes its title from its @host_type",
             {"text": text},
         )
     return text
