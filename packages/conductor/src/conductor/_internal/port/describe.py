@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Self
 
-from pydantic import MISSING, JsonValue, model_validator
+from pydantic import MISSING, Field, JsonValue, model_validator
 
 from conductor._internal.base import ConductorModel
 from conductor._internal.problem import conductor_error
@@ -33,8 +33,9 @@ class PortDescription(ConductorModel):
 
     Attributes:
         name: The parameter's name, or the output's.
-        title: The name a person reads, from ``Param(title=)``. ``None`` when the port declares none.
-        description: A longer help text.
+        title: The name a person reads, from ``Param(title=)``, or for a graph's input or output from its graph
+            record. ``None`` when the port declares none.
+        description: A longer help text, from the same places as ``title``.
         is_series: Whether the value is a list the graph can loop over. That is an output declared ``Series[T]``, an
             input that collects every item of a loop, or an output of a subgraph that comes from inside a loop.
         type: The id of the type of one value. For a ``Series``, that is one item's type. For an output of a
@@ -64,6 +65,8 @@ class PortDescription(ConductorModel):
 
             Two outputs whose loops start the same come from the same loops. A node outside that reads both is called
             once per item, with the two values for that item.
+        display: The host's own data on a graph's input or output, from its graph record. Conductor passes it on
+            and never reads it. Empty for every other port, and then left out of the JSON.
     """
 
     name: str
@@ -79,6 +82,9 @@ class PortDescription(ConductorModel):
     widget: dict[str, object] | None = None
     constant_only: bool = False
     loops: list[str] = []
+    display: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda display: not display
+    )
 
     @model_validator(mode="after")
     def _check_invariants(self) -> Self:

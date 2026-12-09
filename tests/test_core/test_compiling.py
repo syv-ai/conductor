@@ -294,7 +294,7 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
         ),
         (
             json.dumps({"nodes": {"u": {"node": "upper"}}, "outputs": {"result": "u.result"}}),
-            [(("record", "outputs", "result"), "dataclass_type")],
+            [(("record", "outputs", "result"), "model_type")],
         ),
     ],
     ids=[
@@ -1301,9 +1301,6 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
         (int, str),
         (int, Annotated[int, Param(ge=0)]),
         (int, Annotated[int, Param(choices=[1, 2])]),
-        (int, Annotated[int, Param(title="Count")]),
-        (Annotated[int, Param(title="Count")], Annotated[int, Param(title="Total")]),
-        (int, Annotated[int, Param(description="How many.")]),
         (int, Annotated[int, Param(widget=Textarea())]),
         # Both lambdas have one qualified name, so a description writes them alike. Only the type tells them apart.
         (
@@ -1311,9 +1308,9 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
             Annotated[int, AfterValidator(lambda v: -v)],
         ),
     ],
-    ids=["type", "limit", "choices", "title", "two titles", "description", "widget", "validator"],
+    ids=["type", "limit", "choices", "widget", "validator"],
 )
-def test_two_inputs_of_one_graph_input_that_take_other_values_or_are_shown_otherwise_are_used_two_ways(
+def test_two_inputs_of_one_graph_input_that_take_other_values_or_are_edited_otherwise_are_used_two_ways(
     a_hint, b_hint
 ):
     [problem] = _one_graph_input_feeding(a_hint, b_hint).problems
@@ -1322,6 +1319,35 @@ def test_two_inputs_of_one_graph_input_that_take_other_values_or_are_shown_other
         ("b", "n"),
         "x",
     )
+
+
+@pytest.mark.parametrize(
+    ("a_hint", "b_hint", "shown"),
+    [
+        (
+            Annotated[int, Param(title="Count")],
+            Annotated[int, Param(title="Count")],
+            ("Count", None),
+        ),
+        (int, Annotated[int, Param(title="Count")], (None, None)),
+        (Annotated[int, Param(title="Count")], Annotated[int, Param(title="Total")], (None, None)),
+        (
+            Annotated[int, Param(description="How many.")],
+            Annotated[int, Param(title="Count", description="How many.")],
+            (None, "How many."),
+        ),
+    ],
+    ids=["one-title", "a-title-and-none", "two-titles", "one-description"],
+)
+def test_two_inputs_of_one_graph_input_with_other_labels_agree_and_it_shows_only_what_they_agree_on(
+    a_hint, b_hint, shown
+):
+    """A title or a description never stops a graph from compiling. The graph input shows the one both inputs
+    give, and none where they differ, so an editor shows its name."""
+    graph = _one_graph_input_feeding(a_hint, b_hint)
+
+    assert graph.problems == []
+    assert (graph.inputs["x"].title, graph.inputs["x"].description) == shown
 
 
 def test_with_inputs_refuses_every_problem_at_once_listing_what_it_offers():

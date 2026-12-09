@@ -90,6 +90,25 @@ print(both.run({"loud": "a", "keen": "b"}).outputs)  # {'keen': 'b!', 'loud': 'A
 
 `upper` and `exclaim` both take `text` and both return `result`. Two graph inputs can't share a name, so `inputs=` and `outputs=` give them names of their own. Without them, `make_graph` raises `graph_inputs_share_a_name` and `graph_outputs_share_a_name`.
 
+A port of a subgraph is shown with the title and description of the node port behind it: `loud` is titled as `upper`'s `text` is. The record can give each graph input and output a `title` and a `description` of its own, and the host's `display`, which conductor stores and never reads. None of them changes what the graph does, so relabelling a port keeps every saved run:
+
+```python
+from conductor import GraphInputRecord, GraphOutputRecord
+
+titled_record = make_graph(upper, outputs={"loud": "upper.result"}).model_copy(
+    update={
+        "inputs": {"text": GraphInputRecord(title="Text to shout")},
+        "outputs": {"loud": GraphOutputRecord(node="upper", output="result", title="Shouted text")},
+    }
+)
+titled = subgraph("titled", title="Titled", description="Writes a text in capitals.")(titled_record)
+registry.add(titled)
+titled_graph = Graph.compile(make_graph(titled), registry)
+
+print(titled_graph.describe().nodes["titled"].inputs[0].port.title)  # Text to shout
+print(titled_graph.outputs["loud"].title)  # Shouted text
+```
+
 ## Outputs that come from inside a loop
 
 A subgraph can loop inside. In `per-word` below, `split` makes a list of words, and `upper` and `exclaim` each run once per word.

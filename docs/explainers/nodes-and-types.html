@@ -856,6 +856,7 @@ celsius      Celsius        accepted_as=['temperature', 'celsius']</pre>
       <p class="muted" style="font-size:.9375rem">Each row is a type an output has. A tick is an input type it may be wired into, from its <code>accepted_as</code>, which the code prints. Tap a row.</p>
       <div class="matrix-wrap"><table class="matrix" id="matrix" aria-label="Which input types accept a value of each type"></table></div>
       <p class="muted" style="font-size:.9375rem"><code>Celsius</code> goes into <code>Temperature</code> only because <code>Temperature</code> lists it in <code>accepts</code>. The model still reads the value itself, here through <code>from_attributes</code>. The list is worked out from subclassing and <code>accepts</code>, so nobody keeps it by hand.</p>
+      <p class="muted" style="font-size:.9375rem">The titles of conductor's own types come from one fixed English table. A registry made with <code>NodeRegistry(type_titles={"int": "Heltal"})</code> shows its own title for each id it names, and a host's own type keeps its <code>@host_type</code> title.</p>
     </div>
   </div>
 

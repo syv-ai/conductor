@@ -95,7 +95,7 @@ from .hint import (
     union_members,
     union_of,
 )
-from .host_type import NAMES, OWN_IDS, PYTHON_NAMES, declaration_of
+from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
@@ -561,7 +561,7 @@ class Type:
         # checked before NAMES is looked up, since a value that is no type, like [int], may not be hashable
         _check_is_type(one)
         own_id, title = NAMES[origin] if origin in NAMES else _host_name(origin)
-        own = () if origin in (Any, type(None)) else (origin,)
+        own = () if origin in NO_CLASS else (origin,)
         if all(
             arg is Any for arg in args
         ):  # a generic that says nothing about its items is named bare

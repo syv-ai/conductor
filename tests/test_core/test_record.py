@@ -20,6 +20,7 @@ from conductor import (
     SKIPPED,
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     Name,
@@ -216,6 +217,60 @@ def test_display_is_the_hosts_own_and_takes_any_key():
     }
 
 
+def test_a_graph_input_and_output_save_their_labels_only_when_given_and_read_them_back():
+    """A graph's own ports may carry a ``title``, a ``description`` and the host's ``display``. Each is left out
+    of the saved record when it is empty, so a record without them saves as it always did."""
+    written = {
+        "inputs": {"text": {"default": "a", "title": "Text", "display": {"x": 1}}},
+        "nodes": {"u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}},
+        "outputs": {"result": {"node": "u", "output": "result", "description": "Loud text."}},
+    }
+    record = GraphRecord.model_validate(written)
+
+    assert record.inputs["text"] == GraphInputRecord(default="a", title="Text", display={"x": 1})
+    assert record.outputs["result"] == GraphOutputRecord(
+        node="u", output="result", description="Loud text."
+    )
+    assert json.loads(record.model_dump_json()) == written
+    assert GraphRecord.model_validate_json(record.model_dump_json()) == record
+    assert GraphInputRecord(title=None, display={}).model_dump(mode="json") == {}
+    assert GraphOutputRecord(node="u", output="result").model_dump(mode="json") == {
+        "node": "u",
+        "output": "result",
+    }
+
+
+def test_a_record_saved_without_labels_reads_as_before():
+    """A record saved before graph ports had labels reads as one with none. A ``Source`` of a whole output, or a
+    ``"field"`` of ``null``, is read as a graph output, as it always was."""
+    written = {
+        "inputs": {"text": {}},
+        "nodes": {"u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}},
+        "outputs": {"result": {"node": "u", "output": "result", "field": None}},
+    }
+    record = GraphRecord.model_validate(written)
+
+    assert record.inputs["text"].title is None and record.outputs["result"].display == {}
+    assert record == GraphRecord(
+        inputs={"text": GraphInputRecord()},
+        nodes=record.nodes,
+        outputs={"result": Source("u", "result")},  # type: ignore[dict-item]  # a Source is read as one
+    )
+    assert record.model_dump(mode="json")["outputs"] == {
+        "result": {"node": "u", "output": "result"}
+    }
+
+
+@pytest.mark.parametrize("label", ["title", "description"])
+def test_a_blank_label_on_a_graph_port_is_refused(label: str):
+    with pytest.raises(InvalidCallError) as refused:
+        Graph.compile({"inputs": {"text": {label: " "}}}, REGISTRY)
+
+    assert [(p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
+        (("record", "inputs", "text", label), "blank_text")
+    ]
+
+
 @pytest.mark.parametrize("not_a_name", ["a.b", "a/x", "a@1", "a~c", ""])
 def test_a_source_names_a_node_and_an_output_each_a_name(not_a_name: str):
     """Each part of a source is a valid name, except its field.
@@ -307,8 +362,14 @@ def test_the_json_schema_gives_an_input_one_entry_of_a_constant_a_graph_input_or
     assert schema["properties"]["inputs"]["additionalProperties"] == {
         "$ref": "#/$defs/GraphInputRecord"
     }
-    assert list(schema["$defs"]["GraphInputRecord"]["properties"]) == ["default"]
+    labels = ["title", "description", "display"]
+    assert list(schema["$defs"]["GraphInputRecord"]["properties"]) == [*labels, "default"]
     assert "required" not in schema["$defs"]["GraphInputRecord"]
+    assert schema["properties"]["outputs"]["additionalProperties"] == {
+        "$ref": "#/$defs/GraphOutputRecord"
+    }
+    assert list(schema["$defs"]["GraphOutputRecord"]["properties"]) == [*labels, "node", "output"]
+    assert schema["$defs"]["GraphOutputRecord"]["required"] == ["node", "output"]
     assert schema["$defs"]["Source"]["required"] == ["node", "output"]
     assert schema["properties"]["nodes"]["propertyNames"] == {"$ref": "#/$defs/Name"}
 
@@ -1301,7 +1362,7 @@ def test_make_graph_declares_each_open_input_of_a_node_no_edge_leads_into_and_ea
     assert record.nodes["hello"].inputs == {"name": input_entry({"graph_input": "name"})}
     # an edge leads into shout, so its optional input keeps the node's default
     assert "times" not in record.nodes["shout"].inputs
-    assert record.outputs == {"result": Source("shout", "result")}
+    assert record.outputs == {"result": GraphOutputRecord(node="shout", output="result")}
 
 
 def test_make_graph_refuses_two_graph_inputs_or_two_graph_outputs_that_would_share_a_name():
@@ -1891,7 +1952,10 @@ def test_make_graph_makes_a_graph_input_only_of_each_graph_input_a_subgraphs_rec
     record = make_graph(halves)
 
     assert record.nodes["halves"].inputs == {"a": input_entry({"graph_input": "a"})}
-    assert record.outputs == {"x": Source("halves", "x"), "y": Source("halves", "y")}
+    assert record.outputs == {
+        "x": GraphOutputRecord(node="halves", output="x"),
+        "y": GraphOutputRecord(node="halves", output="y"),
+    }
     assert Graph.compile(record, registry_of(upper, tail, halves)).run({"a": "a"}).outputs == {
         "x": "A",
         "y": "B",
@@ -2297,7 +2361,7 @@ def test_make_graph_takes_every_form_of_its_arguments_a_type_checker_takes():
     assert record.nodes["a"].inputs["name"].graph_input == "who"
     assert record.nodes["b"].inputs["times"].constant == 2
     assert record.nodes["b"].inputs["text"].sources == (Source("a", "result"),)
-    assert record.outputs == {"loud": Source("b", "result")}
+    assert record.outputs == {"loud": GraphOutputRecord(node="b", output="result")}
     assert make_graph(_hello, inputs={"who": ("hello.name",)}) == make_graph(
         _hello, inputs={"who": "hello.name"}
     )

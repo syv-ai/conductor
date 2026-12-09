@@ -135,7 +135,7 @@ type Name = Annotated[
 
 @dataclass(frozen=True, slots=True, config=ConfigDict(extra="forbid"))
 class Source:
-    """Where an edge or a graph output gets its value: one output of a node, or one field of the value it returns.
+    """Where an edge gets its value: one output of a node, or one field of the value it returns.
 
     In a graph record, ``{"node": "lines", "output": "result"}`` is the output ``result`` of the node ``lines``.
     Add ``"field": "email"`` to take only the ``email`` field of the value that output returns. A subgraph node's
