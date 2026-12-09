@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.2.0]
+
 - **A host's own table can be the providers' store, and its contract says so (provisional).** `StoredRun`'s ten columns are what conductor reads and writes; the host owns the table. `metadata` may be a projection of the host's typed columns, if `get` and `expired` give back the JSON `create` was given. Once a run is `complete` or `declined`, its `run` may move to other storage if `get` still gives it back. Each `RunStore` method is one statement at READ COMMITTED, or the database's default where it has none: under SERIALIZABLE a lost race reaches the worker as `StoreFailedError` and the run waits for its lease. `docs/serving-runs.md` says so.
 - **`check_run_store` checks more, and takes `metadata=` (additive, provisional).** It checks that `expired` gives each run whole, as written, metadata included, and that calls sent at once from concurrent tasks don't raise: updates at one `rev`, and events by a run's owner and by a worker that lost it. A store that raised in a race and passed 2.1's check now gets a message: a store must take calls at once, as a serving worker makes them, through a pool or one connection behind a lock, each at READ COMMITTED. So run the check on a store as you serve with it; a store on one connection in a savepoint suits `resume_here`, not the check. `metadata=` is what its runs are created with, for a store that keeps metadata in columns of its own.
 - **`conductor_providers.fastapi.testing.resume_here(worker, run_id)` (additive, provisional).** It resumes a run whose lease ran out in the test's own task, through the worker's own resume path, with no background task, sweep or lease renewal, and returns the run once it stops running. A test inside a savepoint that never commits can run a run end to end.
@@ -836,7 +838,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/syv-ai/conductor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/syv-ai/conductor/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/syv-ai/conductor/compare/v1.12.2...v2.0.0
