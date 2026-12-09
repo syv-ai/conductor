@@ -151,16 +151,17 @@ from threading import Event
 from typing import Annotated
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import Worker, run_router
+from conductor_providers.fastapi import Worker, current_run_id, run_router
 from fastapi import Depends, FastAPI
 
 
 @dataclass(frozen=True)
 class HostContext:
-    """What a run's nodes get from you: who started the run, and whether it was asked to stop."""
+    """What a run's nodes get from you: who started the run, whether it was asked to stop, and the run's id."""
 
     user: str
     stop: Event
+    run_id: str | None  # None in an estimate, which is no run
 
 
 def current_user() -> str:
@@ -179,7 +180,7 @@ registry = NodeRegistry(context_type=HostContext)  # yours: your nodes
 worker = Worker(
     SqliteRunStore("runs.db"),
     nodes_for=lambda metadata: registry,
-    context=lambda metadata, stop: HostContext(metadata["user"], stop),
+    context=lambda metadata, stop: HostContext(metadata["user"], stop, current_run_id()),
 )
 app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
@@ -283,7 +284,7 @@ def test_every_code_is_translated(translations: dict[str, str]) -> None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -323,6 +324,23 @@ def reply(ctx: Context[HostContext], prompt: str) -> str:
 ```
 
 Raise when you stop, and never return what you have so far. A value a node returns is kept, so a resume wouldn't call the node again.
+
+### The run's id
+
+Tracing, a usage record per run and a failure log each need the run's id. While a worker resumes a run, `current_run_id()` gives it: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`. The smallest app above puts it in the context, so a node reads `ctx.run_id`.
+
+To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
+
+```python
+import logging
+
+from conductor_providers.fastapi import run_id_filter
+
+handler = logging.StreamHandler()
+handler.addFilter(run_id_filter)
+handler.setFormatter(logging.Formatter("%(levelname)s %(name)s run=%(run_id)s %(message)s"))
+logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to tag every record
+```
 
 ## Many workers
 
@@ -391,6 +409,18 @@ app.include_router(own_routes)
 ```
 
 Starting a run takes two calls. `worker.create` only stores the run, and `worker.resume` starts it. `POST /runs` makes both. The split is there for a route that stores the run inside a database transaction of its own, with other rows of yours: call `create` inside the transaction and `resume` after it commits. That works only when your store's `create` writes through that same transaction, for example with the session your request keeps in a context variable; a store that opens its own connection commits the row at once. If the transaction is rolled back and tried again, the first try leaves nothing behind and starts nothing. A run you store and never resume still starts: the next sweep of any serving worker picks it up, within a third of the `lease` (10 seconds by default). `worker.again` stores a run the same way, for `resume` to start. Both routes resume with your run filter, so if your filter turns away the run the request has just stored, the request answers 404 `no_such_run`, and the run is stored and started by the sweep all the same.
+
+Answers and cancels work the same way. `worker.answer(..., resume=False)` and `worker.cancel(..., resume=False)` only write the answers or the cancel into the run's row, and `worker.decline` never does more than that. Call `resume` after your transaction commits, or leave the run to the sweep. An answer then `resume` does what `answer` alone does, and so does a cancel. So a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored:
+
+```python
+async def approve_in_a_transaction(run_id: str, waiting_id: str) -> RunView:
+    # yours: begin a transaction, write your own rows, and call the worker through the same session
+    stored = await worker.answer(run_id, {waiting_id: True}, allows=lambda metadata: True, resume=False)
+    # yours: commit
+    return await worker.resume(stored.id, allows=lambda metadata: True)
+```
+
+The router's own routes answer and cancel with `resume` left at `True`.
 
 The worker refuses a call with conductor's `InvalidCallError`. `RefusalRoute`, the route class of the router's own routes, answers it on your routes the same way, as [When a call is refused](#when-a-call-is-refused) says, so the route above has no `try`. An `HTTPException` of your own, such as the 404 for a name with no saved graph, passes through as you wrote it: its `detail` is your text, not a list of problems. An `InvalidCallError` is also pydantic's `ValidationError`, so a route that catches pydantic's errors itself catches `InvalidCallError` first. The run this route starts is read, answered and followed through the router's routes.
 

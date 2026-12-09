@@ -15,7 +15,6 @@ with it.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
@@ -32,9 +31,8 @@ from conductor import (
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
+from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import raised_outside_a_node
-
-log = logging.getLogger("conductor_providers.fastapi")
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.stream(cancel=)`` gives.
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]

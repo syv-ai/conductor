@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from threading import Event
@@ -354,6 +355,20 @@ async def test_the_registry_is_asked_for_the_requests_nodes_once_for_each_reques
         ]
         assert (await store.ended(run_id)).status == "complete"
         assert asked == ["bo", "anna", "anna"]  # the start, then the worker's resume call
+
+
+async def test_nodes_and_compile_ask_the_registry_on_a_thread_so_it_may_read_a_database() -> None:
+    full, _, graph = _doubling()
+    loop_thread, asked_on = threading.get_ident(), []
+
+    def nodes_of(metadata: dict[str, str]) -> NodeRegistry:
+        asked_on.append(threading.get_ident())
+        return full
+
+    async with _serving(_app(store=MemoryStore(), registry=nodes_of)) as client:
+        assert (await client.get("/nodes")).status_code == 200
+        assert (await client.post("/compile", json=graph)).status_code == 200
+    assert len(asked_on) == 2 and loop_thread not in asked_on
 
 
 async def test_one_registry_for_every_request_serves_its_nodes() -> None:
