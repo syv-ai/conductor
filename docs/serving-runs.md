@@ -99,7 +99,9 @@ class SqliteRunStore:
 
 A store raises only when the database fails, since the worker takes an exception for an outage. It never deletes a run whose `status` is `running`. Deleting old runs is up to you.
 
-Each method is one statement, at READ COMMITTED; an `update` with an event is one transaction. The `rev` compare-and-set already makes every write correct, so no stronger isolation is needed. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours. `check_run_store` can't see your isolation level, but it sends updates at one `rev` and events at once, and reports any that raises.
+Each method is one statement, at READ COMMITTED, or your database's default where it has none, as SQLite's; an `update` with an event is one transaction. No stronger isolation is needed: the `rev` compare-and-set makes every `update` correct, and `add_event` is made correct by its owner check, inside its one statement. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours.
+
+A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits `resume_here`, below, but not `check_run_store`.
 
 A run's `run` column can be megabytes. Once a run is `complete` or `declined`, nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
 
@@ -123,7 +125,7 @@ The check creates its runs with the metadata `{"user": "Zoë"}`. If your store k
 
 Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
 
-Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. A question is noted while the outcome lists it: from the first outcome that lists it, until one doesn't. So an answer, a decline or the run's end clears it, once the run next stops, and a question asked again under the same id is noted afresh. `Waiting` carries no count of asks: within one run, a waiting id leaves the outcome before its call can ask again.
+Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. It notes each call once, the first time an outcome lists it, and never deletes a note. A call that was answered never asks again in its run, so its note is never needed again. A waiting id ends in `~` and a hash of the call, which a deploy that changes the node's code changes. So the note is keyed by the call, the part before the `~`, and the question keeps waiting since the same time across the deploy. `overdue` reads the run's current `outcome` too, so an answered question, or one whose run ended, drops out on its own.
 
 ```python
 import json
@@ -137,22 +139,27 @@ class WaitingSinceStore(SqliteRunStore):
         super().__init__(path)
         with closing(self.connect()) as connection:
             connection.execute(
-                "CREATE TABLE IF NOT EXISTS waiting_since"
-                " (run_id TEXT, waiting_id TEXT, since REAL, PRIMARY KEY (run_id, waiting_id))"
+                "CREATE TABLE IF NOT EXISTS waiting_since (run_id TEXT, call TEXT, since REAL, PRIMARY KEY (run_id, call))"
             )
 
     async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
         written = await super().update(run_id, rev, changes, event)
-        if written and "outcome" in changes:
-            listed = json.dumps([waiting.id for waiting in RunOutcome.model_validate_json(changes["outcome"]).waiting])
-            await self.sql(  # a question the outcome no longer lists was answered or declined, or its run ended
-                "DELETE FROM waiting_since WHERE run_id = ? AND waiting_id NOT IN (SELECT value FROM json_each(?))",
-                run_id, listed,
-            )
-            await self.sql(  # one it lists for the first time starts waiting now
-                "INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), listed
-            )
+        if written and "outcome" in changes:  # each call is noted once, when an outcome first lists it
+            waiting = RunOutcome.model_validate_json(changes["outcome"]).waiting
+            calls = json.dumps([question.id.split("~")[0] for question in waiting])
+            await self.sql("INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), calls)
         return written
+
+    async def overdue(self, seconds: float) -> list[tuple[str, str]]:
+        """The questions that wait now and started waiting more than `seconds` ago, as (run id, waiting id)."""
+        noted = {(run_id, call): since for run_id, call, since in await self.sql("SELECT * FROM waiting_since")}
+        found = []
+        for run_id, outcome in await self.sql("SELECT id, outcome FROM runs WHERE status = 'waiting'"):
+            for question in RunOutcome.model_validate_json(outcome).waiting:
+                since = noted.get((run_id, question.id.split("~")[0]))
+                if since is not None and since < time.time() - seconds:
+                    found.append((run_id, question.id))
+        return found
 ```
 
 ## The smallest app

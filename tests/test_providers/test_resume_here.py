@@ -22,7 +22,7 @@ from conductor_providers.fastapi import (
     Worker,
     current_run_id,
 )
-from conductor_providers.fastapi.testing import resume_here
+from conductor_providers.fastapi.testing import check_run_store, resume_here
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
 
@@ -203,3 +203,17 @@ async def test_a_store_that_fails_is_raised_to_the_test_not_logged() -> None:
         await resume_here(worker, stored.id)
 
     assert failed.value.method == "add_event"
+
+
+async def test_check_run_store_tells_a_store_on_one_connection_to_take_calls_at_once() -> None:
+    """A serving worker calls its store from several tasks at once; a store in a savepoint suits resume_here."""
+    found = await check_run_store(_OneConnectionThatNeverCommits())
+
+    assert any(
+        fault.startswith(
+            "update: raised RuntimeError: another operation is in progress on this connection when 8 updates at one "
+            "rev were sent at once; take calls at once, as a serving worker makes them, through a pool of "
+            "connections or one connection behind a lock"
+        )
+        for fault in found
+    ), found

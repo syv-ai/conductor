@@ -146,14 +146,12 @@ class HeldRun:
         try:
             await self.make_resume_calls()
         except StoreFailedError:
-            self._stop.set()  # another worker makes the calls going on again
             log.exception(
                 "the store raised while run %s was resumed; a worker resumes the run once its lease runs out",
                 self.run_id,
                 extra=self._log_extra,
             )
         except Exception:
-            self._stop.set()
             log.exception(
                 "the worker stopped resuming run %s, and left it as the store has it; read its row to see why",
                 self.run_id,
@@ -165,7 +163,8 @@ class HeldRun:
     async def make_resume_calls(self) -> None:
         """Make one resume call after another, in the caller's own task, until the run is let go or taken.
 
-        It renews no lease and catches nothing: ``run()`` adds both for a worker. A test that drives a run to rest in
+        It renews no lease and catches nothing: ``run()`` adds both for a worker. Whatever raises sets the stop event
+        first, so a node call still going on can stop. A test that drives a run to rest in
         its own task, ``resume_here``, calls it alone. The run's id is set for ``current_run_id`` while it runs, and
         set back after, so the caller's task keeps its own.
 
@@ -176,6 +175,10 @@ class HeldRun:
         try:
             while not self._released:
                 await self._finish(*await self._resume_call())
+        except BaseException:
+            # a node call still on its thread stops before its next step, whoever catches this
+            self._stop.set()
+            raise
         finally:
             RUN_ID.reset(token)
 

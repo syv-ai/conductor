@@ -11,14 +11,13 @@ import dataclasses
 import json
 import re
 import sys
-import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 from conductor import NodeRegistry
-from conductor_providers.fastapi import RunChanges, StoredRun, Worker
+from conductor_providers.fastapi import RunChanges, RunOutcome, StoredRun, Worker
 from conductor_providers.fastapi.testing import check_run_store, resume_here
 from pydantic import BaseModel, Field
 from pytest import MonkeyPatch
@@ -55,45 +54,78 @@ async def test_the_pages_test_of_its_sqlite_store_passes(
     await _store_section(monkeypatch).test_run_store(tmp_path)
 
 
-async def test_the_pages_store_reads_what_waits_from_the_outcome_by_its_public_type(
+async def _waiting_on_the_pages_store(
     monkeypatch: MonkeyPatch, tmp_path: Path
-) -> None:
-    page = _store_section(monkeypatch)
-    store = page.WaitingSinceStore(str(tmp_path / "waiting.db"))
+) -> tuple[Any, Worker[Any, Any], str, str]:
+    """The page's ``WaitingSinceStore`` with one run on it that waits on one question.
+
+    Returns:
+        The store, the worker, the run's id and the question's waiting id.
+    """
+    store = _store_section(monkeypatch).WaitingSinceStore(str(tmp_path / "waiting.db"))
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
     created = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
     await resume_here(worker, created.id)
-
-    noted = await store.sql("SELECT run_id, waiting_id FROM waiting_since")
-    assert noted == [(created.id, waiting_id)]
+    return store, worker, created.id, waiting_id
 
 
-async def test_the_pages_store_clears_an_answered_question_and_notes_one_asked_again_afresh(
+async def _write_outcome(store: Any, run_id: str, outcome: RunOutcome) -> None:
+    """Writes ``outcome`` to the run, as the worker writes one when the run stops."""
+    await store.update(
+        run_id, (await store.get(run_id)).rev, {"outcome": outcome.model_dump_json()}
+    )
+
+
+async def test_the_pages_store_notes_each_waiting_call_once_and_an_answered_one_drops_out(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    page = _store_section(monkeypatch)
-    store = page.WaitingSinceStore(str(tmp_path / "waiting.db"))
-    registry, graph, gate, inputs, waiting_id = asking()
-    gate.set()
-    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
-    created = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
-    await resume_here(worker, created.id)
-    asked = (await store.get(created.id)).outcome
-    [(first,)] = await store.sql("SELECT since FROM waiting_since")
-    # a checkpoint writes the outcome again, with the same questions waiting
-    await store.update(created.id, (await store.get(created.id)).rev, {"outcome": asked})
-    assert await store.sql("SELECT since FROM waiting_since") == [(first,)]
+    store, worker, run_id, waiting_id = await _waiting_on_the_pages_store(monkeypatch, tmp_path)
 
-    await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
-    await resume_here(worker, created.id)
-    assert await store.sql("SELECT since FROM waiting_since") == []
+    assert await store.sql("SELECT run_id, call FROM waiting_since") == [
+        (run_id, waiting_id.split("~")[0])
+    ]
+    assert await store.overdue(0) == [(run_id, waiting_id)]
+    assert await store.overdue(3600) == []
 
-    before = time.time()
-    await store.update(created.id, (await store.get(created.id)).rev, {"outcome": asked})
-    [(again,)] = await store.sql("SELECT since FROM waiting_since")
-    assert first < before <= again
+    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
+    await resume_here(worker, run_id)
+    assert await store.overdue(0) == []
+
+
+async def test_the_pages_store_keeps_the_time_of_a_question_listed_again_after_a_run_that_couldnt_be_loaded(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A resume call that can't load the run writes an outcome with nothing waiting, and the question waits again
+    once the run loads."""
+    store, _, run_id, waiting_id = await _waiting_on_the_pages_store(monkeypatch, tmp_path)
+    asked = RunOutcome.model_validate_json((await store.get(run_id)).outcome)
+    [(since,)] = await store.sql("SELECT since FROM waiting_since")
+
+    await _write_outcome(store, run_id, RunOutcome(waiting=[], outputs=None, progress=None))
+    await _write_outcome(store, run_id, asked)
+
+    assert await store.sql("SELECT since FROM waiting_since") == [(since,)]
+    assert await store.overdue(0) == [(run_id, waiting_id)]
+
+
+async def test_the_pages_store_keeps_the_time_of_a_question_whose_id_a_deploy_changed(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A deploy that changes the node's code changes the hash after the ``~`` of a question still waiting."""
+    store, _, run_id, waiting_id = await _waiting_on_the_pages_store(monkeypatch, tmp_path)
+    asked = RunOutcome.model_validate_json((await store.get(run_id)).outcome)
+    [(since,)] = await store.sql("SELECT since FROM waiting_since")
+    moved = f"{waiting_id.split('~')[0]}~0000beef"
+
+    redeployed = asked.model_copy(
+        update={"waiting": [asked.waiting[0].model_copy(update={"id": moved})]}
+    )
+    await _write_outcome(store, run_id, redeployed)
+
+    assert await store.sql("SELECT since FROM waiting_since") == [(since,)]
+    assert await store.overdue(0) == [(run_id, moved)]
 
 
 async def test_runs_of_the_hosts_own_in_the_store_are_left_out() -> None:
@@ -384,7 +416,7 @@ class _ExpiredGivesNoMetadata(MemoryStore):
         (
             _UpdatesInASerializableTransaction,
             "update: raised RuntimeError: could not serialize access due to concurrent update when 8 updates at "
-            "one rev were sent at once; run each method as one statement at READ COMMITTED",
+            "one rev were sent at once; take calls at once, as a serving worker makes them",
         ),
         (
             _AddEventFailsBesideAnother,
@@ -474,6 +506,39 @@ async def test_metadata_a_store_doesnt_give_back_as_create_was_given_is_a_fault_
         "create: get gave a run whose metadata are not what was written",
         "expired: gave a run whose metadata are not what was written",
     ]
+
+
+class _GivesMetadataWithoutItsDefaults(MemoryStore):
+    """Gives metadata back without a key whose value is its default, as a projection that leaves a NULL column out
+    does."""
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        found = await super().get(run_id)
+        if found is None:
+            return None
+        kept = {key: value for key, value in json.loads(found.metadata).items() if value != "none"}
+        return dataclasses.replace(found, metadata=json.dumps(kept))
+
+
+class _MemberWithARole(BaseModel):
+    user: str
+    role: str = "none"
+
+
+async def test_a_models_metadata_is_compared_as_the_model_reads_it_back_and_a_dicts_as_json() -> (
+    None
+):
+    assert (
+        await check_run_store(
+            _GivesMetadataWithoutItsDefaults(), metadata=_MemberWithARole(user="anna")
+        )
+        == []
+    )
+
+    (found,) = await check_run_store(
+        _GivesMetadataWithoutItsDefaults(), metadata={"user": "anna", "role": "none"}
+    )
+    assert found.startswith("create: get gave a run whose metadata are not what was written")
 
 
 async def test_the_check_writes_a_model_as_metadata_by_alias() -> None:

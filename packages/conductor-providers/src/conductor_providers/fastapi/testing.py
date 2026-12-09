@@ -28,6 +28,7 @@ from collections.abc import Awaitable
 from typing import Any
 
 from conductor import GraphRecord
+from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
 from conductor_providers.fastapi.held_run import HeldRun
@@ -55,7 +56,7 @@ _JSON_COLUMNS = frozenset({"graph", "metadata", "run", "state", "outcome"})
 
 
 def _new_run(
-    metadata: str, *, owner: str | None, lease_until: float | None, stopped: bool = False
+    metadata: _Metadata, *, owner: str | None, lease_until: float | None, stopped: bool = False
 ) -> StoredRun:
     """A run like one the worker creates, under an id that starts ``check-run-store-``; ``stopped``, one that waits."""
     state = RunState.new().model_copy(update={"status": "waiting" if stopped else "running"})
@@ -70,7 +71,7 @@ def _new_run(
     return StoredRun(
         id=f"check-run-store-{uuid.uuid4().hex}",
         graph=GraphRecord().model_dump_json(),
-        metadata=metadata,
+        metadata=metadata.written,
         rev=0,
         **written,
     )
@@ -87,18 +88,48 @@ def _as_json_value(text: str) -> str:
         return text
 
 
-def _columns_not_kept(found: StoredRun, written: StoredRun) -> list[str]:
-    """The columns of ``found`` that differ from ``written``, in the order ``StoredRun`` declares them."""
+@dataclasses.dataclass(frozen=True)
+class _Metadata:
+    """The metadata the check creates its runs with, and how it tells whether a store gave it back.
 
-    def kept_as(name: str, run: StoredRun) -> object:
-        value = getattr(run, name)
-        return _as_json_value(value) if name in _JSON_COLUMNS else value
+    Attributes:
+        given: What the host gave ``check_run_store``.
+        written: It as JSON, by alias: what ``create`` is given.
+    """
 
-    return [
-        field.name
-        for field in dataclasses.fields(StoredRun)
-        if kept_as(field.name, found) != kept_as(field.name, written)
-    ]
+    given: object
+    written: str
+
+    def kept_in(self, text: str) -> bool:
+        """Whether ``text``, the metadata a store gave back, is what ``create`` was given.
+
+        A model is compared as the model reads ``text`` back, so a store may give it in any form the model reads
+        as the same value. Anything else is compared as the JSON value ``text`` reads as.
+        """
+        if isinstance(self.given, BaseModel):
+            try:
+                return type(self.given).model_validate_json(text) == self.given
+            except ValidationError:
+                return False
+        return _as_json_value(text) == _as_json_value(self.written)
+
+
+def _columns_not_kept(found: StoredRun, written: StoredRun, metadata: _Metadata) -> list[str]:
+    """The columns of ``found`` that differ from ``written``, in the order ``StoredRun`` declares them.
+
+    Metadata is kept when it is what ``create`` was given, as ``_Metadata`` compares it, or the same JSON value as
+    ``written``'s: the update check's runs are as ``get`` gave them after ``create``, so a fault of ``create`` is
+    not blamed on ``update`` too.
+    """
+
+    def kept(name: str) -> bool:
+        if name == "metadata" and metadata.kept_in(found.metadata):
+            return True
+        if name in _JSON_COLUMNS:
+            return _as_json_value(getattr(found, name)) == _as_json_value(getattr(written, name))
+        return bool(getattr(found, name) == getattr(written, name))
+
+    return [field.name for field in dataclasses.fields(StoredRun) if not kept(field.name)]
 
 
 def _as_events(given: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -120,18 +151,21 @@ def _not_kept(gave: str, columns: list[str]) -> str:
     )
 
 
-async def _read_back(store: RunStore, written: StoredRun, method: str) -> str | None:
+async def _read_back(
+    store: RunStore, written: StoredRun, method: str, metadata: _Metadata
+) -> str | None:
     """What is wrong with the run ``get`` gives back for ``written``; ``None`` when it is the run as written.
 
     Args:
         store: The store.
         written: The run as ``method`` just wrote it.
         method: ``create`` or ``update``.
+        metadata: The metadata ``written`` was created with.
     """
     found = await guarded("get", store.get(written.id))
     if found is None:
         return f"{method}: get gave None for the run just written; read from the database that create and update write to"
-    if columns := _columns_not_kept(found, written):
+    if columns := _columns_not_kept(found, written, metadata):
         return _not_kept(f"{method}: get gave", columns)
     return None
 
@@ -139,8 +173,9 @@ async def _read_back(store: RunStore, written: StoredRun, method: str) -> str | 
 async def _sent_at_once(calls: list[Awaitable[bool]], sent: str, loses: str) -> list[bool] | str:
     """What each call gives, sent at once from tasks of their own, as workers acting on one run send them.
 
-    The ``rev`` already decides which call wins. A store that raises for the one that loses, as a SERIALIZABLE
-    transaction does, leaves the worker a ``StoreFailedError`` and the run waiting for its lease.
+    The ``rev`` and the owner already decide which call wins. A store that raises for one of them, as one connection
+    used from two tasks or a SERIALIZABLE transaction does, leaves the worker a ``StoreFailedError`` and the run
+    waiting for its lease.
 
     Args:
         calls: The calls, each through ``guarded``, not yet awaited.
@@ -155,13 +190,15 @@ async def _sent_at_once(calls: list[Awaitable[bool]], sent: str, loses: str) -> 
         if isinstance(answer, StoreFailedError):
             return (
                 f"{answer.method}: raised {type(answer.error).__name__}: {answer.error} when {sent} were sent at "
-                "once; run each method as one statement at READ COMMITTED, not inside a SERIALIZABLE transaction, "
-                f"and give False to {loses}"
+                "once; take calls at once, as a serving worker makes them, through a pool of connections or one "
+                "connection behind a lock, and run each method as one statement at READ COMMITTED (or your "
+                "database's default where it has none, as SQLite's), not inside a SERIALIZABLE transaction, giving "
+                f"False to {loses}"
             )
     return [bool(answer) for answer in given]
 
 
-async def _created_runs_are_kept(store: RunStore, metadata: str) -> list[str]:
+async def _created_runs_are_kept(store: RunStore, metadata: _Metadata) -> list[str]:
     """A run with a large text that isn't ASCII, an owner and a lease reads back as written, and so does one with
     neither. An id no run has reads as ``None``."""
     held = dataclasses.replace(
@@ -171,7 +208,7 @@ async def _created_runs_are_kept(store: RunStore, metadata: str) -> list[str]:
     found = []
     for run in (held, _new_run(metadata, owner=None, lease_until=None)):
         await guarded("create", store.create(run))
-        found.append(await _read_back(store, run, "create"))
+        found.append(await _read_back(store, run, "create", metadata))
     if await guarded("get", store.get(f"check-run-store-{uuid.uuid4().hex}")) is not None:
         found.append(
             "get: gave a run for an id no run has; give None when there is no run by the id"
@@ -179,7 +216,7 @@ async def _created_runs_are_kept(store: RunStore, metadata: str) -> list[str]:
     return [fault for fault in found if fault is not None]
 
 
-async def _updates_are_compared_and_set(store: RunStore, metadata: str) -> list[str]:
+async def _updates_are_compared_and_set(store: RunStore, metadata: _Metadata) -> list[str]:
     """``update`` writes every column it is given, at the run's ``rev``, and moves the ``rev`` on by one. It leaves the
     other columns and the other runs alone, and refuses an older ``rev``. Of several updates sent at once at one
     ``rev``, from tasks of their own, it lets exactly one through, and raises for none."""
@@ -208,8 +245,8 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: str) -> list[
         if not await guarded("update", store.update(run.id, run.rev, changes)):
             return [not_written]
         run = dataclasses.replace(run, **changes, rev=run.rev + 1)
-        if fault := await _read_back(store, run, "update") or await _read_back(
-            store, beside, "update"
+        if fault := await _read_back(store, run, "update", metadata) or await _read_back(
+            store, beside, "update", metadata
         ):
             return [fault]
     if await guarded("update", store.update(run.id, run.rev - 1, {"owner": "worker-c"})):
@@ -217,7 +254,7 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: str) -> list[
             f"update: wrote at rev {run.rev - 1} while the run was at rev {run.rev}; write only while the run is "
             "at the rev given, and give False otherwise"
         ]
-    if fault := await _read_back(store, run, "update"):
+    if fault := await _read_back(store, run, "update", metadata):
         return [fault]
     for _ in range(_ROUNDS):
         claims: list[RunChanges] = [{"owner": f"worker-{number}"} for number in range(_AT_ONCE)]
@@ -240,7 +277,9 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: str) -> list[
     return []
 
 
-async def _expired_gives_the_runs_whose_lease_ran_out(store: RunStore, metadata: str) -> list[str]:
+async def _expired_gives_the_runs_whose_lease_ran_out(
+    store: RunStore, metadata: _Metadata
+) -> list[str]:
     """Of four runs, ``expired`` gives the one whose lease ran out and the one no worker holds, created as ``create``
     creates it (``0.0``), each whole, as written. It gives neither the one whose lease holds nor the one that isn't
     running. Runs that aren't the check's own are ignored."""
@@ -264,7 +303,7 @@ async def _expired_gives_the_runs_whose_lease_ran_out(store: RunStore, metadata:
         if run.id not in given
     ]
     late = due[now - 60]
-    if late.id in given and (columns := _columns_not_kept(given[late.id], late)):
+    if late.id in given and (columns := _columns_not_kept(given[late.id], late, metadata)):
         found.append(_not_kept("expired: gave", columns))
     if held.id in given:
         found.append(
@@ -279,7 +318,9 @@ async def _expired_gives_the_runs_whose_lease_ran_out(store: RunStore, metadata:
     return found
 
 
-async def _events_are_numbered_and_kept_for_the_owner(store: RunStore, metadata: str) -> list[str]:
+async def _events_are_numbered_and_kept_for_the_owner(
+    store: RunStore, metadata: _Metadata
+) -> list[str]:
     """The run's owner adds events, numbered from ``0`` for each run, and ``events`` gives those above a number, in
     order. A worker that doesn't hold the run gets ``False`` and adds nothing: on a run another worker holds, once
     the run has a new owner, and on a run that isn't running, which has no owner."""
@@ -331,7 +372,7 @@ async def _events_are_numbered_and_kept_for_the_owner(store: RunStore, metadata:
 
 
 async def _the_owner_and_a_worker_that_lost_the_run_add_at_once(
-    store: RunStore, metadata: str
+    store: RunStore, metadata: _Metadata
 ) -> list[str]:
     """The run's owner and a worker whose lease ran out add an event at once, from tasks of their own, as they do
     while a run is taken over. Exactly the owner's lands, numbered next, and neither raises."""
@@ -364,7 +405,7 @@ async def _the_owner_and_a_worker_that_lost_the_run_add_at_once(
 
 
 async def _an_update_with_an_event_writes_both_or_neither(
-    store: RunStore, metadata: str
+    store: RunStore, metadata: _Metadata
 ) -> list[str]:
     """An ``update`` with an event appends it, numbered after the run's last, exactly when the row is written: at the
     run's ``rev``, on a row with no owner, as the worker writes a run's end. At an older ``rev`` it writes neither."""
@@ -412,13 +453,17 @@ async def check_run_store(store: RunStore, *, metadata: object = None) -> list[s
     lease ran out, that ``add_event`` and ``events`` number a run's events and add them only for its owner, and that an
     ``update`` with an event writes both or neither. A method that raises is reported once, at that method, since the
     worker reads an exception from the store as an outage. That includes a call that loses a race, such as one of
-    several updates at one ``rev``: give it ``False``, as one statement at READ COMMITTED gives it.
+    several updates at one ``rev``: give it ``False``, as one statement at READ COMMITTED gives it. The check sends
+    calls at once, as a serving worker does, so run it on a store as you serve with it. A store on one connection,
+    such as one in a savepoint, raises then; it suits ``resume_here`` instead.
 
     Args:
         store: Your store, on a database of its own. The runs the check writes stay there.
         metadata: The metadata the check creates its runs with, as you give it to ``Worker.create``, such as a
             pydantic model of yours; ``None`` for ``{"user": "Zoë"}``. Give your own when your store keeps metadata
-            in columns of its own, so that ``create`` can write it there.
+            in columns of its own, so that ``create`` can write it there. It is written by alias. What ``get`` and
+            ``expired`` give back is compared as a model reads it back, ``type(metadata).model_validate_json``, when
+            it is a pydantic model, and else as the JSON value it reads as.
 
     Returns:
         One message per fault, each starting with the method at fault; empty when the store does all the worker
@@ -429,7 +474,8 @@ async def check_run_store(store: RunStore, *, metadata: object = None) -> list[s
             it as the worker does; the message says how to add it.
     """
     refuse_an_update_without_an_event(store)
-    written = to_json({"user": "Zoë"} if metadata is None else metadata, by_alias=True).decode()
+    given = {"user": "Zoë"} if metadata is None else metadata
+    written = _Metadata(given, to_json(given, by_alias=True).decode())
     found: list[str] = []
     for check in (
         _created_runs_are_kept,

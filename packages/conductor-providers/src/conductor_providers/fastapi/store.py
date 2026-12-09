@@ -143,10 +143,12 @@ class RunChanges(TypedDict, total=False):
 class RunStore(Protocol):
     """What the runs router needs of a database. Each method is one statement, and none holds a lock across calls.
 
-    Run each at READ COMMITTED; an ``update`` with an event is one transaction. The ``rev`` compare-and-set already
-    makes every write correct. Under SERIALIZABLE, a race the compare-and-set would settle with ``False`` reaches the
-    worker as ``StoreFailedError`` instead, and the run waits for its lease to run out. So never run the worker's
-    store connection inside a SERIALIZABLE transaction of the host's.
+    Run each at READ COMMITTED, or the database's default where it has none, as SQLite's; an ``update`` with an event
+    is one transaction. The ``rev`` compare-and-set makes every ``update`` correct, and ``add_event`` is made correct
+    by its owner check, inside its one statement. Under SERIALIZABLE, a race the compare-and-set would settle with
+    ``False`` reaches the worker as ``StoreFailedError`` instead, and the run waits for its lease to run out. So never
+    run the worker's store connection inside a SERIALIZABLE transaction of the host's. A serving worker calls the
+    store from several tasks at once, so it takes calls at once: through a pool, or one connection behind a lock.
 
     A host never removes a run whose ``status`` is ``running``: its worker and its followers read it again and
     take it to be there. Removing runs that stopped running, such as old ones, is the host's own.
