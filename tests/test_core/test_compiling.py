@@ -294,7 +294,7 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
         ),
         (
             json.dumps({"nodes": {"u": {"node": "upper"}}, "outputs": {"result": "u.result"}}),
-            [(("record", "outputs", "result"), "dataclass_type")],
+            [(("record", "outputs", "result"), "model_type")],
         ),
     ],
     ids=[

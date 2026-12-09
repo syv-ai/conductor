@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, Literal, TypeVar, assert_never
+from typing import Annotated, Any, Literal, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
@@ -42,10 +42,13 @@ from conductor._internal.problem import InvalidCallError, Problem, compile_probl
 from conductor._internal.record import (
     ConstantEntry,
     GraphInputEntry,
+    GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     NodeRecord,
     SourcesEntry,
 )
+from conductor._internal.types import Param
 
 from .branches import conflicting_edges, required_branches
 from .edge_types import (
@@ -190,7 +193,7 @@ class Compiler:
                 except InvalidCallError as refused:
                     self.problems += refused.problems
             if name in offered:
-                ports[name] = Port(name, port.hint, default, is_output=False)
+                ports[name] = _graph_port(name, port, default, offered[name])
         return ports
 
     def _graph_inputs_not_used(self) -> None:
@@ -220,9 +223,7 @@ class Compiler:
             node = self.nodes.get(source.node)
             if node is not None and source.output in node.outputs:
                 if name in offered:
-                    ports[name] = Port(
-                        name, node.outputs[source.output].hint, REQUIRED, is_output=True
-                    )
+                    ports[name] = _graph_port(name, node.outputs[source.output], REQUIRED, source)
                 continue
             if node is None and source.node in self.record.nodes:
                 continue  # the node didn't compile, and has a problem saying why
@@ -775,17 +776,46 @@ def _edges_into(node_record: NodeRecord) -> dict[str, tuple[Source, ...]]:
     }
 
 
+def _graph_port(
+    name: str, behind: Port, default: Any, declared: GraphInputRecord | GraphOutputRecord
+) -> Port:
+    """Returns the port a graph offers as its input or output ``name``, made from the node port ``behind`` it.
+
+    It keeps the node port's hint, so it reads and writes the same values. The record's ``title`` and
+    ``description`` go on top of the hint's own, as a later ``Param`` does, so a port that declares none in the
+    record shows the node port's. Say ``shout`` declares ``line: Annotated[str, Param(title="Line")]``, and the
+    record declares the graph input ``{"title": "Text"}``: the graph input is titled "Text". Without that title it
+    is titled "Line". The record's ``display`` is passed on as its JSON, which is the same for a record of this
+    package and for a host's subclass that types ``display`` as a model of its own.
+
+    Args:
+        name: The graph input's or output's name.
+        behind: The node's input that takes the graph input, or the node's output the graph output is.
+        default: The graph input's default, ``REQUIRED`` for one with none and for every graph output.
+        declared: What the record declares for the graph input or output.
+    """
+    labels = Param(title=declared.title, description=declared.description)
+    return Port(
+        name,
+        Annotated[behind.hint, labels],
+        default,
+        is_output=behind.is_output,
+        display=declared.model_dump(mode="json", include={"display"}).get("display", {}),
+    )
+
+
 def _same_graph_input(first: Port, other: Port) -> bool:
     """Whether two inputs that name one graph input agree, so they can share the caller's one value.
 
-    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part.
+    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor does
+    the ``display`` a subgraph's record gives the input of a subgraph node, which conductor never reads.
 
     Args:
         first: The first input that takes the graph input.
         other: One more input that takes it.
     """
     shown, shown_again = (
-        port.description.model_dump(exclude={"name", "default", "required"})
+        port.description.model_dump(exclude={"name", "default", "required", "display"})
         for port in (first, other)
     )
     return first.whole.hint == other.whole.hint and shown == shown_again

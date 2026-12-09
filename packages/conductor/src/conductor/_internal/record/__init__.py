@@ -19,9 +19,9 @@ each line and joins them again::
 
 The record declares the graph's inputs and outputs. Each node names the node it uses, and says what each of its
 inputs gets: a constant, a graph input the caller gives, or the output of another node through an edge.
-``GraphRecord`` and ``GraphInputRecord`` (``graph.py``) are the whole record and one graph input. ``NodeRecord`` and
-``InputEntry`` (``node.py``) are one node and one input, and an entry is a ``ConstantEntry``, a ``GraphInputEntry``
-or a ``SourcesEntry``.
+``GraphRecord``, ``GraphInputRecord`` and ``GraphOutputRecord`` (``graph.py``) are the whole record, one graph input
+and one graph output. ``NodeRecord`` and ``InputEntry`` (``node.py``) are one node and one input, and an entry is a
+``ConstantEntry``, a ``GraphInputEntry`` or a ``SourcesEntry``.
 
 A record only says what is written down. It doesn't know what the nodes are. ``validator.py`` checks that a record
 has the right shape, for example that no node id is written twice. Whether it makes sense as a graph, for example
@@ -29,7 +29,7 @@ that an entry names a graph input the record declares, is checked later, when ``
 full rules are in the reference: ``python -m conductor.about the-graph-record``.
 """
 
-from .graph import GraphInputRecord, GraphRecord
+from .graph import GraphInputRecord, GraphOutputRecord, GraphRecord
 from .node import ConstantEntry, GraphInputEntry, InputEntry, NodeRecord, SourcesEntry
 from .validator import RecordValidator, WrittenValuesValidator, read_json, refused_record
 
@@ -37,6 +37,7 @@ __all__ = [
     "ConstantEntry",
     "GraphInputEntry",
     "GraphInputRecord",
+    "GraphOutputRecord",
     "GraphRecord",
     "InputEntry",
     "NodeRecord",
