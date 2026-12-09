@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Literal, assert_never
 
-from conductor._internal.base import ConductorModel, NodePath, place_text
+from conductor._internal.base import ConductorModel, Name, NodePath, place_text
 from conductor._internal.port import PortDescription
 from conductor._internal.problem import Problem
 
@@ -112,9 +112,9 @@ class GraphDescription(ConductorModel):
         problems: Every problem of the graph, including those on nodes.
     """
 
-    nodes: dict[str, GraphNodeDescription]
-    inputs: dict[str, PortDescription]
-    outputs: dict[str, PortDescription]
+    nodes: dict[Name, GraphNodeDescription]
+    inputs: dict[Name, PortDescription]
+    outputs: dict[Name, PortDescription]
     problems: list[Problem]
 
 

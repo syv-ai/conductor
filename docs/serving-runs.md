@@ -113,7 +113,7 @@ async def test_run_store(tmp_path: Path) -> None:
 
 ### Reading what waits
 
-Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release.
+Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
 
 Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait:
 
@@ -191,7 +191,7 @@ Start it with `uvicorn app:app`, and drive a run with `curl`:
 curl -X POST localhost:8000/runs -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
 # {"id": "8f1c...", "status": "running", "waiting": [], ...}
 curl localhost:8000/runs/8f1c...
-# {"status": "waiting", "waiting": [{"loc": ["approve"], "prompt": "Approve A-17?", ..., "id": "approve~3fa2c0d1"}], ...}
+# {"status": "waiting", "waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~3fa2c0d1"}], ...}
 curl -X POST localhost:8000/runs/8f1c.../answers -d '{"approve~3fa2c0d1": true}'
 # {"status": "running", ...}; a moment later GET says "complete", with the run's outputs
 ```

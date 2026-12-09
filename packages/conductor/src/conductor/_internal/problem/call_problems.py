@@ -921,7 +921,8 @@ def run_unwritable(*loc: str | int, where: str, reason: str) -> str:
     whole value or an item of a ``Series``.
 
     Args:
-        loc: ``"saved_run"`` and the steps to the value, or ``"outputs"`` and the graph output's name.
+        loc: ``"saved_run"`` and the steps to the value, ``"outputs"`` and the graph output's name, or
+            ``"results"``, the node's id and the output's name.
         where: The same steps as one text.
         reason: Why the value can't be written.
 

@@ -662,6 +662,8 @@ print(run.results)</pre><pre class="out">waiting
 {'lines': {'result': ['ok', 'this is long', 'fine']}, 'approve': {'result': [True, None, True]}, 'count': {'result': None}}</pre></template>
   <template id="walk-3"><pre data-lang="py">print(dumps(run.waiting[0].model_dump(mode="json")))  # the series' JSON layout</pre><pre data-lang="json" class="out">{
   "loc": ["approve", 1],
+  "node": "approve",
+  "version": 1,
   "prompt": "Approve 'this is long'?",
   "questions": [
     {

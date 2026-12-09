@@ -6,7 +6,8 @@ shown. ``base/place.py`` writes the ``id`` that ties an answer to its call, and 
 
 Say ``approve(line: str) -> bool`` raises ``Ask("approve b?")`` for the second line. ``run.waiting`` then lists::
 
-    Waiting(id="approve@1~3fa2c0d1", loc=("approve", 1), prompt="approve b?", questions=[...], inputs={"line": "b"})
+    Waiting(id="approve@1~3fa2c0d1", loc=("approve", 1), node="approve", version=1, prompt="approve b?",
+            questions=[...], inputs={"line": "b"})
 
 Each of its ``questions`` looks just like the output it fills does in ``describe()``, with what the ``Ask`` added.
 So a host can draw a question with the same code that draws an input.
@@ -39,6 +40,12 @@ class Question(ConductorModel):
         loc: Which call it is, written the way a ``Problem``'s ``loc`` is: ``("approve", 1)``. It is the node
             that asks, then the index of its item in each Series the node is looped over. Inside a subgraph, the
             subgraph node and its item come first: ``("review", 0, "approve", 1)``.
+        node: The id of the node definition that asked, as its ``@node`` declares it, like ``"approve"``. Inside a
+            subgraph, it is the definition of the node inside that raised ``Ask``, never the subgraph's. So a host
+            can tell which kind of question it is from this alone, whatever the node's id in the graph.
+            ``None`` only in JSON written before 2.1 (``python -m conductor.about asking-a-person``).
+        version: The version of that definition, as ``GraphNodeDescription`` gives it. ``None`` only where
+            ``node`` is.
         prompt: The text the node's ``Ask`` gave.
         questions: One question per output of the node, since the answer fills the outputs. Each is the
             ``PortDescription`` that ``describe()`` gives the output, with the ``choices`` and ``default`` the
@@ -47,6 +54,8 @@ class Question(ConductorModel):
     """
 
     loc: tuple[str | int, ...]
+    node: str | None = None
+    version: int | None = None
     prompt: str
     questions: list[PortDescription]
     inputs: dict[str, object]
@@ -89,8 +98,11 @@ def question_of(
         record: Keep the choices and defaults exactly as asked, for ``run.asked``, though the output's type refuses
             some of them now. Without it, the question is a form to answer, with only what the type takes.
     """
+    definition = node.compiled_node.definition
     return Question(
         loc=outcome_loc(node, item_indexes),
+        node=definition.id,
+        version=definition.version,
         prompt=asked.prompt,
         questions=list(
             as_asked(
