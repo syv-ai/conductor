@@ -92,7 +92,8 @@ class HeldRun:
     """One worker's lease on one run, while the worker resumes it.
 
     The worker starts ``run()`` as a task, and calls ``cancel()`` when it has written a cancel into the run's row.
-    ``resume_here``, the testing helper, calls ``make_resume_calls()`` in its caller's task instead of ``run()``.
+    ``Worker._resume_here``, for the testing helper ``resume_here``, calls ``make_resume_calls()`` in its caller's
+    task instead of ``run()``.
     Nothing else of it is used from outside.
 
     Args:
