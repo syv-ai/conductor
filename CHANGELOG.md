@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.1.0]
+
 - **`GraphNodeDescription`, `NodeInputDescription` and `Name` are public (additive).** The first two are the parts of a `GraphDescription`, so a host's OpenAPI names each by a class it can import. `Name` is the type of a node id and of a port's name: a host's own model with a `Name` field refuses other text as `not_a_name`, as a record does. Its JSON schema is a component of its own, `{"type": "string", "pattern": "^[^.\\/@~]+$"}`: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike.
 - **The record's and the graph description's JSON schemas change shape (additive).** For a host that generates its clients from them: `Source.node`, `Source.output` and `GraphInputEntry.graph_input` refer to the `Name` component and lose their own `title`, and each mapping keyed by name, `GraphRecord`'s `nodes`, `inputs` and `outputs`, a `NodeRecord`'s `inputs` and `GraphDescription`'s `nodes`, `inputs` and `outputs`, keeps its `additionalProperties` and gains `propertyNames: {"$ref": "#/$defs/Name"}`.
 - **`run.results_to_json()` (additive).** `run.results` as JSON, on a run of any status, each value written by its output's type as `outputs_to_json` writes it: a table as its columns, bytes as URL-safe base64, a node called per item as a list per item, and `null` where `run.results` shows `None`.
@@ -823,7 +825,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/syv-ai/conductor/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/syv-ai/conductor/compare/v1.12.2...v2.0.0
 [1.12.2]: https://github.com/syv-ai/conductor/compare/v1.12.1...v1.12.2

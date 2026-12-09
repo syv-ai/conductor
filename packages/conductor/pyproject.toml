@@ -1,6 +1,6 @@
 [project]
 name = "syv-conductor"
-version = "2.0.1"
+version = "2.1.0"
 description = "Run graphs of typed Python functions: a graph is JSON that compiles with its problems listed, calls a node once per item of a list another node returns, and pauses for a person in a run that saves as JSON."
 requires-python = ">=3.12"
 authors = [{ name = "Syvai", email = "billy@syv.ai" }]
@@ -31,9 +31,9 @@ dependencies = [
 
 [project.optional-dependencies]
 # Released from one repository at one version, so pinned `==` to it.
-nodes = ["syv-conductor-nodes==2.0.1"]
-providers = ["syv-conductor-providers==2.0.1"]
-all = ["syv-conductor-nodes==2.0.1", "syv-conductor-providers==2.0.1"]
+nodes = ["syv-conductor-nodes==2.1.0"]
+providers = ["syv-conductor-providers==2.1.0"]
+all = ["syv-conductor-nodes==2.1.0", "syv-conductor-providers==2.1.0"]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"
