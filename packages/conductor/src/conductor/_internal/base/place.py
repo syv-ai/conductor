@@ -74,10 +74,15 @@ FINGERPRINT_SEPARATOR = "~"
 #: Every character places are written with. No name may contain one.
 SEPARATORS = (FIELD_SEPARATOR, NODE_SEPARATOR, INDEX_SEPARATOR, FINGERPRINT_SEPARATOR)
 
-#: The pattern of a name: not empty, and none of the separators. ``"shout"`` and ``"text-split"`` are names.
-#: ``"a.b"`` and ``"loud/shout"`` are not. Python and JSON Schema read it alike: inside ``[^...]`` each separator
-#: stands for itself, so none is escaped. JSON Schema refuses an escaped ``~``.
-NAME_PATTERN = f"^[^{''.join(SEPARATORS)}]+$"
+#: The pattern of a name: not empty, and none of the separators, as ``^[^.\/@~]+$``. ``"shout"`` and
+#: ``"text-split"`` are names. ``"a.b"`` and ``"loud/shout"`` are not. Python and every mode of a JavaScript
+#: regex, which JSON Schema uses, read it alike. Inside ``[^...]``, JavaScript's ``v`` mode needs ``/`` escaped.
+#: ``~`` stays unescaped, since the ``u`` and ``v`` modes refuse ``\~``. ``.`` and ``@`` need no escape.
+NAME_PATTERN = "^[^{}]+$".format(
+    "".join(
+        f"\\{separator}" if separator == NODE_SEPARATOR else separator for separator in SEPARATORS
+    )
+)
 
 _NAME = re.compile(NAME_PATTERN)
 
@@ -119,7 +124,8 @@ def _a_name(text: str) -> str:
 #: A node id, or the name of an input or output, such as ``"shout"`` or ``"text-split"``. Every name in a graph
 #: record has this type: node ids, the names of inputs and outputs, and the names of graph inputs and outputs. When
 #: a graph record is checked, any other text is refused as ``not_a_name`` (see ``is_name``). Its JSON schema is
-#: ``{"type": "string", "pattern": "^[^./@~]+$"}``, so a host's own model that uses it says the rule too.
+#: ``{"type": "string", "pattern": "^[^.\\/@~]+$"}`` (``NAME_PATTERN``), so a host's own model that uses it says
+#: the rule too.
 type Name = Annotated[
     str,
     AfterValidator(_a_name),

@@ -957,3 +957,7 @@ def test_every_component_of_a_record_or_description_schema_is_a_public_name(mode
     for record in (GraphRecord, GraphDescription, RegistryDescription):
         components = set(record.model_json_schema(mode=mode)["$defs"]) - {"JsonValue"}
         assert components <= set(conductor.__all__), record
+    for record in (GraphRecord, GraphDescription):
+        properties = record.model_json_schema(mode=mode)["properties"]
+        for keyed_by_name in ("nodes", "inputs", "outputs"):
+            assert properties[keyed_by_name]["propertyNames"] == {"$ref": "#/$defs/Name"}

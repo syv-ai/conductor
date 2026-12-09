@@ -25,6 +25,7 @@ from conductor._internal.types import Type
 from ..blueprint import BlueprintFunctionNode
 from ..outcome import Done, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
+from ..results import result_edges
 from .codec import saved_type
 from .type import (
     SAVED_DONE,
@@ -93,19 +94,19 @@ def results_to_json(run: Run) -> str:
     Raises:
         InvalidCallError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
     """
-    nodes = run.graph._nodes
+    results = run.results
     written = {
         node_id: {
             output: _shown_as_json(
                 run,
-                nodes[node_id].edge_reading(output),
-                value,
+                edge,
+                results[node_id][output],
                 ("results", node_id, output),
                 place_text((node_id,), output),
             )
-            for output, value in outputs.items()
+            for output, edge in edges.items()
         }
-        for node_id, outputs in run.results.items()
+        for node_id, edges in result_edges(run.graph)
     }
     return pydantic_core.to_json(written).decode()
 
