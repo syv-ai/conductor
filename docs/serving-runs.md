@@ -31,6 +31,9 @@ from typing import Any
 
 from conductor_providers.fastapi import RunChanges, StoredRun
 
+#: A StoredRun's ten columns, by name, so a table may have columns of yours beside them
+COLUMNS = ", ".join(field.name for field in dataclasses.fields(StoredRun))
+
 
 class SqliteRunStore:
     def __init__(self, path: str) -> None:
@@ -56,10 +59,10 @@ class SqliteRunStore:
         return await asyncio.to_thread(execute)
 
     async def create(self, run: StoredRun) -> None:
-        await self.sql("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
+        await self.sql(f"INSERT INTO runs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
 
     async def get(self, run_id: str) -> StoredRun | None:
-        found = await self.sql("SELECT * FROM runs WHERE id = ?", run_id)
+        found = await self.sql(f"SELECT {COLUMNS} FROM runs WHERE id = ?", run_id)
         return StoredRun(*found[0]) if found else None
 
     async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
@@ -82,7 +85,7 @@ class SqliteRunStore:
         return await asyncio.to_thread(write)
 
     async def expired(self, now: float) -> list[StoredRun]:
-        return [StoredRun(*values) for values in await self.sql("SELECT * FROM runs WHERE lease_until < ?", now)]
+        return [StoredRun(*values) for values in await self.sql(f"SELECT {COLUMNS} FROM runs WHERE lease_until < ?", now)]
 
     async def add_event(self, run_id: str, owner: str, body: str) -> bool:
         added = await self.sql(  # numbered after what is there, and only while `owner` holds the run
@@ -265,7 +268,7 @@ The routes that take any graph (`POST /runs`, `/estimate`, `/compile` and `/node
 
 ## The routes
 
-Every route under `/runs` but the events route answers with the run as it is after the call: its `id`, `metadata`, `status`, `cause`, `waiting`, `outputs`, `progress` and `refused`. Its `metadata` is the JSON the run keeps, whatever type you gave the worker.
+Every route under `/runs` but the events route answers with the run as it is after the call: its `id`, `metadata`, `status`, `cause`, `waiting`, `outputs`, `progress`, `refused` and `admitted`, which is `false` only for a run held [until you admit it](#starting-runs-when-you-choose). Its `metadata` is the JSON the run keeps, whatever type you gave the worker.
 
 | Route | What it does |
 |---|---|
@@ -468,3 +471,152 @@ async def approve_in_a_test(graph: GraphRecord, inputs: dict[str, object]) -> Ru
     await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
     return await resume_here(worker, stored.id)  # complete
 ```
+
+## One table: the host's writes in its own transaction
+
+Conductor owns ten columns, not a table. Your runs can live in a table of your own, with typed columns of yours beside the ten, such as who asked for a run and how urgent it is. Then a run is one row you can query, join and index like any other.
+
+Two kinds of write reach that row:
+
+- **Your writes.** You create a run, answer or decline what waits in it, cancel it, or admit it. These belong in your own transaction, beside your other rows. `worker.writes` works each of them out as plain, sync Python, with no I/O, and you apply the result yourself.
+- **The worker's writes.** It claims a run, saves checkpoints, renews its lease, writes the end of a resume call and adds events. These stay on your `RunStore`, which the worker calls on its own.
+
+Here the store keeps runs in a table that has two columns of yours, `requested_by` and `priority`, created before the store's own `CREATE TABLE IF NOT EXISTS`, which then does nothing:
+
+```python
+class TicketStore(SqliteRunStore):
+    def __init__(self, path: str) -> None:
+        with closing(sqlite3.connect(path)) as connection:  # your table: your columns beside conductor's ten
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, requested_by TEXT, priority INTEGER, graph TEXT,"
+                " metadata TEXT, run TEXT, status TEXT, state TEXT, outcome TEXT, rev INTEGER, owner TEXT, lease_until REAL)"
+            )
+        super().__init__(path)
+```
+
+The store names the ten columns in every statement, so it reads and writes them alone and leaves yours to you.
+
+### Your writes
+
+Each method of `worker.writes` takes the action's arguments and, all but `create`, the row you read, as a `StoredRun`:
+
+- `create(graph, inputs, metadata, run_id=..., previous=None, start=True)` and `again(row, inputs, metadata, run_id=..., start=True)` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
+- `answer(row, answers, start=True)`, `decline(row, waiting_id, reason=None)`, `cancel(row)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
+
+A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, then write through your store. Its `answer`, `cancel` and `admit` then resume the run, unless you pass `resume=False`.
+
+A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
+
+```python
+from conductor_providers.fastapi import RunWrite
+
+
+def read_run(connection: sqlite3.Connection, run_id: str) -> StoredRun | None:
+    found = connection.execute(f"SELECT {COLUMNS} FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return StoredRun(*found) if found else None
+
+
+def apply_run_write(connection: sqlite3.Connection, run_id: str, write: RunWrite) -> bool:
+    """Apply one write inside your open transaction; False when another writer moved the row on first."""
+    assignments = "".join(f"{name} = ?, " for name in write.changes)
+    changed = connection.execute(
+        f"UPDATE runs SET {assignments}rev = rev + 1 WHERE id = ? AND rev = ?", (*write.changes.values(), run_id, write.rev)
+    ).rowcount
+    if changed and write.event is not None:  # numbered as add_event numbers one
+        connection.execute(
+            "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?",
+            (run_id, run_id, write.event),
+        )
+    return bool(changed)
+```
+
+Here a new ticket and its run are one row, written in one transaction with whatever else the request writes:
+
+```python
+import uuid
+
+from conductor import GraphRecord
+
+
+def open_ticket(path: str, graph: GraphRecord, inputs: dict[str, object], user: str, priority: int) -> str:
+    stored = worker.writes.create(graph, inputs, {"user": user}, run_id=uuid.uuid4().hex, start=False)
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            f"INSERT INTO runs (requested_by, priority, {COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user, priority, *dataclasses.astuple(stored)),
+        )
+        # yours: the other rows of the same request
+        connection.execute("COMMIT")
+    return stored.id
+```
+
+### When a write misses
+
+A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
+
+```python
+def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        while True:
+            connection.execute("BEGIN IMMEDIATE")
+            row = read_run(connection, run_id)
+            if row is None:
+                connection.execute("ROLLBACK")
+                raise LookupError(run_id)  # yours: your 404
+            write = worker.writes.answer(row, answers)
+            if write is None or apply_run_write(connection, run_id, write):
+                connection.execute("COMMIT")
+                return
+            connection.execute("ROLLBACK")  # the row moved on: read it again
+```
+
+Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your transaction began makes the `UPDATE` fail with a serialization error rather than miss. Retry the whole transaction then, as you retry any. A `SELECT ... FOR UPDATE` on the row first keeps the worker from writing it until you commit, which you may do, but nothing needs it. Keep the worker's own store out of a `SERIALIZABLE` transaction: its compare-and-set already settles a race, and a serialization error there reads as an outage.
+
+Test your applier once, as you test your store. `check_run_writes` takes the store over the same table and a function that applies one write in a transaction of its own. A sync one is fine:
+
+```python
+from conductor_providers.fastapi.testing import check_run_writes
+
+
+async def test_run_writes(tmp_path: Path) -> None:
+    store = TicketStore(str(tmp_path / "check.db"))
+
+    def apply(run_id: str, write: RunWrite) -> bool:
+        with closing(store.connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            written = apply_run_write(connection, run_id, write)
+            connection.execute("COMMIT")
+            return written
+
+    assert await check_run_writes(store, apply) == []
+```
+
+### Starting runs when you choose
+
+`create`, `again` and `answer` take `start`. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. A held run stays held through an answer, and a cancel ends it `cancelled` at once, with its `run_end`, since no worker holds it.
+
+`admit` lets a held run go: it writes the run's lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
+
+```python
+def admit_tickets(path: str, per_user: int) -> list[str]:
+    admitted = []
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")  # one admitter at a time, so the counts hold
+        held = connection.execute(
+            "SELECT id, requested_by FROM runs WHERE status = 'running' AND lease_until IS NULL ORDER BY priority DESC"
+        ).fetchall()
+        for run_id, user in held:
+            (running,) = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE requested_by = ? AND status = 'running' AND lease_until IS NOT NULL",
+                (user,),
+            ).fetchone()
+            row = read_run(connection, run_id)
+            write = None if row is None or running >= per_user else worker.writes.admit(row)
+            if write is not None and apply_run_write(connection, run_id, write):
+                admitted.append(run_id)
+        connection.execute("COMMIT")
+    return admitted  # yours: `await worker.resume(run_id, ...)` each after the commit, or leave them to the sweep
+```
+
+An admit writes only `lease_until`, from `None` to `0`, and moves `rev` on, so one set-based `UPDATE` can admit many runs at once in the same way. A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.

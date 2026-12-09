@@ -16,11 +16,12 @@ from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from functools import partial
 from threading import Event
-from types import MappingProxyType
-from typing import Any, Generic
+from typing import Generic
 
-from conductor import Graph, GraphRecord, InvalidCallError, NodeRegistry, Run, RunProgress
+from conductor import GraphRecord, InvalidCallError, NodeRegistry, RunProgress
 from pydantic import TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
@@ -32,8 +33,9 @@ from conductor_providers.fastapi.problems import (
     no_such_run,
     run_not_resumable,
 )
-from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
-from conductor_providers.fastapi.store import GuardedStore, M, RunRow, RunStore
+from conductor_providers.fastapi.state import RunState, RunView
+from conductor_providers.fastapi.store import GuardedStore, M, RunRow, RunStore, RunWrite, StoredRun
+from conductor_providers.fastapi.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
 X = TypeVar("X", default=None)
@@ -56,12 +58,17 @@ class Worker(Generic[M, X]):
     How a run takes answers and declines, while it runs and after, is in the reference:
     ``python -m conductor.about answers-and-declines``.
 
-    ``create``, ``again`` and ``decline`` only write to the store. So do ``answer`` and ``cancel`` with
+    ``create``, ``again`` and ``decline`` only write to the store. So do ``answer``, ``cancel`` and ``admit`` with
     ``resume=False``: each writes the answers or the cancel into the run's row and does nothing else, so it fits in a
     database transaction of the host's own. Call ``resume`` once the transaction commits, or leave the run to the
     next sweep of any serving worker, within a third of a lease. ``answer(..., resume=False)`` and then ``resume``
-    does what ``answer`` does, and so does ``cancel``. So a transaction that rolls back, or is tried again, never
-    resumes a run twice, nor on a reply that was not stored.
+    does what ``answer`` does, and so do ``cancel`` and ``admit``. So a transaction that rolls back, or is tried
+    again, never resumes a run twice, nor on a reply that was not stored.
+
+    A host that keeps runs in a table of its own can make those writes itself, with no async call in its
+    transaction: ``writes`` works each one out, as these methods do, and the host applies it (``HostWrites``).
+    ``create``, ``again`` and ``answer`` take ``start=False`` to store a run held: no worker takes it until
+    ``admit`` lets it go, so the host decides when each run starts.
 
     Every run keeps some metadata, of type ``M``: what you want to know about the run, such as who started it. It is
     a ``dict[str, str]`` unless you name a pydantic model with ``metadata_type``. It is written once, when the run
@@ -120,6 +127,7 @@ class Worker(Generic[M, X]):
             handing_back=AsyncioEvent(),
         )
         self._max_items = max_items
+        self._writes = HostWrites(self._settings, self._metadata, max_items)
         self._poll = poll
         self._served = False
         # every run this worker holds, by id, with the task that resumes it
@@ -133,6 +141,17 @@ class Worker(Generic[M, X]):
         compiles on it. It is read-only: make a new worker to give it another.
         """
         return self._settings.nodes_for
+
+    @property
+    def writes(self) -> HostWrites[M]:
+        """The writes a host makes in a transaction of its own, worked out with no I/O, on this worker's settings.
+
+        Each of ``create``, ``again``, ``answer``, ``decline``, ``cancel`` and ``admit`` takes what this worker's
+        method of the same name takes, but the row the host read in place of a run's id, and returns what to write,
+        which the host applies itself. This worker's methods of the same names call them,
+        so both write the same row (provisional).
+        """
+        return self._writes
 
     # -- what a host calls ------------------------------------------------------------------------
 
@@ -160,6 +179,8 @@ class Worker(Generic[M, X]):
         *,
         previous: str | None = None,
         allows: Callable[[M], bool],
+        run_id: str | None = None,
+        start: bool = True,
     ) -> RunView:
         """Store a new run, ready for its first resume call; ``resume`` starts it.
 
@@ -179,9 +200,13 @@ class Worker(Generic[M, X]):
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
                 ``no_such_run``. It is required, as on every other method, so a host's own route can't leave the
                 access check out by accident; ``lambda metadata: True`` lets every run through.
+            run_id: The new run's id, such as the id of a row of the host's own; ``None`` for a new random one
+                (provisional).
+            start: Whether a worker may take the run at once. ``False`` stores it held: no ``resume`` and no sweep
+                takes it until ``admit`` lets it go (provisional).
 
         Returns:
-            The new run, as written: ``running``, since a worker is about to resume it.
+            The new run, as written: ``running``, since a worker is about to resume it, or held.
 
         Raises:
             InvalidCallError: The graph can't run on ``metadata``'s nodes, or refuses the inputs, each with
@@ -190,9 +215,17 @@ class Worker(Generic[M, X]):
                 ``saved_run_unreadable``. Start without ``previous`` then.
             StoreFailedError: A method of the host's store raised.
         """
-        metadata = self._checked(metadata)
-        run = await self._ready(graph, inputs, metadata, previous, allows)
-        return await self._store_new(run.graph.record.model_dump_json(), metadata, run)
+        lends = await self._previous(previous, allows)
+        stored = await asyncio.to_thread(
+            self._writes.create,
+            graph,
+            inputs,
+            metadata,
+            run_id=uuid.uuid4().hex if run_id is None else run_id,
+            previous=lends,
+            start=start,
+        )
+        return self._view(await self._store.create(stored))
 
     async def estimate(
         self,
@@ -223,11 +256,13 @@ class Worker(Generic[M, X]):
             InvalidCallError: As ``create`` refuses the same call.
             StoreFailedError: A method of the host's store raised.
         """
-        metadata = self._checked(metadata)
-        run = await self._ready(graph, inputs, metadata, previous, allows)
+        lends = await self._previous(previous, allows)
 
         def estimated() -> RunProgress:
-            context = self._settings.context_for(metadata, Event())
+            checked, run = new_run(
+                self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
+            )
+            context = self._settings.context_for(checked, Event())
             return run.resume(
                 context=context, timeout=self._settings.resume_timeout, only_costs_nothing=True
             ).progress
@@ -241,6 +276,7 @@ class Worker(Generic[M, X]):
         metadata: M,
         *,
         allows: Callable[[M], bool],
+        start: bool = True,
     ) -> RunView:
         """Store a run of a run's graph with some inputs changed, as ``run.with_inputs`` makes one; a call that
         receives what it received before isn't made again. ``resume`` starts it, as it starts a run ``create`` stores.
@@ -254,20 +290,22 @@ class Worker(Generic[M, X]):
             inputs: The inputs to change, by name; the rest stay as the run had them.
             metadata: The new run's metadata, stored with it; the run is loaded on its nodes.
             allows: The request's run filter.
+            start: Whether a worker may take the run at once. ``False`` stores it held, as ``create`` does
+                (provisional).
 
         Returns:
-            The new run, as written: ``running``, since a worker is about to resume it.
+            The new run, as written: ``running``, since a worker is about to resume it, or held.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or the graph can't run on ``metadata``'s nodes,
                 or refuses the inputs.
             StoreFailedError: A method of the host's store raised.
         """
-        metadata = self._checked(metadata)
         row = await self._row(run_id, allows)
-        loaded = await self._settings.load(row, metadata)
-        again = await asyncio.to_thread(loaded.with_inputs, inputs)
-        return await self._store_new(row.stored.graph, metadata, again)
+        stored = await asyncio.to_thread(
+            self._writes.again, row.stored, inputs, metadata, run_id=uuid.uuid4().hex, start=start
+        )
+        return self._view(await self._store.create(stored))
 
     async def answer(
         self,
@@ -276,6 +314,7 @@ class Worker(Generic[M, X]):
         *,
         allows: Callable[[M], bool],
         resume: bool = True,
+        start: bool = True,
     ) -> RunView:
         """Answer what waits in a run, by waiting id.
 
@@ -291,6 +330,8 @@ class Worker(Generic[M, X]):
             resume: Whether to resume a run that isn't running here. With ``False``, the answered run is only
                 stored, running and held by no worker, for ``resume`` or the next sweep to start, as ``create``
                 stores a run.
+            start: Whether a worker may take a run the answers make running. ``False`` stores it held, as
+                ``create`` does, and a held run stays held (provisional).
 
         Returns:
             The run as written: ``running``.
@@ -305,12 +346,8 @@ class Worker(Generic[M, X]):
         """
         if not answers:
             return await self.read(run_id, allows=allows)
-        row = await self._row(run_id, allows)
-        return self._view(
-            await self._store.change(
-                row, lambda row: self._reply(row, answers=answers, resume=resume)
-            )
-        )
+        answered = partial(self._writes.answer, answers=answers, start=start)
+        return await self._act(run_id, allows, answered, resume=resume)
 
     async def decline(
         self,
@@ -345,23 +382,8 @@ class Worker(Generic[M, X]):
                 to a running run is queued without its graph, so it is refused only for its reason.
             StoreFailedError: A method of the host's store raised.
         """
-
-        async def declined(row: RunRow[M]) -> RunRow[M] | None:
-            state = row.state
-            if state.is_running:
-                reasons = Run.declines_as_json({waiting_id: reason})
-                return await self._store.update(row, state=state.with_queued(declines=reasons))
-            run = await self._settings.load(row, row.metadata)
-
-            def ended() -> tuple[RunState, str | None, RunOutcome]:
-                declined = run.with_decline(waiting_id, reason=reason)
-                return state.ended_with(declined, saved=declined.to_json())
-
-            stopped, saved, outcome = await asyncio.to_thread(ended)
-            return await self._store.update(row, state=stopped, run=saved, outcome=outcome)
-
-        row = await self._row(run_id, allows)
-        return self._view(await self._store.change(row, declined))
+        declined = partial(self._writes.decline, waiting_id=waiting_id, reason=reason)
+        return await self._act(run_id, allows, declined, resume=False)
 
     async def resume(
         self,
@@ -376,7 +398,8 @@ class Worker(Generic[M, X]):
         A ``running`` run is taken by this worker and resumed only when no worker holds it: its ``owner`` is ``None``,
         since it was just stored or handed back. Any other ``running`` run is left as it is. That covers a run a sweep
         took after it was stored, so a late resume changes nothing. It covers a run whose worker died too: that run
-        still names its owner, and the sweep takes it once its lease runs out. A ``waiting`` or ``complete`` run
+        still names its owner, and the sweep takes it once its lease runs out. And it covers a held run, which no
+        worker takes until ``admit`` lets it go. A ``waiting`` or ``complete`` run
         didn't end early, and a ``declined`` one has ended for good, so each is refused. A run this worker resumes
         whose row asks it to stop, as ``cancel(..., resume=False)`` writes, stops before its next node call.
 
@@ -401,13 +424,14 @@ class Worker(Generic[M, X]):
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
             if state.is_running and max_items is None:
-                if row.stored.owner is None:
-                    return await self._start(row, state, resume=True)
-                self._stop_if_asked(row)
-                return row
+                return await self._taken(row)
             if state.status not in RESUMABLE:
                 raise InvalidCallError([run_not_resumable(status=state.status)])
-            return await self._reply(row, max_items=max_items, resume=True)
+            changed = None
+            if max_items is not None:
+                run = await self._settings.load(row, row.metadata)
+                changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
+            return await self._claim(row, state.running(), changed=changed)
 
         row = await self._row(run_id, allows)
         return self._view(await self._store.change(row, resumed))
@@ -429,7 +453,8 @@ class Worker(Generic[M, X]):
         questions still wait. Like any resume call it loads the run with its metadata's registry and context, so a
         run that can't be resumed ends ``failed`` instead, as it would on its next answer.
 
-        A run that is complete or already ended early has nothing to cancel, and is left as it is.
+        A held run, which no worker holds, ends ``cancelled`` at once, with its ``run_end``, and no resume call is
+        made. A run that is complete or already ended early has nothing to cancel, and is left as it is.
 
         Args:
             run_id: The run's id.
@@ -446,19 +471,32 @@ class Worker(Generic[M, X]):
             RuntimeError: The run is waiting, so the cancel would resume it, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
+        return await self._act(run_id, allows, self._writes.cancel, resume=resume)
 
-        async def cancelled(row: RunRow[M]) -> RunRow[M] | None:
-            if row.state.status == "waiting":
-                return await self._start(row, row.state.running().asked_to_stop(), resume=resume)
-            if not row.state.is_running:
-                return row
-            written = await self._store.update(row, state=row.state.asked_to_stop())
-            if written is not None and resume:
-                self._stop_if_asked(written)
-            return written
+    async def admit(
+        self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
+    ) -> RunView:
+        """Let a held run go, so a worker takes it: here, or at the next sweep of any serving worker.
 
-        row = await self._row(run_id, allows)
-        return self._view(await self._store.change(row, cancelled))
+        A run stored with ``start=False`` is held: ``running``, with no lease, so no worker takes it until it is
+        admitted. Admitting a run that isn't held changes nothing, so a host can admit a run twice. Admit runs under
+        limits of your own, such as so many running runs per user (provisional).
+
+        Args:
+            run_id: The run's id.
+            allows: The request's run filter.
+            resume: Whether this worker takes the run and resumes it here. With ``False``, the run is only let go,
+                for ``resume`` or the next sweep to take.
+
+        Returns:
+            The run as written.
+
+        Raises:
+            InvalidCallError: No run has the id (``no_such_run``).
+            RuntimeError: The run would be resumed, and the worker has never served.
+            StoreFailedError: A method of the host's store raised.
+        """
+        return await self._act(run_id, allows, self._writes.admit, resume=resume)
 
     async def events(
         self, run_id: str, after: int = -1, *, allows: Callable[[M], bool]
@@ -514,7 +552,7 @@ class Worker(Generic[M, X]):
         for row in await self._store.expired(time.time()):
             if row.stored.id not in self._held:
                 try:
-                    await self._start(row, row.state, resume=True)
+                    await self._claim(row, row.state)
                 except Exception:
                     log.exception(
                         "run %s, whose lease ran out, was not taken over; the next sweep tries again",
@@ -531,10 +569,10 @@ class Worker(Generic[M, X]):
         and another worker that serves goes on with the run. A run taken while it leaves is handed back too.
 
         A worker that has never served raises ``RuntimeError`` from any call that would resume a run here, since it
-        would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, or a
-        ``cancel`` of a waiting one. The calls that only write to the store (``create``, ``again``, ``decline``, and
-        ``answer`` and ``cancel`` with ``resume=False``) don't raise, and a serving worker's sweep starts the run
-        later. One that served and left takes such a call and hands the run back at
+        would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, a
+        ``cancel`` of a waiting one, or an ``admit``. The calls that only write to the store (``create``, ``again``,
+        ``decline``, and ``answer``, ``cancel`` and ``admit`` with ``resume=False``) don't raise, and a serving
+        worker's sweep starts the run later. One that served and left takes such a call and hands the run back at
         once. A server with ``run_router`` starts serving when FastAPI starts it, and FastAPI's ``TestClient``
         starts it only inside ``with TestClient(app) as client:``.
 
@@ -581,36 +619,14 @@ class Worker(Generic[M, X]):
                 "without `with` never starts it"
             )
 
-    async def _ready(
-        self,
-        graph: GraphRecord | str | bytes | Mapping[str, object],
-        inputs: Mapping[str, object],
-        metadata: M,
-        previous: str | None,
-        allows: Callable[[M], bool],
-    ) -> Run[Any]:
-        """The run ``create`` starts and ``estimate`` counts: the graph compiled on the metadata's nodes, with its
-        inputs, and the work of ``previous`` lent to it.
-
-        The graph's own problems and the inputs' are refused before the previous run is loaded.
+    async def _previous(self, run_id: str | None, allows: Callable[[M], bool]) -> StoredRun | None:
+        """The row of the run ``create`` and ``estimate`` lend the work of, if the request may see it.
 
         Raises:
-            InvalidCallError: The graph or the inputs are refused, no run has the id ``previous``
-                (``no_such_run``), or it can't be loaded on these nodes (conductor's problems, as they are).
+            InvalidCallError: No run has the id, or ``allows`` turns it away (``no_such_run``, at ``loc``
+                ``("previous",)``).
         """
-        lends = None if previous is None else await self._row(previous, allows, "previous")
-
-        def checked() -> tuple[Graph[Any], Run[Any]]:
-            compiled = Graph.compile(graph, self.nodes_for(metadata))
-            return compiled, compiled.with_inputs(inputs, max_items=self._max_items)
-
-        compiled, run = await asyncio.to_thread(checked)
-        if lends is None:
-            return run
-        previous_run = await self._settings.load(lends, metadata)
-        return await asyncio.to_thread(
-            compiled.with_inputs, inputs, max_items=self._max_items, previous=previous_run
-        )
+        return None if run_id is None else (await self._row(run_id, allows, "previous")).stored
 
     async def _row(
         self, run_id: str, allows: Callable[[M], bool] | None = None, *loc: str
@@ -643,64 +659,83 @@ class Worker(Generic[M, X]):
             outputs=outcome.outputs,
             progress=outcome.progress,
             refused=state.refused,
+            admitted=not row.held,
         )
 
-    def _checked(self, metadata: M) -> M:
-        """The metadata for a new run, checked once against the worker's ``metadata_type`` before anything is stored.
+    async def _act(
+        self,
+        run_id: str,
+        allows: Callable[[M], bool],
+        write: Callable[[StoredRun], RunWrite | None],
+        *,
+        resume: bool,
+    ) -> RunView:
+        """Make one of ``writes``' writes to a run's row, then, with ``resume``, go on with the run as ``resume``
+        would: ``answer``, ``decline``, ``cancel`` and ``admit`` each come here.
 
-        It comes from the host's own code, a dependency or a call, never from the client, so a value of another type
-        is a bug in that code: pydantic's ``ValidationError`` is raised as it is, a 500, as a ``nodes_for`` that
-        raises is.
-        """
-        return self._metadata.validate_python(metadata)
-
-    async def _store_new(self, graph: str, metadata: M, run: Run[Any]) -> RunView:
-        """Store a new run as a run handed back is stored: ``running``, held by no worker, its lease already out.
-
-        The store's ``create`` is all that happens, so a host's transaction around it leaves nothing behind when it
-        rolls back. ``resume`` takes the row at once, and the next sweep of any serving worker takes it otherwise.
+        The write is worked out from the row as read, and worked out again from the row read again each time another
+        writer moved its ``rev`` on first.
 
         Args:
-            graph: The run's graph, as JSON.
-            metadata: The run's metadata.
-            run: The run with its inputs, ready.
+            run_id: The run's id.
+            allows: The request's run filter.
+            write: One of ``writes``' methods, given all its arguments but the row.
+            resume: Whether to go on with the run as ``resume`` would, once the write lands.
 
-        Returns:
-            The run, as written.
+        Raises:
+            InvalidCallError: No run has the id (``no_such_run``), or the write refuses the call.
+            RuntimeError: The write makes the run one a worker takes, ``resume`` is set, and the worker has never
+                served. Nothing is written then.
         """
-        state = RunState.new()
-        saved, outcome = await asyncio.to_thread(
-            lambda: (run.to_json(), RunOutcome.of(run, state.status))
-        )
-        row = await self._store.create(
-            uuid.uuid4().hex, graph, metadata, state=state, run=saved, outcome=outcome
-        )
+
+        async def written(row: RunRow[M]) -> RunRow[M] | None:
+            change = await asyncio.to_thread(write, row.stored)
+            if change is None:
+                return row
+            if resume and RunRow.of(replace(row.stored, **change.changes), self._metadata).free:
+                self._check_served()
+            return await self._store.write(row, change)
+
+        row = await self._store.change(await self._row(run_id, allows), written)
+        if resume:
+            row = await self._store.change(row, self._taken)
         return self._view(row)
 
-    async def _start(
-        self, row: RunRow[M], state: RunState, *, changed: str | None = None, resume: bool
+    async def _taken(self, row: RunRow[M]) -> RunRow[M] | None:
+        """One try at what ``resume`` does with a row that may be running: take the run and resume it here when it is
+        free (no worker holds it, and it isn't held), else stop this worker's resume call if the row asks a cancel.
+
+        Returns:
+            The row as written, or as given when nothing is written; ``None`` when another call wrote it first.
+
+        Raises:
+            RuntimeError: The run would be resumed, and the worker has never served.
+        """
+        if row.free:
+            return await self._claim(row, row.state)
+        self._stop_if_asked(row)
+        return row
+
+    async def _claim(
+        self, row: RunRow[M], state: RunState, *, changed: str | None = None
     ) -> RunRow[M] | None:
-        """Make a run running, if it is still at the ``rev`` read: taken by this worker and resumed in the background,
-        or only stored for any worker to take. Of two calls, one wins.
+        """Take a run and resume it in the background, if it is still at the ``rev`` read. Of two calls, one wins.
 
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON (answers given, or its ceiling raised); the row's
-                ``run`` then. Left out, the row keeps the run it has.
-            resume: Whether this worker takes the run and resumes it. ``False`` stores it held by no worker, its
-                lease already out, as ``create`` stores a run, for ``resume`` or the next sweep to take.
+            changed: The run as the call changed it, as JSON (its ceiling raised); the row's ``run`` then. Left
+                out, the row keeps the run it has.
 
         Returns:
             The row as written; ``None`` when another call wrote it first.
 
         Raises:
-            RuntimeError: The run would be resumed, and the worker has never served.
+            RuntimeError: The worker has never served.
         """
-        if resume:
-            self._check_served()
-        written = await self._store.update(row, holds=resume, state=state, run=changed)
-        if resume and written is not None:
+        self._check_served()
+        written = await self._store.update(row, holds=True, state=state, run=changed)
+        if written is not None:
             self._resume_in_background(written)
         return written
 
@@ -714,55 +749,6 @@ class Worker(Generic[M, X]):
         if row.stored.id in self._held:
             held, _ = self._held[row.stored.id]
             held.cancel(row)
-
-    async def _reply(
-        self,
-        row: RunRow[M],
-        *,
-        answers: Mapping[str, object] = MappingProxyType({}),
-        max_items: int | None = None,
-        resume: bool,
-    ) -> RunRow[M] | None:
-        """One try at giving a run this call's answers, or its higher ceiling: ``answer`` and ``resume`` both come
-        here.
-
-        A running run queues the answers. Otherwise they go to ``run.with_answers``, and the run is made running
-        (``_start``). A row that isn't running holds no queue. The rules are in
-        ``python -m conductor.about answers-and-declines``.
-
-        Args:
-            row: The run's row as read.
-            answers: This call's answers, by waiting id.
-            max_items: A higher ceiling on the items of any one Series, written as the run is made running.
-            resume: Whether this worker resumes a run it makes running, as ``_start`` takes it.
-
-        Returns:
-            The row as written; ``None`` when another call wrote it first.
-
-        Raises:
-            InvalidCallError: The run refuses an answer of this call, with every problem it gave them, such as
-                ``skipped_not_a_branch``. Or the row's graph no longer compiles on its metadata's nodes, running or
-                not, since an answer is read by it, or the run can't be loaded on them.
-            RuntimeError: The run would be resumed, and the worker has never served.
-        """
-        state = row.state
-        graph = await self._settings.graph(row, row.metadata) if answers else None
-        queued = state if graph is None else state.with_queued(graph.answers_as_json(answers))
-        if state.is_running:
-            return await self._store.update(row, state=queued)
-        changed = None
-        if answers or max_items is not None:
-            run = await self._settings.load(row, row.metadata, graph)
-
-            def given() -> str:
-                answered = run.with_answers(answers)
-                return (
-                    answered if max_items is None else answered.with_max_items(max_items)
-                ).to_json()
-
-            changed = await asyncio.to_thread(given)
-        running = state.answered(answers.keys()).running()
-        return await self._start(row, running, changed=changed, resume=resume)
 
     def _resume_in_background(self, row: RunRow[M]) -> None:
         """Start the task that resumes a run this worker has just taken.

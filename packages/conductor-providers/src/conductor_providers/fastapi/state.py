@@ -187,6 +187,25 @@ class RunState(BaseModel):
         """This state with a cancel asked."""
         return self.model_copy(update={"cancel_asked": True})
 
+    def cancelled_while_held(self) -> RunState:
+        """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
+
+        A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
+        and none is made. Its run is left as it is, so a ``resume`` goes on from it. Nothing is given what was queued
+        while it was held: each queued reply is refused with the cancel as its cause, in ``refused`` by its waiting id.
+        """
+        cause = _RUN_CANCELLED()
+        refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
+        return self.model_copy(
+            update={
+                "status": "cancelled",
+                "cause": cause,
+                "queued": [],
+                "refused": refused,
+                "cancel_asked": False,
+            }
+        )
+
     def answered(self, waiting_ids: Collection[str]) -> RunState:
         """This state once the run took answers to some questions: nothing is refused for them any more.
 
@@ -343,7 +362,8 @@ class RunView(RunOutcome):
         id: The run's id.
         metadata: The run's metadata, as the JSON object the row keeps: what the host gave when the run started,
             written by alias. The worker reads it back by its ``metadata_type`` for the host's own code.
-        status: Where the run is: ``running`` while a worker resumes it or is about to, ``waiting`` for answers,
+        status: Where the run is: ``running`` while a worker resumes it or is about to, or while it is held (see
+            ``admitted``), ``waiting`` for answers,
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
@@ -356,6 +376,8 @@ class RunView(RunOutcome):
             says it: as of the last checkpoint while the run is running.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
+        admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
+            the host admits it. ``True`` for every other run (provisional).
     """
 
     id: str
@@ -363,3 +385,4 @@ class RunView(RunOutcome):
     status: RunStatus
     cause: Problem | None
     refused: dict[str, list[Problem]]
+    admitted: bool = True

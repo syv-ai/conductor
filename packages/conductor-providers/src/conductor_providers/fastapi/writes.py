@@ -1,0 +1,265 @@
+"""``HostWrites``: the writes a host makes to a run's row in a transaction of its own, worked out with no I/O.
+
+A host that keeps runs in a table of its own makes some writes to them in its own transaction, beside rows of its
+own: it creates a run, answers or declines what waits in one, cancels one, or admits a held one. ``worker.writes``
+has a function for each. Each is plain, sync Python. It takes the action's arguments and, but for a new run, the row
+the host read, as a ``StoredRun``. It returns what to write: the ``StoredRun`` to insert, or a ``RunWrite`` to apply.
+It reads and writes nothing itself, and the same arguments always give the same write, so a transaction that is tried
+again just calls it again. The worker's own ``create``, ``answer``, ``decline``, ``cancel`` and ``admit`` call the same
+functions, so each rule is written once.
+
+A run is held when the host stores it with ``start=False``: it is ``running``, with no lease at all, so no worker
+takes it until the host admits it. That is how a host starts runs under limits of its own, such as so many at once
+per user.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Generic
+
+from conductor import Graph, GraphRecord, Run
+from pydantic import TypeAdapter
+
+from conductor_providers.fastapi.held_run import ResumeSettings
+from conductor_providers.fastapi.state import RunOutcome, RunState
+from conductor_providers.fastapi.store import (
+    ANY_WORKER,
+    HELD,
+    M,
+    RunRow,
+    RunWrite,
+    StoredRun,
+    run_write,
+)
+
+
+class HostWrites(Generic[M]):
+    """The writes a host makes to a run's row in its own transaction, as functions with no I/O (provisional).
+
+    The worker makes it, with its own ``nodes_for``, ``metadata_type`` and ``max_items``, and gives it as
+    ``worker.writes``. Each method takes the action's arguments and, but for ``create``, the row the host read, and
+    returns the write:
+
+    - ``create`` and ``again`` return the ``StoredRun`` to insert.
+    - ``answer``, ``decline``, ``cancel`` and ``admit`` return a ``RunWrite`` to apply at the row's ``rev``, or
+      ``None`` when the action changes nothing.
+
+    A call the row refuses raises conductor's ``InvalidCallError``, as the worker's method of the same name does, and
+    nothing is to be written. A ``RunWrite`` that no row takes, because another writer moved the row on first, is
+    worked out again: read the row again and call the method again. ``create`` and ``again`` compile the run's graph,
+    and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
+
+    Args:
+        settings: What the worker's resume calls are made with; its ``nodes_for`` gives a run's registry.
+        metadata: Reads and writes a run's metadata: the worker's ``metadata_type``.
+        max_items: The item limit a new run starts with.
+    """
+
+    def __init__(
+        self, settings: ResumeSettings, metadata: TypeAdapter[M], max_items: int | None
+    ) -> None:
+        self._settings = settings
+        self._metadata = metadata
+        self._max_items = max_items
+
+    def create(
+        self,
+        graph: GraphRecord | str | bytes | Mapping[str, object],
+        inputs: Mapping[str, object],
+        metadata: M,
+        *,
+        run_id: str,
+        previous: StoredRun | None = None,
+        start: bool = True,
+    ) -> StoredRun:
+        """The row of a new run, ready for its first resume call, as ``Worker.create`` stores it.
+
+        Args:
+            graph: The graph record, as a ``GraphRecord``, as its JSON text or as the plain data a caller sent.
+            inputs: Values for the graph's inputs, by name, every one the graph needs.
+            metadata: The run's metadata, stored with it; the graph is compiled on its nodes.
+            run_id: The new run's id, which no run has yet.
+            previous: The row of a run whose work the new run reuses, as ``Worker.create`` takes its id. Check that
+                the request may see it before you pass it.
+            start: Whether a worker may take the run at once. ``False`` stores it held, for ``admit`` to let go.
+
+        Returns:
+            The row to insert: ``running``, at ``rev`` 0, held by no worker.
+
+        Raises:
+            InvalidCallError: As ``Worker.create`` refuses the same call.
+        """
+        metadata, run = new_run(
+            self._settings, self._metadata, self._max_items, graph, inputs, metadata, previous
+        )
+        return self._stored(run_id, run.graph.record.model_dump_json(), metadata, run, start)
+
+    def again(
+        self,
+        stored: StoredRun,
+        inputs: Mapping[str, object],
+        metadata: M,
+        *,
+        run_id: str,
+        start: bool = True,
+    ) -> StoredRun:
+        """The row of a run of ``stored``'s graph with some inputs changed, as ``Worker.again`` stores it.
+
+        Args:
+            stored: The row of the run to start from.
+            inputs: The inputs to change, by name; the rest stay as the run had them.
+            metadata: The new run's metadata, stored with it; the run is loaded on its nodes.
+            run_id: The new run's id, which no run has yet.
+            start: Whether a worker may take the run at once. ``False`` stores it held, for ``admit`` to let go.
+
+        Returns:
+            The row to insert: ``running``, at ``rev`` 0, held by no worker.
+
+        Raises:
+            InvalidCallError: As ``Worker.again`` refuses the same call.
+        """
+        metadata = self._metadata.validate_python(metadata)
+        again = self._settings.loaded(stored, metadata).with_inputs(inputs)
+        return self._stored(run_id, stored.graph, metadata, again, start)
+
+    def answer(
+        self, stored: StoredRun, answers: Mapping[str, object], *, start: bool = True
+    ) -> RunWrite | None:
+        """The write that answers what waits in the run ``stored`` is, as ``Worker.answer`` writes it.
+
+        A running run queues the answers, and a held one stays held. A run that isn't running takes them, and is
+        written running, for a worker to take.
+
+        Args:
+            stored: The run's row as read.
+            answers: An answer for each waiting call, by its waiting id.
+            start: Whether a worker may take a run the answers make running. ``False`` writes it held.
+
+        Returns:
+            The write; ``None`` for no answers at all, which change nothing.
+
+        Raises:
+            InvalidCallError: As ``Worker.answer`` refuses the same answers.
+        """
+        if not answers:
+            return None
+        row = RunRow.of(stored, self._metadata)
+        graph = self._settings.graph(stored, row.metadata)
+        queued = row.state.with_queued(graph.answers_as_json(answers))
+        if row.state.is_running:
+            return run_write(stored.rev, state=queued)
+        answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
+        return run_write(
+            stored.rev,
+            state=row.state.answered(answers.keys()).running(),
+            run=answered.to_json(),
+            lease=ANY_WORKER if start else HELD,
+        )
+
+    def decline(self, stored: StoredRun, waiting_id: str, *, reason: str | None = None) -> RunWrite:
+        """The write that declines a question that waits in the run ``stored`` is, as ``Worker.decline`` writes it.
+
+        A running run, a held one included, queues the decline. A run that isn't running takes it, and ends
+        ``declined``, with its ``run_end`` in the same write.
+
+        Args:
+            stored: The run's row as read.
+            waiting_id: The id of the waiting call, as the run's ``waiting`` lists it.
+            reason: Why the person declined, which the run's cause keeps in ``ctx.reason``.
+
+        Raises:
+            InvalidCallError: As ``Worker.decline`` refuses the same decline.
+        """
+        row = RunRow.of(stored, self._metadata)
+        if row.state.is_running:
+            reasons = Run.declines_as_json({waiting_id: reason})
+            return run_write(stored.rev, state=row.state.with_queued(declines=reasons))
+        declined = self._settings.loaded(stored, row.metadata).with_decline(
+            waiting_id, reason=reason
+        )
+        stopped, saved, outcome = row.state.ended_with(declined, saved=declined.to_json())
+        return run_write(stored.rev, state=stopped, run=saved, outcome=outcome)
+
+    def cancel(self, stored: StoredRun) -> RunWrite | None:
+        """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
+
+        A held run ends ``cancelled`` at once, with its ``run_end`` in the same write, since no worker holds it. A
+        running run is asked to stop. A waiting run is written running with the cancel asked, for a worker to take:
+        its resume call ends ``cancelled`` before any node call.
+
+        Returns:
+            The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
+        """
+        row = RunRow.of(stored, self._metadata)
+        state = row.state
+        if row.held:
+            return run_write(stored.rev, state=state.cancelled_while_held())
+        if state.status == "waiting":
+            return run_write(stored.rev, state=state.running().asked_to_stop(), lease=ANY_WORKER)
+        if not state.is_running:
+            return None
+        return run_write(stored.rev, state=state.asked_to_stop())
+
+    def admit(self, stored: StoredRun) -> RunWrite | None:
+        """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
+
+        Returns:
+            The write; ``None`` for a run that isn't held, so admitting a run twice changes nothing.
+        """
+        if not RunRow.of(stored, self._metadata).held:
+            return None
+        return run_write(stored.rev, lease=ANY_WORKER)
+
+    def _stored(
+        self, run_id: str, graph: str, metadata: M, run: Run[Any], start: bool
+    ) -> StoredRun:
+        """The row of a new run: ``running``, with nothing queued, held by no worker, held for the host unless
+        ``start``."""
+        state = RunState.new()
+        written = run_write(
+            0,
+            state=state,
+            run=run.to_json(),
+            outcome=RunOutcome.of(run, state.status),
+            lease=ANY_WORKER if start else HELD,
+        )
+        return StoredRun(
+            id=run_id,
+            graph=graph,
+            metadata=self._metadata.dump_json(metadata, by_alias=True).decode(),
+            rev=0,
+            **written.changes,
+        )
+
+
+def new_run[T](
+    settings: ResumeSettings,
+    metadata_type: TypeAdapter[T],
+    max_items: int | None,
+    graph: GraphRecord | str | bytes | Mapping[str, object],
+    inputs: Mapping[str, object],
+    metadata: T,
+    previous: StoredRun | None,
+) -> tuple[T, Run[Any]]:
+    """The run ``create`` stores and ``estimate`` counts: the graph compiled on the metadata's nodes, with its inputs,
+    and the work of ``previous`` lent to it.
+
+    The metadata is checked against its type first. It comes from the host's own code, never from the client, so a
+    value of another type is a bug there: pydantic's ``ValidationError`` is raised as it is. The graph's own problems
+    and the inputs' are refused before the previous run is loaded.
+
+    Returns:
+        The metadata as checked, and the run.
+
+    Raises:
+        InvalidCallError: The graph or the inputs are refused, or ``previous`` can't be loaded on these nodes
+            (conductor's problems, as they are).
+    """
+    metadata = metadata_type.validate_python(metadata)
+    compiled = Graph.compile(graph, settings.nodes_for(metadata))
+    run = compiled.with_inputs(inputs, max_items=max_items)
+    if previous is None:
+        return metadata, run
+    lent = settings.loaded(previous, metadata)
+    return metadata, compiled.with_inputs(inputs, max_items=max_items, previous=lent)

@@ -15,19 +15,29 @@ worker at the same one.
 
 ``resume_here(worker, run_id)`` resumes a run in the test's own task, on the worker's store, until the run stops
 running. So a test whose store never commits, such as one inside a savepoint, can run a run end to end.
+
+A host that applies ``worker.writes``' ``RunWrite``s itself, in its own transaction, checks that too, with the
+function it applies them with::
+
+    from conductor_providers.fastapi.testing import check_run_writes
+
+    async def test_run_writes():
+        assert await check_run_writes(PostgresRunStore(test_database_url), apply_run_write) == []
 """
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import time
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from conductor import GraphRecord
+from conductor.events import RunEnd
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
@@ -36,6 +46,7 @@ from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
 from conductor_providers.fastapi.store import (
     RunChanges,
     RunStore,
+    RunWrite,
     StoredRun,
     StoreFailedError,
     guarded,
@@ -43,7 +54,7 @@ from conductor_providers.fastapi.store import (
 )
 from conductor_providers.fastapi.worker import Worker
 
-__all__ = ["check_run_store", "resume_here"]
+__all__ = ["check_run_store", "check_run_writes", "resume_here"]
 
 #: How many updates at one ``rev`` the check sends at once, as several workers that claim one run at the same moment do.
 _AT_ONCE = 8
@@ -99,6 +110,12 @@ class _Metadata:
 
     given: object
     written: str
+
+    @classmethod
+    def of(cls, metadata: object) -> _Metadata:
+        """The metadata a check was given, ``None`` for ``{"user": "Zoë"}``, with its JSON written by alias."""
+        given = {"user": "Zoë"} if metadata is None else metadata
+        return cls(given, to_json(given, by_alias=True).decode())
 
     def kept_in(self, text: str) -> bool:
         """Whether ``text``, the metadata a store gave back, is what ``create`` was given.
@@ -474,8 +491,7 @@ async def check_run_store(store: RunStore, *, metadata: object = None) -> list[s
             it as the worker does; the message says how to add it.
     """
     refuse_an_update_without_an_event(store)
-    given = {"user": "Zoë"} if metadata is None else metadata
-    written = _Metadata(given, to_json(given, by_alias=True).decode())
+    written = _Metadata.of(metadata)
     found: list[str] = []
     for check in (
         _created_runs_are_kept,
@@ -537,3 +553,157 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
             "worker left serving(); resume_here takes only a run whose lease ran out, as the sweep does"
         )
     return view
+
+
+async def _applied(
+    apply: Callable[[str, RunWrite], bool | Awaitable[bool]], run_id: str, write: RunWrite
+) -> bool:
+    """What ``apply(run_id, write)`` gives, called on a thread and awaited if it gives an awaitable, or
+    ``StoreFailedError`` for ``apply`` when it raises."""
+    try:
+        written = await asyncio.to_thread(apply, run_id, write)
+        if inspect.isawaitable(written):
+            written = await written
+    except Exception as error:
+        raise StoreFailedError("apply", error) from error
+    return bool(written)
+
+
+async def _writes_land_at_the_rows_rev(
+    store: RunStore, apply: Callable[[str, RunWrite], bool | Awaitable[bool]], metadata: _Metadata
+) -> list[str]:
+    """A write at the row's ``rev`` writes every column it changes, ``None`` and ``0.0`` included, and moves ``rev``
+    one on; it leaves the other columns alone. A write at an older ``rev`` writes nothing and gives ``False``."""
+    created = _new_run(metadata, owner="worker-a", lease_until=12.5)
+    await guarded("create", store.create(created))
+    # as get gives it, so a column create didn't keep is check_run_store's to report
+    run = await guarded("get", store.get(created.id)) or created
+    held = RunState.new()
+    writes: tuple[RunChanges, ...] = (
+        # a run written held: no owner and no lease at all
+        {
+            "run": json.dumps({"outcomes": {"x": "é" * 100_000}}),
+            "status": held.status,
+            "state": held.model_dump_json(),
+            "owner": None,
+            "lease_until": None,
+        },
+        # an admit: a lease already out
+        {"owner": None, "lease_until": 0.0},
+    )
+    for changes in writes:
+        if not await _applied(apply, run.id, RunWrite(run.rev, changes, None)):
+            return [
+                "apply: gave False for a write at the run's rev; write the changes, move rev one on and give True "
+                "while the run is at the write's rev"
+            ]
+        run = dataclasses.replace(run, **changes, rev=run.rev + 1)
+        if fault := await _read_back(store, run, "apply", metadata):
+            return [fault]
+    if await _applied(apply, run.id, RunWrite(run.rev - 1, {"owner": "worker-c"}, None)):
+        return [
+            f"apply: wrote at rev {run.rev - 1} while the run was at rev {run.rev}; write only while the run is at "
+            "the write's rev (UPDATE ... WHERE id = ? AND rev = ?), and give False otherwise"
+        ]
+    if fault := await _read_back(store, run, "apply", metadata):
+        return [fault]
+    for _ in range(_ROUNDS):
+        claims = [
+            RunWrite(run.rev, {"lease_until": float(number)}, None) for number in range(_AT_ONCE)
+        ]
+        written = await _sent_at_once(
+            [_applied(apply, run.id, claim) for claim in claims],
+            f"{_AT_ONCE} writes at one rev",
+            "the writes that lose",
+        )
+        if isinstance(written, str):
+            return [written]
+        if sum(written) != 1:
+            return [
+                f"apply: {sum(written)} of {_AT_ONCE} writes at one rev, applied at once, were written; check the "
+                "rev and write in one statement, so that exactly one is"
+            ]
+        winner = next(claim for claim, won in zip(claims, written, strict=True) if won)
+        run = dataclasses.replace(run, **winner.changes, rev=run.rev + 1)
+    return []
+
+
+async def _an_event_lands_with_its_write(
+    store: RunStore, apply: Callable[[str, RunWrite], bool | Awaitable[bool]], metadata: _Metadata
+) -> list[str]:
+    """A write with an event appends it, numbered after the run's last, exactly when the row is written, as a cancel
+    of a held run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
+    run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
+    await guarded("create", store.create(run))
+    first = '{"type": "run_start"}'
+    if not await guarded("add_event", store.add_event(run.id, "worker-a", first)):
+        return []  # check_run_store reports it
+    cancelled = RunState.new().cancelled_while_held()
+    ended = RunEnd(status=cancelled.status, cause=cancelled.cause).model_dump_json()
+    stop: RunChanges = {
+        "status": cancelled.status,
+        "state": cancelled.model_dump_json(),
+        "owner": None,
+        "lease_until": None,
+    }
+    if not await _applied(apply, run.id, RunWrite(run.rev, stop, ended)):
+        return [
+            "apply: gave False for a write with an event at the run's rev; write the changes, insert the event and "
+            "give True while the run is at the write's rev"
+        ]
+    if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
+        [(0, first), (1, ended)]
+    ):
+        return [
+            "apply: a write with an event, at the run's rev, did not append the event numbered after the run's "
+            "last; insert it in the same transaction as the row, numbered as add_event numbers one"
+        ]
+    await _applied(apply, run.id, RunWrite(run.rev, {"status": "complete"}, '{"type": "run_end"}'))
+    if len(await guarded("events", store.events(run.id, -1))) != 2:
+        return [
+            "apply: appended the event of a write that was not written; insert it only when the row is written, "
+            "in the same transaction"
+        ]
+    return []
+
+
+async def check_run_writes(
+    store: RunStore,
+    apply: Callable[[str, RunWrite], bool | Awaitable[bool]],
+    *,
+    metadata: object = None,
+) -> list[str]:
+    """Every way ``apply``, how you apply a ``RunWrite`` in your own transaction, differs from what the worker relies
+    on, as plain messages (provisional).
+
+    It checks that a write lands only at the ``rev`` it was worked out from, and of several sent at once, exactly
+    one; that it writes every column it changes, ``None`` included, and moves ``rev`` one on; and that its event is
+    appended exactly when the row is written. ``check_run_store`` checks the store itself.
+
+    Args:
+        store: The store on the same table, which the check creates its runs with and reads them back from. The
+            runs it writes stay there.
+        apply: Applies ``write`` to the row of ``run_id`` in a transaction of its own, and gives whether the row was
+            written: ``apply(run_id, write) -> bool``. It may be sync, as a host's own transactions are, or async.
+            A sync one is called on a thread, several at once, so give it a connection of its own on each call.
+            Give ``False`` for a write that loses a race: the check applies at READ COMMITTED (or your database's
+            default), where a write at a stale ``rev`` takes no row; a serialization failure it raises is a fault
+            here, though in a SERIALIZABLE transaction of your own it is yours to retry.
+        metadata: The metadata the check creates its runs with, as ``check_run_store`` takes it.
+
+    Returns:
+        One message per fault, each starting with ``apply`` or the store method at fault; empty when ``apply`` does
+        all the worker relies on.
+    """
+    written = _Metadata.of(metadata)
+    found: list[str] = []
+    for check in (_writes_land_at_the_rows_rev, _an_event_lands_with_its_write):
+        try:
+            faults = await check(store, apply, written)
+        except StoreFailedError as failed:
+            faults = [
+                f"{failed.method}: raised {type(failed.error).__name__}: {failed.error}; give False for a write "
+                "that no row takes, and raise only when the database fails"
+            ]
+        found += [fault for fault in faults if fault not in found]
+    return found
