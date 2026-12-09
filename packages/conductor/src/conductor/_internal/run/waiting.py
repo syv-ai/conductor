@@ -43,9 +43,9 @@ class Question(ConductorModel):
         node: The id of the node definition that asked, as its ``@node`` declares it, like ``"approve"``. Inside a
             subgraph, it is the definition of the node inside that raised ``Ask``, never the subgraph's. So a host
             can tell which kind of question it is from this alone, whatever the node's id in the graph.
-            JSON that leaves it out reads as ``None``: conductor always fills it in.
-        version: The version of that definition, as ``GraphNodeDescription`` gives it. JSON that leaves it out
-            reads as ``None``, as for ``node``.
+            ``None`` only in JSON written before 2.1 (``python -m conductor.about asking-a-person``).
+        version: The version of that definition, as ``GraphNodeDescription`` gives it. ``None`` only where
+            ``node`` is.
         prompt: The text the node's ``Ask`` gave.
         questions: One question per output of the node, since the answer fills the outputs. Each is the
             ``PortDescription`` that ``describe()`` gives the output, with the ``choices`` and ``default`` the

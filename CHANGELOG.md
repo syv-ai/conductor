@@ -6,6 +6,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 - **`GraphNodeDescription`, `NodeInputDescription` and `Name` are public (additive).** The first two are the parts of a `GraphDescription`, so a host's OpenAPI names each by a class it can import. `Name` is the type of a node id and of a port's name: a host's own model with a `Name` field refuses other text as `not_a_name`, as a record does. Its JSON schema is a component of its own, `{"type": "string", "pattern": "^[^./@~]+$"}`, and a record's mappings keyed by name give it as their `propertyNames`.
 - **`run.results_to_json()` (additive).** `run.results` as JSON, on a run of any status, each value written by its output's type as `outputs_to_json` writes it: a table as its columns, bytes as URL-safe base64, a node called per item as a list per item, and `null` where `run.results` shows `None`.
+- **`ConstantEntry`, `GraphInputEntry` and `SourcesEntry` are public (additive).** They are the three kinds of the public `InputEntry`, so every component of `GraphRecord`'s JSON schema, as of a `GraphDescription`'s, is a class a host can import.
 - **A `Question` names the node that asked (additive).** `Waiting`, and each `Asked`'s `question`, gain `node` and `version`: the `@node` id and version of the definition that raised `Ask`, the one inside a subgraph. A saved run is unchanged, and a `Waiting` stored as JSON without them, such as in a row's `outcome`, reads back with `None` for each.
 
 ## [2.0.1]
