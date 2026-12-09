@@ -27,6 +27,7 @@ from conductor import (
     Ask,
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -2018,6 +2019,45 @@ def test_a_saved_run_is_refused_by_an_edited_graph_but_not_by_a_change_of_displa
     assert Run.from_json(saved, Graph.compile(moved, registry_of(shout))).results == {
         "s": {"result": "A"}
     }
+
+
+def test_relabelling_a_graphs_own_ports_keeps_its_fingerprint_so_a_saved_run_still_loads():
+    """A graph input's or output's ``title``, ``description`` and ``display`` are only what a person reads or the
+    host keeps, so a host can rename a port in its editor without breaking a run saved before. The same holds for a
+    subgraph's ports, whose fingerprint is part of the outer graph's."""
+
+    @node("shout", title="Shout", description="For a test.")
+    def shout(text: str) -> str:
+        return text.upper()
+
+    def labelled(**labels: Any) -> GraphRecord:
+        return GraphRecord(
+            inputs={"text": GraphInputRecord(**labels)},
+            nodes={
+                "s": NodeRecord(node="shout", inputs={"text": input_entry({"graph_input": "text"})})
+            },
+            outputs={"result": GraphOutputRecord(node="s", output="result", **labels)},
+        )
+
+    def outer(inner: GraphRecord) -> Graph[None]:
+        registry = registry_of(
+            shout, subgraph("loud", title="Loud", description="For a test.")(inner)
+        )
+        return Graph.compile(make_graph(registry["loud"]), registry)
+
+    plain = labelled()
+    relabelled = labelled(title="Tekst", description="Det der råbes.", display={"x": 1})
+    saved = Graph.compile(plain, registry_of(shout)).run({"text": "a"}).to_json()
+    saved_outer = outer(plain).run({"text": "a"}).to_json()
+
+    assert (
+        Graph.compile(relabelled, registry_of(shout)).fingerprint
+        == Graph.compile(plain, registry_of(shout)).fingerprint
+    )
+    assert Run.from_json(saved, Graph.compile(relabelled, registry_of(shout))).outputs == {
+        "result": "A"
+    }
+    assert Run.from_json(saved_outer, outer(relabelled)).outputs == {"result": "A"}
 
 
 @pytest.mark.parametrize(

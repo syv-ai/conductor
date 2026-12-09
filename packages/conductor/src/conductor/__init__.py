@@ -59,6 +59,7 @@ from conductor._internal.record import (
     ConstantEntry,
     GraphInputEntry,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InputEntry,
     NodeRecord,
@@ -108,6 +109,7 @@ __all__ = [
     # A graph
     "GraphRecord",
     "GraphInputRecord",
+    "GraphOutputRecord",
     "NodeRecord",
     "InputEntry",
     "ConstantEntry",

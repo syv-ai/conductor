@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import polars as pl
 import pytest
@@ -31,11 +31,14 @@ from conductor import (
     Ask,
     ExternalError,
     Graph,
+    GraphInputRecord,
     GraphRecord,
     InvalidCallError,
     NodeError,
     NodeRecord,
+    Param,
     Policy,
+    PortDescription,
     Run,
     Series,
     Table,
@@ -1801,3 +1804,99 @@ def test_a_subgraph_of_no_nodes_runs_to_empty_results_as_a_graph_of_no_nodes_doe
     assert graph.problems == [] and (alone.status, alone.results) == ("complete", {})
     assert (run.status, run.results) == ("complete", {"u": {"result": "X"}, "e": {}})
     assert Run.from_json(run.to_json(), graph).results == run.results
+
+
+# -- the labels on a graph's own ports ---------------------------------------------
+
+
+@node("shout-labelled", title="Shout", description="For a test.")
+def shout_labelled(line: Annotated[str, Param(title="Line", description="One line.")]) -> str:
+    return line.upper()
+
+
+def _labelled_record(**input_labels: Any) -> GraphRecord:
+    """``shout-labelled`` on its own, its graph input ``text`` labelled with ``input_labels``, and its graph output
+    titled "Loud text" and carrying a ``display``."""
+    return GraphRecord.model_validate(
+        {
+            "inputs": {"text": input_labels},
+            "nodes": {"s": {"node": "shout-labelled", "inputs": {"line": {"graph_input": "text"}}}},
+            "outputs": {
+                "result": {
+                    "node": "s",
+                    "output": "result",
+                    "title": "Loud text",
+                    "display": {"x": 1},
+                }
+            },
+        }
+    )
+
+
+def _labels(port: PortDescription) -> tuple[str | None, str | None, dict[str, Any]]:
+    return port.title, port.description, port.display
+
+
+def test_a_graph_port_shows_its_records_labels_and_else_the_labels_of_the_node_port_behind_it():
+    """A graph input's or output's title and description are the record's, where it gives them, and else the node
+    port's. ``display`` is the record's alone, passed on as it is."""
+    registry = registry_of(shout_labelled)
+    relabelled = Graph.compile(_labelled_record(title="Text", display={"y": 2}), registry)
+    plain = Graph.compile(_labelled_record(), registry)
+
+    assert _labels(relabelled.inputs["text"]) == ("Text", "One line.", {"y": 2})
+    assert _labels(plain.inputs["text"]) == ("Line", "One line.", {})
+    assert _labels(plain.outputs["result"]) == ("Loud text", None, {"x": 1})
+    assert "display" not in plain.inputs["text"].model_dump(mode="json")
+
+
+def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports():
+    """Wherever a subgraph node's ports are shown, in the palette and in the graph that uses it, they carry the
+    labels its record gives. A graph input of the outer graph that feeds one shows its title, while the ``display``
+    stays with the record that declares it."""
+    registry = registry_of(shout_labelled)
+    registry.subgraph("loud", title="Loud", description="For a test.")(
+        _labelled_record(title="Text", display={"y": 2})
+    )
+    outer = Graph.compile(make_graph(registry["loud"]), registry)
+    described = outer.describe().nodes["loud"]
+    (palette,) = [node for node in registry.describe().nodes if node.id == "loud"]
+
+    assert [_labels(port) for port in palette.inputs] == [("Text", "One line.", {"y": 2})]
+    assert [_labels(port) for port in palette.outputs] == [("Loud text", None, {"x": 1})]
+    assert [_labels(node_input.port) for node_input in described.inputs] == [
+        ("Text", "One line.", {"y": 2})
+    ]
+    assert [_labels(port) for port in described.outputs] == [("Loud text", None, {"x": 1})]
+    assert _labels(outer.inputs["text"]) == ("Text", "One line.", {})
+
+
+def test_two_subgraph_inputs_with_other_labels_share_one_graph_input_titled_by_the_outer_record_or_their_agreement():
+    """Labels never stop a graph from compiling. Two subgraph inputs whose records give one graph input other
+    titles and displays still share it. It shows the outer record's title, else the title both give, else none."""
+    registry = registry_of(shout_labelled)
+    registry.subgraph("left", title="Left", description="For a test.")(
+        _labelled_record(title="Text", display={"x": 1})
+    )
+    registry.subgraph("right", title="Right", description="For a test.")(
+        _labelled_record(title="Words")
+    )
+    registry.subgraph("same", title="Same", description="For a test.")(
+        _labelled_record(title="Text")
+    )
+
+    def sharing(other: str, **outer_labels: Any) -> Graph[None]:
+        record = make_graph(
+            registry["left"],
+            registry[other],
+            edges=[],
+            inputs={"text": ("left.text", f"{other}.text")},
+            outputs={"left": "left.result", other: f"{other}.result"},
+        )
+        labelled = record.model_copy(update={"inputs": {"text": GraphInputRecord(**outer_labels)}})
+        return Graph.compile(labelled, registry)
+
+    assert [graph.problems for graph in (sharing("right"), sharing("same"))] == [[], []]
+    assert sharing("right").inputs["text"].title is None
+    assert sharing("same").inputs["text"].title == "Text"
+    assert sharing("right", title="Input").inputs["text"].title == "Input"

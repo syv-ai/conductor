@@ -890,7 +890,9 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
     - The type, as written in its hint, with its limits, choices and validators. ``int`` and
       ``Annotated[int, Param()]`` agree, and so do ``Annotated[int, annotated_types.Ge(0)]`` and
       ``Annotated[int, Param(ge=0)]``.
-    - How a host shows it: the same title, description and widget.
+    - How a person edits it: the same widget, and taking only a constant or not.
+
+    A title or a description is never in question: the graph input shows the one they agree on, if any.
 
     The default is the record's, declared once under ``inputs``, so it is never in question.
 
@@ -907,7 +909,7 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"'{input}' and another input both take the graph input '{graph_input}', but they don't agree on its type or how it's shown. Give each input a graph input of its own."
+    return f"'{input}' and another input both take the graph input '{graph_input}', but they don't agree on its type or how it's edited. Give each input a graph input of its own."
 
 
 @COMPILE_PROBLEMS.problem

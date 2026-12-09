@@ -7,7 +7,9 @@ hint once, when the port is made: the type of its value, its ``Param`` and wheth
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Annotated, Any, get_args, get_origin
 
 from pydantic import MISSING, JsonValue, ValidationError
@@ -57,12 +59,15 @@ class Port:
         type: The type of one value. For a ``Series``, that is the type of one item.
         whole: The type of the port's whole value. For a ``Series``, that is the list. Values are checked and
             written as JSON by this type.
+        display: The host's own data on the port, which conductor passes on and never reads. Only a graph's own
+            input or output has any, from its graph record. Empty for a node's port.
     """
 
     name: str
     hint: Any = field(repr=False)
     default: Any = REQUIRED
     is_output: bool = field(kw_only=True)
+    display: Mapping[str, Any] = field(default=MappingProxyType({}), kw_only=True, repr=False)
     param: Param = field(init=False, compare=False, repr=False)
     type: Type = field(init=False, compare=False)
     whole: Type = field(init=False, compare=False, repr=False)
@@ -205,6 +210,7 @@ class Port:
             choices=choices,
             widget=None if widget is None else widget.model_dump(mode="json"),
             constant_only=self.param.constant_only is True,
+            display=dict(self.display),
         )
 
     def taken(self, asked: tuple[Choice, ...] | None) -> tuple[Choice, ...] | None:

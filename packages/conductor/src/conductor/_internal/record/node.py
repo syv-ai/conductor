@@ -27,7 +27,7 @@ from conductor._internal.problem import conductor_error, value_free_errors
 from conductor._internal.types import KindByKey
 
 
-def _empty(value: Mapping[str, Any]) -> bool:
+def empty(value: Mapping[str, Any]) -> bool:
     """Whether a mapping is empty, so it is left out when the record is saved."""
     return not value
 
@@ -152,7 +152,7 @@ class NodeRecord(ConductorModel):
     #: refused. Left out of the saved record when it is 1, like each field below when empty.
     version: StrictInt = Field(default=1, exclude_if=lambda version: version == 1)
     #: What each input gets, by the input's name.
-    inputs: Mapping[Name, InputEntry] = Field(default_factory=dict, exclude_if=_empty)
+    inputs: Mapping[Name, InputEntry] = Field(default_factory=dict, exclude_if=empty)
     #: Whether the node is switched off, read strictly: ``true`` or ``false``, left out of the saved record when
     #: ``false``. A node switched off compiles as any node does, and a run never calls it: each of its calls is
     #: skipped, as on a branch not taken. ``GraphRecord.inputs_offered`` and ``outputs_offered`` say what it leaves
@@ -160,5 +160,5 @@ class NodeRecord(ConductorModel):
     off: StrictBool = Field(default=False, exclude_if=lambda off: not off)
     #: The host's own data, like position, size or a title a person edited. Conductor saves it and never looks at it.
     display: Annotated[Mapping[str, JsonValue], CARRIED] = Field(
-        default_factory=dict, exclude_if=_empty
+        default_factory=dict, exclude_if=empty
     )
