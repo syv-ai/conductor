@@ -11,6 +11,7 @@ import dataclasses
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -18,10 +19,11 @@ from typing import Any
 import pytest
 from conductor import NodeRegistry
 from conductor_providers.fastapi import RunChanges, StoredRun, Worker
-from conductor_providers.fastapi.testing import check_run_store
+from conductor_providers.fastapi.testing import check_run_store, resume_here
+from pydantic import BaseModel, Field
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import MemoryStore, asking
+from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
@@ -61,17 +63,37 @@ async def test_the_pages_store_reads_what_waits_from_the_outcome_by_its_public_t
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
-    anyone = lambda metadata: True  # noqa: E731
-
-    async with worker.serving():
-        created = await worker.create(graph, inputs, {"user": "anna"}, allows=anyone)
-        await worker.resume(created.id, allows=anyone)
-        async with asyncio.timeout(10):
-            while (await worker.read(created.id, allows=anyone)).status != "waiting":
-                await asyncio.sleep(0.01)
+    created = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
+    await resume_here(worker, created.id)
 
     noted = await store.sql("SELECT run_id, waiting_id FROM waiting_since")
     assert noted == [(created.id, waiting_id)]
+
+
+async def test_the_pages_store_clears_an_answered_question_and_notes_one_asked_again_afresh(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    page = _store_section(monkeypatch)
+    store = page.WaitingSinceStore(str(tmp_path / "waiting.db"))
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
+    created = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
+    await resume_here(worker, created.id)
+    asked = (await store.get(created.id)).outcome
+    [(first,)] = await store.sql("SELECT since FROM waiting_since")
+    # a checkpoint writes the outcome again, with the same questions waiting
+    await store.update(created.id, (await store.get(created.id)).rev, {"outcome": asked})
+    assert await store.sql("SELECT since FROM waiting_since") == [(first,)]
+
+    await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
+    await resume_here(worker, created.id)
+    assert await store.sql("SELECT since FROM waiting_since") == []
+
+    before = time.time()
+    await store.update(created.id, (await store.get(created.id)).rev, {"outcome": asked})
+    [(again,)] = await store.sql("SELECT since FROM waiting_since")
+    assert first < before <= again
 
 
 async def test_runs_of_the_hosts_own_in_the_store_are_left_out() -> None:
@@ -284,6 +306,44 @@ class _CreateRaises(MemoryStore):
         raise ConnectionError("the database is down")
 
 
+class _UpdatesInASerializableTransaction(MemoryStore):
+    """Raises for an update that loses a race, as an update inside a SERIALIZABLE transaction does: it reads the row,
+    another update lands meanwhile, and its own is refused."""
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        read = self.rows.get(run_id)
+        await asyncio.sleep(0)
+        if self.rows.get(run_id) is not read:
+            raise RuntimeError("could not serialize access due to concurrent update")
+        return await super().update(run_id, rev, changes, event)
+
+
+class _AddEventFailsBesideAnother(MemoryStore):
+    """Raises for an event added while another is being added to the run, as an insert numbered ``MAX + 1`` inside a
+    SERIALIZABLE transaction can."""
+
+    adding = False
+
+    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+        if self.adding:
+            raise RuntimeError("could not serialize access due to read/write dependencies")
+        self.adding = True
+        try:
+            await asyncio.sleep(0)
+            return await super().add_event(run_id, owner, body)
+        finally:
+            self.adding = False
+
+
+class _ExpiredGivesNoMetadata(MemoryStore):
+    """Gives each expired run with empty metadata, like a query for expired runs that forgot the column."""
+
+    async def expired(self, now: float) -> list[StoredRun]:
+        return [dataclasses.replace(row, metadata="{}") for row in await super().expired(now)]
+
+
 @pytest.mark.parametrize(
     ("store", "message"),
     [
@@ -321,6 +381,17 @@ class _CreateRaises(MemoryStore):
         (_AnyoneMayAdd, "add_event: added an event for a worker that doesn't hold the run"),
         (_FromAfterOn, "events: events(run_id, 0) gave the events numbered [0, 1, 2]"),
         (_CreateRaises, "create: raised ConnectionError: the database is down"),
+        (
+            _UpdatesInASerializableTransaction,
+            "update: raised RuntimeError: could not serialize access due to concurrent update when 8 updates at "
+            "one rev were sent at once; run each method as one statement at READ COMMITTED",
+        ),
+        (
+            _AddEventFailsBesideAnother,
+            "add_event: raised RuntimeError: could not serialize access due to read/write dependencies when "
+            "add_event by the run's owner and by a worker that lost it were sent at once",
+        ),
+        (_ExpiredGivesNoMetadata, "expired: gave a run whose metadata are not what was written"),
     ],
     ids=lambda case: case.__name__.strip("_") if isinstance(case, type) else "",
 )
@@ -356,3 +427,57 @@ async def test_a_store_whose_update_cant_be_given_an_event_is_refused_at_once_na
         Worker(store(), nodes_for=lambda metadata: NodeRegistry())
     with pytest.raises(TypeError, match=named):
         await check_run_store(store())
+
+
+class _KeepsMetadataInColumnsOfItsOwn(MemoryStore):
+    """Keeps a run's metadata as a ``user`` column of its own, and gives it back built from that column, as a host
+    whose table has typed columns does with a SELECT expression or a view."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.users: dict[str, str] = {}
+
+    def _with_metadata(self, row: StoredRun) -> StoredRun:
+        return dataclasses.replace(row, metadata=json.dumps({"user": self.users[row.id]}))
+
+    async def create(self, run: StoredRun) -> None:
+        self.users[run.id] = json.loads(run.metadata)["user"]
+        await super().create(dataclasses.replace(run, metadata=""))
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        found = await super().get(run_id)
+        return None if found is None else self._with_metadata(found)
+
+    async def expired(self, now: float) -> list[StoredRun]:
+        return [self._with_metadata(row) for row in await super().expired(now)]
+
+
+class _Member(BaseModel):
+    user: str
+    team_id: str = Field(alias="team")
+
+
+async def test_a_store_that_builds_metadata_from_columns_of_its_own_passes_on_metadata_it_can_keep() -> (
+    None
+):
+    assert await check_run_store(_KeepsMetadataInColumnsOfItsOwn(), metadata={"user": "anna"}) == []
+
+
+async def test_metadata_a_store_doesnt_give_back_as_create_was_given_is_a_fault_of_get_and_expired() -> (
+    None
+):
+    found = await check_run_store(
+        _KeepsMetadataInColumnsOfItsOwn(), metadata={"user": "anna", "team": "a"}
+    )
+
+    assert [fault.split(";")[0] for fault in found] == [
+        "create: get gave a run whose metadata are not what was written",
+        "expired: gave a run whose metadata are not what was written",
+    ]
+
+
+async def test_the_check_writes_a_model_as_metadata_by_alias() -> None:
+    store = MemoryStore()
+
+    assert await check_run_store(store, metadata=_Member(user="anna", team="a")) == []
+    assert {json.loads(row.metadata)["team"] for row in store.rows.values()} == {"a"}

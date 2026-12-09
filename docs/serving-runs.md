@@ -18,6 +18,8 @@ There is one rule that matters. `update(run_id, rev, changes)` writes only while
 
 Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
 
+The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
+
 Here is a store on SQLite, good for one machine with several workers. One on Postgres looks the same.
 
 ```python
@@ -97,6 +99,10 @@ class SqliteRunStore:
 
 A store raises only when the database fails, since the worker takes an exception for an outage. It never deletes a run whose `status` is `running`. Deleting old runs is up to you.
 
+Each method is one statement, at READ COMMITTED; an `update` with an event is one transaction. The `rev` compare-and-set already makes every write correct, so no stronger isolation is needed. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours. `check_run_store` can't see your isolation level, but it sends updates at one `rev` and events at once, and reports any that raises.
+
+A run's `run` column can be megabytes. Once a run is `complete` or `declined`, nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
+
 `update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
 
 Test your store with one line, on an empty database of the test's own. `check_run_store` gives one plain message per fault it finds, such as `"update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given"`.
@@ -111,13 +117,16 @@ async def test_run_store(tmp_path: Path) -> None:
     assert await check_run_store(SqliteRunStore(str(tmp_path / "check.db"))) == []
 ```
 
+The check creates its runs with the metadata `{"user": "Zoë"}`. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
+
 ### Reading what waits
 
 Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops, and its progress with each checkpoint. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
 
-Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait:
+Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. A question is noted while the outcome lists it: from the first outcome that lists it, until one doesn't. So an answer, a decline or the run's end clears it, once the run next stops, and a question asked again under the same id is noted afresh. `Waiting` carries no count of asks: within one run, a waiting id leaves the outcome before its call can ask again.
 
 ```python
+import json
 import time
 
 from conductor_providers.fastapi import RunOutcome
@@ -134,9 +143,15 @@ class WaitingSinceStore(SqliteRunStore):
 
     async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
         written = await super().update(run_id, rev, changes, event)
-        if written and "outcome" in changes:  # a question that waits on is noted once, when it first waits
-            for waiting in RunOutcome.model_validate_json(changes["outcome"]).waiting:
-                await self.sql("INSERT OR IGNORE INTO waiting_since VALUES (?, ?, ?)", run_id, waiting.id, time.time())
+        if written and "outcome" in changes:
+            listed = json.dumps([waiting.id for waiting in RunOutcome.model_validate_json(changes["outcome"]).waiting])
+            await self.sql(  # a question the outcome no longer lists was answered or declined, or its run ended
+                "DELETE FROM waiting_since WHERE run_id = ? AND waiting_id NOT IN (SELECT value FROM json_each(?))",
+                run_id, listed,
+            )
+            await self.sql(  # one it lists for the first time starts waiting now
+                "INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), listed
+            )
         return written
 ```
 
@@ -433,3 +448,16 @@ async def print_events(run_id: str) -> None:
 ```
 
 Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
+
+A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Call the store-only methods, then `resume_here(worker, run_id)` from `conductor_providers.fastapi.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
+
+```python
+from conductor_providers.fastapi.testing import resume_here
+
+
+async def approve_in_a_test(graph: GraphRecord, inputs: dict[str, object]) -> RunView:
+    stored = await worker.create(graph, inputs, {"user": "anna"}, allows=lambda metadata: True)
+    waiting = await resume_here(worker, stored.id)  # the run asks; nothing is committed
+    await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
+    return await resume_here(worker, stored.id)  # complete
+```

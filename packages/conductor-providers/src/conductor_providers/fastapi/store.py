@@ -52,6 +52,13 @@ class StoredRun:
     them in any form that reads back as the same JSON value, such as a Postgres ``jsonb`` column, which orders keys and
     spaces its own way: the router and conductor parse them, and never compare or hash the text itself.
 
+    The ten columns are what the worker reads and writes, and the host owns the table they are in, which may hold
+    columns of its own. How it keeps ``metadata`` is its own business: a projection of typed columns of its own, such
+    as a SELECT expression or a view, is fine, so long as ``get`` and ``expired`` give the JSON value ``create`` was
+    given. Once a run is ``complete`` or ``declined``, the host may move its ``run`` to other storage, so long as
+    ``get`` still gives it: ``Worker.again`` and ``previous=`` load it, and fail with ``saved_run_unreadable``
+    otherwise. A reader of ``outcome`` never needs it.
+
     Attributes:
         id: The run's id.
         graph: The ``GraphRecord`` the run is of, as JSON.
@@ -136,12 +143,18 @@ class RunChanges(TypedDict, total=False):
 class RunStore(Protocol):
     """What the runs router needs of a database. Each method is one statement, and none holds a lock across calls.
 
+    Run each at READ COMMITTED; an ``update`` with an event is one transaction. The ``rev`` compare-and-set already
+    makes every write correct. Under SERIALIZABLE, a race the compare-and-set would settle with ``False`` reaches the
+    worker as ``StoreFailedError`` instead, and the run waits for its lease to run out. So never run the worker's
+    store connection inside a SERIALIZABLE transaction of the host's.
+
     A host never removes a run whose ``status`` is ``running``: its worker and its followers read it again and
     take it to be there. Removing runs that stopped running, such as old ones, is the host's own.
 
     A method raises only when the database fails: the router takes an exception for an outage and waits for the
     run's lease to run out. ``conductor_providers.fastapi.testing.check_run_store(store)`` checks a store against
-    everything written here.
+    everything written here that can be seen from outside: not the isolation level, but that calls sent at once, as
+    racing workers send them, don't raise.
     """
 
     async def create(self, run: StoredRun) -> None:
