@@ -570,17 +570,39 @@ class Worker(Generic[M, X]):
         """Go on with every run whose lease ran out: its worker died or handed it back, or it was just stored and
         nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged and left for
         the next call, and the others are taken."""
-        for row in await self._store.expired(time.time()):
+        for row in await self._due():
+            try:
+                await self._claim(row, row.state)
+            except Exception:
+                log.exception(
+                    "run %s, whose lease ran out, was not taken over; the next sweep tries again",
+                    row.stored.id,
+                    extra={"run_id": row.stored.id},
+                )
+
+    async def _resume_here(self, run_id: str) -> None:
+        """Take one run as the sweep takes it, and resume it in the caller's own task until it is let go or taken.
+
+        It is ``testing.resume_here``'s: no background task, no sweep and no lease renewal, so a test whose store
+        never commits can run a run end to end. A run the sweep wouldn't take is left as it is. It needs no
+        ``serving()``, since it hands nothing back and leaves no run behind it.
+
+        Raises:
+            StoreFailedError: A method of the host's store raised.
+        """
+        due = next((row for row in await self._due() if row.stored.id == run_id), None)
+        taken = None if due is None else await self._take(due, due.state)
+        if taken is not None:
+            await HeldRun(self._store, taken, self._settings).make_resume_calls()
+
+    async def _due(self) -> list[RunRow[M]]:
+        """The runs a sweep takes: those whose lease ran out, that this worker isn't resuming and that aren't held."""
+        return [
+            row
+            for row in await self._store.expired(time.time())
             # a held run is never expired; this guards against a store whose expired gives one anyway
-            if row.stored.id not in self._held and not row.held:
-                try:
-                    await self._claim(row, row.state)
-                except Exception:
-                    log.exception(
-                        "run %s, whose lease ran out, was not taken over; the next sweep tries again",
-                        row.stored.id,
-                        extra={"run_id": row.stored.id},
-                    )
+            if row.stored.id not in self._held and not row.held
+        ]
 
     @asynccontextmanager
     async def serving(self) -> AsyncGenerator[None]:
@@ -756,10 +778,27 @@ class Worker(Generic[M, X]):
             RuntimeError: The worker has never served.
         """
         self._check_served()
-        written = await self._store.update(row, holds=True, state=state, run=changed)
+        written = await self._take(row, state, changed=changed)
         if written is not None:
             self._resume_in_background(written)
         return written
+
+    async def _take(
+        self, row: RunRow[M], state: RunState, *, changed: str | None = None
+    ) -> RunRow[M] | None:
+        """Write that this worker holds a run, if it is still at the ``rev`` read: the one way a run is taken, for a
+        resume call in the background (``_claim``) or in the caller's task (``_resume_here``).
+
+        Args:
+            row: The run's row as read.
+            state: The state the row takes; its ``status`` and ``state`` are written from it.
+            changed: The run as the call changed it, as JSON; the row's ``run`` then. Left out, the row keeps the
+                run it has.
+
+        Returns:
+            The row as written; ``None`` when another call wrote it first.
+        """
+        return await self._store.update(row, holds=True, state=state, run=changed)
 
     def _stop_if_asked(self, row: RunRow[M]) -> None:
         """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to
