@@ -110,7 +110,7 @@ class HeldRun:
     ) -> None:
         self.run_id = row.stored.id
         # what each of its log records carries, so a host's handler can show the run's id
-        self._run_id = {"run_id": self.run_id}
+        self._log_extra = {"run_id": self.run_id}
         self._store = store
         self._settings = settings
         # the row as last read or written
@@ -150,14 +150,14 @@ class HeldRun:
             log.exception(
                 "the store raised while run %s was resumed; a worker resumes the run once its lease runs out",
                 self.run_id,
-                extra=self._run_id,
+                extra=self._log_extra,
             )
         except Exception:
             self._stop.set()
             log.exception(
                 "the worker stopped resuming run %s, and left it as the store has it; read its row to see why",
                 self.run_id,
-                extra=self._run_id,
+                extra=self._log_extra,
             )
         finally:
             renewing.cancel()
@@ -238,11 +238,11 @@ class HeldRun:
                 self.run_id,
                 every,
                 exc_info=True,
-                extra=self._run_id,
+                extra=self._log_extra,
             )
             cause: Problem = refusal.problems[0]  # a cause is one problem; the log has them all
         except Exception as error:
-            log.exception("resuming run %s failed", self.run_id, extra=self._run_id)
+            log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             cause = raised_outside_a_node(error=type(error).__name__)
         return None, (cause, last)
 
@@ -318,14 +318,14 @@ class HeldRun:
                 log.error(
                     "the store did not answer a renewal of the lease of run %s; the next is made at once",
                     self.run_id,
-                    extra=self._run_id,
+                    extra=self._log_extra,
                 )
                 wait = 0.0
             except StoreFailedError:
                 log.exception(
                     "the lease of run %s was not renewed; the next renewal tries again",
                     self.run_id,
-                    extra=self._run_id,
+                    extra=self._log_extra,
                 )
 
     async def _write(
