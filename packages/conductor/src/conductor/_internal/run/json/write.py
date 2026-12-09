@@ -1,5 +1,6 @@
-"""Writes a run as JSON (``run_to_json``), a complete run's graph outputs as JSON (``outputs_to_json``), and the
-outputs a person's answer gave one call (``answer_to_json``).
+"""Writes a run as JSON (``run_to_json``), a complete run's graph outputs as JSON (``outputs_to_json``), every
+node's outputs so far as JSON (``results_to_json``), and the outputs a person's answer gave one call
+(``answer_to_json``).
 
 ``saved_run`` turns the run into an instance of its graph's codec, the subclass of ``SavedRun`` made for the
 graph. That instance then writes itself as text. This package is the run's own JSON form, so it reads every field
@@ -12,9 +13,11 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, assert_never
 
 import pydantic_core
+from pydantic import JsonValue
 from pydantic_core import PydanticSerializationError
 
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath, place_text
+from conductor._internal.graph import Edge
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, call_problems
 from conductor._internal.types import Type
@@ -22,6 +25,7 @@ from conductor._internal.types import Type
 from ..blueprint import BlueprintFunctionNode
 from ..outcome import Done, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
+from ..results import result_edges
 from .codec import saved_type
 from .type import (
     SAVED_DONE,
@@ -72,25 +76,68 @@ def outputs_to_json(run: Run) -> str:
         InvalidCallError: ``run_not_complete`` if the run isn't complete. ``run_unwritable``, naming the output, if a
             value can't be written as JSON.
     """
-    written = {}
-    for text, value in run.outputs.items():
-        edge = run.graph._edge_reading(text)
-        function = run.graph._blueprint.function_nodes[edge.node]
-        hint: Any = saved_type(function.compiled_node.outputs[edge.output]).hint
-        # one list, or None in its place, for each loop the function node is inside
-        for _ in function.loops:
-            hint = list[hint] | None
-        try:
-            written[text] = Type(hint).to_json(value)
-        except PydanticSerializationError:
-            raise InvalidCallError(
-                [
-                    call_problems.run_unwritable(
-                        "outputs", text, where=text, reason="a value has no JSON form"
-                    )
-                ]
-            ) from None
+    graph = run.graph
+    written = {
+        name: _shown_as_json(run, graph._edge_reading(name), value, ("outputs", name), name)
+        for name, value in run.outputs.items()
+    }
     return pydantic_core.to_json(written).decode()
+
+
+def results_to_json(run: Run) -> str:
+    """Returns every node's outputs so far (``run.results``) as JSON text, by node id and output name.
+
+    For the README run, it starts ``{"lines":{"result":["a","b","c"]},"shout":{"result":["A!","B!","C!"]},``. Each
+    value is written by its output's type, as ``outputs_to_json`` writes a graph output. A value ``run.results``
+    shows as ``None`` is ``null``.
+
+    Raises:
+        InvalidCallError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
+    """
+    results = run.results
+    written = {
+        node_id: {
+            output: _shown_as_json(
+                run,
+                edge,
+                results[node_id][output],
+                ("results", node_id, output),
+                place_text((node_id,), output),
+            )
+            for output, edge in edges.items()
+        }
+        for node_id, edges in result_edges(run.graph)
+    }
+    return pydantic_core.to_json(written).decode()
+
+
+def _shown_as_json(run: Run, edge: Edge, value: Any, loc: tuple[str, ...], where: str) -> JsonValue:
+    """Returns one output, as ``run.results`` shows it, as JSON data written by the output's type.
+
+    The type is the one a saved run writes a call's value by (``saved_type``), in one list, or ``None`` in its
+    place, for each loop the function node behind the output is inside. So ``shout.result``, a ``str`` called once
+    per line, is written as a ``list[str | None] | None``.
+
+    Args:
+        run: The run.
+        edge: The edge that reads the whole output (``edge_reading``).
+        value: The output as ``run.results`` or ``run.outputs`` shows it.
+        loc: Where a ``run_unwritable`` problem says the value is.
+        where: The same place as one text.
+
+    Raises:
+        InvalidCallError: ``run_unwritable`` if the value can't be written as JSON.
+    """
+    function = run.graph._blueprint.function_nodes[edge.node]
+    hint: Any = saved_type(function.compiled_node.outputs[edge.output]).hint
+    for _ in function.loops:
+        hint = list[hint] | None
+    try:
+        return Type(hint).to_json(value)
+    except PydanticSerializationError:
+        raise InvalidCallError(
+            [call_problems.run_unwritable(*loc, where=where, reason="a value has no JSON form")]
+        ) from None
 
 
 def saved_run(run: Run) -> SavedRun:

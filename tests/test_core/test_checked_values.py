@@ -550,7 +550,11 @@ def test_skipped_inside_a_returned_value_is_refused_when_the_run_is_saved(return
     run = _returning(returned, return_type)
     assert run.status == "complete"
 
-    for save, where in ((run.to_json, "g.result"), (run.outputs_to_json, "result")):
+    for save, where in (
+        (run.to_json, "g.result"),
+        (run.outputs_to_json, "result"),
+        (run.results_to_json, "g.result"),
+    ):
         with pytest.raises(InvalidCallError) as refused:
             save()
         (problem,) = refused.value.problems

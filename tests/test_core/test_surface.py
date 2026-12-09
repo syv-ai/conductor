@@ -946,3 +946,18 @@ def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():
     for record in (RegistryDescription, GraphDescription):
         assert "json_schema" in json.dumps(record.model_json_schema(mode="serialization"))
     assert RegistryDescription.model_validate_json(described.model_dump_json()) == described
+
+
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_every_component_of_a_record_or_description_schema_is_a_public_name(mode: Any):
+    """A host's OpenAPI names each part of the graph record and of a description by its class, so each is a class
+    the host can import. ``JsonValue`` is pydantic's own."""
+    from conductor import GraphDescription, GraphRecord, RegistryDescription
+
+    for record in (GraphRecord, GraphDescription, RegistryDescription):
+        components = set(record.model_json_schema(mode=mode)["$defs"]) - {"JsonValue"}
+        assert components <= set(conductor.__all__), record
+    for record in (GraphRecord, GraphDescription):
+        properties = record.model_json_schema(mode=mode)["properties"]
+        for keyed_by_name in ("nodes", "inputs", "outputs"):
+            assert properties[keyed_by_name]["propertyNames"] == {"$ref": "#/$defs/Name"}

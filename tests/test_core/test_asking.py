@@ -2267,6 +2267,8 @@ def test_a_question_record_is_json_a_host_draws_from_with_no_graph_loaded():
     )  # Where the call is, then a fingerprint of its question.
     assert written == {
         "loc": ["q"],
+        "node": "assign",
+        "version": 1,
         "prompt": "Who takes T-1?",
         "inputs": {"ticket": "T-1"},
         "questions": [
@@ -2595,6 +2597,49 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
     ] == [("both/q", ("both", "q"), ["result"]), ("both/q2", ("both", "q2"), ["result"])]
     done = run.with_answers({w.id: "yes" for w in run.waiting}).resume()
     assert done.outputs == {"first": "yes", "second": "yes"}
+
+
+def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory_and_read_back():
+    """A ``Question`` names the node definition that raised ``Ask``, and its version, whatever the node's id in the
+    graph and the subgraph it is inside. So ``run.waiting`` and ``run.asked`` say which kind of question it is, the
+    same in memory and read back. A ``Waiting`` written as JSON without them, as conductor 2.0 wrote it, still reads,
+    with ``None`` for each."""
+
+    @node("vet", title="Vet", description="For a test.", asks=True, version=3)
+    def vet(text: str) -> bool:
+        raise Ask(f"{text}?")
+
+    registry = registry_of(
+        vet,
+        subgraph("vetting", title="Vetting", description="For a test.")(
+            GraphRecord.model_validate(
+                {
+                    "inputs": {"text": {}},
+                    "nodes": {
+                        "check": {
+                            "node": "vet",
+                            "version": 3,
+                            "inputs": {"text": {"graph_input": "text"}},
+                        }
+                    },
+                    "outputs": {"ok": {"node": "check", "output": "result"}},
+                }
+            )
+        ),
+    )
+    graph = Graph.compile(make_graph(registry["vetting"]), registry)
+    run = graph.run({"text": "a"})
+
+    (waiting,) = run.waiting
+    assert (waiting.loc, waiting.node, waiting.version) == (("vetting", "check"), "vet", 3)
+    answered = Run.from_json(run.with_answers(waiting, True).to_json(), graph)
+    (asked,) = answered.asked
+    assert (asked.question.node, asked.question.version) == ("vet", 3)
+
+    written = waiting.model_dump(mode="json")
+    del written["node"], written["version"]
+    read = Waiting.model_validate(written)
+    assert (read.id, read.node, read.version) == (waiting.id, None, None)
 
 
 def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_names():

@@ -394,7 +394,7 @@ A graph record is a graph as data. A graph declares what it takes and what it re
 
 - `GraphInputRecord(default=)` is one graph input, declared once under `inputs`: `{}`, or `{"default": v}` for one a caller may leave out. A graph output is declared under `outputs`. Used as a subgraph, these are the node's inputs and outputs.
 - `NodeRecord(node=, version=1, inputs=, off=False, display=)` is one node of the graph. `node` is the id of the node it uses. Empty fields, a `version` of 1 and an `off` of `false` are left out when it is saved.
-- Each input's entry is one of three kinds, and the one key its JSON has says which: `{"constant": v}`, `{"graph_input": name}` or `{"sources": [{"node", "output", "field"?}, ...]}`. `InputEntry` is the type of an entry, the union of the three. It is a type alias, so it can't be called or used with `isinstance`: a record reads an entry from its JSON, `NodeRecord(node=..., inputs={"text": {"constant": "x"}})` or `GraphRecord.model_validate(data)`, and `make_graph` writes entries for you. Read one's kind by its key in `record.model_dump(mode="json")`.
+- Each input's entry is one of three kinds, and the one key its JSON has says which: `{"constant": v}`, `{"graph_input": name}` or `{"sources": [{"node", "output", "field"?}, ...]}`. `InputEntry` is the type of an entry, the union of the three classes `ConstantEntry`, `GraphInputEntry` and `SourcesEntry`, each also a component of its own in the record's JSON schema. `InputEntry` is a type alias, so it can't be called or used with `isinstance`: a record reads an entry from its JSON, `NodeRecord(node=..., inputs={"text": {"constant": "x"}})` or `GraphRecord.model_validate(data)`, and `make_graph` writes entries for you. Tell an entry's kind with `isinstance` against its class, or by its key in `record.model_dump(mode="json")`.
 - A dict of the same shape is read too: `GraphRecord.model_validate(data)`.
 - Constants, defaults and a node's `display` are JSON values. `make_graph` writes a Python value as its JSON, as a caller's value for an `Any` input is written ("Starting a run"): a date as its ISO text, an enum as its value, and a host's object by its own schema. So a record equals what its JSON reads back as. A float that isn't finite is refused, by `make_graph` with `finite_number` ("Starting a run"), and by a record built with one in it.
 - A value with no JSON form is `invalid_value` at the call, with `no_json_form` in `ctx.errors`. A `polars.DataFrame` is one: give a table as a list of rows instead.
@@ -778,6 +778,7 @@ again = Run.from_json(finished.to_json(), approving)           # a run is JSON
 
 - `id`, such as `approve@1~3fa2c0d1`: the node's id, then `@` and a number for each item it was called for, from the outside in, then `~` and a fingerprint of the call. A node that runs once is `approve` alone before the `~`. Inside a subgraph, the nodes are joined by `/`, each with the item index of its own loop: `review@0/approve@1~...`. The fingerprint is a hash of the call's fingerprint, the one reuse matches calls by (see "Running again"), and of the node's code fingerprint now. The call's fingerprint is taken once, when the call is made, from the node's code fingerprint, the call's inputs and the call's item in every loop it is inside, and the run keeps it with the call. So an id follows its item when items move, and stays the same on every run of the same graph and code, a saved run read back too. A call whose inputs or items JSON can't write has no fingerprint: its id is the call alone, with no `~` part, and it is never reused. The code fingerprint covers the node's `@node` id and version, its code (with the definitions of its own package it uses, "What the code covers" in "Running again"), the name and type of each input and output (limits and choices included), which outputs are branches, the loops it runs in (inside a subgraph, the loops around the subgraph node too) and `asks`. So a new version, or a port of another type, gives a new id even when the code is the same. The `Ask`'s prompt, choices and default are not in it.
 - `loc`: the node, then its item, as a problem's `loc`.
+- `node` and `version`: the node definition that asked, by its `@node` id and version. Inside a subgraph it is the node inside that raised `Ask`, never the subgraph. So a host tells which kind of question it is without the graph. Each is `None` only in JSON written before 2.1, such as a `Waiting` a host stored from conductor 2.0; conductor always fills them in. Such a `Waiting` is not equal to the live one, so compare questions by `id`.
 - `prompt`.
 - `inputs`: what the call received, as JSON.
 - `questions`, one per output. Each is the `PortDescription` `describe()` writes for the output (`name`, `title`, `is_series`, `type`, `json_schema`, `required`, ...). A question is titled as `describe()` titles its output: `Param(title=)` on the return type, else `None`.
@@ -813,7 +814,7 @@ again = Run.from_json(finished.to_json(), approving)           # a run is JSON
 
 **What a person was shown, and what they replied.** `run.asked` lists every call a person answered or declined, as a host keeps it for its records, such as an audit of who decided what on which proposal. Each entry is an `Asked`:
 
-- `question`: what the person was shown, a `Question`: the call's `loc`, the `Ask`'s `prompt`, its choices and default (a proposal, such as an LLM's draft) in `questions`, and the call's `inputs`. A `Waiting` is the same `Question` with the `id` to answer it by; a record has no id, since its call was answered or declined already. A record is never an answer's target.
+- `question`: what the person was shown, a `Question`: the call's `loc`, the `node` and `version` that asked, the `Ask`'s `prompt`, its choices and default (a proposal, such as an LLM's draft) in `questions`, and the call's `inputs`. A `Waiting` is the same `Question` with the `id` to answer it by; a record has no id, since its call was answered or declined already. A record is never an answer's target.
 - `answer`: the outputs the answer gave, by output name, as JSON, the way a saved run writes them: `{"result": true}` for a node of one output. A branch the answer left out isn't named. `None` for a decline.
 - `reason`: a decline's reason, else `None`.
 
@@ -1146,7 +1147,7 @@ A description whose parts contradict each other is refused: `loops` without `is_
 - A subgraph's palette entry lists the ports it offers only in `registry.describe()`, which has the nodes its graph uses. A subgraph's definition has no `describe()`.
 - Its inputs, outputs and `asks` are those of its own graph, compiled on the registry's nodes: `graph.inputs`, `graph.outputs` and `graph.asks`.
 - A subgraph whose graph has problems on the registry's nodes, such as a node the registry doesn't have yet, has no ports to offer, and `registry.describe()` leaves it out, with one warning on the `conductor` logger naming the subgraph and its problems' codes. `check_registry` reports it as one `subgraph_broken` for each of its graph's problems, and a graph that uses it gets them too.
-- `graph.describe()` is a `GraphDescription`. Each input of a node is its `PortDescription`, as `port`, beside its `source`. Each graph input is its `PortDescription`.
+- `graph.describe()` is a `GraphDescription`. Each node is a `GraphNodeDescription`, and each input of a node a `NodeInputDescription`: its `PortDescription`, as `port`, beside its `source`. Each graph input is its `PortDescription`.
 - Each of these is a host's response model as it is, and `model_dump(mode="json")` writes it.
 
 ## API Reference
@@ -1158,6 +1159,8 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 <!-- names: conductor -->
 
 `NodeDefinition` is `FunctionDefinition | SubgraphDefinition`, and `RunStatus` is every status a run can have.
+
+`Name` is the type of a node id and of the name of an input, an output, a graph input or a graph output: text that isn't empty and has none of `.`, `/`, `@` and `~`, since places are written with them. A record refuses other text as `not_a_name`, and so does a host's own model with a `Name` field; a value that isn't text is pydantic's `string_type`. Its JSON schema is a component of its own, `Name`, which is `{"type": "string", "pattern": "^[^.\\/@~]+$"}` as JSON: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike. A record's mappings keyed by name refer to it as their `propertyNames`.
 
 `NodeRegistry(*, category="", tags=(), extra={}, types=(), context_type=None)` holds a set of nodes.
 
@@ -1196,6 +1199,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 - `run.to_json()` and `Run.from_json(saved, graph)` (see "Saving a run").
 - `run.outputs_to_json()` is a complete run's `outputs` as JSON. Each is written by its output's type, as a save writes it: a table as its columns, a float that isn't finite as its text, a host's type by its own schema. A value with no JSON form is `run_unwritable`, naming the output.
+- `run.results_to_json()` is `run.results` as JSON, by node id and output name, on a run of any status. Each value is written by its output's type, as `outputs_to_json` writes it: a node called per item is a list with one entry per item, each written by the type, as in `run.results` ("Results"). Where `run.results` shows `None`, it writes `null`: a call not made yet, waiting, failed, skipped or not made for a `None` input, as a saved run has no value for it. A value with no JSON form is `run_unwritable`, naming the node and output, as `shout.result`.
 
 **How far a run is.** `run.progress` is a `RunProgress`. It is worked out from the run's outcomes each time it is read. So a run read back with `Run.from_json` in another process has the same progress, and none of it is saved.
 
@@ -1223,7 +1227,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 - Where no item could have a value, because the series was never returned, the list is `None`. That is when there was a `None` outside the loop, or a skipped branch. Until the series is returned there is nothing so far, which is `None` too.
 - A value outside the loop that isn't there yet, such as a question still waiting, is no `None`. Once the series is returned, each item shows `None` until its call has an outcome, a branch's outputs too.
 - So a host tells "nothing was tried" (`None`) from "tried, and none" (`[]`).
-- A node called per item of a list that is itself made per item shows a list of lists. An outer item whose inner list was never made is `None`. Say three documents are split into lines, and the second document is `None`, so it is never split. Then the lines show `[["A", "B"], None, ["C"]]`. An empty second document shows `[["A", "B"], [], ["C"]]`. `outputs_to_json` writes the same shape.
+- A node called per item of a list that is itself made per item shows a list of lists. An outer item whose inner list was never made is `None`. Say three documents are split into lines, and the second document is `None`, so it is never split. Then the lines show `[["A", "B"], None, ["C"]]`. An empty second document shows `[["A", "B"], [], ["C"]]`. `outputs_to_json` and `results_to_json` write the same shape.
 
 **The rest of a run.**
 

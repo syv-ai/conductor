@@ -9,10 +9,11 @@ there yet is shown as ``None``, so ``run.results`` works whatever the run's stat
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath
-from conductor._internal.graph import CollectingInput, Graph
+from conductor._internal.graph import CollectingInput, Edge, Graph
 from conductor._internal.series import StoredSeries
 from conductor._internal.types import UnreadableFieldError
 
@@ -26,13 +27,25 @@ def results_of(graph: Graph[Any], outcomes: RunOutcomes) -> dict[str, dict[str, 
     output name."""
     reader = DisplayReader.sharing(outcomes)
     return {
-        n: {
-            o: reader.display_value(edge.node, edge.output)
-            for o in compiled_node.outputs
-            for edge in [compiled_node.edge_reading(o)]
+        node_id: {
+            output: reader.display_value(edge.node, edge.output) for output, edge in edges.items()
         }
-        for n, compiled_node in graph._nodes.items()
+        for node_id, edges in result_edges(graph)
     }
+
+
+def result_edges(graph: Graph[Any]) -> Iterator[tuple[str, dict[str, Edge]]]:
+    """Yields each node of ``graph`` with the edge that reads the whole of each of its outputs, in node order.
+
+    It is the shape of ``run.results``: by node id, then by output name. For the README graph it yields
+    ``("lines", {"result": <edge from lines.result>})`` first. Each edge names the function node that returns the
+    value, a subgraph node's inner node too (``edge_reading``).
+    """
+    for node_id, compiled_node in graph._nodes.items():
+        yield (
+            node_id,
+            {output: compiled_node.edge_reading(output) for output in compiled_node.outputs},
+        )
 
 
 def outputs_of(graph: Graph[Any], outcomes: RunOutcomes) -> dict[str, Any]:
