@@ -9,6 +9,7 @@ the record doesn't have, that is a problem of the graph, in ``graph.problems``. 
 """
 
 import json
+import re
 from collections import UserList, deque
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -21,6 +22,7 @@ from conductor import (
     GraphInputRecord,
     GraphRecord,
     InvalidCallError,
+    Name,
     NodeRecord,
     Param,
     Run,
@@ -32,7 +34,7 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import MISSING, ValidationError
+from pydantic import MISSING, BaseModel, ValidationError
 
 from tests.test_core.nodes import input_entry, printed_in_processes, registry_of
 
@@ -308,6 +310,34 @@ def test_the_json_schema_gives_an_input_one_entry_of_a_constant_a_graph_input_or
     assert list(schema["$defs"]["GraphInputRecord"]["properties"]) == ["default"]
     assert "required" not in schema["$defs"]["GraphInputRecord"]
     assert schema["$defs"]["Source"]["required"] == ["node", "output"]
+    assert schema["properties"]["nodes"]["propertyNames"] == {"$ref": "#/$defs/Name"}
+
+
+def test_a_name_checks_a_hosts_own_field_by_the_records_rule_and_its_json_schema_says_the_rule():
+    """``Name`` is the type of every node id and port name in a record. A host's own model that uses it refuses
+    other text as ``not_a_name``, as a record does, and its JSON schema is one ``Name`` component with the rule as
+    its ``pattern``, which a client checks a name by as Python does."""
+
+    class Step(BaseModel):
+        node_id: Name
+
+    pattern = Step.model_json_schema()["$defs"]["Name"]["pattern"]
+    for text, is_a_name in (
+        ("shout", True),
+        ("text-split", True),
+        ("a.b", False),
+        ("loud/shout", False),
+        ("approve@1", False),
+        ("approve~3fa2", False),
+        ("", False),
+    ):
+        assert (re.match(pattern, text) is not None) is is_a_name, text
+        if is_a_name:
+            assert Step(node_id=text).node_id == text
+            continue
+        with pytest.raises(ValidationError) as refused:
+            Step(node_id=text)
+        assert [error["type"] for error in refused.value.errors()] == ["not_a_name"]
 
 
 def test_the_order_of_an_inputs_sources_never_tells_two_records_apart():

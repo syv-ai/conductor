@@ -944,5 +944,8 @@ def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():
         GraphDescription,
     )
     for record in (RegistryDescription, GraphDescription):
-        assert "json_schema" in json.dumps(record.model_json_schema(mode="serialization"))
+        schema = record.model_json_schema(mode="serialization")
+        assert "json_schema" in json.dumps(schema)
+        # a host's OpenAPI names each part by its class, so each is one a host can import; JsonValue is pydantic's
+        assert set(schema["$defs"]) - {"JsonValue"} <= set(conductor.__all__)
     assert RegistryDescription.model_validate_json(described.model_dump_json()) == described
