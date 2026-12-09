@@ -17,9 +17,11 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from conductor import GraphRecord, InvalidCallError, NodeRegistry
-from conductor_providers.fastapi import RunOutcome, RunWrite, StoredRun, Worker
+from conductor import Ask, GraphRecord, InvalidCallError, NodeRegistry, make_graph
+from conductor_providers.fastapi import RunOutcome, RunWrite, StoredRun, Worker, run_router
 from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient, Response
 from pytest import MonkeyPatch
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
@@ -176,18 +178,11 @@ async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_
     await worker.cancel(run_id, allows=EVERY_RUN, resume=False)
 
     assert not store.apply(run_id, worker.writes.decline(read, waiting_id))
-    # read again, the run is running with a cancel asked, so the decline is queued
-    _applied(store, run_id, worker.writes.decline(store.rows[run_id], waiting_id))
-    queued = store.state(run_id)
-    assert (
-        queued["status"],
-        queued["cancel_asked"],
-        [reply["kind"] for reply in queued["queued"]],
-    ) == (
-        "running",
-        True,
-        ["decline"],
-    )
+    # read again: the run is running with a cancel asked, and no worker holds it, so it takes the decline at once
+    again = worker.writes.decline(store.rows[run_id], waiting_id)
+    assert again != worker.writes.decline(read, waiting_id)
+    _applied(store, run_id, again)
+    assert (store.state(run_id)["status"], store.state(run_id)["queued"]) == ("declined", [])
 
 
 async def test_a_write_that_changes_nothing_is_none() -> None:
@@ -336,6 +331,129 @@ async def test_a_resume_of_a_held_run_on_a_worker_that_never_served_returns_it_a
     with pytest.raises(RuntimeError, match=r"serving\(\)"):
         await worker.admit(held.id, allows=EVERY_RUN)
     assert store.rows[held.id].lease_until is None  # refused before anything was written
+
+
+async def test_a_resume_with_start_false_holds_a_run_that_ended_early_and_takes_no_running_run() -> (
+    None
+):
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+    await worker.cancel(run_id, allows=EVERY_RUN)
+
+    held = await worker.resume(run_id, allows=EVERY_RUN, start=False)
+
+    row = store.rows[run_id]
+    assert (held.status, held.admitted, row.owner, row.lease_until) == (
+        "running",
+        False,
+        None,
+        None,
+    )
+    # a running run is left as it is, admitted or not
+    assert await worker.resume(run_id, allows=EVERY_RUN, start=False) == held
+    await worker.admit(run_id, allows=EVERY_RUN, resume=False)
+    assert (await worker.resume(run_id, allows=EVERY_RUN, start=False)).admitted
+    assert store.rows[run_id].owner is None
+
+
+def _two_questions() -> tuple[NodeRegistry[Any], GraphRecord]:
+    """A graph whose two nodes each ask a question in its first resume call, and a third that takes the first answer."""
+    registry: NodeRegistry[Any] = NodeRegistry()
+
+    @registry.node("first", title="First", description="For a test.", asks=True)
+    def first(a: str) -> bool:
+        raise Ask("First?")
+
+    @registry.node("second", title="Second", description="For a test.", asks=True)
+    def second(b: str) -> bool:
+        raise Ask("Second?")
+
+    @registry.node("after", title="After", description="For a test.")
+    def after(ok: bool) -> bool:
+        return ok
+
+    return registry, make_graph(
+        first,
+        second,
+        after,
+        edges=[("first.result", "after.ok")],
+        outputs={"second": "second.result", "after": "after.result"},
+    )
+
+
+async def test_an_answer_worked_out_before_an_admit_misses_and_is_taken_at_once_by_the_admitted_run() -> (
+    None
+):
+    registry, graph = _two_questions()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        created = await worker.create(graph, {"a": "x", "b": "y"}, ANNA, allows=EVERY_RUN)
+        await worker.resume(created.id, allows=EVERY_RUN)
+        first, second = (await store.ended(created.id)).waiting
+    run_id = created.id
+    _applied(store, run_id, worker.writes.answer(store.rows[run_id], {first.id: True}, start=False))
+    read = store.rows[run_id]
+
+    answered = worker.writes.answer(read, {second.id: False})
+    _applied(store, run_id, worker.writes.admit(read))
+    assert answered is not None and not store.apply(run_id, answered)
+
+    # read again: the run is admitted and no worker holds it, so it takes the answer at once, and stays admitted
+    _applied(store, run_id, worker.writes.answer(store.rows[run_id], {second.id: False}))
+    row = store.rows[run_id]
+    assert (row.status, row.owner, row.lease_until, store.state(run_id)["queued"]) == (
+        "running",
+        None,
+        0.0,
+        [],
+    )
+    assert RunOutcome.model_validate_json(row.outcome).waiting == []
+
+
+async def test_a_router_with_start_false_starts_no_run_on_any_route() -> None:
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    app = FastAPI()
+    app.include_router(
+        run_router(worker, metadata=lambda: ANNA, run_filter=lambda: EVERY_RUN, start=False)
+    )
+
+    def held(view: Response) -> bool:
+        row = store.rows[view.json()["id"]]
+        return not view.json()["admitted"] and (row.owner, row.lease_until) == (None, None)
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client,
+    ):
+        created = await client.post(
+            "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
+        )
+        run_id = created.json()["id"]
+        assert held(created)
+        await store.swept.wait()
+        assert held(await client.post(f"/runs/{run_id}/resume", json={}))
+
+        await worker.admit(run_id, allows=EVERY_RUN)
+        assert (await store.ended(run_id)).status == "waiting"
+        assert held(await client.post(f"/runs/{run_id}/answers", json={waiting_id: True}))
+
+        # a held run's cancel ends it at once; a resume through the router holds it again, rather than going on
+        cancelled = await client.post(f"/runs/{run_id}/cancel")
+        assert cancelled.json()["status"] == "cancelled"
+        assert held(await client.post(f"/runs/{run_id}/resume", json={}))
+
+        again = await client.post(f"/runs/{run_id}/again", json={})
+        assert again.status_code == 202 and held(again)
+        await store.swept.wait()
+        assert held(await client.get(f"/runs/{again.json()['id']}"))
 
 
 async def test_resume_here_refuses_a_held_run_until_it_is_admitted() -> None:

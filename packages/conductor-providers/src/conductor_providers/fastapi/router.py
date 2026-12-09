@@ -101,6 +101,7 @@ def run_router(
     *,
     metadata: Callable[..., M],
     run_filter: Callable[..., Callable[[M], bool]],
+    start: bool = True,
 ) -> APIRouter:
     """The runs routes over ``worker``; mount them with ``app.include_router(...)``.
 
@@ -118,6 +119,9 @@ def run_router(
         run_filter: A FastAPI dependency giving, for this request, a test of a run's metadata: whether the
             request may read and act on that run. ``lambda metadata: metadata["user"] == user.id`` lets a person
             see only their own runs. A run it turns away is a 404, as one that isn't there.
+        start: Whether the routes start the runs they make running. ``False`` stores every one held: ``POST /runs``,
+            ``again``, ``answers`` and ``resume`` pass it on, so no route starts a run, and you admit each with
+            ``worker.admit`` under limits of your own (provisional).
 
     Returns:
         The router, whose lifespan runs the worker.
@@ -165,9 +169,9 @@ def run_router(
         """Start a run of any graph. This is an author's route, so guard it with a dependency of your own."""
         sent = StartRun.read(await request.body())
         created = await worker.create(
-            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
+            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows, start=start
         )
-        return await worker.resume(created.id, allows=allows)
+        return await worker.resume(created.id, allows=allows, start=start)
 
     @router.post("/estimate", openapi_extra=start_body, responses=_refusals(no_such_run))
     async def estimate_run(
@@ -218,7 +222,7 @@ def run_router(
         """Answer what waits by its ids, whatever the run's status: the run goes on with them, and an answer it refuses
         is a 422, such as any answer to a ``declined`` run; while the run is running, the answers are queued until it
         stops, and one it refuses then is in its ``refused``."""
-        return await worker.answer(run_id, answers, allows=allows)
+        return await worker.answer(run_id, answers, allows=allows, start=start)
 
     @router.post("/runs/{run_id}/declines", status_code=202, responses=_refusals(no_such_run))
     async def decline_run(
@@ -244,7 +248,7 @@ def run_router(
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
         the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet is
         started. A ``declined`` run has ended for good, and is refused."""
-        return await worker.resume(run_id, body.max_items, allows=allows)
+        return await worker.resume(run_id, body.max_items, allows=allows, start=start)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
     async def run_again(
@@ -260,8 +264,8 @@ def run_router(
     ) -> RunView:
         """A new run with these inputs changed, of this request's own and on its own nodes. A call that gets what it
         got before isn't made again."""
-        again = await worker.again(run_id, inputs, requester, allows=allows)
-        return await worker.resume(again.id, allows=allows)
+        again = await worker.again(run_id, inputs, requester, allows=allows, start=start)
+        return await worker.resume(again.id, allows=allows, start=start)
 
     @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
     async def cancel_run(

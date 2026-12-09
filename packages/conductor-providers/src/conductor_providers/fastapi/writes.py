@@ -38,7 +38,7 @@ class HostWrites(Generic[M]):
     """The writes a host makes to a run's row in its own transaction, as functions with no I/O (provisional).
 
     The worker makes it, with its own ``nodes_for``, ``metadata_type`` and ``max_items``, and gives it as
-    ``worker.writes``. Each method takes the action's arguments and, but for ``create``, the row the host read, and
+    ``worker.writes``. A host gets it there and never makes one itself: what it is made with is the worker's own. Each method takes the action's arguments and, but for ``create``, the row the host read, and
     returns the write:
 
     - ``create`` and ``again`` return the ``StoredRun`` to insert.
@@ -128,14 +128,15 @@ class HostWrites(Generic[M]):
     ) -> RunWrite | None:
         """The write that answers what waits in the run ``stored`` is, as ``Worker.answer`` writes it.
 
-        A run a worker resumes, or is about to, queues the answers (``RunRow.queues``). Any other run takes them at
-        once, and is written running with the outcome of the answered run, so no answered question shows as waiting.
-        A held run stays held.
+        A run a worker holds queues the answers (``RunRow.queues``). Any other run takes them at once, and is written
+        running with the outcome of the answered run, so no answered question shows as waiting. A run that was
+        already running keeps its lease, so a held run stays held and an admitted one stays admitted.
 
         Args:
             stored: The run's row as read.
             answers: An answer for each waiting call, by its waiting id.
-            start: Whether a worker may take a run the answers make running. ``False`` writes it held.
+            start: Whether a worker may take a run the answers make running, one that was waiting. ``False`` writes
+                it held.
 
         Returns:
             The write; ``None`` for no answers at all, which change nothing.
@@ -152,19 +153,20 @@ class HostWrites(Generic[M]):
             return run_write(stored.rev, state=queued)
         answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
         running = row.state.answered(answers.keys()).running()
+        held = row.held if row.state.is_running else not start
         return run_write(
             stored.rev,
             state=running,
             run=answered.to_json(),
             outcome=RunOutcome.of(answered, running.status),
-            lease=ANY_WORKER if start and not row.held else HELD,
+            lease=HELD if held else ANY_WORKER,
         )
 
     def decline(self, stored: StoredRun, waiting_id: str, *, reason: str | None = None) -> RunWrite:
         """The write that declines a question that waits in the run ``stored`` is, as ``Worker.decline`` writes it.
 
-        A run a worker resumes, or is about to, queues the decline (``RunRow.queues``). Any other run, a held one
-        included, takes it at once, and ends ``declined``, with its ``run_end`` in the same write.
+        A run a worker holds queues the decline (``RunRow.queues``). Any other run, a held one included, takes it at
+        once, and ends ``declined``, with its ``run_end`` in the same write.
 
         Args:
             stored: The run's row as read.

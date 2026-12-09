@@ -284,7 +284,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
 | `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say). Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. |
 
-Answers and declines sent while a run is running are queued and given to the run when it stops, in the order they came. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
+Answers and declines sent while a worker is running a run are queued and given to the run when it stops, in the order they came. A running run no worker holds yet, such as one just stored, takes them at once. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
 
 A decline sent while a run is running is taken when the resume call stops, so the calls that resume call is making go on until then. To stop them at once as well, also send `POST /runs/{id}/cancel`.
 
@@ -400,7 +400,7 @@ The new run makes no call that the edit left under the same node id with the sam
 
 **A store outage.** If your store raises, the worker never fails the run for it. It stops the run and lets the lease run out. Once the store is back, a worker goes on from the last checkpoint.
 
-**Two answers at once.** Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If the run is still running, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If the run has already finished, the second answer is a 422 with the same code. Either way, the question was answered once.
+**Two answers at once.** Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same code, at once. Either way, the question was answered once.
 
 The worker's docstrings have the finer points, such as a cancel during a take-over, a run that can't be saved, or an answer that lands while a run's end is being written.
 
@@ -594,7 +594,7 @@ async def test_run_writes(tmp_path: Path) -> None:
 
 ### Starting runs when you choose
 
-`create`, `again` and `answer` take `start`. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`. Don't `resume` it after that, since a resume of a cancelled run goes on with it. A `resume` of a run that ended early always starts it: that is your own explicit start, so the gate doesn't apply.
+`create`, `again`, `answer` and `resume` take `start`, and so does `run_router`, which passes it to every route that starts a run. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`. A `resume` of a run that ended early, such as that cancelled one, starts it with `start=True`, and stores it held again with `start=False`. So a host that gates serves `run_router(worker, ..., start=False)`, and no route starts a run it hasn't admitted.
 
 `admit` lets a held run go: it writes the run's lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
 
@@ -619,4 +619,4 @@ def admit_tickets(path: str, per_user: int) -> list[str]:
     return admitted  # yours: `await worker.resume(run_id, ...)` each after the commit, or leave them to the sweep
 ```
 
-An admit writes only `lease_until`, from `None` to `0`, and moves `rev` on, so one set-based `UPDATE` can admit many runs at once in the same way. A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
+An admit writes only `owner` and `lease_until`, as `None` and `0` (the lease of a run any worker may take), and moves `rev` on, so one set-based `UPDATE` can admit many runs at once in the same way. A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.

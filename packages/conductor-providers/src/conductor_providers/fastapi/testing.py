@@ -329,8 +329,8 @@ async def _expired_gives_the_runs_whose_lease_ran_out(
         )
     if not_running.id in given:
         found.append(
-            "expired: gave a run whose lease_until is None, which isn't running; never give a run that has no "
-            "lease_until"
+            "expired: gave a run with no lease_until: one that isn't running, or a held one; never give a run that "
+            "has no lease_until"
         )
     return found
 

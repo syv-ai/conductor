@@ -34,7 +34,16 @@ from conductor_providers.fastapi.problems import (
     run_not_resumable,
 )
 from conductor_providers.fastapi.state import RunState, RunView
-from conductor_providers.fastapi.store import GuardedStore, M, RunRow, RunStore, RunWrite, StoredRun
+from conductor_providers.fastapi.store import (
+    HELD,
+    GuardedStore,
+    M,
+    RunRow,
+    RunStore,
+    RunWrite,
+    StoredRun,
+    run_write,
+)
 from conductor_providers.fastapi.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
@@ -393,6 +402,7 @@ class Worker(Generic[M, X]):
         max_items: int | None = None,
         *,
         allows: Callable[[M], bool],
+        start: bool = True,
     ) -> RunView:
         """Start a run ``create`` or ``again`` stored, or resume one that ended early; no node call that finished is
         made again.
@@ -405,15 +415,21 @@ class Worker(Generic[M, X]):
         didn't end early, and a ``declined`` one has ended for good, so each is refused. A run this worker resumes
         whose row asks it to stop, as ``cancel(..., resume=False)`` writes, stops before its next node call.
 
+        With ``start=False``, no run is taken: a run that ended early is written running and held, for ``admit`` to
+        let go, and a running run is left as it is. A host that starts runs under limits of its own passes it, so a
+        held run that was cancelled stays held rather than going on.
+
         Args:
             run_id: The run's id.
             max_items: A higher ceiling on the items of any one Series, for a run that stopped at its ceiling. The
                 run is stored with it as the run is claimed, so every later resume call has it. A ``running`` run
                 hasn't stopped, so it takes no new limit.
             allows: The request's run filter.
+            start: Whether this worker takes the run. ``False`` writes a run that ended early held, and leaves a
+                running run as it is (provisional).
 
         Returns:
-            The run as written: ``running``.
+            The run as written: ``running``, or held.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), the run did not end early or was declined
@@ -426,13 +442,16 @@ class Worker(Generic[M, X]):
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
             if state.is_running and max_items is None:
-                return await self._taken(row)
+                return await self._taken(row) if start else row
             if state.status not in RESUMABLE:
                 raise InvalidCallError([run_not_resumable(status=state.status)])
             changed = None
             if max_items is not None:
                 run = await self._settings.load(row, row.metadata)
                 changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
+            if not start:
+                held = run_write(row.stored.rev, state=state.running(), run=changed, lease=HELD)
+                return await self._store.write(row, held)
             return await self._claim(row, state.running(), changed=changed)
 
         row = await self._row(run_id, allows)
@@ -552,7 +571,8 @@ class Worker(Generic[M, X]):
         nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged and left for
         the next call, and the others are taken."""
         for row in await self._store.expired(time.time()):
-            if row.stored.id not in self._held:
+            # a held run is never expired; this guards against a store whose expired gives one anyway
+            if row.stored.id not in self._held and not row.held:
                 try:
                     await self._claim(row, row.state)
                 except Exception:

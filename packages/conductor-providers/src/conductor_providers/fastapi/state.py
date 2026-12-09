@@ -357,9 +357,10 @@ class RunView(RunOutcome):
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
-        waiting: What waits for a person, as of when the run last stopped running or was last answered; each
-            ``id`` is what ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
-            checkpoint.
+        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, or
+            took an answer while no worker held it, which drops the answered question at once. An answer queued
+            for a worker changes it only when the run stops again. Each ``id`` is what ``Worker.answer`` takes. When
+            the worker raised while resuming the run, what waits in the run's last checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
         progress: How many calls of each node have an outcome, and how many there will be, as ``run.progress``
