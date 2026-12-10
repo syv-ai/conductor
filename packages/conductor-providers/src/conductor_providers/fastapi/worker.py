@@ -72,8 +72,9 @@ class Worker(Generic[M, X]):
     ``resume=False``: each writes the answers or the cancel into the run's row and does nothing else, so it fits in a
     database transaction of the host's own. Call ``resume`` once the transaction commits, or leave the run to the
     next sweep of any serving worker, within a third of a lease. ``answer(..., resume=False)`` and then ``resume``
-    does what ``answer`` does, and so do ``cancel`` and ``admit``. So a transaction that rolls back, or is tried
-    again, never resumes a run twice, nor on a reply that was not stored.
+    does what ``answer`` does, and so does ``admit``. So a transaction that rolls back, or is tried again, never
+    resumes a run twice, nor on a reply that was not stored. A cancel wants no ``resume`` after it, as ``cancel``
+    says.
 
     A host that keeps runs in a table of its own can make those writes itself, with no async call in its
     transaction: ``writes`` works each one out, as these methods do, and the host applies it (``HostWrites``).
@@ -519,7 +520,8 @@ class Worker(Generic[M, X]):
             run_id: The run's id.
             allows: The request's run filter.
             resume: Whether to act on the cancel here. With ``False``, the cancel is only written: a running run
-                this worker resumes hears it at its next checkpoint or lease renewal, or at once on ``resume``.
+                this worker resumes hears it at its next checkpoint or lease renewal. Call no ``resume`` after it:
+                one after a cancel that ended the run goes on with the run.
 
         Returns:
             The run as written: ``cancelled`` for a waiting or held run, ``running`` when the cancel was asked,

@@ -515,7 +515,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     """Resume a run in this task, as a sweep of a serving worker would, and return it once it stops running.
 
     The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as ``create``,
-    ``again``, and ``answer`` or ``cancel`` with ``resume=False`` leave a run. Then it is resumed through the worker's
+    ``again``, and ``answer`` or ``admit`` with ``resume=False`` leave a run. Then it is resumed through the worker's
     own resume path, with no background task, no sweep and no lease renewed, on the worker's store. So the row ends
     as a serving worker leaves it, and a store that never commits, such as one inside a savepoint of the test's own,
     can run a run end to end. The worker need not serve::

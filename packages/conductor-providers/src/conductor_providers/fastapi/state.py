@@ -60,8 +60,9 @@ class RunOutcome(BaseModel):
     def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
         """The outcome of a run: what waits in it, its progress and, once its row says it is complete, its outputs.
 
-        A row's status can differ from its run's: a run that completes after a cancel was asked ends ``cancelled``,
-        and one given its queue as its resume call fails ends ``failed``. Its outputs show only once the row says
+        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+        ``cancelled``, as does a waiting or held run a cancel ends at once, and one given its queue as its resume
+        call fails ends ``failed``. Its outputs show only once the row says
         ``complete``, so a reader never sees outputs beside another status.
 
         Args:
@@ -126,7 +127,8 @@ class RunState(BaseModel):
     ``status`` and ``cause`` repeat the run's own, so a route reads them without loading a run that can be
     megabytes. Three values are the worker's own, which no saved run can hold: ``running``, while a worker resumes the
     run or is about to; ``failed`` with a cause of the worker's, when a resume call raised and returned no run; and
-    ``cancelled`` over a run that completed after a cancel was asked of it (see ``ended_with``).
+    ``cancelled`` over a run that completed or waits, or was never started: a cancel ended it without a resume call
+    that heard it (see ``ended_with`` and ``cancelled_at_once``).
 
     Attributes:
         status: ``running`` while a worker resumes the run or is about to; else the run's status as it was stored.
