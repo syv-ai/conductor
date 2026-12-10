@@ -96,6 +96,12 @@ The scheduler has five jobs, described below. Its methods come in the same order
    an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
    that (``node_events.py``).
 
+   When the registry names an ``event_type``, each attempt in a stream also gets a ``CallScope``, where the values
+   its function hands to ``emit`` go (``emitted.py``). They go straight to the listener, from whatever thread the
+   function runs on. The scope closes when the function returns or raises. The scheduler closes it itself when the
+   attempt's ``attempt_timeout`` runs out, before the call's ``NodeFailed``, so a thread it gave up on adds nothing
+   after it.
+
    With or without a listener, a node with calls this scheduler didn't make because an input got ``None`` is
    logged as one line at ``INFO`` once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
    by an earlier ``resume()`` isn't logged again.
@@ -104,6 +110,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
 from __future__ import annotations
 
 import contextvars
+import functools
 import heapq
 import itertools
 import logging
@@ -131,6 +138,8 @@ from conductor._internal.utils import comma_separated, plural
 
 from .blueprint import BlueprintFunctionNode, all_upstream, outcome_loc
 from .call import call, jsonable
+from .emitted import CallScope
+from .events import NodeEmitted
 from .node_events import NodeEvents
 from .outcome import Done, NoneInput, NotReady, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes, length
@@ -180,6 +189,8 @@ class _Attempt:
             otherwise. It is taken off the timers when the attempt comes back.
         returned_at: The ``time.monotonic()`` at which its function returned or raised on its thread. The
             scheduler may see the attempt back later than that, while it makes a call of its own.
+        scope: Where the values its function emits go, from when the attempt starts. ``None`` before that, and
+            when nobody listens for them.
     """
 
     node: BlueprintFunctionNode
@@ -190,6 +201,7 @@ class _Attempt:
     future: Future[None] | None = None
     deadline: _Timer | None = None
     returned_at: float | None = None
+    scope: CallScope | None = None
 
 
 @dataclass(slots=True, order=True)
@@ -373,6 +385,17 @@ class Scheduler:
         # 5. Telling a listener.
         #: Makes the events about each node. ``None`` when nobody listens.
         self.node_events = node_events
+        #: Checks what a node emits, when the registry names an ``event_type`` and a stream listens. ``None``
+        #: otherwise, and then no attempt gets a ``CallScope``.
+        self.event_validator = (
+            outcomes.blueprint.event_validator if node_events is not None else None
+        )
+        #: The ``NodeEmitted`` of the registry's ``event_type``, so a value is written as its own type says. Pydantic
+        #: makes the class once per type, and keeps it.
+        self.emitted_as: type[NodeEmitted[Any]] | None = None
+        if self.event_validator is not None:
+            # a type known only at run time, which a type checker can't read as a type argument
+            self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
         #: call that wasn't made. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
@@ -421,6 +444,7 @@ class Scheduler:
             # Attempts are only left here when run ends by an exception. Each step runs even if another one raises.
             # A node's RunningCalls should only keep this run while an attempt of the node waits to start here.
             _each(list(self.running.values()), self._cancel_queued)
+            _each(list(self.running.values()), self._close_scope)
             _each(self._nodes_waiting(), lambda node: self._count_of(node).stop_waiting(self))
             if self.pool is not None:
                 self.pool.shutdown(wait=False, cancel_futures=True)
@@ -700,6 +724,16 @@ class Scheduler:
                 attempt = waiting.popleft()
                 if self.node_events is not None:
                     self.node_events.call_starts(node)
+                    if self.event_validator is not None and self.emitted_as is not None:
+                        attempt.scope = CallScope(
+                            self.event_validator,
+                            functools.partial(
+                                self.node_events.call_emitted,
+                                self.emitted_as,
+                                node,
+                                outcome_loc(node, attempt.item_indexes),
+                            ),
+                        )
                 if policy.threaded:
                     if self.pool is None:
                         self.pool = ThreadPoolExecutor(self.threads, "conductor")
@@ -710,7 +744,7 @@ class Scheduler:
                         contextvars.copy_context().run, self._on_thread, attempt
                     )
                 else:
-                    outputs, error = call(node, attempt.arguments, self.context)
+                    outputs, error = call(node, attempt.arguments, self.context, attempt.scope)
             except BaseException:
                 if counted_here is not None:
                     counted_here.finish()
@@ -737,6 +771,11 @@ class Scheduler:
         never run."""
         if attempt.future is not None and attempt.future.cancel():
             self._count_out(attempt)
+
+    def _close_scope(self, attempt: _Attempt) -> None:
+        """Closes the scope of ``attempt``, if it has one, so nothing its function emits from now on counts."""
+        if attempt.scope is not None:
+            attempt.scope.close()
 
     def _count_out(self, attempt: _Attempt) -> None:
         """Counts ``attempt`` out of its node's running calls, unless that was done already.
@@ -814,7 +853,7 @@ class Scheduler:
         """
         returned: tuple[_Attempt, Any, BaseException | Problem | None] | BaseException
         try:
-            outputs, error = call(attempt.node, attempt.arguments, self.context)
+            outputs, error = call(attempt.node, attempt.arguments, self.context, attempt.scope)
         except BaseException as raised:  # noqa: BLE001  the pool would swallow it, and the scheduler would wait for the attempt forever
             returned = raised
         else:
@@ -1007,6 +1046,8 @@ class Scheduler:
             return
         del self.running[(node, item_indexes)]
         self._cancel_queued(attempt)
+        # before NodeFailed, so the thread given up on adds no event after it
+        self._close_scope(attempt)
         seconds = node.policy.attempt_timeout
         assert seconds is not None, (
             "only an attempt whose node has an attempt_timeout has a deadline"

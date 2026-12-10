@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from importlib import metadata
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from unittest.mock import ANY
 
 import conductor
@@ -48,7 +48,9 @@ from conductor import (
 )
 from conductor.events import (
     Event,
+    EventOf,
     NodeComplete,
+    NodeEmitted,
     NodeFailed,
     NodeProgress,
     NodeRetry,
@@ -409,8 +411,11 @@ def test_an_external_failure_is_a_node_error_and_there_is_no_retry_flag():
 # --- events as records ------------------------------------------------------
 
 
-#: The event classes, as the ``Event`` union a stream yields lists them.
-EVENT_CLASSES = typing.get_args(typing.get_args(Event.__value__)[0])
+#: The event classes, as the ``EventOf`` union that ``Event`` is lists them, each without the annotation it may have.
+EVENT_CLASSES = [
+    typing.get_args(member)[0] if typing.get_origin(member) is Annotated else member
+    for member in typing.get_args(typing.get_args(EventOf.__value__)[0])
+]
 
 
 @pytest.mark.parametrize("event_class", EVENT_CLASSES, ids=lambda event_class: event_class.__name__)
@@ -533,6 +538,7 @@ def _every_event() -> list[Any]:
             loc=("n",),
             count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=None),
         ),
+        NodeEmitted(loc=("n",), call=("n", 0), event={"page": 1, "of": [1.5, None]}),
         NodeFailed(loc=("n",), cause=cause),
         NodeRetry(loc=("n",), attempt=1, retries=2, delay=0.5, cause=cause),
         NodeWaiting(loc=("n",), waiting=waiting),

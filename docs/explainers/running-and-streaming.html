@@ -1077,6 +1077,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
       </div>
       <p class="muted"><code>lines</code> completes only after <code>join</code> has started. The listener looks for complete nodes when no call is ready, and in this run that first happens after <code>join</code> is called. It's the last step of the walk above.</p>
       <p class="muted"><code>node_progress</code> comes at most four times a second for each node, plus one last count before the node's <code>node_complete</code> if the count changed. So <code>finished=2</code> shows up only at the end.</p>
+      <p class="muted">A node can add events of its own: <code>emit(value)</code> puts a <code>node_emitted</code> straight on the queue, from whichever thread the call runs on, when the registry names an <code>event_type</code>. It counts only while its call is open, so it lands after the node's <code>node_start</code> and before that call's outcome. <code>resume()</code>, with no stream, drops it.</p>
     </div>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
