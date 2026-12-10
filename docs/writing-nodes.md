@@ -231,14 +231,14 @@ A host often needs its own values back out of a stored graph: every document a g
 ```python
 from conductor import Graph
 
-stored = Graph.compile(
+address_graph = Graph.compile(
     {
         "nodes": {"c": {"node": "city", "inputs": {"address": {"constant": {"street": "Nørregade 1", "city": "Aarhus"}}}}},
         "outputs": {"city": {"node": "c", "output": "result"}},
     },
     registry,
 )
-print([(loc, address.city) for loc, address in stored.values_of(Address)])  # [(('c', 'address'), 'Aarhus')]
+print([(loc, address.city) for loc, address in address_graph.values_of(Address)])  # [(('c', 'address'), 'Aarhus')]
 ```
 
 Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". Pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime`, `pathlib.Path` and `ipaddress.IPv4Address`, are conductor's own too, and need no declaration; a library's class, such as one from pydantic-extra-types, does. To give one of them an id of your own, declare a subclass of it, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`; `@host_type` on conductor's own class is refused. To show their titles in your own words, as in another language, give the registry a title per id: `NodeRegistry(type_titles={"str": "Tekst", "int": "Heltal"})`, and `registry.describe().types` shows those. The nodes themselves, the ready-made ones included, take titles by a different route: `registry.with_titles({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}, "outputs": {"result": {"title": "Med store bogstaver", "description": "Teksten med store bogstaver."}}}})` returns a new registry, and the one you call it on is left as it was, so one registry can serve several languages. Unlike `type_titles`, it is a method, not an argument of `NodeRegistry`, since it checks each key against the nodes the registry has. Under a node's id go its `title` and `description`, and its ports by name under `inputs` and `outputs`, each with a `title`, a `description` and `choices`, a title per choice id (`NodeTitles` and `PortTitles` type them). It titles the nodes present when you call it, so add the nodes first. The palette, `graph.describe()`, `graph.inputs`, `graph.outputs`, a subgraph node's ports and a waiting call's questions all show the titles, and what you leave out keeps the node's words. A graph input shows a choice's title only where every port behind it agrees, and an `Ask`'s own title for a choice wins over the registry's. A port a `compute_added_inputs` or `compute_outputs` hook makes can't be titled, since only the ports a node declares can be named. A `Deprecation`'s message isn't titled, and stays in the node's words. Titles never change a fingerprint, a run's results or a saved run. A key that names no node, port or choice in the registry, or a choice key that names two choices, such as `"1"` for both `1` and `"1"`, is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `not_in_registry`), and so is a blank title. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
