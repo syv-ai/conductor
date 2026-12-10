@@ -38,13 +38,14 @@ from conductor._internal.node import (
     FunctionDefinition,
     NodeDefinition,
     NodeDescription,
+    NodeTitles,
     Policy,
     SubgraphDefinition,
     Upgrade,
     node,
     subgraph,
 )
-from conductor._internal.port import PortDescription
+from conductor._internal.port import PortDescription, PortTitles
 from conductor._internal.problem import (
     DECLARATION_PROBLEMS,
     PROBLEMS,
@@ -107,6 +108,8 @@ __all__ = [
     "ExternalError",
     # The registry
     "NodeRegistry",
+    "NodeTitles",
+    "PortTitles",
     # A graph
     "GraphRecord",
     "GraphInputRecord",

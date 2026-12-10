@@ -11,7 +11,7 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeError, NodeRegistry, Run, Table
+from conductor import Graph, NodeDeclarationError, NodeError, NodeRegistry, Run, Table
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -758,3 +758,40 @@ def test_the_three_older_nodes_are_deprecated_toward_logic_compare(node_id: str)
 
     assert described.deprecation is not None
     assert described.deprecation.alternative == "logic-compare"
+
+
+def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_registry_as_it_was():
+    titled = conductor_nodes.registry.with_titles(
+        {
+            "logic-compare": {
+                "inputs": {
+                    "relation": {"title": "Forhold", "choices": {"greater": "Er større end"}}
+                }
+            }
+        }
+    )
+
+    compare = next(n for n in titled.describe().nodes if n.id == "logic-compare")
+    relation = next(port for port in compare.inputs if port.name == "relation")
+    titles = {choice.id: choice.title for choice in relation.choices}
+    assert (relation.title, titles["greater"], titles["equals"]) == (
+        "Forhold",
+        "Er større end",
+        "Equals",
+    )
+    assert (
+        conductor_nodes.registry["logic-compare"].inputs["relation"].description.title == "Relation"
+    )
+
+
+@pytest.mark.parametrize("node_id", ["logic-all", "logic-any"])
+def test_the_inputs_a_hook_adds_to_logic_all_and_any_cant_be_titled(node_id):
+    """``value_1`` and the rest are made by the node's hook when a graph is compiled, so no title can name them."""
+    with pytest.raises(NodeDeclarationError) as refused:
+        conductor_nodes.registry.with_titles(
+            {node_id: {"inputs": {"value_1": {"title": "Første"}}}}
+        )
+
+    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
+        ("not_in_registry", ["titles", node_id, "inputs", "value_1", "[key]"])
+    ]

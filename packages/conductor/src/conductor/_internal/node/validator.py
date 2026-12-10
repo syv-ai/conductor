@@ -77,6 +77,7 @@ from conductor._internal.problem import (
 from conductor._internal.record import WrittenValuesValidator
 from conductor._internal.types import NotBlank, TitledTypeId
 
+from .describe import NodeTitles
 from .policy import Deprecation, Policy
 from .type import (
     FunctionDefinition,
@@ -415,10 +416,10 @@ def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
 class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
-    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, and a registry only
-    ``category``, ``tags``, ``extra`` and ``type_titles``. Each argument's default is in its caller's signature. The
-    id is a name, as a node's id in a graph record is, and the title and description are text a person reads, so
-    they aren't blank.
+    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
+    ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.with_titles`` only ``titles``. Each argument's
+    default is in its caller's signature. The id is a name, as a node's id in a graph record is, and the title and
+    description are text a person reads, so they aren't blank.
     """
 
     id: Name
@@ -437,6 +438,7 @@ class DeclarationArguments(TypedDict, total=False):
     upgrade: Upgrade | None
     asks: bool
     type_titles: Mapping[TitledTypeId, NotBlank]
+    titles: Mapping[StrictStr, NodeTitles]
 
 
 _DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)
@@ -462,7 +464,8 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
         """Builds the validator for one way of declaring.
 
         Args:
-            declared_with: ``"@node"``, ``"subgraph"`` or ``"NodeRegistry"``. The message starts with it.
+            declared_with: ``"@node"``, ``"subgraph"``, ``"NodeRegistry"`` or ``"registry.with_titles"``. The message
+                starts with it.
         """
         self._declared_with = declared_with
 
