@@ -44,11 +44,14 @@ class RunOutcome(BaseModel):
     A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
     to note when each question started waiting.
 
+    ``of`` makes every one the worker writes: when the run stops, and with each checkpoint while it runs, through
+    ``outcome_at_checkpoint``. So while the run is running, it is the run as of its last checkpoint, as a running row
+    shows it.
+
     Attributes:
         waiting: What waits for a person.
         outputs: The graph's outputs by name once the row's status is ``complete``; ``None`` until then.
-        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. It is
-            written with each checkpoint too, so while the run is running it is as of the last checkpoint. ``None``
+        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. ``None``
             for a run whose row couldn't be read as a run.
     """
 
@@ -77,6 +80,29 @@ class RunOutcome(BaseModel):
         """
         outputs = from_json(run.outputs_to_json()) if status == "complete" else None
         return cls(waiting=run.waiting, outputs=outputs, progress=run.progress)
+
+
+def outcome_at_checkpoint(checkpoint: Run[Any], last: RunOutcome | None) -> RunOutcome:
+    """``RunOutcome.of(checkpoint, "running")``, reusing what waits in ``last`` while no call has asked since.
+
+    A checkpoint can come after every outcome (``checkpoint_every=0``), and ``run.waiting`` is costly: each call in it
+    carries its inputs, rebuilt from the outcomes upstream, so it can be far larger than the run itself. Within one
+    resume call what waits only grows: a run is given answers and declines only between resume calls, and a waiting
+    call keeps its outcome until then. So while the checkpoint's ``progress.waiting`` equals ``last``'s, what waits in
+    it is what waits in ``last``, and only the progress is new.
+
+    Args:
+        checkpoint: The run as the checkpoint saves it.
+        last: The outcome written with the last checkpoint of the same resume call; ``None`` for its first. Never
+            the row's outcome from before the call, which the run's last stop wrote.
+
+    Returns:
+        The outcome to write with the checkpoint.
+    """
+    progress = checkpoint.progress
+    if last is not None and last.progress is not None and last.progress.waiting == progress.waiting:
+        return last.model_copy(update={"progress": progress})
+    return RunOutcome.of(checkpoint, "running")
 
 
 class QueuedAnswer(BaseModel):
@@ -348,7 +374,7 @@ class RunState(BaseModel):
 
 
 class RunView(RunOutcome):
-    """A run as a reader sees it, as it was when it last stopped running, read without loading the run.
+    """A run as a reader sees it, as of the last write of its outcome, read without loading the run.
 
     ``Worker.read`` gives it, and every route under ``/runs`` but the events route answers with it, so an action
     answers with the run as it wrote it. It shows only what a reader needs: the replies a running run has queued, and a cancel asked of it, are the worker's own business and aren't shown.
@@ -362,14 +388,15 @@ class RunView(RunOutcome):
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
-        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, or
-            took an answer while no worker held it, which drops the answered question at once. An answer queued
-            for a worker changes it only when the run stops again. Each ``id`` is what ``Worker.answer`` takes. When
-            the worker raised while resuming the run, what waits in the run's last checkpoint.
+        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, its
+            last checkpoint while it runs, or an answer it took while no worker held it, which drops the answered
+            question at once. An answer queued for a worker changes it only when the run stops again. Each ``id`` is
+            what ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
+            checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
         progress: How many calls of each node have an outcome, and how many there will be, as ``run.progress``
-            says it: as of the last checkpoint while the run is running.
+            says it, as of the same write as ``waiting``.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
         admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
