@@ -171,6 +171,7 @@ class Compiler:
             graph_inputs,
             self._graph_outputs(),
             self.definitions.context_type,
+            self.definitions._event_validator,
         )
 
     def _graph_inputs(self) -> dict[str, Port]:

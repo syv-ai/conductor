@@ -22,8 +22,9 @@ Take this example graph::
     NodeComplete(shout, count=CallCount(finished=3, waiting=0, skipped=0, none_input=0, known=3, total=3))
     NodeComplete(join, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1))
 
-The scheduler reports seven kinds of news: a call is about to be made, the next outcome is reused from the previous
-run, an outcome was recorded, a call will be retried, a call failed, no call is ready, and the scheduler has ended.
+The scheduler reports eight kinds of news: a call is about to be made, the next outcome is reused from the previous
+run, an outcome was recorded, a call emitted a value, a call will be retried, a call failed, no call is ready, and
+the scheduler has ended.
 From those, ``NodeEvents`` makes:
 
 - ``NodeStart``, once per node. It comes before the node's first call, or with its first outcome that isn't
@@ -37,7 +38,8 @@ From those, ``NodeEvents`` makes:
   ready only after ``join``. That's why ``lines`` only completes after ``join`` has started.
 - A ``NodeProgress`` and a ``NodeComplete`` carry the node's ``CallCount``, the same count ``run.progress`` has
   for it. A subgraph node completes once every node inside it has, and its count is theirs added up.
-- ``NodeRetry`` and ``NodeFailed``, passed on as the scheduler reports them.
+- ``NodeRetry`` and ``NodeFailed``, passed on as the scheduler reports them, and ``NodeEmitted``, passed on as a
+  call hands a value to ``emit``.
 
 Nothing here starts a thread. The only clock it reads is the one that spaces out ``NodeProgress``.
 """
@@ -48,15 +50,16 @@ import operator
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from typing import assert_never
+from typing import Any, assert_never
 
-from conductor._internal.base import ItemIndexes, NodePath
+from conductor._internal.base import ItemIndexes, Loc, NodePath
 from conductor._internal.problem import Problem
 
 from .blueprint import BlueprintFunctionNode, BlueprintNode, all_upstream
 from .events import (
     EventBase,
     NodeComplete,
+    NodeEmitted,
     NodeFailed,
     NodeProgress,
     NodeRetry,
@@ -193,6 +196,22 @@ class NodeEvents:
                 cause=cause,
             )
         )
+
+    def call_emitted(
+        self,
+        emitted_as: type[NodeEmitted[Any]],
+        node: BlueprintFunctionNode,
+        call: Loc,
+        event: Any,
+    ) -> None:
+        """A call of ``node`` handed ``event`` to ``emit``, and its registry's ``event_type`` took it.
+
+        ``emitted_as`` is ``NodeEmitted`` of the registry's ``event_type``, so the event is written as that type
+        says, its own serializer included. ``event`` was checked by that type already, so it isn't checked again.
+        ``call`` names the call, as a ``Problem`` does. Unlike the other methods, this one is called from whatever
+        thread the call runs on. It reads none of this object's state, and the listener takes events from any thread.
+        """
+        self.emit(emitted_as.model_construct(loc=node.node_path, call=call, event=event))
 
     def call_failed(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed with ``cause``, and won't be retried.

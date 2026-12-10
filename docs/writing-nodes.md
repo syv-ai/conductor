@@ -908,6 +908,53 @@ print(Graph.compile(make_graph(greet_caller), signing).run(context=ida).outputs)
 
 Write each member as a read-only property, as here: a frozen dataclass can't satisfy a `Protocol` whose member is a plain attribute. Compiling checks each node's `Context[...]` against the registry's class. A node that asks for a member the class lacks gets the problem `context_does_not_fit_missing_member`. The rules are in `python -m conductor.about context`.
 
+## Saying how far a node has got
+
+A slow node can tell the host how far it has got, such as which page of a document it is on. Name the type of what your nodes report on the registry, as you name the class of the context. A node then hands the host a value with `emit`:
+
+```python
+import asyncio
+
+from conductor import emit
+from conductor.events import NodeEmitted
+from conductor.testing import emitted
+
+
+@dataclass(frozen=True)
+class PageRead:
+    page: int
+    of: int
+
+
+reading = NodeRegistry(event_type=PageRead)
+
+
+@reading.node("read_pages", title="Read pages", description="Reads a document, a page at a time.")
+def read_pages(document: str) -> int:
+    pages = document.split("|")
+    for number, _ in enumerate(pages, 1):
+        emit(PageRead(page=number, of=len(pages)))
+    return len(pages)
+
+
+async def pages_read() -> list[PageRead]:
+    run = Graph.compile(make_graph(read_pages), reading).with_inputs({"document": "a|b"})
+    read: list[PageRead] = []
+    async for event in run.stream():
+        if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):
+            read.append(event.event)
+    return read
+
+
+print(asyncio.run(pages_read()))  # [PageRead(page=1, of=2), PageRead(page=2, of=2)]
+
+with emitted(reading) as events:
+    read_pages("a|b|c")
+print(len(events))  # 3
+```
+
+A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`.
+
 ## A second version
 
 Each node in a graph record says which version of the node it uses. To change a node's inputs or outputs, write a new version that names the one it replaces, and say how a saved graph moves to it:

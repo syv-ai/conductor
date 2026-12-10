@@ -4,9 +4,9 @@ A node is a plain Python function under ``@node``. Its type hints say what it ta
 data: a ``GraphRecord`` lists the nodes it uses and which outputs feed which inputs. A run is data too, so it can be
 saved as JSON and picked up again later.
 
-A node author writes nodes with ``@node``, and uses ``Param``, ``Series``, ``Table``, ``SKIPPED``, ``Ask`` and
-``Choice`` inside them. A host puts the nodes in a ``NodeRegistry``, compiles a record into a ``Graph`` and runs it.
-A ``Run`` can stop to wait for a person, take their answer and carry on.
+A node author writes nodes with ``@node``, and uses ``Param``, ``Series``, ``Table``, ``SKIPPED``, ``Ask``,
+``Choice`` and ``emit`` inside them. A host puts the nodes in a ``NodeRegistry``, compiles a record into a
+``Graph`` and runs it. A ``Run`` can stop to wait for a person, take their answer and carry on.
 
 Code outside conductor imports from five modules, and each lists its names in ``__all__``:
 
@@ -78,6 +78,7 @@ from conductor._internal.run import (
     RunProgress,
     RunStatus,
     Waiting,
+    emit,
 )
 from conductor._internal.series import Series
 from conductor._internal.table import Table
@@ -104,6 +105,7 @@ __all__ = [
     "SKIPPED",
     "Ask",
     "Choice",
+    "emit",
     "NodeError",
     "ExternalError",
     # The registry

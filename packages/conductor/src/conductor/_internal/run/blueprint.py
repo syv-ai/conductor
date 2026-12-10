@@ -62,7 +62,7 @@ from conductor._internal.graph import (
     loops_in_outer_graph,
     path_in_outer_graph,
 )
-from conductor._internal.node import Policy
+from conductor._internal.node import EventValidator, Policy
 
 from .validator import EdgeValidator
 
@@ -235,10 +235,13 @@ class RunBlueprint:
         function_nodes: Every function node of the graph and of its subgraphs, at any depth, by node path
             (``("loud", "shout")``). They are in the order a run tries them: each after the nodes upstream of it.
         nodes: Every blueprint node, function or subgraph, by node path (``("loud",)``, ``("loud", "shout")``).
+        event_validator: Checks what a node emits against the registry's ``event_type``. ``None`` when the
+            registry names none, and then a stream drops what a node emits.
     """
 
     function_nodes: dict[NodePath, BlueprintFunctionNode]
     nodes: dict[NodePath, BlueprintNode]
+    event_validator: EventValidator | None
 
     @functools.cached_property
     def threads(self) -> int:
@@ -265,7 +268,7 @@ class RunBlueprint:
         for node in functions.values():
             for upstream_node, shared_indexes in node.upstream.items():
                 upstream_node.downstream.append((node, shared_indexes))
-        return cls(functions, nodes)
+        return cls(functions, nodes, graph._event_validator)
 
 
 def _add_blueprint_nodes(

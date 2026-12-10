@@ -490,6 +490,29 @@ def context_type_on_subregistry_only(*, subregistry_type: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
+def event_type_differs() -> str:
+    """A registry added to another names an ``event_type`` the other doesn't name.
+
+    A registry checks what its nodes emit against its own ``event_type``, so a node added from another registry
+    must emit what this one takes. A registry of nodes that emit nothing names no type, and that is fine too.
+
+    To fix it, name the same type on both, or none on the registry being added.
+
+    Example:
+        @dataclass(frozen=True)
+        class StepDone:
+            step: str
+
+
+        declaration_refused(lambda: NodeRegistry().add_subregistry(NodeRegistry(event_type=StepDone)))
+    """
+    return (
+        "the registry being added names an event_type this registry doesn't name. "
+        "Name the same type on both, or none on the one being added."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
 def costs_nothing_takes_context() -> str:
     """A node whose ``Policy`` says ``costs_nothing`` takes the run's context.
 

@@ -14,6 +14,8 @@ The files, roughly in the order a run uses them:
   them.
 - ``scheduler.py``: calls every node that is ready, for ``run.resume()`` and ``run.stream()``.
 - ``call.py``: one call of a node's function.
+- ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
+  goes.
 - ``stream.py``, ``events.py`` and ``node_events.py``: ``run.stream()`` and the events it yields.
 - ``waiting.py``: ``Question``, a call that asked as a person is shown it, and ``Waiting``, one still waiting, with the id to answer it by.
 - ``asked.py``: ``Asked``, a call a person answered or declined, with their reply, for ``run.asked``.
@@ -32,9 +34,12 @@ Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other modu
 
 from .asked import Asked
 from .blueprint import RunBlueprint
+from .emitted import CALL_SCOPE, CallScope, emit
 from .events import (
     Event,
+    EventOf,
     NodeComplete,
+    NodeEmitted,
     NodeFailed,
     NodeProgress,
     NodeRetry,
@@ -56,10 +61,14 @@ from .validator import WaitingIdValidator
 from .waiting import Question, Waiting
 
 __all__ = [
+    "CALL_SCOPE",
     "Asked",
     "CallCount",
+    "CallScope",
     "Event",
+    "EventOf",
     "NodeComplete",
+    "NodeEmitted",
     "NodeFailed",
     "NodeProgress",
     "NodeRetry",
@@ -78,5 +87,6 @@ __all__ = [
     "Waiting",
     "WaitingIdValidator",
     "codec_of",
+    "emit",
     "make_run",
 ]

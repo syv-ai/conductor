@@ -36,7 +36,7 @@ from pydantic import MISSING, JsonValue
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
 from conductor._internal.context import ContextValidator
-from conductor._internal.node import NodeDefinition
+from conductor._internal.node import EventValidator, NodeDefinition
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
 from conductor._internal.record import ConstantEntry, GraphRecord, RecordValidator
@@ -70,7 +70,8 @@ class Definitions[C](Protocol):
     In practice this is a ``NodeRegistry``. The registry lives in a package above this one, so this protocol names
     just what the compiler uses. ``definitions["shout"]`` gives the newest version of ``shout``, and raises
     ``KeyError`` for an id it doesn't know. Iterating gives every definition. ``context_type`` is the class of the
-    run's context that the registry names, or ``None``.
+    run's context that the registry names, or ``None``. ``_event_validator`` checks what its nodes emit, or is
+    ``None`` when the registry names no ``event_type``.
     """
 
     def __getitem__(self, node_id: str, /) -> NodeDefinition: ...
@@ -79,6 +80,9 @@ class Definitions[C](Protocol):
 
     @property
     def context_type(self) -> type[C] | None: ...
+
+    @property
+    def _event_validator(self) -> EventValidator | None: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,6 +122,8 @@ class Graph[C]:
     #: The ``context_type`` the registry names, or ``None``. Every node's ``Context[X]`` was checked against it,
     #: and a run's ``context=`` is an instance of it.
     _context_type: type[C] | None
+    #: Checks what a node emits in a stream against the registry's ``event_type``. ``None`` when it names none.
+    _event_validator: EventValidator | None
 
     @staticmethod
     def compile[R](
@@ -130,7 +136,7 @@ class Graph[C]:
 
         A graph that is wrong or half finished doesn't raise. What's wrong goes in ``graph.problems``, and a graph
         with problems won't run. The graph keeps its own copy of the record and of the definitions it used, as they
-        are now, and the registry's ``context_type``.
+        are now, and the registry's ``context_type`` and ``event_type``.
 
         Raises:
             InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).
