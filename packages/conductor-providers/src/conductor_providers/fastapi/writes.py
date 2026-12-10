@@ -189,19 +189,17 @@ class HostWrites(Generic[M]):
     def cancel(self, stored: StoredRun) -> RunWrite | None:
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
-        A held run ends ``cancelled`` at once, with its ``run_end`` in the same write, since no worker holds it. A
-        running run is asked to stop. A waiting run is written running with the cancel asked, for a worker to take:
-        its resume call ends ``cancelled`` before any node call.
+        A run that no worker holds or is to take, a held run or a waiting one, ends ``cancelled`` at once, with its
+        ``run_end`` in the same write. Any other running run is asked to stop. It ends ``cancelled`` when the worker
+        that holds it, or takes it next, hears the cancel.
 
         Returns:
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
         """
         row = RunRow.of(stored, self._metadata)
         state = row.state
-        if row.held:
-            return run_write(stored.rev, state=state.cancelled_while_held())
-        if state.status == "waiting":
-            return run_write(stored.rev, state=state.running().asked_to_stop(), lease=ANY_WORKER)
+        if row.held or state.status == "waiting":
+            return run_write(stored.rev, state=state.cancelled_at_once())
         if not state.is_running:
             return None
         return run_write(stored.rev, state=state.asked_to_stop())

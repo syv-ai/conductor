@@ -455,8 +455,8 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
 
         waiting = await store.ended(run_id)
         assert (await client.get(f"/runs/{run_id}")).json() == waiting.model_dump(mode="json")
-        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "running")
-        await store.ended(run_id)
+        # a waiting run ends at once: the cancel answers with it cancelled
+        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "cancelled")
         view = (await client.get(f"/runs/{run_id}")).json()
         assert (view["status"], view["cause"]["type"], view["waiting"]) == (
             "cancelled",

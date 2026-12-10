@@ -60,8 +60,9 @@ class RunOutcome(BaseModel):
     def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
         """The outcome of a run: what waits in it, its progress and, once its row says it is complete, its outputs.
 
-        A row's status can differ from its run's: a run that completes after a cancel was asked ends ``cancelled``,
-        and one given its queue as its resume call fails ends ``failed``. Its outputs show only once the row says
+        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+        ``cancelled``, as does a waiting or held run a cancel ends at once, and one given its queue as its resume
+        call fails ends ``failed``. Its outputs show only once the row says
         ``complete``, so a reader never sees outputs beside another status.
 
         Args:
@@ -126,7 +127,8 @@ class RunState(BaseModel):
     ``status`` and ``cause`` repeat the run's own, so a route reads them without loading a run that can be
     megabytes. Three values are the worker's own, which no saved run can hold: ``running``, while a worker resumes the
     run or is about to; ``failed`` with a cause of the worker's, when a resume call raised and returned no run; and
-    ``cancelled`` over a run that completed after a cancel was asked of it (see ``ended_with``).
+    ``cancelled`` over a run that completed, waits or is held for the host: a cancel ended it without a resume call
+    that heard it (see ``ended_with`` and ``cancelled_at_once``).
 
     Attributes:
         status: ``running`` while a worker resumes the run or is about to; else the run's status as it was stored.
@@ -135,8 +137,8 @@ class RunState(BaseModel):
             one waiting id, in the order they came. The run is given them when it stops.
         refused: By waiting id, the problems of the last answer or decline to that question, when the run refused
             it.
-        cancel_asked: Whether someone asked the running run to stop. A waiting run that is cancelled is made
-            running with it set, so its resume call ends before any node call.
+        cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds or is
+            to take asks nothing: it ends the run at once (``cancelled_at_once``).
     """
 
     status: RunStatus
@@ -187,12 +189,14 @@ class RunState(BaseModel):
         """This state with a cancel asked."""
         return self.model_copy(update={"cancel_asked": True})
 
-    def cancelled_while_held(self) -> RunState:
-        """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
+    def cancelled_at_once(self) -> RunState:
+        """This state once a run that no worker holds or is to take is cancelled: ``cancelled`` at once, with
+        conductor's ``run_cancelled``.
 
-        A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
-        and none is made. A held run takes every reply at once, so it holds no queue. Its run is left as it is, so a
-        ``resume`` goes on from it.
+        That is a held run, which the host stored to start later, or a waiting one. No worker holds either, so there
+        is no resume call to stop and none is made. Each takes every reply at once, so it holds no queue. Its run is
+        left as it is, so a ``resume`` goes on from it. A waiting run's questions still wait, and take an answer or a
+        decline as a cancelled run's do.
         """
         return self.model_copy(
             update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}
@@ -263,12 +267,13 @@ class RunState(BaseModel):
         waits again on the next resume.
 
         Else a run that takes any answer is running again, for the worker to resume at once. A cancel asked that the
-        run didn't end on then stays asked, and ends the next resume call before any node call. So does one asked of
-        a run that ends ``waiting``. A run that completes with a cancel asked ends ``cancelled``. The cancel came
-        before the run's end was written, so the run ends as the cancel's answer said it would, even though its last
-        calls were made: another worker hears a cancel only at its next checkpoint or lease renewal. Every call's
-        outcome is kept, so a resume makes no call and completes the run. Like any row that isn't complete, it shows
-        no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
+        run didn't end on then stays asked, and ends the next resume call before any node call. A run that ends
+        ``waiting`` or completes with a cancel asked ends ``cancelled`` here, as a cancel of a waiting run that no
+        worker holds does, so no resume call is made only to end it. The cancel came before the run's end was
+        written, so the run ends as the cancel's answer said it would, even though its last calls were made: another
+        worker hears a cancel only at its next checkpoint or lease renewal. Its questions still wait, and every
+        call's outcome is kept, so a resume makes no call and completes a run that completed. Like any row that isn't
+        complete, it shows no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
 
         The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
         to never shows as waiting, also while the run is running again.
@@ -293,9 +298,9 @@ class RunState(BaseModel):
             status, why, cancel_asked = given.status, given.cause, False
         elif cause is not None or given is None:
             status, why, cancel_asked = "failed", cause, False
-        elif taken or (unheard and given.status == "waiting"):
+        elif taken:
             status, why, cancel_asked = "running", None, unheard
-        elif unheard and given.status == "complete":
+        elif unheard and given.status in ("waiting", "complete"):
             status, why, cancel_asked = "cancelled", _RUN_CANCELLED(), False
         else:
             status, why, cancel_asked = given.status, given.cause, False
