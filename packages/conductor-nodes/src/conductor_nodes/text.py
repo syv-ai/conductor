@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from conductor import NodeRegistry, Param, Policy, Series
+from conductor import Deprecation, NodeRegistry, Param, Policy, Series
 from conductor.widgets import Textarea
 
 registry = NodeRegistry(category="text")
@@ -87,6 +87,11 @@ def replace(
     title="Contains",
     description="Tells whether the text contains another piece of text.",
     policy=Policy(costs_nothing=True),
+    deprecation=Deprecation(
+        header="Use Compare",
+        description="It refuses an empty text to find, where Compare's contains is true for one.",
+        alternative="logic-compare",
+    ),
 )
 def contains(
     text: Annotated[str, Param(widget=Textarea())],
