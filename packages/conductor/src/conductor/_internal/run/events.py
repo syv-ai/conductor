@@ -1,7 +1,7 @@
 """The events a host gets while ``run.stream()`` runs a graph.
 
 A host that shows a run as it goes, on a web page say, listens to these events. There is one class per event, and
-``Event`` is the union of them all.
+``Event`` is the union of them all. ``EventOf[E]`` is the same union, with what a node emits read as an ``E``.
 
 Take the first graph in conductor's README. It has three nodes::
 
@@ -45,7 +45,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import ConfigDict, Field, PrivateAttr
+from pydantic import ConfigDict, Field, JsonValue, PrivateAttr, SerializeAsAny
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -119,6 +119,32 @@ class NodeStart(_NodeEvent):
     """
 
     type: Literal["node_start"] = "node_start"
+
+
+class NodeEmitted[E](_NodeEvent):
+    """A value a node handed to ``emit`` while one of its calls ran, such as a page it has read.
+
+    The host chooses what a node emits, and declares its type once: ``NodeRegistry(event_type=PageRead)``. A node
+    then calls ``emit(PageRead(page=2, of=10))`` as it works, and the stream gives
+    ``NodeEmitted(loc=("read",), call=("read", 0), event=PageRead(page=2, of=10))``.
+
+    An emitted value counts only while its call is open, in a stream. So a call's events come after its node's
+    ``NodeStart``, and before that call's ``NodeRetry``, ``NodeFailed``, ``NodeWaiting`` or ``NodeComplete``. Outside
+    a stream, as in ``run.resume()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
+    in the reference: ``python -m conductor.about events``.
+
+    In a stream, ``event`` is the value the node emitted. Read back from JSON with ``TypeAdapter(Event)``, it is
+    plain JSON. ``TypeAdapter(EventOf[PageRead])`` reads it back as a ``PageRead``.
+
+    Attributes:
+        call: Which call emitted it, written as a ``Problem``'s ``loc``: the node's id, then its item indexes.
+            Inside a subgraph, the subgraph node's id and item indexes come first: ``("loud", 1, "shout")``.
+        event: The value the node emitted, of the registry's ``event_type``.
+    """
+
+    type: Literal["node_emitted"] = "node_emitted"
+    call: Loc
+    event: E
 
 
 class NodeProgress(_NodeEvent):
@@ -342,13 +368,14 @@ class RunCheckpoint(_EventWithRun):
     type: Literal["run_checkpoint"] = "run_checkpoint"
 
 
-# Any event ``run.stream()`` gives. The events are told apart by their ``type`` field, so ``TypeAdapter(Event)``
-# can load any of them back from JSON. It is a ``type`` statement so that a JSON schema that uses it gives it a
-# name: a model with a field ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI lists it as the
-# component ``Event``.
-type Event = Annotated[
+# Any event ``run.stream()`` gives, with ``E`` the type of what a node emits (``NodeEmitted``). The events are told
+# apart by their ``type`` field, so ``TypeAdapter(EventOf[PageRead])`` can load any of them back from JSON, with each
+# emitted value as a ``PageRead``. A ``NodeEmitted`` a stream gives holds the node's value as it is, whatever ``E`` a
+# reader names, so it is written as its own class says (``SerializeAsAny``), with no warning from pydantic.
+type EventOf[E] = Annotated[
     RunStart
     | NodeStart
+    | SerializeAsAny[NodeEmitted[E]]
     | NodeProgress
     | NodeComplete
     | NodeFailed
@@ -358,3 +385,8 @@ type Event = Annotated[
     | RunEnd,
     Field(discriminator="type"),
 ]
+
+# Any event, with what a node emits as plain JSON, so ``TypeAdapter(Event)`` loads any event back without knowing a
+# host's types. It is a ``type`` statement so that a JSON schema that uses it gives it a name: a model with a field
+# ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI lists it as the component ``Event``.
+type Event = EventOf[JsonValue]

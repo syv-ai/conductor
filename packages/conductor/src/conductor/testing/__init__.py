@@ -1,4 +1,4 @@
-"""``check_registry``: one test for every node in a registry.
+"""``check_registry``, one test for every node in a registry, and ``emitted``, which collects what a node emits.
 
 ``@node`` checks a node when it is declared, but some faults only show when the node is used. A hook may fail on
 the node's own defaults. An older version may not upgrade cleanly to the newest. A node may change a list it was
@@ -33,14 +33,22 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
 
 These codes are ``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees
 them when a test fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
+
+A node that calls ``emit`` hands its values to a stream. Called directly, as in a unit test, it has no stream, so
+``emit`` drops them. ``emitted(registry)`` collects them instead::
+
+    with emitted(registry) as events:
+        read(Document(pages=["a", "b"]))
+    assert events == [PageRead(page=1, of=2), PageRead(page=2, of=2)]
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime
 import typing
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -67,6 +75,7 @@ from conductor._internal.record import (
     WrittenValuesValidator,
 )
 from conductor._internal.registry import NodeRegistry
+from conductor._internal.run import CALL_SCOPE, CallScope, EventValidator
 from conductor._internal.table import own_copy
 from conductor._internal.types import Param
 
@@ -117,6 +126,40 @@ def check_registry[C](
     for definition in registry:
         found += _problems_of(definition, registry, by_version, context)
     return found
+
+
+@contextlib.contextmanager
+def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
+    """Collects the values a node hands to ``emit`` while it is called directly, as in a unit test.
+
+    Inside the ``with`` block, each value is checked against the registry's ``event_type`` as a stream checks it,
+    and goes on the list in the order emitted::
+
+        with emitted(registry) as events:
+            read(Document(pages=["a", "b"]))
+        assert events == [PageRead(page=1, of=2), PageRead(page=2, of=2)]
+
+    Called inside the block, ``emit`` raises ``InvalidCallError`` with ``invalid_event`` for a value the type
+    refuses, so the test sees it. With a registry that names no ``event_type``, a stream drops what a node emits, and
+    so does this: the list stays empty. A graph run inside the block sets its own scope for each call, as it always
+    does, so ``run.resume()`` there still drops what its nodes emit.
+
+    Args:
+        registry: The registry whose ``event_type`` the values are checked against.
+
+    Yields:
+        The list the values go on. It is filled as the node runs, so read it after the call.
+    """
+    events: list[Any] = []
+    event_type = registry.event_type
+    scope = CallScope(EventValidator(event_type), events.append) if event_type is not None else None
+    token = CALL_SCOPE.set(scope)
+    try:
+        yield events
+    finally:
+        CALL_SCOPE.reset(token)
+        if scope is not None:
+            scope.close()
 
 
 def _problems_of(
@@ -485,4 +528,4 @@ def _fields(value: Any) -> dict[str, Any] | None:
     return None
 
 
-__all__ = ["check_registry", "REGISTRY_CHECK_PROBLEMS"]
+__all__ = ["check_registry", "emitted", "REGISTRY_CHECK_PROBLEMS"]

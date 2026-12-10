@@ -5,6 +5,7 @@ forget.
 ``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline``,
 ``graph.answers_as_json`` and ``Run.declines_as_json``.
 ``ForgetValidator`` checks the node ids a host gives ``run.with_forgotten``.
+``EventValidator`` checks a value a node hands to ``emit`` against its registry's ``event_type``.
 
 When a graph is compiled, each edge is checked: the output's type must fit the input's type. Often that's enough
 to know every value will be fine. Sometimes it isn't, and then the value is checked at run time, before the call.
@@ -242,3 +243,38 @@ class ForgetValidator(Validator[tuple[str, ...], tuple[str, ...]]):
                 ]
             )
         return node_ids
+
+
+class EventValidator(Validator[Any, Any]):
+    """A validator for a value a node hands to ``emit``, against its registry's ``event_type``.
+
+    It checks the value strictly, as a node's return is checked, so ``{"page": 1}`` is no ``PageRead``. It returns
+    the value as the type's check gives it, which for a model instance is the instance itself.
+
+    One is built for each graph whose registry names an ``event_type``, with its run blueprint.
+
+    Raises (when called):
+        InvalidCallError: One ``invalid_event`` problem, which never quotes the value.
+    """
+
+    def __init__(self, event_type: Any) -> None:
+        """Builds the validator for the registry's ``event_type``, such as ``PageRead`` or a union of models.
+
+        Raises:
+            NodeDeclarationError: Pydantic can't check ``event_type`` (``type_not_supported``).
+        """
+        self._type = Type(event_type)
+        self._validate = self._type.output_validator.validate_python
+
+    def __call__(self, event: Any) -> Any:
+        """Returns ``event`` as the type's check gives it.
+
+        Raises:
+            InvalidCallError: See the class.
+        """
+        try:
+            return self._validate(event, strict=True)
+        except ValidationError as error:
+            raise InvalidCallError(
+                [run_problems.invalid_event(**self._type.refusal(error))]
+            ) from None

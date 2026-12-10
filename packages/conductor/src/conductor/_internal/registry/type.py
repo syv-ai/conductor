@@ -85,6 +85,10 @@ class NodeRegistry[C]:
     compiled against it is a ``Graph[HostContext]``, and its runs take ``context=HostContext(...)``. A node whose
     ``Context[X]`` the class doesn't satisfy is a problem in that graph. ``NodeRegistry()`` names no class, and is a
     ``NodeRegistry[None]``.
+
+    A registry can also name the type of what its nodes emit as they run: ``NodeRegistry(event_type=PageRead)``.
+    A node calls ``emit(PageRead(page=2, of=10))``, and a stream of a graph compiled here gives it as a
+    ``NodeEmitted``.
     """
 
     @overload
@@ -97,6 +101,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: None = None,
+        event_type: Any = None,
     ) -> None: ...
 
     @overload
@@ -109,6 +114,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C],
+        event_type: Any = None,
     ) -> None: ...
 
     def __init__(
@@ -120,6 +126,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C] | None = None,
+        event_type: Any = None,
     ) -> None:
         """Makes an empty registry.
 
@@ -133,6 +140,8 @@ class NodeRegistry[C]:
                 type keeps the title its ``@host_type`` declares.
             context_type: The class of the object the host passes as ``context=`` to every run of a graph compiled
                 here. Each node's ``Context[X]`` is checked against it when a graph is compiled.
+            event_type: The type of the values its nodes hand to ``emit``, such as a model or a union of models. A
+                stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
@@ -144,6 +153,7 @@ class NodeRegistry[C]:
             {"category": category, "tags": tags, "extra": extra, "type_titles": type_titles}
         )
         self._context_type = context_type
+        self._event_type = event_type
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
@@ -269,14 +279,16 @@ class NodeRegistry[C]:
         in, so a later change to ``subregistry`` doesn't reach this one.
 
         ``subregistry`` must name the same ``context_type`` as this registry, or none, as a registry of pre-built
-        nodes does. Its nodes are checked against this registry's class when a graph is compiled.
+        nodes does. Its nodes are checked against this registry's class when a graph is compiled. The same goes for
+        ``event_type``.
 
         Its ``type_titles`` are added too. Where both title one type, this registry's title wins, as its defaults
         do. Its nodes keep their titles (``with_titles``), and a registry made from this one by ``with_titles`` puts its titles on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
-                names none. Name it here too.
+                names none. Name it here too. ``event_type_differs`` if it names an ``event_type`` this registry
+                doesn't name.
         """
         if subregistry._context_type not in (None, self._context_type):
             if self._context_type is None:
@@ -291,6 +303,8 @@ class NodeRegistry[C]:
                     registry_type=self._context_type.__name__,
                 )
             )
+        if subregistry._event_type not in (None, self._event_type):
+            raise NodeDeclarationError(declaration_problems.event_type_differs())
         named = (
             *self._named_types,
             *(dtype for dtype in subregistry._named_types if dtype not in self._named_types),
@@ -315,8 +329,8 @@ class NodeRegistry[C]:
             })
 
         This registry is left as it is, so one registry can serve several languages, and a module's registry is never
-        retitled for the whole process. The new one has the same defaults, named types, ``type_titles`` and
-        ``context_type``, as ``filter`` gives.
+        retitled for the whole process. The new one has the same defaults, named types, ``type_titles``,
+        ``context_type`` and ``event_type``, as ``filter`` gives.
 
         Everywhere a host reads a node of the new registry shows its titles: ``describe()``, and every graph compiled
         against it, in ``graph.describe()``, ``graph.inputs``, ``graph.outputs``, a subgraph node's ports and the
@@ -350,8 +364,8 @@ class NodeRegistry[C]:
     def filter(self, predicate: Callable[[NodeDefinition], bool]) -> NodeRegistry[C]:
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
-        It has the same defaults, named types, ``type_titles`` and ``context_type`` as this one, and its nodes keep
-        their titles (``with_titles``).
+        It has the same defaults, named types, ``type_titles``, ``context_type`` and ``event_type`` as this one, and
+        its nodes keep their titles (``with_titles``).
         """
         kept = copy.copy(self)
         nodes = {
@@ -408,6 +422,11 @@ class NodeRegistry[C]:
     def context_type(self) -> type[C] | None:
         """The class of the run's context every graph compiled here takes, or ``None`` if it names none."""
         return self._context_type
+
+    @property
+    def event_type(self) -> Any:
+        """The type of what the nodes emit, which a stream checks each value against, or ``None`` if it names none."""
+        return self._event_type
 
     @property
     def types(self) -> Mapping[str, type]:

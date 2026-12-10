@@ -1058,9 +1058,50 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=); p
 - `run_start` is always first. `run_end` is always last, except for a run handed back (`hand_back=`), whose stream ends with a `run_checkpoint`.
 - The nodes are called on a thread of the run's own, so a slow node never blocks the event loop.
 - `run_end` writes `status` and `cause`. `cause` is the run's `Problem` when it failed, stopped, was cancelled or timed out, and `null` otherwise. So a client sees why the run stopped. An `item_limit` cause carries `items` and `max_items`.
-- `event.run` is for the host to save, and has every value. No event carries a node's outputs. A waiting call does carry its `prompt` and its `inputs`, in `node_waiting` and `run_start`.
+- `event.run` is for the host to save, and has every value. No event carries a node's outputs. A waiting call does carry its `prompt` and its `inputs`, in `node_waiting` and `run_start`. A `node_emitted` carries what the node emitted: the host chooses those values, and owns how large they are and who may see them.
 
-**Events as JSON.** An event writes itself as JSON with `event.model_dump(mode="json")`. `pydantic.TypeAdapter(Event).validate_json(text)` reads it back as an equal event.
+**A node's own events.** A node hands the host a value while it runs with `emit(value)`, such as a page it has read. The host names the value's type once: `NodeRegistry(event_type=X)`, a model or a union of models. The stream gives each value as a `node_emitted`.
+
+```python
+import asyncio
+
+from conductor.events import NodeEmitted
+from pydantic import BaseModel
+
+
+class PageRead(BaseModel):
+    page: int
+
+
+reading = NodeRegistry(event_type=PageRead)
+
+
+@reading.node("read", title="Read", description="Reads a text, a page at a time.")
+def read(text: str) -> int:
+    pages = text.split("|")
+    for number, _ in enumerate(pages, 1):
+        emit(PageRead(page=number))
+    return len(pages)
+
+
+async def emitted_pages() -> list[int]:
+    run = Graph.compile(make_graph(read), reading).with_inputs({"text": "a|b"})
+    return [event.event.page async for event in run.stream() if isinstance(event, NodeEmitted)]
+
+
+print(asyncio.run(emitted_pages()))  # [1, 2]
+```
+
+- A value counts only while its call is open, in a stream. So a call's `node_emitted` events come after its node's `node_start`, in the order emitted, and before that call's `node_retry`, `node_failed`, `node_waiting` or its node's `node_complete`. A retry's values come after its `node_retry`.
+- Everywhere else `emit` drops the value, unchecked, and returns: in `run.resume()` and `graph.run()`, in a direct call of the node, from a thread the node left running after its call returned or timed out (`attempt_timeout`), and with a registry that names no `event_type`. A graph a node runs inside its call sets its own scope, so its nodes' values never reach the outer stream; the node emits again what it wants the host to see. A reused outcome makes no call, so it emits nothing.
+- The value is checked strictly against `event_type`, as a node's return is. A value it refuses fails the call with `invalid_event`, which is never retried, even if the node catches the `InvalidCallError` `emit` raised.
+- `add_subregistry` takes a registry that names the same `event_type`, or none. Otherwise it is `event_type_differs`.
+- In a stream, `event` is the value the node emitted. Read back with `pydantic.TypeAdapter(Event)`, it is plain JSON. `pydantic.TypeAdapter(EventOf[X])` reads every event, with each emitted value as an `X`.
+- Each value is one event in the stream, and in a served run one stored row, with no throttle. Emit for milestones, such as a page read or a step done, not for each token.
+- `conductor.testing.emitted(registry)` collects what a node called directly emits, for a unit test.
+- `node_emitted` is additive and provisional. A host that matches `Event` exhaustively, with `assert_never`, gets a type error until it handles it.
+
+**Events as JSON.** An event writes itself as JSON with `event.model_dump(mode="json")`. `pydantic.TypeAdapter(Event).validate_json(text)` reads it back as an equal event, but for a `node_emitted`, whose value comes back as plain JSON.
 
 - The run of a `run_end` or `run_checkpoint` is not part of the event. It is not in the JSON, equality leaves it out, and only an event a stream yields has it.
 - An event read back from JSON, or made by hand as `RunEnd(status="failed", cause=problem)`, has no `run`. Reading it raises `AttributeError`.
@@ -1069,6 +1110,7 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=); p
 | Event | Carries |
 |---|---|
 | `node_start` | `loc`: the node's id, behind the id of each subgraph's node it is inside, `("emb", "upper")`; every event about a node has it, and names the node, never one call |
+| `node_emitted` | `loc`, `call` (the call, as a `Problem`'s `loc` names it: `("emb", 1, "upper")`), `event`: the value the node emitted, of the registry's `event_type` |
 | `node_progress` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it; at most four a second per node |
 | `node_complete` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it, with every call finished; `reused` (how many calls this stream reused); the values are in the run (`run.results`). A node skipped by a skipped branch was never called, so it has no `node_start`. Nor has a node with no calls at all, such as one looped over an empty series |
 | `node_retry` | `loc`, `attempt`, `retries`, `delay`, `cause` (a `Problem`, whose `loc` names the call: the node's id, then its item indexes; inside a subgraph the subgraph node and its index first, `("emb", 1, "upper")`) |
@@ -1171,9 +1213,9 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 `Name` is the type of a node id and of the name of an input, an output, a graph input or a graph output: text that isn't empty and has none of `.`, `/`, `@` and `~`, since places are written with them. A record refuses other text as `not_a_name`, and so does a host's own model with a `Name` field; a value that isn't text is pydantic's `string_type`. Its JSON schema is a component of its own, `Name`, which is `{"type": "string", "pattern": "^[^.\\/@~]+$"}` as JSON: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike. A record's mappings keyed by name refer to it as their `propertyNames`.
 
-`NodeRegistry(*, category="", tags=(), extra={}, types=(), context_type=None)` holds a set of nodes.
+`NodeRegistry(*, category="", tags=(), extra={}, types=(), type_titles={}, context_type=None, event_type=None)` holds a set of nodes.
 
-- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `in`, `[]`, `len`, iteration over the definitions, `types`, `context_type` and `describe`.
+- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `in`, `[]`, `len`, iteration over the definitions, `types`, `context_type`, `event_type` and `describe`.
 - A node entering a registry takes the registry's defaults. Tags add up, outermost first. For `category` and each key of `extra`, the node's own wins, and of two registries the inner one's wins.
 - A second node under one id raises. A subregistry is copied in when it is added.
 
@@ -1354,10 +1396,12 @@ A widget tells an editor how to draw a port. Widgets are frozen models with a `t
 - The checks are `hook_failed`, `example_hook_failed`, `needs_example`, `subgraph_broken`, `upgrade_broken`, `changed_its_inputs`, `example_run_failed`, `example_not_compiled`, `example_refused` and `example_for_no_node`. `python -m conductor.about problems` says what each means and how to fix it. These codes are `check_registry`'s, in `REGISTRY_CHECK_PROBLEMS.codes` and not in `PROBLEMS.codes`.
 - A node known to fail goes in a test of its own, marked `pytest.mark.xfail(strict=True)`, that checks `registry.filter(...)` down to that node. `python -m conductor.about example-run-failed` shows one.
 
+`with emitted(registry) as events:` collects, in order, what a node called directly inside the block hands to `emit`, checked against the registry's `event_type` as a stream checks it. A value the type refuses raises `InvalidCallError` (`invalid_event`) from `emit`. With a registry that names no `event_type` the list stays empty, as a stream drops the values. It is provisional.
+
 
 ### conductor.events
 
-Every event model, and `Event`, their union on `type`:
+Every event model, `Event`, their union on `type`, and `EventOf[E]`, the same union with each `node_emitted` value read as an `E`:
 
 <!-- names: conductor.events -->
 
@@ -1407,7 +1451,7 @@ The core has no HTTP in it. `syv-conductor-providers` serves runs over HTTP with
 - `/estimate` answers `run.progress` after `run.resume(only_costs_nothing=True)`, and stores nothing.
 - `GET /runs/{run_id}` answers the run.
 - `GET /runs/{run_id}/events` is server-sent events, each frame an event's JSON, from whichever worker runs the run. After a reconnect it goes on from the last event id the client has.
-- Each resume call stores its stream's events, `run_start` to `run_end`. A `run_end` comes alone in two cases: a decline of a run that isn't running, which ends it `declined`, `answer_declined`, with no resume call, and a resume call that raised before its stream started.
+- Each resume call stores its stream's events, `run_start` to `run_end`. So a stored log is a sequence of streams, each opened by `run_start`: after a takeover, a node whose call was going on gets a second `node_start`, and the values its call emitted may come again. The route forwards each stored body as it is, `node_emitted` values included, so a host that shows each reader a different view filters in a route of its own. A `run_end` comes alone in two cases: a decline of a run that isn't running, which ends it `declined`, `answer_declined`, with no resume call, and a resume call that raised before its stream started.
 - The last `run_end` stored says what the run's row says once it stops, since the two are one write. A decline sent while the run runs is taken when the resume call stops, so that call's `run_end` is `declined` with `answer_declined`, though its stream ended `waiting`, or `cancelled` with a cancel asked too. A resume call that ends with the run going on, because it took a queued answer, keeps its stream's own `run_end`.
 - `POST /runs/{run_id}/answers`, `/declines` (`{"waiting_id", "reason"}`), `/resume` (`{"max_items": n}` raises the item limit), `/again` (inputs changed, on the request's nodes) and `/cancel`. How a run takes answers and declines is "Answers and declines", below.
 - The bodies that carry a graph are declared through `openapi_extra`, and every `$ref` in the schema resolves.

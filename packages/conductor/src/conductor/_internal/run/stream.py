@@ -18,7 +18,7 @@ from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
 
-from .events import Event, EventBase, RunCheckpoint
+from .events import EventBase, EventOf, RunCheckpoint
 from .state import LastResume, stop_check
 
 
@@ -29,7 +29,7 @@ async def stream(
     timeout: float | None,
     cancel: AsyncioEvent | ThreadEvent | None,
     hand_back: AsyncioEvent | None,
-) -> AsyncGenerator[Event]:
+) -> AsyncGenerator[EventOf[Any]]:
     """Runs ``run_scheduler`` on a thread of its own, and gives out its events as they come.
 
     This is what ``run.stream()`` returns. For the README graph, the events are ``RunStart``, then ``NodeStart`` and
@@ -48,7 +48,7 @@ async def stream(
     If the host stops iterating, the run is cancelled. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
     """
-    loop, events = asyncio.get_running_loop(), Queue["Event | None"]()
+    loop, events = asyncio.get_running_loop(), Queue["EventOf[Any] | None"]()
     cancelled = ThreadEvent()  # set once the host stops iterating
     stop = stop_check(timeout, cancelled, cancel, hand_back=hand_back)
 

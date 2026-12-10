@@ -40,8 +40,8 @@ from conductor._internal.problem import InvalidCallError, Problem, call_problems
 from .asked import Asked, asked_of
 from .blueprint import BlueprintFunctionNode, outcome_loc
 from .events import (
-    Event,
     EventBase,
+    EventOf,
     RunCheckpoint,
     RunEnd,
     RunStart,
@@ -221,12 +221,14 @@ class Run[C]:
         cancel: AsyncioEvent | ThreadEvent | None = None,
         hand_back: AsyncioEvent | None = None,
         checkpoint_every: float | None = None,
-    ) -> AsyncGenerator[Event]:
+    ) -> AsyncGenerator[EventOf[Any]]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
         ``only_costs_nothing`` and ``cancel`` as ``resume`` does. The nodes are called on a thread of their own, so a
         slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it ends.
+        A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
+        ``event_type``.
 
         It can also stop in three ways a host controls:
 

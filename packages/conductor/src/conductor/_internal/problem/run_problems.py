@@ -294,6 +294,52 @@ def invalid_output(
 
 
 @RUN_PROBLEMS.problem
+def invalid_event(
+    *loc: str | int, reason: str, errors: list[dict[str, Any]], column: str | None = None
+) -> str:
+    """A node emitted a value that its registry's ``event_type`` doesn't allow.
+
+    A registry made with ``NodeRegistry(event_type=X)`` checks each value a node hands to ``emit`` against ``X``,
+    strictly, as it checks what a node returns. So a reader of the run's events can count on every emitted value
+    being an ``X``. The value is checked only where it counts, in a stream: elsewhere ``emit`` drops it unchecked.
+    The call fails even if the node catches the error ``emit`` raises, and it isn't retried.
+
+    To fix it, make the node emit an ``X``. To emit values of several classes, make ``event_type`` their union.
+
+    Args:
+        loc: The call that emitted it.
+        reason: Why the value is refused, without quoting it.
+        errors: What was refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the value.
+        column: For a table, the column of the first value refused.
+
+    Example:
+        @dataclass(frozen=True)
+        class PageRead:
+            page: int
+
+
+        reading = NodeRegistry(event_type=PageRead)
+
+
+        @reading.node("read", title="Read", description="Reads a text, and says so for each page.")
+        def read(text: str) -> str:
+            emit(f"read page {1}")
+            return text
+
+
+        async def streamed() -> Run:
+            async for event in Graph.compile(make_graph(read), reading).with_inputs({"text": "a"}).stream():
+                if event.type == "run_end":
+                    return event.run
+            raise AssertionError("the stream ended without a run_end event")
+
+
+        why_it_stopped(asyncio.run(streamed()))
+    """
+    return f"The node emitted a value its registry's event_type doesn't allow: {reason.rstrip('.')}. Fix what the node emits."
+
+
+@RUN_PROBLEMS.problem
 def item_limit(*loc: str | int, series: str, items: int, max_items: int) -> str:
     """A series has more items than the run's ``max_items``, so the run stopped before calling any node for them.
 
