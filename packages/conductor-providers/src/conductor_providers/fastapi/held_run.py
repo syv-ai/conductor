@@ -28,7 +28,7 @@ from conductor.events import RunCheckpoint, RunEnd
 
 from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
-from conductor_providers.fastapi.state import RunOutcome
+from conductor_providers.fastapi.state import RunOutcome, outcome_at_checkpoint
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
 
 
@@ -214,6 +214,8 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
+        # the outcome written with this call's last checkpoint; never the row's, which the run's last stop wrote
+        written: RunOutcome | None = None
         try:
             run = await settings.load(row, row.metadata)
             last = run
@@ -234,13 +236,16 @@ class HeldRun:
                         checkpoint = event.run
                         # the row stays running, so its outcome is the checkpoint's as a running row shows it
                         saved, outcome = await asyncio.to_thread(
-                            lambda: (checkpoint.to_json(), RunOutcome.of(checkpoint, "running"))
+                            lambda: (
+                                checkpoint.to_json(),
+                                outcome_at_checkpoint(checkpoint, written),
+                            )
                         )
                         await self._write(
                             lambda row: self._store.update(row, run=saved, outcome=outcome)
                         )
-                        # the run as the row has it, once the write lands
-                        last = checkpoint
+                        # the run and its outcome as the row has them, once the write lands
+                        last, written = checkpoint, outcome
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
                         saved = await asyncio.to_thread(event.run.to_json)

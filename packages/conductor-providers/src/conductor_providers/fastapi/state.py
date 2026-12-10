@@ -44,8 +44,9 @@ class RunOutcome(BaseModel):
     A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
     to note when each question started waiting.
 
-    ``of`` makes every one the worker writes: when the run stops, and with each checkpoint while it runs. So while the
-    run is running, it is the run as of its last checkpoint, as a running row shows it.
+    ``of`` makes every one the worker writes: when the run stops, and with each checkpoint while it runs, through
+    ``outcome_at_checkpoint``. So while the run is running, it is the run as of its last checkpoint, as a running row
+    shows it.
 
     Attributes:
         waiting: What waits for a person.
@@ -79,6 +80,29 @@ class RunOutcome(BaseModel):
         """
         outputs = from_json(run.outputs_to_json()) if status == "complete" else None
         return cls(waiting=run.waiting, outputs=outputs, progress=run.progress)
+
+
+def outcome_at_checkpoint(checkpoint: Run[Any], last: RunOutcome | None) -> RunOutcome:
+    """``RunOutcome.of(checkpoint, "running")``, reusing what waits in ``last`` while no call has asked since.
+
+    A checkpoint can come after every outcome (``checkpoint_every=0``), and ``run.waiting`` is costly: each call in it
+    carries its inputs, rebuilt from the outcomes upstream, so it can be far larger than the run itself. Within one
+    resume call what waits only grows: a run is given answers and declines only between resume calls, and a waiting
+    call keeps its outcome until then. So while the checkpoint's ``progress.waiting`` equals ``last``'s, what waits in
+    it is what waits in ``last``, and only the progress is new.
+
+    Args:
+        checkpoint: The run as the checkpoint saves it.
+        last: The outcome written with the last checkpoint of the same resume call; ``None`` for its first. Never
+            the row's outcome from before the call, which the run's last stop wrote.
+
+    Returns:
+        The outcome to write with the checkpoint.
+    """
+    progress = checkpoint.progress
+    if last is not None and last.progress is not None and last.progress.waiting == progress.waiting:
+        return last.model_copy(update={"progress": progress})
+    return RunOutcome.of(checkpoint, "running")
 
 
 class QueuedAnswer(BaseModel):

@@ -3280,22 +3280,21 @@ async def test_a_run_whose_resume_call_failed_for_a_store_outage_shows_the_quest
     failed = AsyncioEvent()
 
     class DownOnceTheQuestionIsSaved(MemoryStore):
-        """Raises on every write once a checkpoint whose outcome has a question waiting has landed."""
+        """Raises on every write after the question's ``node_waiting``, which comes after the checkpoint of the call
+        that asked."""
 
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
             if failed.is_set():
                 raise ConnectionError("the store is down")
-            written = await super().update(run_id, rev, changes, event)
-            if written and changes.keys() == {"run", "outcome"}:
-                if json.loads(changes["outcome"])["waiting"]:
-                    failed.set()
-            return written
+            return await super().update(run_id, rev, changes, event)
 
         async def add_event(self, run_id: str, owner: str, body: str) -> bool:
             if failed.is_set():
                 raise ConnectionError("the store is down")
+            if json.loads(body)["type"] == "node_waiting":
+                failed.set()
             return await super().add_event(run_id, owner, body)
 
     store = DownOnceTheQuestionIsSaved()

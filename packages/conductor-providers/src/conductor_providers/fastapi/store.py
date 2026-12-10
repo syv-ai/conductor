@@ -75,8 +75,8 @@ class StoredRun:
         state: The run's status and what was asked of it while it was running, as JSON: its status and why it
             ended early, the answers queued and refused, a cancel that was asked. Small however large the run is.
         outcome: What a reader gets without loading the run, as JSON: what waits for a person, how far the run is
-            and, once the run is complete, its outputs. Written each time the run stops running, and its progress
-            with each checkpoint.
+            and, once the run is complete, its outputs. Written each time the run stops running, and with each
+            checkpoint while it runs.
         rev: Moved one on by every ``update``.
         owner: The worker resuming it.
         lease_until: Until when the owner's lease holds, as seconds since the epoch; a time already past for a run
