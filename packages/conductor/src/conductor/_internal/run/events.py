@@ -133,7 +133,8 @@ class NodeEmitted[E](_NodeEvent):
     a stream, as in ``run.resume()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
     in the reference: ``python -m conductor.about events``.
 
-    In a stream, ``event`` is the value the node emitted. Read back from JSON with ``TypeAdapter(Event)``, it is
+    In a stream, ``event`` is the value the node emitted. It is written as the registry's ``event_type`` says, with
+    that type's own serializer, so a subclass's extra fields aren't written. Read back from JSON with ``TypeAdapter(Event)``, it is
     plain JSON. ``TypeAdapter(EventOf[PageRead])`` reads it back as a ``PageRead``.
 
     Attributes:

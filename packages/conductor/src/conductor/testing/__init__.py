@@ -142,7 +142,11 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
 
     Called inside the block, ``emit`` raises ``InvalidCallError`` with ``invalid_event`` for a value the type
     refuses, so the test sees it. A node that catches that error still fails in a stream, so if the block ends
-    without it, the ``with`` raises it again as it ends. With a registry that names no ``event_type``, a stream drops what a node emits, and
+    without it, the ``with`` raises it again as it ends. So a test of a refusal puts ``pytest.raises`` around the
+    whole block::
+
+        with pytest.raises(InvalidCallError), emitted(registry):
+            read(Document(pages=["a"])) With a registry that names no ``event_type``, a stream drops what a node emits, and
     so does this: the list stays empty. A graph run inside the block sets its own scope for each call, as it always
     does, so ``run.resume()`` there still drops what its nodes emit.
 

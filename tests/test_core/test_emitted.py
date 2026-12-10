@@ -14,6 +14,7 @@ from threading import Event as ThreadEvent
 from threading import Lock, Thread
 from typing import Annotated, Any, Literal
 
+import polars as pl
 import pytest
 from conductor import (
     Graph,
@@ -30,6 +31,7 @@ from conductor import (
 from conductor.events import Event, EventOf, NodeEmitted
 from conductor.testing import emitted
 from pydantic import BaseModel, Field, PlainSerializer, TypeAdapter
+from pydantic_core import core_schema
 
 
 class PageRead(BaseModel):
@@ -269,9 +271,30 @@ def test_a_value_is_written_by_the_event_types_own_serializer():
     assert TypeAdapter(Event).dump_python(sent, mode="json")["event"] == "12.50 kr"
 
 
-def test_an_event_type_pydantic_cant_check_is_refused_where_the_registry_is_declared():
+class Money:
+    """An amount with a schema of its own, which pydantic can check but can't write a JSON schema for."""
+
+    def __init__(self, cents: int) -> None:
+        self.cents = cents
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(
+            lambda value: value if isinstance(value, Money) else Money(value),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda money: money.cents
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "event_type", [Lock, Money, pl.DataFrame], ids=["lock", "no_json_form", "frame"]
+)
+def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_registry_is_declared(
+    event_type: Any,
+):
     with pytest.raises(NodeDeclarationError) as refused:
-        NodeRegistry(event_type=Lock)
+        NodeRegistry(event_type=event_type)
 
     assert refused.value.problems[0].type == "type_not_supported"
 

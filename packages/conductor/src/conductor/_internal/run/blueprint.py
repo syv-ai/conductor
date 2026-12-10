@@ -268,8 +268,7 @@ class RunBlueprint:
         for node in functions.values():
             for upstream_node, shared_indexes in node.upstream.items():
                 upstream_node.downstream.append((node, shared_indexes))
-        event_type = graph._event_type
-        return cls(functions, nodes, EventValidator(event_type) if event_type is not None else None)
+        return cls(functions, nodes, graph._event_validator)
 
 
 def _add_blueprint_nodes(

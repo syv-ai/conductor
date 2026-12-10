@@ -46,14 +46,17 @@ from pydantic import (
     StrictStr,
     TypeAdapter,
     ValidationError,
+    create_model,
     with_config,
 )
+from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic_core import ErrorDetails, PydanticCustomError, SchemaValidator, core_schema
 
 from conductor._internal.base import (
     READ_BY_NAME,
     REQUIRED,
     SKIPPED,
+    ConductorModel,
     Name,
     Validator,
     finite_json_text,
@@ -517,15 +520,27 @@ class EventValidator(Validator[Any, Any]):
         InvalidCallError: One ``invalid_event`` problem, which never quotes the value.
     """
 
-    def __init__(self, event_type: object) -> None:
-        """Builds the validator now, so a type pydantic can't check is refused where the registry is declared.
+    def __init__(self, event_type: Any) -> None:
+        """Builds the validator now, so a type conductor can't check or write as JSON is refused where the registry
+        is declared.
+
+        A stream writes each value inside an event, a ``ConductorModel``, so a model with one field of the type is
+        built here once, and then dropped: whatever pydantic refuses there, such as a type with no JSON form or a
+        ``polars.DataFrame``, it would refuse in every stream.
 
         Raises:
-            NodeDeclarationError: Pydantic can't check ``event_type`` (``type_not_supported``).
+            NodeDeclarationError: ``type_not_supported`` if pydantic can't check ``event_type`` or write it in an
+                event.
         """
         self.event_type = event_type
         self._type = Type(event_type)
         self._validate = self._type.output_validator.validate_python
+        try:
+            create_model("EmittedEvent", __base__=ConductorModel, event=(event_type, ...))
+        except (PydanticSchemaGenerationError, PydanticInvalidForJsonSchema) as refused:
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=repr(event_type))
+            ) from refused
 
     def __call__(self, event: Any) -> Any:
         """Returns ``event`` as the type's check gives it.

@@ -155,10 +155,9 @@ class NodeRegistry[C]:
             {"category": category, "tags": tags, "extra": extra, "type_titles": type_titles}
         )
         self._context_type = context_type
-        if event_type is not None:
-            # built here only for what it refuses, so a type pydantic can't check fails where the registry is declared
-            EventValidator(event_type)
-        self._event_type = event_type
+        #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is
+        #: declared, and every graph compiled here keeps it.
+        self._event_validator = EventValidator(event_type) if event_type is not None else None
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
@@ -308,7 +307,7 @@ class NodeRegistry[C]:
                     registry_type=self._context_type.__name__,
                 )
             )
-        if subregistry._event_type not in (None, self._event_type):
+        if subregistry.event_type not in (None, self.event_type):
             raise NodeDeclarationError(declaration_problems.event_type_differs())
         named = (
             *self._named_types,
@@ -431,7 +430,7 @@ class NodeRegistry[C]:
     @property
     def event_type(self) -> object:
         """The type of what the nodes emit, which a stream checks each value against, or ``None`` if it names none."""
-        return self._event_type
+        return None if self._event_validator is None else self._event_validator.event_type
 
     @property
     def types(self) -> Mapping[str, type]:
