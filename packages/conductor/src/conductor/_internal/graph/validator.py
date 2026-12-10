@@ -3,7 +3,7 @@
 There are three:
 
 - ``InputsValidator`` checks the graph inputs a caller gives to start a run.
-- ``LimitsValidator`` checks a run's limits.
+- ``LimitsValidator`` checks a run's limits, and ``check_limits`` is how a host calls it with no run.
 - ``ConstantValidator`` checks a constant, or a graph input's default, written in the graph record.
 
 Inputs. Take ``make_graph(shout, defaults={"shout.mark": "!"})``, a graph of one node. It has the graph inputs
@@ -223,6 +223,29 @@ class LimitsValidator(Validator[Limits, Limits]):
         except ValidationError as error:
             refused = dict.fromkeys(str(e["loc"][0]) for e in error.errors())
             raise InvalidCallError([_refusal(name, error) for name in refused]) from None
+
+
+def check_limits(
+    *,
+    max_items: int | None = None,
+    timeout: float | None = None,
+    checkpoint_every: float | None = None,
+) -> None:
+    """Checks a run's limits as a run checks them, before there is any run to give them to.
+
+    A host that keeps limits in its own settings, and gives them to every run it starts, calls it once at startup.
+    So a wrong setting fails there, rather than in every run. A limit left out, or ``None``, isn't checked. The
+    rules are a run's own: ``max_items`` is a whole number of 1 or more, ``timeout`` seconds above 0, and
+    ``checkpoint_every`` seconds of 0 or more. So ``check_limits(timeout=0)`` raises, and
+    ``check_limits(checkpoint_every=0)`` doesn't (provisional).
+
+    Raises:
+        InvalidCallError: One ``invalid_limit`` or ``invalid_limit_seconds`` for each limit refused, as
+            ``graph.run`` and ``run.stream`` refuse it.
+    """
+    LimitsValidator()(
+        {"max_items": max_items, "timeout": timeout, "checkpoint_every": checkpoint_every}
+    )
 
 
 def _refusal(limit: str, error: ValidationError) -> Problem:

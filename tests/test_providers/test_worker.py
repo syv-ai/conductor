@@ -3790,30 +3790,37 @@ async def test_a_full_worker_takes_the_run_whose_lease_ran_out_longest_ago_first
     assert taken == created[::-1]
 
 
-@pytest.mark.parametrize(
-    ("setting", "value", "must_be"),
-    [
-        ("max_runs", 0, "a whole number of 1 or more, or None for no cap"),
-        ("max_runs", True, "a whole number of 1 or more, or None for no cap"),
-        ("max_runs", 1.5, "a whole number of 1 or more, or None for no cap"),
-        ("checkpoint_every", -1, "a finite number of seconds, 0 or more"),
-        ("checkpoint_every", float("inf"), "a finite number of seconds, 0 or more"),
-        ("checkpoint_every", True, "a finite number of seconds, 0 or more"),
-        ("resume_timeout", 0, "a finite number of seconds above 0, or None for no limit"),
-        (
-            "resume_timeout",
-            float("nan"),
-            "a finite number of seconds above 0, or None for no limit",
-        ),
-    ],
-)
-def test_a_worker_setting_it_cannot_take_is_refused_when_the_worker_is_made(
-    setting: str, value: object, must_be: str
+@pytest.mark.parametrize("max_runs", [0, -1, True, 1.5])
+def test_a_max_runs_that_is_not_a_whole_number_of_one_or_more_is_refused_when_the_worker_is_made(
+    max_runs: object,
 ) -> None:
     registry, _ = _shout()
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(ValueError, match="max_runs must be a whole number of 1 or more"):
+        _worker(MemoryStore(), registry, max_runs=max_runs)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "problem"),
+    [
+        ("max_items", 0, ("invalid_limit", "max_items")),
+        ("checkpoint_every", -1, ("invalid_limit_seconds", "checkpoint_every")),
+        ("checkpoint_every", True, ("invalid_limit_seconds", "checkpoint_every")),
+        ("resume_timeout", 0, ("invalid_limit_seconds", "timeout")),
+        ("resume_timeout", float("nan"), ("invalid_limit_seconds", "timeout")),
+    ],
+)
+def test_a_limit_a_run_refuses_is_refused_when_the_worker_is_made(
+    setting: str, value: object, problem: tuple[str, str]
+) -> None:
+    registry, _ = _shout()
+    with pytest.raises(InvalidCallError) as refused:
         _worker(MemoryStore(), registry, **{setting: value})
-    assert str(refused.value) == f"{setting} must be {must_be}"
+    assert [(p.type, p.ctx["limit"]) for p in refused.value.problems] == [problem]
+
+
+def test_a_worker_takes_checkpoint_every_zero_and_no_resume_timeout() -> None:
+    registry, _ = _shout()
+    _worker(MemoryStore(), registry, checkpoint_every=0, resume_timeout=None, max_runs=None)
 
 
 class _SlowCheckpoints(MemoryStore):

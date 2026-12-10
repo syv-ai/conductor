@@ -44,6 +44,7 @@ from conductor import (
     Run,
     Series,
     Table,
+    check_limits,
     host_type,
     make_graph,
     node,
@@ -2558,6 +2559,41 @@ def test_checkpoint_every_is_a_number_of_seconds_of_zero_or_more(every: Any, err
             ["checkpoint_every", error],
         ),
     ]
+
+
+def test_check_limits_takes_the_limits_a_run_takes() -> None:
+    check_limits()
+    check_limits(max_items=1, timeout=0.5, checkpoint_every=0)
+    check_limits(max_items=None, timeout=None, checkpoint_every=None)
+
+
+@pytest.mark.parametrize(
+    ("limits", "refused"),
+    [
+        ({"timeout": 0}, [("invalid_limit_seconds", "timeout", "greater_than")]),
+        (
+            {"checkpoint_every": -1},
+            [("invalid_limit_seconds", "checkpoint_every", "greater_than_equal")],
+        ),
+        ({"max_items": True}, [("invalid_limit", "max_items", "bool_is_not_a_number")]),
+        ({"timeout": True}, [("invalid_limit_seconds", "timeout", "bool_is_not_a_number")]),
+        (
+            {"max_items": 0, "timeout": -1},
+            [
+                ("invalid_limit", "max_items", "greater_than_equal"),
+                ("invalid_limit_seconds", "timeout", "greater_than"),
+            ],
+        ),
+    ],
+)
+def test_check_limits_refuses_what_a_run_refuses_with_its_problems(
+    limits: dict[str, Any], refused: list[tuple[str, str, str]]
+) -> None:
+    with pytest.raises(InvalidCallError) as error:
+        check_limits(**limits)
+    assert [
+        (p.type, p.ctx["limit"], p.ctx["errors"][0]["type"]) for p in error.value.problems
+    ] == refused
 
 
 @pytest.mark.parametrize("timeout", [0, -1, math.nan, True, "5"])

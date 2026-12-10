@@ -19,10 +19,10 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 from threading import Event
-from typing import Annotated, Any, Generic
+from typing import Generic
 
-from conductor import GraphRecord, InvalidCallError, NodeRegistry, RunProgress
-from pydantic import Field, TypeAdapter, ValidationError
+from conductor import GraphRecord, InvalidCallError, NodeRegistry, RunProgress, check_limits
+from pydantic import TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
@@ -48,38 +48,6 @@ from conductor_providers.fastapi.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
 X = TypeVar("X", default=None)
-
-#: The worker's settings that a value can be wrong for, each with its check and what it must be. They are checked
-#: when the worker is made, as conductor checks a run's limits of the same kind, so a wrong one fails at once rather
-#: than every run it would resume.
-_SETTINGS: dict[str, tuple[TypeAdapter[Any], str]] = {
-    "max_runs": (
-        TypeAdapter(Annotated[int, Field(strict=True, ge=1)] | None),
-        "a whole number of 1 or more, or None for no cap",
-    ),
-    "checkpoint_every": (
-        TypeAdapter(Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]),
-        "a finite number of seconds, 0 or more",
-    ),
-    "resume_timeout": (
-        TypeAdapter(Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)] | None),
-        "a finite number of seconds above 0, or None for no limit",
-    ),
-}
-
-
-def _check_settings(**settings: object) -> None:
-    """Check the worker's settings in ``_SETTINGS``, by name.
-
-    Raises:
-        ValueError: A setting isn't what it must be. The message names the first such setting.
-    """
-    for name, value in settings.items():
-        check, must_be = _SETTINGS[name]
-        try:
-            check.validate_python(value)
-        except ValidationError:
-            raise ValueError(f"{name} must be {must_be}") from None
 
 
 class Worker(Generic[M, X]):
@@ -170,13 +138,15 @@ class Worker(Generic[M, X]):
             poll: The seconds between a follower's reads of new events.
 
         Raises:
-            ValueError: ``max_runs``, ``checkpoint_every`` or ``resume_timeout`` isn't what it must be: a whole
-                number of 1 or more, seconds of 0 or more, and seconds above 0. Each may be ``None`` but
-                ``checkpoint_every``, and a ``bool`` is none of them.
+            InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
+                ``check_limits`` checks it: ``invalid_limit`` or ``invalid_limit_seconds``, whose ``limit`` names
+                ``resume_timeout`` by the run's own name for it, ``timeout``.
+            ValueError: ``max_runs`` isn't a whole number of 1 or more; a ``bool`` isn't one.
         """
-        _check_settings(
-            max_runs=max_runs, checkpoint_every=checkpoint_every, resume_timeout=resume_timeout
-        )
+        check_limits(max_items=max_items, timeout=resume_timeout, checkpoint_every=checkpoint_every)
+        # max_runs is the worker's own setting, which no run has, so it is checked here
+        if max_runs is not None and (type(max_runs) is not int or max_runs < 1):
+            raise ValueError("max_runs must be a whole number of 1 or more, or None for no cap")
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
         self._settings = ResumeSettings(
