@@ -935,8 +935,8 @@ print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
   </div>
     <div class="ctrl-row">
       <div class="stack">
-        <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too), two texts, two dates or two dates with a time. The text relations take two texts. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>.</p>
-        <p class="muted">A <code>None</code> on either side makes every relation false, but is empty and is not empty. So a value that is missing takes the else way. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
+        <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too, a <code>float</code> beside it compared by its exact binary value), two texts, two dates or two dates with a time. The text relations take two texts, and every text contains <code>""</code>. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>, and a table with <code>not_a_single_value</code>.</p>
+        <p class="muted">A missing value, a <code>None</code> on either side or an <code>other</code> left out, makes every relation false, does not equal included, but is empty and is not empty. So a value that is missing takes the else way. To ask whether it is missing, use is empty. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
         <p class="muted"><code>logic-all</code> and <code>logic-any</code> join several answers: "this and that", "this or that". <code>count</code> gives them one input each, <code>value_1</code> to <code>value_&lt;count&gt;</code>, since two independent edges can't share one input.</p>
         <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the decision gets. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparison, the decision and the choice as one card. What it stores and runs is these nodes.</p>
       </div>
@@ -1109,7 +1109,7 @@ for n in (30, 5000):
     </div>
     <div>
       <h3>What counts as empty</h3>
-      <p class="muted"><code>logic-compare</code>'s <code>is_empty</code> is true for <code>None</code>, a text of only spaces, and anything with a length of 0, a table of no rows included. <code>0</code> is not empty. <code>logic-is-empty</code>, kept for the graphs that use it, doesn't count spaces as empty.</p>
+      <p class="muted"><code>logic-compare</code>'s <code>is_empty</code> is true for <code>None</code>, a text of only spaces, and anything with a length of 0, a table of no rows included. <code>0</code> is not empty. That is what empty means. The one exception is <code>logic-is-empty</code>, deprecated and kept as it was, which doesn't count spaces as empty.</p>
       <pre data-lang="py">print(logic.compare(pl.DataFrame({"name": []}, schema={"name": pl.String}), "is_empty"),
       logic.compare(0, "is_empty"), logic.compare(" ", "is_empty"), logic.is_empty(" "))</pre>
       <pre class="out">True False True False</pre>
@@ -1181,7 +1181,7 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>One comparison, with its relation a titled choice.</h3>
-      <p><code>logic-compare</code> has every relation, so an editor shows one node with a list a host can translate, rather than a node per relation. <code>logic-equals</code>, <code>logic-is-empty</code> and <code>text-contains</code> came first and stay, each doing what <code>logic-compare</code> does with one relation.</p>
+      <p><code>logic-compare</code> has every relation, so an editor shows one node with a list a host can translate, rather than a node per relation. <code>logic-equals</code>, <code>logic-is-empty</code> and <code>text-contains</code> came first. They are deprecated toward it and work as they did, so a graph that uses them runs the same.</p>
       <p class="cost"><b>Cost:</b> whether a relation suits its values is checked when the node runs, so <code>contains</code> on a number fails the run, not the compile. Only a pair that can't share a type, like a date and a text, is refused when compiled.</p>
     </article>
   </div>

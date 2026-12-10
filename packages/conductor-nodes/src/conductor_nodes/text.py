@@ -2,10 +2,8 @@
 
 from typing import Annotated, Any
 
-from conductor import NodeRegistry, Param, Policy, Series
+from conductor import Deprecation, NodeRegistry, Param, Policy, Series
 from conductor.widgets import Textarea
-
-from . import logic
 
 registry = NodeRegistry(category="text")
 
@@ -89,17 +87,21 @@ def replace(
     title="Contains",
     description="Tells whether the text contains another piece of text.",
     policy=Policy(costs_nothing=True),
+    deprecation=Deprecation(
+        header="Use Compare",
+        description="It refuses an empty text to find, where Compare's contains is true for one.",
+        alternative="logic-compare",
+    ),
 )
 def contains(
     text: Annotated[str, Param(widget=Textarea())],
     needle: Annotated[str, Param(min_length=1)],
     case_sensitive: bool = True,
 ) -> Annotated[bool, Param(title="Contains")]:
-    """Whether ``needle`` appears in the text. Set ``case_sensitive`` to false to ignore upper and lower case.
-
-    It is ``logic-compare`` with ``contains``. That node also has ``starts_with``, ``ends_with`` and ``matches``.
-    """
-    return logic.compare(text, "contains", needle, ignore_case=not case_sensitive)
+    """Whether ``needle`` appears in the text. Set ``case_sensitive`` to false to ignore upper and lower case."""
+    if case_sensitive:
+        return needle in text
+    return needle.lower() in text.lower()
 
 
 @registry.node(

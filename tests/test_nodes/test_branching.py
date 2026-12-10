@@ -11,7 +11,7 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeRegistry, Run, Table
+from conductor import Graph, NodeError, NodeRegistry, Run, Table
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -678,3 +678,83 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
 
     assert graph.run({"text": "inv-7"}).outputs == {"result": "inv-7"}
     assert graph.run({"text": "rcpt-7"}).outputs == {"result": None}
+
+
+@pytest.mark.parametrize(
+    ("value", "relation", "other", "expected"),
+    [
+        (Decimal("NaN"), "equals", Decimal("NaN"), False),
+        (Decimal("sNaN"), "equals", Decimal(1), False),
+        (Decimal("sNaN"), "not_equals", Decimal(1), True),
+        (float("nan"), "equals", float("nan"), False),
+    ],
+)
+def test_a_nan_equals_nothing_and_an_snan_raises_nothing(
+    value: Any, relation: str, other: Any, expected: bool
+) -> None:
+    assert conductor_nodes.logic.compare(value, relation, other) is expected
+
+
+@pytest.mark.parametrize("nan", [Decimal("NaN"), Decimal("sNaN"), float("nan")])
+def test_a_nan_has_no_order_so_ordering_it_fails_with_not_ordered(nan: Any) -> None:
+    with pytest.raises(NodeError) as raised:
+        conductor_nodes.logic.compare(nan, "less", 1)
+
+    assert [problem.type for problem in raised.value.problems] == ["not_ordered"]
+
+
+@pytest.mark.parametrize(
+    "value", [pl.DataFrame({"a": [1]}), pl.Series([1, 2])], ids=["table", "series"]
+)
+@pytest.mark.parametrize("relation", ["equals", "not_equals", "greater", "contains"])
+def test_a_table_or_a_series_fails_every_relation_but_the_empty_ones_with_not_a_single_value(
+    value: Any, relation: str
+) -> None:
+    with pytest.raises(NodeError) as raised:
+        conductor_nodes.logic.compare(value, relation, value)
+
+    assert [problem.type for problem in raised.value.problems] == ["not_a_single_value"]
+    assert conductor_nodes.logic.compare(value, "is_not_empty") is True
+
+
+def test_a_float_beside_a_decimal_is_compared_by_its_exact_binary_value() -> None:
+    assert _holds(0.1, "greater", Decimal("0.1")) is True
+    assert _holds(0.1, "equals", Decimal("0.1")) is False
+
+
+def test_logic_equals_keeps_its_2_3_behaviour_a_missing_value_equals_a_missing_value() -> None:
+    """``logic-equals`` is called with ``None`` when what is wired to it may give anything, ``object | None``.
+
+    It says ``None == None`` is true, as in 2.3, where ``logic-compare`` says false. So this pins that the deprecated
+    node kept its own rule.
+    """
+    registry = NodeRegistry()
+    registry.add_subregistry(conductor_nodes.registry)
+
+    @registry.node("maybe", title="Maybe", description="Gives anything, or nothing.")
+    def maybe(value: object) -> object | None:
+        return value
+
+    record = {
+        "nodes": {
+            "a": {"node": "maybe", "inputs": {"value": {"constant": None}}},
+            "same": {
+                "node": "logic-equals",
+                "inputs": {
+                    "value": {"sources": [{"node": "a", "output": "result"}]},
+                    "other": {"constant": None},
+                },
+            },
+        },
+        "outputs": {"result": {"node": "same", "output": "result"}},
+    }
+
+    assert Graph.compile(record, registry).run().outputs == {"result": True}
+
+
+@pytest.mark.parametrize("node_id", ["logic-equals", "logic-is-empty", "text-contains"])
+def test_the_three_older_nodes_are_deprecated_toward_logic_compare(node_id: str) -> None:
+    (described,) = [d for d in conductor_nodes.registry.describe().nodes if d.id == node_id]
+
+    assert described.deprecation is not None
+    assert described.deprecation.alternative == "logic-compare"

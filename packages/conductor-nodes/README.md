@@ -118,8 +118,9 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 An if/else is a few small nodes, and a host's editor may draw them as one card:
 
-- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression), `is_empty` or `is_not_empty`. Each is a choice with a title, so a host can show and translate the list. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. The text relations take two texts. Any other pair fails the node with `not_ordered` or `not_text`. `ignore_case` compares two texts in lower case.
-- A `None` on either side makes every relation false, but `is_empty` and `is_not_empty`. So a value that is missing, such as a field `json-get` didn't find, takes the else way. A value from a branch not taken still skips the node, as it skips any node. Empty is `None`, a text of only spaces, or anything with a length of 0.
+- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression), `is_empty` or `is_not_empty`. Each is a choice with a title, so a host can show and translate the list. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`, and a table or a polars `Series` with `not_a_single_value`. `ignore_case` compares two texts in lower case.
+- A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes the else way. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
+- Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
 - `control-choose` gives `if_true` or `if_false` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-decide`, and each way gets a value of its own, such as a fixed text.
 
@@ -161,7 +162,7 @@ print(labelled.run({"text": "Hello", "value": "Hello"}).outputs)  # {'result': '
 print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
 ```
 
-`logic-equals`, `logic-is-empty` and `text-contains` came before `logic-compare`, and stay so the graphs that use them keep working. Each is `logic-compare` with one relation, but for two things: `logic-equals` isn't called for a `None`, and `logic-is-empty` doesn't count a text of spaces as empty.
+`logic-equals`, `logic-is-empty` and `text-contains` came before `logic-compare`. They are deprecated toward it, and work as they did in 2.3, so the graphs that use them keep working. Each differs from `logic-compare` in one way: `logic-equals` says a missing value equals a missing value, `logic-is-empty` counts a text of only spaces as not empty, and `text-contains` refuses an empty text to find.
 
 The outputs take the type of whatever is wired to `value`:
 
