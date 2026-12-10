@@ -1170,7 +1170,7 @@ complete</pre>
     </div>
     <div class="stack">
       <h3 id="checkpoint">What a checkpoint is</h3>
-      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run after an outcome is recorded, once at least that many seconds have passed since the stream started or since the last copy. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
+      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run after an outcome is recorded, once at least that many seconds have passed since the stream started or since the last copy; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
       <p class="muted">Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):

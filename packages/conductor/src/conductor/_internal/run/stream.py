@@ -18,12 +18,14 @@ from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
 
-from .events import Event, EventBase
+from .events import Event, EventBase, RunCheckpoint
 from .state import LastResume, stop_check
 
 
 async def stream(
-    run_scheduler: Callable[[Callable[[EventBase], None], Callable[[], LastResume] | None], object],
+    run_scheduler: Callable[
+        [Callable[[EventBase], None], Callable[[], LastResume] | None, Callable[[], bool]], object
+    ],
     timeout: float | None,
     cancel: AsyncioEvent | ThreadEvent | None,
     hand_back: AsyncioEvent | None,
@@ -34,9 +36,13 @@ async def stream(
     ``NodeComplete`` for ``lines``, ``shout`` and ``join``, then ``RunEnd``.
 
     ``run_scheduler`` is the streamed run's ``Run._run_scheduler``, with the run's context and settings already
-    given. It is called with two things: the function to hand each event to, and the check to make before each
-    call. The check is ``stop_check``'s, from ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each
-    argument does.
+    given. It is called with three things: the function to hand each event to, the check to make before each
+    call, and whether a checkpoint still waits for the host to take it. The check is ``stop_check``'s, from
+    ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
+
+    At most one checkpoint waits at a time. Each is a copy of the whole run, so while the host hasn't taken one,
+    the scheduler makes no other; the next outcome recorded after the host takes it makes the next. A host that
+    falls behind gets the newest run in its next checkpoint, and fewer copies are made.
 
     If the host stops iterating, the run is cancelled. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
@@ -46,10 +52,17 @@ async def stream(
     stop = stop_check(timeout, cancelled, cancel, hand_back=hand_back)
 
     failed: list[BaseException] = []
+    # set while a checkpoint is on the queue, from the scheduler's thread, and cleared as the host takes it
+    checkpoint_waits = ThreadEvent()
+
+    def emit(event: EventBase) -> None:
+        if isinstance(event, RunCheckpoint):
+            checkpoint_waits.set()
+        _hand_over(loop, events, event)
 
     def call_scheduler() -> None:
         try:
-            run_scheduler(lambda event: _hand_over(loop, events, event), stop)
+            run_scheduler(emit, stop, checkpoint_waits.is_set)
         except BaseException as error:  # an engine bug: the host gets it after the events
             failed.append(error)
         finally:
@@ -65,6 +78,8 @@ async def stream(
     thread.start()
     try:
         while (event := await events.get()) is not None:
+            if isinstance(event, RunCheckpoint):
+                checkpoint_waits.clear()
             yield event
         if failed:
             raise failed[0]

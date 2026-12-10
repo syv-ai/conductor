@@ -41,7 +41,7 @@ from .node import (
     CompiledSubgraphNode,
 )
 from .type import Graph
-from .validator import LimitsValidator
+from .validator import LimitsValidator, check_limits
 
 __all__ = [
     "CollectingInput",
@@ -59,6 +59,7 @@ __all__ = [
     "LimitsValidator",
     "MissingInput",
     "NodeInputDescription",
+    "check_limits",
     "loops_in_outer_graph",
     "path_in_outer_graph",
 ]

@@ -371,7 +371,11 @@ logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to ta
 
 Run as many workers on one store as you like. Each of them serves every run.
 
-**A kill.** A running run is saved every few seconds (`checkpoint_every`). Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again.
+**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load (provisional).
+
+While a worker resumes `max_runs` runs, its sweep takes no more, and neither does its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
+
+**A kill.** A running run is saved every few seconds (`checkpoint_every`). Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again, and the calls that were going on. If your calls cost money, pass `checkpoint_every=0`: a save follows every outcome recorded. Each save writes the whole run. While one is being written no other is made, and the first outcome after it lands brings the next, with the run as it is then. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less.
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 

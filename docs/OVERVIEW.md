@@ -42,7 +42,9 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 | `ready` | There's a call left to make, as before the first call or once the last question is answered. |
 | `running` | Only in a checkpoint taken while nodes were still being called, or in a run handed on to another process. |
 
-`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
+`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails. `run.to_json()` is the whole run, so the next `resume()` can happen in another process.
+
+A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run (provisional). How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
 ## One or many
 
