@@ -660,7 +660,7 @@ class Compiler:
             added: The inputs ``compute_added_inputs`` added.
         """
         values: dict[str, Any] = {}
-        for name in hook.values_of:
+        for name in hook.value_inputs:
             match inputs.get(name):
                 case MissingInput():
                     return None

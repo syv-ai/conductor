@@ -4,6 +4,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.5.0]
+
+- **`graph.values_of(cls, *, inputs=None)` yields every value of a host's class that a compiled graph sets, with its place (additive, provisional).** A host finds its own types in a stored graph with it, such as document references, secret ids or model ids. It walks what compiling typed, so it finds a constant on an input a `compute_added_inputs` hook adds, which the registry's declared hints don't name. It yields `(loc, value)` for each node constant at `(node, input)`, each graph input's default at `("inputs", name)`, and the same inside every subgraph with the subgraph node's id in front. A constant's loc, and a caller's value's, is the one a problem there has; a refused default is named at the input that takes it. Every value found is yielded, equal ones included. A value inside a list, a tuple, a dict's values, or a field of a model or a dataclass counts. `inputs=` checks a caller's inputs as `graph.with_inputs` does and finds them in place of the defaults. A constant on an input typed `T` that no edge binds stays the JSON the record holds, so it isn't found as the host's class: `values_of` is not a complete access check while a graph can pass a value through a generic node, and `values_of(dict)` finds such constants. It is a generator, and never compiles again.
+
 ## [2.4.0]
 
 - **An if/else from small, typed nodes in `syv-conductor-nodes` (additive, provisional).** `logic-compare(value, relation, other=None, ignore_case=False)` is the one comparison, its `relation` a titled choice: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most` (two numbers, `int`, `float` and `Decimal` mixed, two texts, two dates or two dates with a time), `contains`, `starts_with`, `ends_with`, `matches` (two texts; `matches` is a regular expression), `is_empty` and `is_not_empty` (which ignore `other`; empty is `None`, a text of only spaces, or a length of 0). A missing value (a `None` on either side, or an `other` left out) makes every relation false but those two, `not_equals` included, so it takes the else way; to ask whether a value is missing, use `is_empty`. A skipped one still skips the node. A `float` beside a `Decimal` is compared by its exact binary value, a NaN equals nothing and has no order, and every text contains `""`. A pair a relation can't compare fails the call with `not_text` or `not_ordered`, and a table or a polars `Series` in any relation but the two on emptiness with `not_a_single_value`, each with `ctx` `relation`, `value_type` and `other_type`. `ignore_case` compares two texts in lower case. `logic-all` and `logic-any` join yes-or-no answers, with a constant `count` (at least 1) giving one input each, `value_1` up. `control-choose(when, if_true, if_false)` gives one of two values, so each way of a decision gets a value of its own. `logic-equals`, `logic-is-empty` and `text-contains` are deprecated toward `logic-compare` (`deprecation.alternative`), and run their 2.3 code unchanged: `logic-equals` says `None` equals `None`, `logic-is-empty` counts a text of only spaces as not empty, and `text-contains` refuses an empty needle.
@@ -852,7 +856,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/syv-ai/conductor/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/syv-ai/conductor/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/syv-ai/conductor/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/syv-ai/conductor/compare/v2.1.0...v2.2.0

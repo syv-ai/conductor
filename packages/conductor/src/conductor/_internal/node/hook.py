@@ -50,7 +50,7 @@ class Hook:
     Attributes:
         name: Which hook it is: ``compute_added_inputs`` or ``compute_outputs``.
         function: The function the node's developer wrote.
-        values_of: The inputs whose values the hook gets, each by a parameter of the input's name. Each of them takes
+        value_inputs: The inputs whose values the hook gets, each by a parameter of the input's name. Each of them takes
             only a constant, since the hook reads it before any run.
         failure_codes: The codes of the problems a call of a hook can give: it raised a ``NodeError``, it raised any
             other exception, or it returned what compiling can't use.
@@ -58,7 +58,7 @@ class Hook:
 
     name: HookName
     function: Callable[..., Mapping[Any, Any]]
-    values_of: frozenset[str]
+    value_inputs: frozenset[str]
     #: The inputs whose arriving type the hook gets, each by a parameter of the input's name annotated ``type``.
     _types_of: frozenset[str]
     #: Whether the hook takes ``**added: type``, the type arriving on each input ``compute_added_inputs`` added.
@@ -104,7 +104,7 @@ class Hook:
                 it is ``**kwargs`` anywhere except as ``**added: type`` on the ``compute_outputs`` of a node that adds
                 inputs.
         """
-        values_of: set[str] = set()
+        value_inputs: set[str] = set()
         types_of: set[str] = set()
         types_of_added = False
         for parameter_name, parameter in inspect.signature(function).parameters.items():
@@ -139,11 +139,13 @@ class Hook:
             elif arriving:
                 types_of.add(parameter_name)
             else:
-                values_of.add(parameter_name)
+                value_inputs.add(parameter_name)
         taken: frozenset[str] = frozenset()
         if name == "compute_added_inputs":
             taken = frozenset(inputs) | ({context.name} if context is not None else frozenset())
-        return cls(name, function, frozenset(values_of), frozenset(types_of), types_of_added, taken)
+        return cls(
+            name, function, frozenset(value_inputs), frozenset(types_of), types_of_added, taken
+        )
 
     def call(
         self,
@@ -156,7 +158,7 @@ class Hook:
 
         Args:
             node_id: The node's id. The problems name it.
-            values: The value of each input in ``values_of``: its constant, else its default.
+            values: The value of each input in ``value_inputs``: its constant, else its default.
             arriving: The type the edges into each input carry, by input name.
             added: The inputs ``compute_added_inputs`` added.
 
@@ -165,7 +167,7 @@ class Hook:
                 ``compute_hook_raised`` when the function raises, as ``author_code_problem`` reports it, and
                 ``compute_hook_returned_invalid`` when ``HookValidator`` refuses what it returns.
         """
-        kwargs = {name: values[name] for name in self.values_of}
+        kwargs = {name: values[name] for name in self.value_inputs}
         kwargs |= {name: arriving.get(name, Any) for name in self._types_of}
         if self._types_of_added:
             kwargs |= {name: arriving.get(name, Any) for name in added}
