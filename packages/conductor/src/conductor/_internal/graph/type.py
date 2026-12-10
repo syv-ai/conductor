@@ -284,15 +284,20 @@ class Graph[C]:
           ``("embed", "read", "document")``, or ``("embed", "inputs", "picked")`` for a default of the subgraph's
           graph input that the node's own input doesn't set.
 
-        These are the places problems name. A constant a node's input refuses is ``invalid_value`` at
-        ``(node_id, input)``, and a caller's value is refused at ``("inputs", name)``. A value equal to one already
-        yielded at the same place isn't yielded again. They come in the record's order: the graph inputs, then each
-        node, with its constants and then what its subgraph sets. Each value is a copy, so changing it changes
-        nothing in the graph.
+        A constant's place is the one a problem with it names: a constant a node's input refuses is
+        ``invalid_value`` at ``(node_id, input)``, and a caller's value is refused at ``("inputs", name)``. A graph
+        input's default has no such problem place of its own: a default its type refuses is named at the first input
+        that takes it.
+
+        Every value found is yielded, so two equal values at one place are yielded twice; collect them into a set
+        to have each once. They come in the record's order: the graph inputs, then each node, with its constants
+        and then what its subgraph sets. Each value is a copy, so changing it changes nothing in the graph.
 
         Values are found as compiling typed them, and compiling doesn't guess a type. So a constant given to an
         input typed by a type variable, such as ``value: T``, stays the JSON the record holds where no edge into the
-        node binds ``T``: a ``dict``, not the model a later node reads it as. A default the node's function declares
+        node binds ``T``: a ``dict``, not the model a later node reads it as. So while a graph can pass a value
+        through a generic node, this isn't a complete list of the host's values; ``values_of(dict)`` finds such
+        constants, for a host to check or refuse. A default the node's function declares
         is the node's, not the graph's, so it isn't yielded. Nor is a value inside a table, since a table's columns
         can't be a host's class. Only nodes that compiled are read, so the result is complete only for a graph with
         no problems.
@@ -555,13 +560,7 @@ class Graph[C]:
 def _found_in[V](
     cls: type[V], loc: tuple[str, ...], value: Any
 ) -> Iterator[tuple[tuple[str, ...], V]]:
-    """Yields ``loc`` and a copy of each value of ``cls`` in ``value`` or inside it (``value_parts``), once each.
-
-    A value equal to one already yielded is left out, so a list of the same reference twice gives it once.
-    """
-    # a list, not a set: a host's class needn't be hashable, and one place holds few values
-    found: list[V] = []
+    """Yields ``loc`` and a copy of each value of ``cls`` in ``value`` or inside it (``value_parts``), in order."""
     for part in value_parts(value):
-        if isinstance(part, cls) and part not in found:
-            found.append(part)
+        if isinstance(part, cls):
             yield loc, own_copy(part)

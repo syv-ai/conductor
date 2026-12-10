@@ -189,7 +189,7 @@ def test_a_constant_given_to_a_type_variable_stays_the_json_the_record_holds():
     assert list(graph.values_of(dict)) == [(("k", "value"), {"id": "a"})]
 
 
-def test_each_place_names_what_a_problem_at_the_same_place_names():
+def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_names_them():
     deep = subgraph("deep", title="Deep", description="Reads a document.")(_reading({"id": 3}))
     outer = {
         "inputs": {"picked": {}},
@@ -211,21 +211,25 @@ def test_each_place_names_what_a_problem_at_the_same_place_names():
     ]
 
 
-def test_an_equal_value_is_found_once_at_a_place():
+def test_every_value_found_is_yielded_so_equal_values_at_one_place_come_each_in_order():
     record = {
         "nodes": {
             "s": {
                 "node": "read-shelf",
                 "inputs": {
                     "shelf": {"constant": {"folders": []}},
-                    "extra": {"constant": [_doc("a"), _doc("a"), _doc("b")]},
+                    "extra": {"constant": [_doc("a"), _doc("b"), _doc("a")]},
                 },
             }
         },
         "outputs": {"n": {"node": "s", "output": "result"}},
     }
 
-    assert _found(Graph.compile(record, REGISTRY)) == [(("s", "extra"), "a"), (("s", "extra"), "b")]
+    assert _found(Graph.compile(record, REGISTRY)) == [
+        (("s", "extra"), "a"),
+        (("s", "extra"), "b"),
+        (("s", "extra"), "a"),
+    ]
 
 
 def test_a_value_found_is_a_copy_so_changing_it_leaves_the_graph_as_it_was():
