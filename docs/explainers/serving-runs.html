@@ -940,8 +940,9 @@ async def race():
             return_exceptions=True,
         )
         store.log = None
-        for each in answered:
-            print("answered:", each.status if isinstance(each, RunView) else [p.type for p in each.problems])
+        # either worker can win, so the two answers are printed in a fixed order
+        for each in sorted(str(each.status if isinstance(each, RunView) else [p.type for p in each.problems]) for each in answered):
+            print("answered:", each)
         view = await until_stopped(one, view.id)
         print("ended:", view.status, view.outputs, "refused:", dict(view.refused))
 
@@ -952,8 +953,8 @@ asyncio.run(race())</pre>
       <pre class="out">  answer at rev 2: written
   answer at rev 2: refused, the row had moved on
   claim at rev 3: written
-answered: running
 answered: ['not_waiting']
+answered: running
 ended: complete {'result': True} refused: {}</pre>
       <p class="muted">Each answer loads the run on a thread before it writes, so either worker can win, even on one event loop. The winner's answer makes the run running for any worker, and the winner then claims it. The loser reads the row again before the claim lands: the run is running, but no worker holds it, so the loser acts on it at once, finds the question answered, and raises <code>not_waiting</code>, a 422 over HTTP. Read after the claim, it would queue its answer instead, for the run to refuse when its resume call ends. Either way: one answer given, one claim, one resume call, and the other answer refused. <code>check_run_store</code> sends updates at one <code>rev</code> at once, several times over, and fails a store that lets more than one through.</p>
     </div>
