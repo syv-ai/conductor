@@ -634,9 +634,9 @@ class Worker(Generic[M, X]):
         """The time the worker serves: your server's lifespan enters it.
 
         While it is entered, the worker takes over the runs whose lease ran out, three times a lease, as many as
-        ``max_runs`` lets it. On leaving, it
-        hands back every run it is resuming: no more nodes are started, the calls going on are waited for and kept,
-        and another worker that serves goes on with the run. A run taken while it leaves is handed back too.
+        ``max_runs`` lets it. On leaving, it hands back every run it is resuming: no more nodes are started, the
+        calls going on are waited for and kept, and another worker that serves goes on with the run. A run taken
+        while it leaves is handed back too.
 
         A worker that has never served raises ``RuntimeError`` from any call that would resume a run here, since it
         would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, a
