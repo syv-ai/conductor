@@ -216,6 +216,21 @@ async def test_a_store_that_reads_each_row_as_typed_passes_both_checks() -> None
     assert await check_run_writes(store, store.apply) == []
 
 
+class _GivesIdsBackHyphenated(MemoryStore):
+    """Keys its runs by a UUID column and gives each id back in the column's own form, with hyphens, rather than as
+    it was written, so the worker can't find a run it just made by its id."""
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        found = await super().get(run_id)
+        return None if found is None else dataclasses.replace(found, id=str(UUID(found.id)))
+
+
+async def test_a_store_that_gives_an_id_back_in_another_form_fails() -> None:
+    found = await check_run_store(_GivesIdsBackHyphenated())
+
+    assert found[0].startswith("create: get gave a run whose id are not what was written"), found
+
+
 async def test_the_pages_waiting_since_store_passes_the_check(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
