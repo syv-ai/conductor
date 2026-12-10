@@ -22,6 +22,9 @@ ports. Say a node's ``compute_outputs`` hook, given ``names="a,b"``, returns ``{
 node gets two outputs, ``a: str``, and ``b: int`` with the default 0. Each port is held to the same rules as one
 ``@node`` declares. A hook that returns ``{"a.b": str}`` fails, since ``a.b`` isn't a valid name.
 
+``EventValidator`` checks a value a node hands to ``emit`` against its registry's ``event_type``. It is built
+when the registry is declared, so a type conductor can't check or write as JSON is refused there.
+
 ``RewriteValidator`` checks what the ``rewrite`` of a node's ``Upgrade`` returns, when ``registry.upgrade`` moves a
 graph record to a newer version of the node. It must be a dict of input name to value, and each value is written as
 JSON.
@@ -75,7 +78,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, TitledTypeId
+from conductor._internal.types import NotBlank, TitledTypeId, Type
 
 from .describe import NodeTitles
 from .policy import Deprecation, Policy
@@ -497,3 +500,42 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
             *place,
             version=None if unknown else version_number(version, arguments.get("replaces")),
         )
+
+
+class EventValidator(Validator[Any, Any]):
+    """A validator for a value a node hands to ``emit``, against its registry's ``event_type``.
+
+    It checks the value strictly, as a node's return is checked, so ``"1"`` is no ``int``. It returns the value as
+    the type's check gives it, which for a model instance is the instance itself.
+
+    ``NodeRegistry(event_type=...)`` builds one, and every graph compiled against the registry keeps it.
+
+    Attributes:
+        event_type: The registry's ``event_type``, such as ``PageRead`` or a union of models.
+
+    Raises (when called):
+        InvalidCallError: One ``invalid_event`` problem, which never quotes the value.
+    """
+
+    def __init__(self, event_type: object) -> None:
+        """Builds the validator now, so a type pydantic can't check is refused where the registry is declared.
+
+        Raises:
+            NodeDeclarationError: Pydantic can't check ``event_type`` (``type_not_supported``).
+        """
+        self.event_type = event_type
+        self._type = Type(event_type)
+        self._validate = self._type.output_validator.validate_python
+
+    def __call__(self, event: Any) -> Any:
+        """Returns ``event`` as the type's check gives it.
+
+        Raises:
+            InvalidCallError: See the class.
+        """
+        try:
+            return self._validate(event, strict=True)
+        except ValidationError as error:
+            raise InvalidCallError(
+                [run_problems.invalid_event(**self._type.refusal(error))]
+            ) from None

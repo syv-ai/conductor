@@ -41,11 +41,18 @@ from .type import (
     retitled,
     with_defaults,
 )
-from .validator import DeclarationValidator, HookValidator, ReturnValidator, RewriteValidator
+from .validator import (
+    DeclarationValidator,
+    EventValidator,
+    HookValidator,
+    ReturnValidator,
+    RewriteValidator,
+)
 
 __all__ = [
     "LONGEST_WAIT",
     "DeclarationValidator",
+    "EventValidator",
     "Deprecation",
     "FunctionDefinition",
     "Hook",

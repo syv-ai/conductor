@@ -197,13 +197,21 @@ class NodeEvents:
             )
         )
 
-    def call_emitted(self, node: BlueprintFunctionNode, call: Loc, event: Any) -> None:
+    def call_emitted(
+        self,
+        emitted_as: type[NodeEmitted[Any]],
+        node: BlueprintFunctionNode,
+        call: Loc,
+        event: Any,
+    ) -> None:
         """A call of ``node`` handed ``event`` to ``emit``, and its registry's ``event_type`` took it.
 
+        ``emitted_as`` is ``NodeEmitted`` of the registry's ``event_type``, so the event is written as that type
+        says, its own serializer included. ``event`` was checked by that type already, so it isn't checked again.
         ``call`` names the call, as a ``Problem`` does. Unlike the other methods, this one is called from whatever
         thread the call runs on. It reads none of this object's state, and the listener takes events from any thread.
         """
-        self.emit(NodeEmitted(loc=node.node_path, call=call, event=event))
+        self.emit(emitted_as.model_construct(loc=node.node_path, call=call, event=event))
 
     def call_failed(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed with ``cause``, and won't be retried.

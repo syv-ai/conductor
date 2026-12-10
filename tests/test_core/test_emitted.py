@@ -9,8 +9,9 @@ import asyncio
 import contextvars
 import warnings
 from asyncio import Event as AsyncioEvent
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event as ThreadEvent
-from threading import Thread
+from threading import Lock, Thread
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -28,7 +29,7 @@ from conductor import (
 )
 from conductor.events import Event, EventOf, NodeEmitted
 from conductor.testing import emitted
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, PlainSerializer, TypeAdapter
 
 
 class PageRead(BaseModel):
@@ -231,6 +232,50 @@ def test_a_value_a_thread_the_node_started_emits_after_the_call_returned_is_drop
     assert [event.event.text for event in events if isinstance(event, NodeEmitted)] == ["now"]
 
 
+def test_a_thread_that_copies_the_calls_context_emits_and_a_plain_one_is_dropped():
+    registry = NodeRegistry(event_type=Note)
+
+    @registry.node("fans_out", title="Fans out", description="For a test.")
+    def fans_out(text: str) -> str:
+        with ThreadPoolExecutor(2) as pool:
+            pool.submit(contextvars.copy_context().run, emit, Note(text="copied")).result()
+            pool.submit(emit, Note(text="plain")).result()
+        asyncio.run(asyncio.to_thread(emit, Note(text="to_thread")))
+        return text
+
+    events, _ = _streamed(Graph.compile(make_graph(fans_out), registry).with_inputs({"text": "a"}))
+
+    assert [event.event.text for event in events if isinstance(event, NodeEmitted)] == [
+        "copied",
+        "to_thread",
+    ]
+
+
+def test_a_value_is_written_by_the_event_types_own_serializer():
+    registry = NodeRegistry(
+        event_type=Annotated[int, PlainSerializer(lambda cents: f"{cents / 100:.2f} kr")]
+    )
+
+    @registry.node("pays", title="Pays", description="For a test.")
+    def pays(text: str) -> str:
+        emit(1250)
+        return text
+
+    events, _ = _streamed(Graph.compile(make_graph(pays), registry).with_inputs({"text": "a"}))
+    (sent,) = [event for event in events if isinstance(event, NodeEmitted)]
+
+    assert sent.event == 1250
+    assert sent.model_dump(mode="json")["event"] == "12.50 kr"
+    assert TypeAdapter(Event).dump_python(sent, mode="json")["event"] == "12.50 kr"
+
+
+def test_an_event_type_pydantic_cant_check_is_refused_where_the_registry_is_declared():
+    with pytest.raises(NodeDeclarationError) as refused:
+        NodeRegistry(event_type=Lock)
+
+    assert refused.value.problems[0].type == "type_not_supported"
+
+
 def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
     registry, lines, read = _reading()
 
@@ -394,9 +439,28 @@ def test_emitted_collects_what_a_node_called_directly_emits_checked_against_the_
         read("ab")
 
     assert events == [PageRead(page=1), PageRead(page=2)]
-    with emitted(registry), pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(InvalidCallError) as refused, emitted(registry):
         emit("a page")
     assert refused.value.problems[0].type == "invalid_event"
+
+
+def test_emitted_raises_a_refusal_the_node_caught_as_its_block_ends():
+    registry = NodeRegistry(event_type=Note)
+
+    @registry.node("hides", title="Hides", description="For a test.")
+    def hides(text: str) -> str:
+        try:
+            emit("not a note")
+        except InvalidCallError:
+            pass
+        emit(Note(text="after"))
+        return text
+
+    with pytest.raises(InvalidCallError) as refused, emitted(registry) as events:
+        hides("a")
+
+    assert refused.value.problems[0].type == "invalid_event"
+    assert events == [Note(text="after")]
 
 
 def test_emitted_collects_nothing_for_a_registry_with_no_event_type_nor_after_its_block():

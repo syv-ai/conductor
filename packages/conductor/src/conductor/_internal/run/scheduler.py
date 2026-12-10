@@ -139,6 +139,7 @@ from conductor._internal.utils import comma_separated, plural
 from .blueprint import BlueprintFunctionNode, all_upstream, outcome_loc
 from .call import call, jsonable
 from .emitted import CallScope
+from .events import NodeEmitted
 from .node_events import NodeEvents
 from .outcome import Done, NoneInput, NotReady, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes, length
@@ -389,6 +390,12 @@ class Scheduler:
         self.event_validator = (
             outcomes.blueprint.event_validator if node_events is not None else None
         )
+        #: The ``NodeEmitted`` of the registry's ``event_type``, so a value is written as its own type says. Pydantic
+        #: makes the class once per type, and keeps it.
+        self.emitted_as: type[NodeEmitted[Any]] | None = None
+        if self.event_validator is not None:
+            # a type known only at run time, which a type checker can't read as a type argument
+            self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
         #: call that wasn't made. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
@@ -717,11 +724,12 @@ class Scheduler:
                 attempt = waiting.popleft()
                 if self.node_events is not None:
                     self.node_events.call_starts(node)
-                    if self.event_validator is not None:
+                    if self.event_validator is not None and self.emitted_as is not None:
                         attempt.scope = CallScope(
                             self.event_validator,
                             functools.partial(
                                 self.node_events.call_emitted,
+                                self.emitted_as,
                                 node,
                                 outcome_loc(node, attempt.item_indexes),
                             ),

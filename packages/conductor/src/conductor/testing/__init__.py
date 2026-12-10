@@ -58,6 +58,7 @@ from typing_extensions import sentinel
 
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
+    EventValidator,
     FunctionDefinition,
     Hook,
     NodeDefinition,
@@ -75,7 +76,7 @@ from conductor._internal.record import (
     WrittenValuesValidator,
 )
 from conductor._internal.registry import NodeRegistry
-from conductor._internal.run import CALL_SCOPE, CallScope, EventValidator
+from conductor._internal.run import CALL_SCOPE, CallScope
 from conductor._internal.table import own_copy
 from conductor._internal.types import Param
 
@@ -140,7 +141,8 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
         assert events == [PageRead(page=1, of=2), PageRead(page=2, of=2)]
 
     Called inside the block, ``emit`` raises ``InvalidCallError`` with ``invalid_event`` for a value the type
-    refuses, so the test sees it. With a registry that names no ``event_type``, a stream drops what a node emits, and
+    refuses, so the test sees it. A node that catches that error still fails in a stream, so if the block ends
+    without it, the ``with`` raises it again as it ends. With a registry that names no ``event_type``, a stream drops what a node emits, and
     so does this: the list stays empty. A graph run inside the block sets its own scope for each call, as it always
     does, so ``run.resume()`` there still drops what its nodes emit.
 
@@ -149,6 +151,10 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
 
     Yields:
         The list the values go on. It is filled as the node runs, so read it after the call.
+
+    Raises:
+        InvalidCallError: ``invalid_event``, as the block ends, for the first value the type refused, if the block
+            didn't raise it itself.
     """
     events: list[Any] = []
     event_type = registry.event_type
@@ -160,6 +166,8 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
         CALL_SCOPE.reset(token)
         if scope is not None:
             scope.close()
+    if scope is not None and scope.refused is not None:
+        raise InvalidCallError([scope.refused])
 
 
 def _problems_of(

@@ -62,9 +62,9 @@ from conductor._internal.graph import (
     loops_in_outer_graph,
     path_in_outer_graph,
 )
-from conductor._internal.node import Policy
+from conductor._internal.node import EventValidator, Policy
 
-from .validator import EdgeValidator, EventValidator
+from .validator import EdgeValidator
 
 
 @dataclass(eq=False, slots=True, kw_only=True)

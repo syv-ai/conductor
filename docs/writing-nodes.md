@@ -953,7 +953,7 @@ with emitted(reading) as events:
 print(len(events))  # 3
 ```
 
-A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`.
+A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`.
 
 ## A second version
 

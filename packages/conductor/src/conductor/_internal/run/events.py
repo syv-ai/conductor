@@ -45,7 +45,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import ConfigDict, Field, JsonValue, PrivateAttr, SerializeAsAny
+from pydantic import ConfigDict, Field, PrivateAttr, SerializeAsAny
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -386,7 +386,9 @@ type EventOf[E] = Annotated[
     Field(discriminator="type"),
 ]
 
-# Any event, with what a node emits as plain JSON, so ``TypeAdapter(Event)`` loads any event back without knowing a
-# host's types. It is a ``type`` statement so that a JSON schema that uses it gives it a name: a model with a field
-# ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI lists it as the component ``Event``.
-type Event = EventOf[JsonValue]
+# Any event, with what a node emits as whatever it is: the host's own value in a stream, plain JSON when read back
+# with ``TypeAdapter(Event)``, which knows no host's types. It is ``object``, not ``Any``, so a type checker makes a
+# host narrow it, with ``isinstance(event.event, PageRead)``. It is a ``type`` statement so that a JSON schema that
+# uses it gives it a name: a model with a field ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI
+# lists it as the component ``Event``.
+type Event = EventOf[object]

@@ -39,6 +39,7 @@ from pydantic import JsonValue
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
     DeclarationValidator,
+    EventValidator,
     FunctionDefinition,
     NodeDefinition,
     NodeDescription,
@@ -145,7 +146,8 @@ class NodeRegistry[C]:
 
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
-                ``type_titles`` isn't of the type the signature says, as ``@node`` holds its own. A key of
+                ``type_titles`` isn't of the type the signature says, as ``@node`` holds its own. ``type_not_supported``
+                if pydantic can't check ``event_type``. A key of
                 ``type_titles`` that isn't the id of one of conductor's own types is ``not_conductors_own_type_id``
                 in its ``ctx.errors``, and a blank title ``blank_text``.
         """
@@ -153,6 +155,9 @@ class NodeRegistry[C]:
             {"category": category, "tags": tags, "extra": extra, "type_titles": type_titles}
         )
         self._context_type = context_type
+        if event_type is not None:
+            # built here only for what it refuses, so a type pydantic can't check fails where the registry is declared
+            EventValidator(event_type)
         self._event_type = event_type
         self._category = category
         self._tags = tuple(read["tags"])
