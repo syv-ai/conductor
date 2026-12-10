@@ -146,9 +146,11 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
     whole block::
 
         with pytest.raises(InvalidCallError), emitted(registry):
-            read(Document(pages=["a"])) With a registry that names no ``event_type``, a stream drops what a node emits, and
-    so does this: the list stays empty. A graph run inside the block sets its own scope for each call, as it always
-    does, so ``run.resume()`` there still drops what its nodes emit.
+            read(Document(pages=["a"]))
+
+    With a registry that names no ``event_type``, a stream drops what a node emits, and so does this: the list stays
+    empty. A graph run inside the block sets its own scope for each call, as it always does, so ``run.resume()``
+    there still drops what its nodes emit.
 
     Args:
         registry: The registry whose ``event_type`` the values are checked against.

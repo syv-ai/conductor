@@ -288,7 +288,9 @@ class Money:
 
 
 @pytest.mark.parametrize(
-    "event_type", [Lock, Money, pl.DataFrame], ids=["lock", "no_json_form", "frame"]
+    "event_type",
+    [Lock, Money, pl.DataFrame, "Undefined"],
+    ids=["lock", "no_json_form", "frame", "forward_ref"],
 )
 def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_registry_is_declared(
     event_type: Any,

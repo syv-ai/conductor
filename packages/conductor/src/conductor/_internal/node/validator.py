@@ -49,7 +49,7 @@ from pydantic import (
     create_model,
     with_config,
 )
-from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
+from pydantic.errors import PydanticUserError
 from pydantic_core import ErrorDetails, PydanticCustomError, SchemaValidator, core_schema
 
 from conductor._internal.base import (
@@ -534,10 +534,10 @@ class EventValidator(Validator[Any, Any]):
         """
         self.event_type = event_type
         self._type = Type(event_type)
-        self._validate = self._type.output_validator.validate_python
         try:
+            self._validate = self._type.output_validator.validate_python
             create_model("EmittedEvent", __base__=ConductorModel, event=(event_type, ...))
-        except (PydanticSchemaGenerationError, PydanticInvalidForJsonSchema) as refused:
+        except PydanticUserError as refused:
             raise NodeDeclarationError(
                 declaration_problems.type_not_supported(type=repr(event_type))
             ) from refused
