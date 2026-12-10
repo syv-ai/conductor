@@ -723,7 +723,7 @@ from conductor.widgets import Textarea</pre>
     <div class="use"><h3>Param<span>titles, limits, widgets</span></h3><p>It gives output titles such as <code>Sum</code> and <code>Parts</code>. It sets limits that are checked before the node runs, such as <code>ge=0, le=8</code> on <code>json-stringify.indent</code>, <code>ge=0, le=10</code> on <code>math-round.decimals</code>, and <code>min_length=1</code> on <code>text-split.separator</code> and on the <code>needle</code> of <code>text-replace</code> and <code>text-contains</code>.</p></div>
     <div class="use"><h3>Policy<span>calls that cost nothing</span></h3><p>Every node in the package is declared with <code>policy=</code><a href="nodes-and-types.html#policy"><code>Policy(costs_nothing=True)</code></a>, since none touches anything outside the run. So <a href="saved-runs-and-reuse.html#policy"><code>run.resume(only_costs_nothing=True)</code></a> calls all of them, and the totals after <code>text-split</code>, <code>text-list</code>, <code>regex-extract</code> and <code>series-split</code> are known before any node that costs something is called. A node's own error, such as <code>invalid_pattern</code>, can then fail that call.</p></div>
     <div class="use"><h3>SKIPPED<span>a branch not chosen</span></h3><p>A <a href="nodes-and-types.html#outputs">branch</a> is an output whose default is <code>SKIPPED</code>. <code>control-decide</code> gives <code>SKIPPED</code> on the branch not chosen. <code>control-switch</code> returns <code>SKIPPED</code> for every branch but the chosen one.</p></div>
-    <div class="use"><h3>NodeError<span>a failure with a code</span></h3><p>The package raises it with codes of its own, such as <code>division_by_zero</code>, <code>not_json</code>, <code>invalid_pattern</code> and <code>columns_not_aligned</code>. Raised inside a <a href="nodes-and-types.html#hooks">hook</a>, it becomes a <a href="graph-record-and-compiling.html#hooks"><code>compute_hook_failed</code></a> <a href="problems.html">problem</a> when the graph is compiled.</p></div>
+    <div class="use"><h3>NodeError<span>a failure with a code</span></h3><p>The package raises it with codes of its own, such as <code>division_by_zero</code>, <code>not_json</code>, <code>invalid_pattern</code>, <code>not_ordered</code> and <code>columns_not_aligned</code>. Raised inside a <a href="nodes-and-types.html#hooks">hook</a>, it becomes a <a href="graph-record-and-compiling.html#hooks"><code>compute_hook_failed</code></a> <a href="problems.html">problem</a> when the graph is compiled.</p></div>
     <div class="use"><h3>Hooks<span>keywords of <code>@node</code></span></h3><p><code>control-switch</code> has <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a>. <code>table-collect</code> has <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a> and <code>compute_outputs</code>. These are the nodes with hooks, and the ones set by a constant: <code>cases</code>, <code>columns</code> and <code>constant_columns</code>.</p></div>
   </div>
 </section>
@@ -740,20 +740,20 @@ from conductor.widgets import Textarea</pre>
     </div>
     <div class="stack">
       <h3><code class="id">control-decide</code> sends a value one way or the other</h3>
-      <p class="muted">It sends <code>value</code> to <code>if_true</code> when <code>when</code> is true, and to <code>if_false</code> when it's false. Another node works out the yes or no, and you wire it into <code>when</code>. <code>when</code> has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-equals</code> asks whether a text is 2 characters long.</p>
+      <p class="muted">It sends <code>value</code> to <code>if_true</code> when <code>when</code> is true, and to <code>if_false</code> when it's false. Another node works out the yes or no, and you wire it into <code>when</code>. <code>when</code> has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
     </div>
   </div>
   <div class="ctrl-row three">
       <div class="stack">
         <div class="diagram">
-          <svg viewBox="0 0 560 230" role="img" aria-label="text-length feeds logic-equals, whose answer is control-decide's when. value goes into control-decide, and if_true feeds text-uppercase.">
+          <svg viewBox="0 0 560 230" role="img" aria-label="text-length feeds logic-compare, whose answer is control-decide's when. value goes into control-decide, and if_true feeds text-uppercase.">
             <path class="d-edge" d="M140 52 L 196 52"/>
             <path class="d-edge" d="M318 52 C 350 52, 340 110, 372 110"/>
             <path class="d-edge" d="M140 150 C 260 150, 300 132, 372 128"/>
             <path class="d-edge" id="dec-true" d="M484 104 C 500 104, 494 60, 470 60"/>
             <path class="d-edge" id="dec-false" d="M484 134 C 512 134, 516 200, 492 204"/>
             <rect class="d-box" x="20" y="32" width="120" height="40" rx="8"/><text class="d-label" x="80" y="51" text-anchor="middle">text-length</text><text class="d-sub" x="80" y="65" text-anchor="middle" id="dec-text">text "hi"</text>
-            <rect class="d-box" x="196" y="32" width="122" height="40" rx="8"/><text class="d-label" x="257" y="51" text-anchor="middle">logic-equals</text><text class="d-sub" x="257" y="65" text-anchor="middle">other = 2</text>
+            <rect class="d-box" x="196" y="32" width="122" height="40" rx="8"/><text class="d-label" x="257" y="51" text-anchor="middle">logic-compare</text><text class="d-sub" x="257" y="65" text-anchor="middle">equals 2</text>
             <text class="d-val" x="330" y="94" id="dec-when">when True</text>
             <rect class="d-box" x="20" y="130" width="120" height="40" rx="8"/><text class="d-label" x="80" y="149" text-anchor="middle">graph input</text><text class="d-sub" x="80" y="163" text-anchor="middle">value "pass"</text>
             <rect class="d-box on" x="372" y="94" width="112" height="50" rx="8"/><text class="d-label" x="428" y="115" text-anchor="middle">control-decide</text><text class="d-sub" x="428" y="131" text-anchor="middle">if_true | if_false</text>
@@ -783,11 +783,12 @@ def decision[T](value: T, when: bool) -> Decided[T]:
       </div>
       <div class="stack">
         <p class="cap">The same graph, run with both texts:</p>
-        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.equals, control.decision, text.uppercase,
-    edges=[("text-length.result", "logic-equals.value"),
-           ("logic-equals.result", "control-decide.when"),
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.decision, text.uppercase,
+    edges=[("text-length.result", "logic-compare.value"),
+           ("logic-compare.result", "control-decide.when"),
            ("control-decide.if_true", "text-uppercase.text")],
-    constants={"logic-equals.other": 2, "control-decide.value": "pass"},
+    constants={"logic-compare.relation": "equals", "logic-compare.other": 2,
+               "control-decide.value": "pass"},
     outputs={"result": "text-uppercase.result"}), conductor_nodes.registry)
 for word in ("hi", "hey"):
     run = graph.run({"text": word})
@@ -921,6 +922,51 @@ print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
     outputs={"result": "control-default.result"}), conductor_nodes.registry)
 print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
         <pre class="out">{'result': None}</pre>
+      </div>
+    </div>
+</section>
+
+<div class="staff" aria-hidden="true"></div>
+
+<section id="if-else" aria-labelledby="if-else-h">
+  <div class="section-head prose">
+    <p class="eyebrow">Choosing a way</p>
+    <h2 id="if-else-h">An if/else from <code class="id">logic-compare</code>, <code class="id">control-decide</code> and <code class="id">control-choose</code></h2>
+  </div>
+    <div class="ctrl-row">
+      <div class="stack">
+        <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too), two texts, two dates or two dates with a time. The text relations take two texts. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>.</p>
+        <p class="muted">A <code>None</code> on either side makes every relation false, but is empty and is not empty. So a value that is missing takes the else way. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
+        <p class="muted"><code>logic-all</code> and <code>logic-any</code> join several answers: "this and that", "this or that". <code>count</code> gives them one input each, <code>value_1</code> to <code>value_&lt;count&gt;</code>, since two independent edges can't share one input.</p>
+        <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the decision gets. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparison, the decision and the choice as one card. What it stores and runs is these nodes.</p>
+      </div>
+      <div class="sample">
+        <p class="cap">A text longer than 3 goes up in capitals and is labelled <code>long</code>, any other goes down in small letters and is labelled <code>short</code>. The two ways join at <code>text-concat.a</code>.</p>
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.decision, control.choose,
+    text.uppercase, text.lowercase, text.concat,
+    edges=[("text-length.result", "logic-compare.value"),
+           ("logic-compare.result", "control-decide.when"),
+           ("logic-compare.result", "control-choose.when"),
+           ("control-decide.if_true", "text-uppercase.text"),
+           ("control-decide.if_false", "text-lowercase.text"),
+           ("text-uppercase.result", "text-concat.a"),
+           ("text-lowercase.result", "text-concat.a"),
+           ("control-choose.result", "text-concat.b")],
+    constants={"logic-compare.relation": "greater", "logic-compare.other": 3,
+               "control-choose.if_true": "long", "control-choose.if_false": "short",
+               "text-concat.separator": ": "}), conductor_nodes.registry)
+for word in ("Hello", "Hi"):
+    print(graph.run({"text": word, "value": word}).outputs)</pre>
+        <pre class="out">{'result': 'HELLO: long'}
+{'result': 'hi: short'}</pre>
+        <p class="cap">A relation that can't compare what it gets fails the node with a code:</p>
+        <pre data-lang="py">print(logic.compare(None, "greater", 3), logic.compare("Inv-7", "starts_with", "inv", ignore_case=True))
+try:
+    logic.compare(7, "contains", 7)
+except NodeError as error:
+    print(error.problems[0].type)</pre>
+        <pre class="out">False True
+not_text</pre>
       </div>
     </div>
 </section>
@@ -1063,10 +1109,10 @@ for n in (30, 5000):
     </div>
     <div>
       <h3>What counts as empty</h3>
-      <p class="muted"><code>logic-is-empty</code> is true for <code>None</code> and for anything with a length of 0, a table of no rows included. <code>0</code> and a text of one space are not empty.</p>
-      <pre data-lang="py">print(logic.is_empty(pl.DataFrame({"name": []}, schema={"name": pl.String})),
-      logic.is_empty(0), logic.is_empty(" "))</pre>
-      <pre class="out">True False False</pre>
+      <p class="muted"><code>logic-compare</code>'s <code>is_empty</code> is true for <code>None</code>, a text of only spaces, and anything with a length of 0, a table of no rows included. <code>0</code> is not empty. <code>logic-is-empty</code>, kept for the graphs that use it, doesn't count spaces as empty.</p>
+      <pre data-lang="py">print(logic.compare(pl.DataFrame({"name": []}, schema={"name": pl.String}), "is_empty"),
+      logic.compare(0, "is_empty"), logic.compare(" ", "is_empty"), logic.is_empty(" "))</pre>
+      <pre class="out">True False True False</pre>
     </div>
     <div>
       <h3>JSON has no NaN</h3>
@@ -1116,13 +1162,13 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>A node for any type is generic and needs a hook only for names.</h3>
-      <p>The nodes that pass a value on, such as <code>control-decide</code>, <code>logic-equals</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-switch</code>. Its <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
+      <p>The nodes that pass a value on, such as <code>control-decide</code>, <code>logic-compare</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-switch</code>. Its <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
       <p class="cost"><b>Cost:</b> with no edge into the value, such as a constant, the type stays <code>Any</code>.</p>
     </article>
     <article class="choice">
       <h3>A hook is used only where a constant names the ports.</h3>
-      <p>The branches of <code>control-switch</code> and the new columns of <code>table-collect</code> are named in the graph, so a hook works them out when it's compiled. Each input whose value a hook reads <a href="nodes-and-types.html#hooks">takes only a constant</a>. An input whose type it reads, such as <code>value: type</code>, is wired as usual.</p>
-      <p class="cost"><b>Cost:</b> <code>cases</code> and <code>columns</code> can't come from an edge. They're written when the graph is drawn.</p>
+      <p>The branches of <code>control-switch</code>, the new columns of <code>table-collect</code> and the inputs of <code>logic-all</code> and <code>logic-any</code> are named in the graph, so a hook works them out when it's compiled. Each input whose value a hook reads <a href="nodes-and-types.html#hooks">takes only a constant</a>. An input whose type it reads, such as <code>value: type</code>, is wired as usual.</p>
+      <p class="cost"><b>Cost:</b> <code>cases</code>, <code>columns</code> and <code>count</code> can't come from an edge. They're written when the graph is drawn.</p>
     </article>
     <article class="choice">
       <h3>A branch not chosen is <code>SKIPPED</code>, and branches join at an input.</h3>
@@ -1130,8 +1176,13 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>The decision doesn't parse a condition.</h3>
-      <p><code>control-decide</code> takes a yes or no. Small nodes work it out: <code>logic-equals</code>, <code>logic-is-empty</code>, <code>logic-not</code>, <code>text-contains</code>, <code>regex-match</code>. So there's no expression language to learn or to check.</p>
-      <p class="cost"><b>Cost:</b> a condition is one more node in the graph.</p>
+      <p><code>control-decide</code> takes a yes or no. Small nodes work it out: <code>logic-compare</code>, joined by <code>logic-all</code> or <code>logic-any</code>, or turned by <code>logic-not</code>. So there's no expression language to learn or to check.</p>
+      <p class="cost"><b>Cost:</b> a condition is one more node in the graph. A host's editor can draw a comparison and its decision as one card.</p>
+    </article>
+    <article class="choice">
+      <h3>One comparison, with its relation a titled choice.</h3>
+      <p><code>logic-compare</code> has every relation, so an editor shows one node with a list a host can translate, rather than a node per relation. <code>logic-equals</code>, <code>logic-is-empty</code> and <code>text-contains</code> came first and stay, each doing what <code>logic-compare</code> does with one relation.</p>
+      <p class="cost"><b>Cost:</b> whether a relation suits its values is checked when the node runs, so <code>contains</code> on a number fails the run, not the compile. Only a pair that can't share a type, like a date and a text, is refused when compiled.</p>
     </article>
   </div>
 </section>
@@ -1415,7 +1466,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
 
   /* ======================= DECIDE ======================= */
   function decide(word) {
-    /* logic-equals asks whether the text is 2 characters long */
+    /* logic-compare asks whether the text is 2 characters long */
     const t = word.length === 2;
     $("#dec-hi").setAttribute("aria-pressed", String(word === "hi"));
     $("#dec-hey").setAttribute("aria-pressed", String(word === "hey"));

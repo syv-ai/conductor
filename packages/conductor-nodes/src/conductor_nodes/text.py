@@ -5,6 +5,8 @@ from typing import Annotated, Any
 from conductor import NodeRegistry, Param, Policy, Series
 from conductor.widgets import Textarea
 
+from . import logic
+
 registry = NodeRegistry(category="text")
 
 
@@ -93,10 +95,11 @@ def contains(
     needle: Annotated[str, Param(min_length=1)],
     case_sensitive: bool = True,
 ) -> Annotated[bool, Param(title="Contains")]:
-    """Whether ``needle`` appears in the text. Set ``case_sensitive`` to false to ignore upper and lower case."""
-    if case_sensitive:
-        return needle in text
-    return needle.lower() in text.lower()
+    """Whether ``needle`` appears in the text. Set ``case_sensitive`` to false to ignore upper and lower case.
+
+    It is ``logic-compare`` with ``contains``. That node also has ``starts_with``, ``ends_with`` and ``matches``.
+    """
+    return logic.compare(text, "contains", needle, ignore_case=not case_sensitive)
 
 
 @registry.node(

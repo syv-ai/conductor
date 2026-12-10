@@ -108,11 +108,60 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 ## Branches
 
-`control-decide` sends its `value` to `if_true` or `if_false`, by `when`. Each is a branch: an output whose default is `SKIPPED`. The nodes after the other output are skipped. `when` comes from a node that answers yes or no, such as `logic-equals`, `logic-is-empty` or `text-contains`. `when` has no default, so a graph that wires nothing to it and gives it no value is `input_has_no_value` when it is compiled.
+`control-decide` sends its `value` to `if_true` or `if_false`, by `when`. Each is a branch: an output whose default is `SKIPPED`. The nodes after the other output are skipped. `when` comes from a node that answers yes or no, usually `logic-compare`. `when` has no default, so a graph that wires nothing to it and gives it no value is `input_has_no_value` when it is compiled.
 
 `control-switch` has one output per name in its `cases`, and one more called `other`. You can wire several branches into one input, and that node takes whichever one has the value.
 
 `control-default` gives its `value`, or its `fallback` when the value is `None`.
+
+## An if/else
+
+An if/else is a few small nodes, and a host's editor may draw them as one card:
+
+- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression), `is_empty` or `is_not_empty`. Each is a choice with a title, so a host can show and translate the list. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. The text relations take two texts. Any other pair fails the node with `not_ordered` or `not_text`. `ignore_case` compares two texts in lower case.
+- A `None` on either side makes every relation false, but `is_empty` and `is_not_empty`. So a value that is missing, such as a field `json-get` didn't find, takes the else way. A value from a branch not taken still skips the node, as it skips any node. Empty is `None`, a text of only spaces, or anything with a length of 0.
+- `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
+- `control-choose` gives `if_true` or `if_false` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-decide`, and each way gets a value of its own, such as a fixed text.
+
+Here a text longer than 3 goes up in capitals and is labelled `long`, and any other goes down in small letters and is labelled `short`. The two ways join at `text-concat.a`:
+
+```python
+from conductor_nodes import control, logic, text
+
+labelled = Graph.compile(
+    make_graph(
+        text.length,
+        logic.compare,
+        control.decision,
+        control.choose,
+        text.uppercase,
+        text.lowercase,
+        text.concat,
+        edges=[
+            ("text-length.result", "logic-compare.value"),
+            ("logic-compare.result", "control-decide.when"),
+            ("logic-compare.result", "control-choose.when"),
+            ("control-decide.if_true", "text-uppercase.text"),
+            ("control-decide.if_false", "text-lowercase.text"),
+            ("text-uppercase.result", "text-concat.a"),
+            ("text-lowercase.result", "text-concat.a"),
+            ("control-choose.result", "text-concat.b"),
+        ],
+        constants={
+            "logic-compare.relation": "greater",
+            "logic-compare.other": 3,
+            "control-choose.if_true": "long",
+            "control-choose.if_false": "short",
+            "text-concat.separator": ": ",
+        },
+    ),
+    conductor_nodes.registry,
+)
+print(labelled.run({"text": "Hello", "value": "Hello"}).outputs)  # {'result': 'HELLO: long'}
+print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
+```
+
+`logic-equals`, `logic-is-empty` and `text-contains` came before `logic-compare`, and stay so the graphs that use them keep working. Each is `logic-compare` with one relation, but for two things: `logic-equals` isn't called for a `None`, and `logic-is-empty` doesn't count a text of spaces as empty.
 
 The outputs take the type of whatever is wired to `value`:
 
@@ -129,6 +178,6 @@ print([field.type for field in graph.describe().nodes["control-decide"].outputs]
 - `math-round` rounds a half away from zero, the way people do: 2.5 becomes 3, and 0.125 becomes 0.13 at two decimals.
 - Every node is marked `Policy(costs_nothing=True)`. So `run.resume(only_costs_nothing=True)` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
 - `json-parse` and `json-stringify` refuse a number that isn't finite, with `not_json`. `json-parse` refuses `NaN`, `Infinity` and `-Infinity`, which aren't JSON, and a number too large for a float, such as `1e999`. `json-stringify` refuses a value holding `inf` or `nan`, such as a `math-multiply` result too large for a float.
-- When a node can't do its job, it fails with a code you can act on, such as `division_by_zero`, `not_json` or `invalid_pattern`.
+- When a node can't do its job, it fails with a code you can act on, such as `division_by_zero`, `not_json`, `invalid_pattern` or `not_text`.
 
 The documentation, the examples and the changelog are in the repository: https://github.com/syv-ai/conductor
