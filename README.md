@@ -141,7 +141,7 @@ Each input gets one of three things:
 
 `inputs` declares what the graph takes, each with a `default` if it has one, as `{"csv": {"default": "..."}}`, and `outputs` names what the graph returns. A graph's inputs and outputs work like a function's parameters and return value: here it takes `csv` and returns `summary`.
 
-To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set (provisional). A constant on a generic (`T`) input stays plain JSON, so it isn't a complete access check while a graph can pass a reference through a generic node; `values_of(dict)` finds those constants.
+To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set (provisional). A constant on an input whose type takes any value, such as a generic `T` no edge binds, `Any`, `dict[str, Any]` or a model that allows extra fields, stays plain JSON, at least in part, so it isn't a complete access check: check or refuse the constants on inputs whose port in `graph.describe()` has `takes_any` true (provisional).
 
 ## When something is wrong
 
