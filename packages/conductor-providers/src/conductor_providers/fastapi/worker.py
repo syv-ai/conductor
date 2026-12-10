@@ -208,7 +208,7 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            The run's view, as it was when the run last stopped running.
+            The run's view, as of when the run last stopped, or its last checkpoint while it runs.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``).

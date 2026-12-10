@@ -3153,7 +3153,7 @@ def _slow_items() -> tuple[NodeRegistry, GraphRecord, ThreadEvent, list[int]]:
     return registry, make_graph(many, slow, edges=[("many.result", "slow.x")]), called, calls
 
 
-async def test_a_checkpoint_writes_the_runs_progress_with_the_outcome_as_the_run_last_stopped() -> (
+async def test_a_checkpoint_writes_the_runs_outcome_as_a_running_row_shows_it_with_no_outputs_until_it_completes() -> (
     None
 ):
     registry, graph, _, _ = _slow_items()
@@ -3182,6 +3182,131 @@ async def test_a_checkpoint_writes_the_runs_progress_with_the_outcome_as_the_run
             and finished[0] < 20
             and written[0]["progress"]["nodes"]["slow"]["total"] == 20
         )
+        assert (await store.view(run_id)).outputs == {"result": list(range(20))}
+
+
+def _asks_while_busy(
+    in_subgraph: bool = False,
+) -> tuple[NodeRegistry[Any], GraphRecord, ThreadEvent, dict[str, Any]]:
+    """Builds a graph whose ``approve`` asks while ``busy`` holds the resume call open until ``gate`` is set.
+
+    Nodes that no edge puts in order are called in the order of their ids, so ``approve`` asks before ``busy`` is
+    called. With ``in_subgraph``, ``approve`` is inside the subgraph node ``approval``.
+
+    Returns:
+        The registry, the graph, the gate, and the graph's inputs.
+    """
+    registry, gate = NodeRegistry(), ThreadEvent()
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("busy", title="Busy", description="For a test.")
+    def busy(text: str) -> str:
+        gate.wait(5)
+        return text
+
+    asks = approve
+    if in_subgraph:
+        asks = registry.subgraph("approval", title="Approval", description="For a test.")(
+            make_graph(approve)
+        )
+    graph = make_graph(
+        asks, busy, edges=[], outputs={"ok": f"{asks.id}.result", "text": "busy.result"}
+    )
+    return registry, graph, gate, {"question": "y", "text": "x"}
+
+
+async def _asked_and_handed_back(
+    registry: NodeRegistry[Any], graph: GraphRecord, gate: ThreadEvent, inputs: dict[str, Any]
+) -> tuple[MemoryStore, str]:
+    """Starts a run of ``_asks_while_busy``'s graph, and has the worker hand it back at shutdown once a node asked,
+    so the only checkpoint is the one written as the run is handed back.
+
+    Returns:
+        The store, and the run's id.
+    """
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        async with asyncio.timeout(5):
+            while "node_waiting" not in [
+                event["type"] for event in await store.stored_events(run_id)
+            ]:
+                await asyncio.sleep(0.01)
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+    return store, run_id
+
+
+async def test_a_run_handed_back_after_a_node_asked_shows_the_question_as_its_saved_run_has_it_and_takes_an_answer() -> (
+    None
+):
+    registry, graph, gate, inputs = _asks_while_busy()
+    store, run_id = await _asked_and_handed_back(registry, graph, gate, inputs)
+
+    view = await store.view(run_id)
+    saved = Run.from_json(store.rows[run_id].run, Graph.compile(graph, registry))
+    (waiting,) = view.waiting
+    assert (view.status, waiting.loc) == ("running", ("approve",))
+    assert view.waiting == saved.waiting and view.progress == saved.progress
+    assert view.progress is not None and view.progress.waiting == 1
+    # busy returned before the run was handed back, but a running run shows no outputs
+    assert view.outputs is None
+
+    # no worker holds the run, so it takes the answer at once; a serving worker could take the run first
+    other = _worker(store, registry)
+    answered = await other.answer(run_id, {waiting.id: True}, allows=EVERY_RUN, resume=False)
+    assert (answered.status, answered.waiting) == ("running", [])
+    async with other.serving():
+        assert (await store.ended(run_id)).outputs == {"ok": True, "text": "x"}
+
+
+async def test_a_run_handed_back_after_a_node_in_a_subgraph_asked_shows_the_question_where_its_subgraph_is() -> (
+    None
+):
+    store, run_id = await _asked_and_handed_back(*_asks_while_busy(in_subgraph=True))
+
+    view = await store.view(run_id)
+    assert [waiting.loc for waiting in view.waiting] == [("approval", "approve")]
+    assert view.progress is not None and view.progress.nodes["approval"].waiting == 1
+
+
+async def test_a_run_whose_resume_call_failed_for_a_store_outage_shows_the_question_its_last_checkpoint_saved() -> (
+    None
+):
+    registry, graph, gate, inputs = _asks_while_busy()
+    failed = AsyncioEvent()
+
+    class DownOnceTheQuestionIsSaved(MemoryStore):
+        """Raises on every write after the question's ``node_waiting``, which comes after the checkpoint of the call
+        that asked."""
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if failed.is_set():
+                raise ConnectionError("the store is down")
+            return await super().update(run_id, rev, changes, event)
+
+        async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+            if failed.is_set():
+                raise ConnectionError("the store is down")
+            if json.loads(body)["type"] == "node_waiting":
+                failed.set()
+            return await super().add_event(run_id, owner, body)
+
+    store = DownOnceTheQuestionIsSaved()
+    worker = _worker(store, registry, checkpoint_every=0)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        await asyncio.wait_for(failed.wait(), 5)
+        gate.set()  # busy returns, and the resume call fails for the outage as it writes that
+
+    view = await store.view(run_id)
+    assert (view.status, [waiting.loc for waiting in view.waiting]) == ("running", [("approve",)])
+    assert view.progress is not None and view.progress.waiting == 1 and view.outputs is None
 
 
 async def test_a_run_handed_back_at_shutdown_is_running_with_no_cause_and_no_run_end_and_the_worker_that_takes_it_repeats_no_call() -> (

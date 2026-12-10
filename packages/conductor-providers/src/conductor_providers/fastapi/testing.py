@@ -15,7 +15,9 @@ worker at the same one.
 
 Each run's id is one the worker would make, a UUID as 32 hex digits, and each row and event is one the worker
 writes. So a store that reads a run's ``outcome`` as a ``RunOutcome`` passes. A store keyed by a UUID column passes
-when it gives each id back as it was written, in the 32-hex form, such as by casting it to text the same way.
+when it gives each id back as it was written, in the 32-hex form, such as ``UUID(value).hex`` in Python or
+``replace(id::text, '-', '')`` in SQL. A plain cast to text, ``str(UUID)`` or ``uuid::text``, gives the hyphenated
+form, which fails.
 
 ``resume_here(worker, run_id)`` resumes a run in the test's own task, on the worker's store, until the run stops
 running. So a test whose store never commits, such as one inside a savepoint, can run a run end to end.
