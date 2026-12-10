@@ -25,6 +25,7 @@ from conductor._internal.base import (
     HOSTS_OWN_CLASSES,
     WRITE_BY_NAME,
     json_typed_dict_schema,
+    parts_of,
     place_text,
     schemas_in,
     under_definitions,
@@ -157,12 +158,16 @@ def _holds_a_model(schema: CoreSchema) -> bool:
     A value is written by its ``serialization`` schema where it has one, so a model there counts too, as in a
     ``PlainSerializer`` whose ``return_type`` is a model.
     """
-    return (
-        schema["type"] in HOSTS_OWN_CLASSES
-        or any(_holds_a_model(one) for one, _ in schemas_in(schema))
-        or any(map(_holds_a_model, under_definitions(schema)[1].values()))
-        or ("serialization" in schema and _holds_a_model(schema["serialization"]))
-    )
+    return any(part["type"] in HOSTS_OWN_CLASSES for part in parts_of(schema, _with_serialization))
+
+
+def _with_serialization(part: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Returns the schemas inside one part of a core schema that ``_holds_a_model`` walks into: every schema inside
+    it (``schemas_in``), and the ``serialization`` schema it is written by, if it has one."""
+    inside = [one for one, _ in schemas_in(part)]
+    if "serialization" in part:
+        inside.append(part["serialization"])
+    return inside
 
 
 class _ExactKeys:

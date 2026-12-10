@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -65,6 +65,7 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     looked_up,
+    parts_of,
     plain_json,
     schemas_in,
     under_definitions,
@@ -1157,28 +1158,30 @@ def _holds_any(schema: CoreSchema) -> bool:
     A table is read by its row (``TABLE_ROW``) and not walked, since conductor reads a table's JSON form with ``any``
     schemas of its own, whatever its columns are.
     """
-    definitions: dict[str, Any] = {}
-    walked: set[str] = set()
+    return any(_takes_any_itself(part) for part in parts_of(schema, _read_strictly_inside))
 
-    def walk(part: Any) -> bool:
-        kind = part["type"]
-        if kind in ("any", "function-plain") or _keeps_extra_fields(part):
-            return True
-        if kind == "lax-or-strict":
-            return walk(part["strict_schema"])
-        if TABLE_ROW in (metadata := part.get("metadata", {})):
-            return Type(metadata[TABLE_ROW]).takes_any
-        if kind == "definition-ref":
-            if part["schema_ref"] in walked:
-                return False
-            walked.add(part["schema_ref"])
-            referred = looked_up(part, definitions)
-            return referred is not None and walk(referred)
-        if kind == "definitions":
-            definitions.update(under_definitions(part)[1])
-        return any(walk(one) for one, _ in schemas_in(part))
 
-    return walk(schema)
+def _takes_any_itself(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a type's core schema takes any value, by itself and not by a schema inside it, for
+    ``_holds_any``. A table says it by its row."""
+    if part["type"] in ("any", "function-plain") or _keeps_extra_fields(part):
+        return True
+    if TABLE_ROW in (metadata := part.get("metadata", {})):
+        return Type(metadata[TABLE_ROW]).takes_any
+    return False
+
+
+def _read_strictly_inside(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
+    """Returns the schemas inside one part of a core schema that ``_holds_any`` walks into.
+
+    Of a ``lax-or-strict`` schema it is only the strict one. Of a table it is none, since its row says whether it
+    takes any value (``_takes_any_itself``). Of any other schema it is every schema inside it (``schemas_in``).
+    """
+    if part["type"] == "lax-or-strict":
+        return (part["strict_schema"],)
+    if TABLE_ROW in part.get("metadata", {}):
+        return ()
+    return (one for one, _ in schemas_in(part))
 
 
 def _keeps_extra_fields(schema: Mapping[str, Any]) -> bool:
@@ -1372,10 +1375,8 @@ def _class_of(schema: Mapping[str, Any]) -> type | None:
     """Returns the class a member's schema names: a model's, dataclass's, ``TypedDict``'s or enum's own, or else the
     first class inside it, such as the class a ``Path``'s check asks a Python value to be an instance of, or a
     table's row, or ``None``."""
-    if isinstance(cls := schema.get("cls"), type):
-        return cls
     return next(
-        (found for one, _ in schemas_in(schema) if (found := _class_of(one)) is not None), None
+        (part["cls"] for part in parts_of(schema) if isinstance(part.get("cls"), type)), None
     )
 
 
