@@ -500,36 +500,35 @@ class Worker(Generic[M, X]):
     async def cancel(
         self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
     ) -> RunView:
-        """Ask a running or waiting run to stop before its next node call, so that it ends ``cancelled``.
+        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call.
 
-        A running run is asked to stop: at once when this worker resumes it, at its next checkpoint or lease renewal
-        when another does. The cancel is written to the row's state. This worker then stops its own resume call here,
-        and another worker reads the cancel when its next checkpoint or renewal finds the row changed. A run that
-        completes before its worker hears the cancel still ends ``cancelled``, since the worker reads the row again
-        as it writes the run's end. Every call's outcome is kept, so a ``resume`` then makes no call and completes
-        it.
+        A waiting run, and a held one, ends ``cancelled`` at once, with its ``run_end`` in the same write. No worker
+        holds either, so no resume call is made. Its run is left as it was: a waiting run's questions still wait, and
+        an answer or a ``resume`` goes on from it.
 
-        A waiting run is claimed with the cancel already asked, as ``resume`` takes a run, and resumed: its resume
-        call ends ``cancelled`` before it calls any node, as ``run.stream(cancel=...)`` ends a waiting run, and its
-        questions still wait. Like any resume call it loads the run with its metadata's registry and context, so a
-        run that can't be resumed ends ``failed`` instead, as it would on its next answer.
+        Any other running run is asked to stop: at once when this worker resumes it, at its next checkpoint or lease
+        renewal when another does. The cancel is written to the row's state. This worker then stops its own resume
+        call here, and another worker reads the cancel when its next checkpoint or renewal finds the row changed. A
+        run that completes before its worker hears the cancel still ends ``cancelled``, since the worker reads the
+        row again as it writes the run's end. Every call's outcome is kept, so a ``resume`` then makes no call and
+        completes it.
 
-        A held run, which no worker holds, ends ``cancelled`` at once, with its ``run_end``, and no resume call is
-        made. A run that is complete or already ended early has nothing to cancel, and is left as it is.
+        A run that is complete or already ended early has nothing to cancel, and is left as it is.
 
         Args:
             run_id: The run's id.
             allows: The request's run filter.
-            resume: Whether to act on the cancel here. With ``False``, the cancel is only written: a waiting run is
-                stored running and held by no worker, for ``resume`` or the next sweep to start, and a running run
+            resume: Whether to act on the cancel here. With ``False``, the cancel is only written: a running run
                 this worker resumes hears it at its next checkpoint or lease renewal, or at once on ``resume``.
 
         Returns:
-            The run as written: ``running`` when the cancel was asked, else the run as it is.
+            The run as written: ``cancelled`` for a waiting or held run, ``running`` when the cancel was asked,
+            else the run as it is.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``).
-            RuntimeError: The run is waiting, so the cancel would resume it, and the worker has never served.
+            RuntimeError: The run is running and no worker holds it yet, so the cancel would resume it, and the
+                worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
         return await self._act(run_id, allows, self._writes.cancel, resume=resume)
@@ -671,7 +670,7 @@ class Worker(Generic[M, X]):
 
         A worker that has never served raises ``RuntimeError`` from any call that would resume a run here, since it
         would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, a
-        ``cancel`` of a waiting one, or an ``admit``. The calls that only write to the store (``create``, ``again``,
+        ``cancel`` of a running run that no worker holds yet, or an ``admit``. The calls that only write to the store (``create``, ``again``,
         ``decline``, and ``answer``, ``cancel`` and ``admit`` with ``resume=False``) don't raise, and a serving
         worker's sweep starts the run later. One that served and left takes such a call and hands the run back at
         once. A server with ``run_router`` starts serving when FastAPI starts it, and FastAPI's ``TestClient``

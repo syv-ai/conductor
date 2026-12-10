@@ -135,8 +135,8 @@ class RunState(BaseModel):
             one waiting id, in the order they came. The run is given them when it stops.
         refused: By waiting id, the problems of the last answer or decline to that question, when the run refused
             it.
-        cancel_asked: Whether someone asked the running run to stop. A waiting run that is cancelled is made
-            running with it set, so its resume call ends before any node call.
+        cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds or is
+            to take asks nothing: it ends the run at once (``cancelled_at_once``).
     """
 
     status: RunStatus
@@ -187,12 +187,14 @@ class RunState(BaseModel):
         """This state with a cancel asked."""
         return self.model_copy(update={"cancel_asked": True})
 
-    def cancelled_while_held(self) -> RunState:
-        """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
+    def cancelled_at_once(self) -> RunState:
+        """This state once a run that no worker holds or is to take is cancelled: ``cancelled`` at once, with
+        conductor's ``run_cancelled``.
 
-        A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
-        and none is made. A held run takes every reply at once, so it holds no queue. Its run is left as it is, so a
-        ``resume`` goes on from it.
+        That is a held run, which the host stored to start later, or a waiting one. No worker holds either, so there
+        is no resume call to stop and none is made. Each takes every reply at once, so it holds no queue. Its run is
+        left as it is, so a ``resume`` goes on from it. A waiting run's questions still wait, and take an answer or a
+        decline as a cancelled run's do.
         """
         return self.model_copy(
             update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}

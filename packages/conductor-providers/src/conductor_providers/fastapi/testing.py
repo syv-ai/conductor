@@ -633,13 +633,13 @@ async def _an_event_lands_with_its_write(
     store: RunStore, apply: Callable[[str, RunWrite], bool | Awaitable[bool]], metadata: _Metadata
 ) -> list[str]:
     """A write with an event appends it, numbered after the run's last, exactly when the row is written, as a cancel
-    of a held run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
+    of a held or waiting run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
     run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
     await guarded("create", store.create(run))
     first = '{"type": "run_start"}'
     if not await guarded("add_event", store.add_event(run.id, "worker-a", first)):
         return []  # check_run_store reports it
-    cancelled = RunState.new().cancelled_while_held()
+    cancelled = RunState.new().cancelled_at_once()
     ended = RunEnd(status=cancelled.status, cause=cancelled.cause).model_dump_json()
     stop: RunChanges = {
         "status": cancelled.status,
