@@ -454,23 +454,27 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
 
 
 @CALL_PROBLEMS.problem
-def invalid_limit_seconds(limit: str, /, *, errors: list[dict[str, Any]]) -> str:
-    """A call gives ``timeout`` or ``checkpoint_every`` a value that isn't a finite number of seconds above 0.
+def invalid_limit_seconds(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) -> str:
+    """A call gives ``timeout`` or ``checkpoint_every`` a value that isn't a finite number of seconds it takes.
 
-    So ``0``, ``inf``, ``nan`` and ``True`` are all refused. A yes or no isn't a number. ``ctx.errors`` has pydantic's
-    error, such as ``greater_than`` for ``0`` or ``finite_number`` for ``inf``, without the value.
+    ``timeout`` takes seconds above 0, and ``checkpoint_every`` seconds of 0 or more: 0 asks for a checkpoint after
+    every outcome recorded. So ``inf``, ``nan`` and ``True`` are refused for both, ``0`` for ``timeout`` and ``-1`` for
+    ``checkpoint_every``. A yes or no isn't a number. ``ctx.errors`` has pydantic's error, such as ``greater_than``
+    for ``timeout=0`` or ``finite_number`` for ``inf``, without the value.
 
-    To fix it, give a number of seconds above 0. Or leave the limit out, for no time limit or no checkpoints.
+    To fix it, give a number of seconds the message names. Or leave the limit out, for no time limit or no
+    checkpoints.
 
     Args:
         limit: ``timeout`` or ``checkpoint_every``.
+        must_be: What the limit takes, in words, such as ``a finite number of seconds above 0``.
         errors: What pydantic refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             value.
 
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).with_inputs({"text": "a"}).resume(timeout=0))
     """
-    return f"{limit} must be a finite number of seconds above 0. Leave it out for no limit."
+    return f"{limit} must be {must_be}. Leave it out for no limit."
 
 
 @CALL_PROBLEMS.problem

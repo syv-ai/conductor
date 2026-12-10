@@ -30,6 +30,7 @@ from conductor._internal.graph import (
     GraphNodeDescription,
     InputSource,
     NodeInputDescription,
+    check_limits,
 )
 from conductor._internal.make_graph import make_graph
 from conductor._internal.node import (
@@ -130,6 +131,7 @@ __all__ = [
     "RunProgress",
     "CallCount",
     "RunStatus",
+    "check_limits",
     # What an editor reads
     "PortDescription",
     "NodeDescription",

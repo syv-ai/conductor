@@ -525,7 +525,8 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
         await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
         assert (await resume_here(worker, stored.id)).status == "complete"
 
-    A run that isn't running is given back as it is.
+    A run that isn't running is given back as it is. The worker's ``max_runs`` caps only the runs it resumes in the
+    background, so it never stops this.
 
     Args:
         worker: The worker, on the store to run the run on.

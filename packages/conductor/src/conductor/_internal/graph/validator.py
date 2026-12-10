@@ -3,7 +3,7 @@
 There are three:
 
 - ``InputsValidator`` checks the graph inputs a caller gives to start a run.
-- ``LimitsValidator`` checks a run's limits.
+- ``LimitsValidator`` checks a run's limits, and ``check_limits`` is how a host calls it with no run.
 - ``ConstantValidator`` checks a constant, or a graph input's default, written in the graph record.
 
 Inputs. Take ``make_graph(shout, defaults={"shout.mark": "!"})``, a graph of one node. It has the graph inputs
@@ -150,13 +150,17 @@ def _event_schema(named: str, *classes: type) -> core_schema.CoreSchema:
     )
 
 
-#: What each limit refused as ``invalid_limit`` must be, in words. The two in seconds, ``timeout`` and
-#: ``checkpoint_every``, aren't here: they are refused as ``invalid_limit_seconds``.
+#: What each limit must be, in words, for the problem that refuses it.
 _MUST_BE = {
     "max_items": "a whole number of 1 or more",
+    "timeout": "a finite number of seconds above 0",
+    "checkpoint_every": "a finite number of seconds, 0 or more",
     "cancel": "an asyncio.Event or a threading.Event",
     "hand_back": "an asyncio.Event",
 }
+
+#: The limits in seconds, which are refused as ``invalid_limit_seconds`` rather than ``invalid_limit``.
+_IN_SECONDS = frozenset({"timeout", "checkpoint_every"})
 
 #: Checks the limits a caller gives a run. A limit left out is ``None``, which isn't checked.
 _LIMITS = SchemaValidator(
@@ -170,9 +174,10 @@ _LIMITS = SchemaValidator(
                     core_schema.float_schema(strict=True, gt=0, allow_inf_nan=False)
                 )
             ),
+            # 0 is a checkpoint after every call, so it is the one limit in seconds that takes 0
             "checkpoint_every": core_schema.typed_dict_field(
                 core_schema.nullable_schema(
-                    core_schema.float_schema(strict=True, gt=0, allow_inf_nan=False)
+                    core_schema.float_schema(strict=True, ge=0, allow_inf_nan=False)
                 )
             ),
             "cancel": core_schema.typed_dict_field(
@@ -187,9 +192,10 @@ _LIMITS = SchemaValidator(
 class LimitsValidator(Validator[Limits, Limits]):
     """The validator for the limits a caller gives a run.
 
-    ``max_items`` must be a whole number of at least 1. ``timeout`` and ``checkpoint_every`` are seconds, finite and
-    above 0. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes
-    or no is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
+    ``max_items`` must be a whole number of at least 1. ``timeout`` is seconds, finite and above 0.
+    ``checkpoint_every`` is seconds, finite and 0 or more: 0 asks for a checkpoint after every outcome recorded.
+    ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes or no
+    is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
 
     It returns ``timeout`` and ``checkpoint_every`` as a ``float``, so ``timeout=Decimal("1.5")`` becomes ``1.5``.
 
@@ -219,12 +225,36 @@ class LimitsValidator(Validator[Limits, Limits]):
             raise InvalidCallError([_refusal(name, error) for name in refused]) from None
 
 
+def check_limits(
+    *,
+    max_items: int | None = None,
+    timeout: float | None = None,
+    checkpoint_every: float | None = None,
+) -> None:
+    """Checks a run's limits as a run checks them, before there is any run to give them to.
+
+    A host that keeps limits in its own settings, and gives them to every run it starts, calls it once at startup.
+    So a wrong setting fails there, rather than in every run. A limit left out, or ``None``, isn't checked. The
+    rules are a run's own: ``max_items`` is a whole number of 1 or more, ``timeout`` seconds above 0, and
+    ``checkpoint_every`` seconds of 0 or more. So ``check_limits(timeout=0)`` raises, and
+    ``check_limits(checkpoint_every=0)`` doesn't (provisional).
+
+    Raises:
+        InvalidCallError: One ``invalid_limit`` or ``invalid_limit_seconds`` for each limit refused, as
+            ``graph.run`` and ``run.stream`` refuse it.
+    """
+    LimitsValidator()(
+        {"max_items": max_items, "timeout": timeout, "checkpoint_every": checkpoint_every}
+    )
+
+
 def _refusal(limit: str, error: ValidationError) -> Problem:
     """The problem for one limit that ``error`` refused: ``invalid_limit``, or ``invalid_limit_seconds`` for seconds."""
     errors = UNTYPED.refusal(error, (limit,))["errors"]
-    if limit in _MUST_BE:
-        return call_problems.invalid_limit(limit, must_be=_MUST_BE[limit], errors=errors)
-    return call_problems.invalid_limit_seconds(limit, errors=errors)
+    refusal = (
+        call_problems.invalid_limit_seconds if limit in _IN_SECONDS else call_problems.invalid_limit
+    )
+    return refusal(limit, must_be=_MUST_BE[limit], errors=errors)
 
 
 class ConstantValidator(Validator[JsonValue, Any]):

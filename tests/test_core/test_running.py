@@ -24,7 +24,7 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from decimal import Decimal
-from threading import Barrier, Condition, Thread
+from threading import Barrier, Condition, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict
 
@@ -44,6 +44,7 @@ from conductor import (
     Run,
     Series,
     Table,
+    check_limits,
     host_type,
     make_graph,
     node,
@@ -2371,6 +2372,67 @@ def test_a_stream_offers_checkpoints_and_resuming_the_last_one_repeats_only_the_
     assert len(calls) == 400 - kept  # only the calls the checkpoint has no outcome for
 
 
+def test_checkpoint_every_zero_yields_a_checkpoint_after_every_outcome_recorded_to_a_host_that_keeps_up():
+    @node("double", title="Double", description="For a test.")
+    def double(n: int) -> int:
+        time.sleep(0.05)  # long enough for the host to take each checkpoint before the next outcome
+        return n * 2
+
+    graph = Graph.compile(make_graph(numbers, double), registry_of(numbers, double))
+
+    async def kept_at_each_checkpoint() -> list[int]:
+        return [
+            sum(r is not None for r in event.run.results["double"]["result"] or [])
+            async for event in graph.with_inputs({"n": [1, 2, 3]}).stream(checkpoint_every=0)
+            if event.type == "run_checkpoint"
+        ]
+
+    # one after numbers' call, then one after each call of double, each with one more outcome
+    assert _bounded(kept_at_each_checkpoint()) == [0, 1, 2, 3]
+
+
+def test_a_host_that_falls_behind_gets_fewer_checkpoints_each_with_the_run_as_it_was_when_the_last_was_taken():
+    @node("double", title="Double", description="For a test.")
+    def double(n: int) -> int:
+        return n * 2
+
+    graph = Graph.compile(make_graph(numbers, double), registry_of(numbers, double))
+
+    async def kept_at_each_checkpoint() -> list[int]:
+        kept = []
+        async for event in graph.with_inputs({"n": list(range(200))}).stream(checkpoint_every=0):
+            if event.type == "run_checkpoint":
+                kept.append(sum(r is not None for r in event.run.results["double"]["result"] or []))
+                await asyncio.sleep(0.01)  # a host that takes a while to save each one
+        return kept
+
+    kept = _bounded(kept_at_each_checkpoint())
+    assert len(kept) < 50 and kept == sorted(kept)
+
+
+def test_the_checkpoint_made_as_a_run_stops_with_calls_on_threads_comes_though_another_waits_to_be_taken():
+    calls: list[int] = []
+    llm = _counting_llm(calls, 0.3)
+    graph = Graph.compile(make_graph(numbers, llm), registry_of(numbers, llm))
+    cancel = ThreadEvent()
+
+    async def statuses() -> list[str]:
+        seen = []
+        async for event in graph.with_inputs({"n": [1, 2, 3, 4]}).stream(
+            cancel=cancel, checkpoint_every=0
+        ):
+            if event.type == "run_start":
+                # the host takes nothing for a while: the checkpoint after numbers waits, and the run is cancelled
+                Timer(0.1, cancel.set).start()
+                await asyncio.sleep(0.2)
+            elif event.type == "run_checkpoint":
+                seen.append(event.run.status)
+        return seen
+
+    seen = _bounded(statuses())
+    assert seen[0] == "running" and "cancelled" in seen
+
+
 def test_a_run_read_back_from_a_checkpoint_announces_complete_only_the_nodes_not_announced_before_it():
     @node("lines", title="Lines", description="For a test.")
     def lines(text: str) -> Series[str]:
@@ -2520,14 +2582,13 @@ def test_a_cancel_set_with_a_hand_back_ends_the_run_cancelled():
 @pytest.mark.parametrize(
     ("every", "error"),
     [
-        (0, "greater_than"),
-        (-1, "greater_than"),
+        (-1, "greater_than_equal"),
         (math.inf, "finite_number"),
         (True, "bool_is_not_a_number"),
         ("5", "float_type"),
     ],
 )
-def test_checkpoint_every_is_a_number_of_seconds_above_zero(every: Any, error: str) -> None:
+def test_checkpoint_every_is_a_number_of_seconds_of_zero_or_more(every: Any, error: str) -> None:
     graph = Graph.compile(make_graph(split), registry_of(split))
     with pytest.raises(InvalidCallError) as refused:
         graph.with_inputs({"text": "a"}).stream(checkpoint_every=every)
@@ -2541,6 +2602,41 @@ def test_checkpoint_every_is_a_number_of_seconds_above_zero(every: Any, error: s
             ["checkpoint_every", error],
         ),
     ]
+
+
+def test_check_limits_takes_the_limits_a_run_takes() -> None:
+    check_limits()
+    check_limits(max_items=1, timeout=0.5, checkpoint_every=0)
+    check_limits(max_items=None, timeout=None, checkpoint_every=None)
+
+
+@pytest.mark.parametrize(
+    ("limits", "refused"),
+    [
+        ({"timeout": 0}, [("invalid_limit_seconds", "timeout", "greater_than")]),
+        (
+            {"checkpoint_every": -1},
+            [("invalid_limit_seconds", "checkpoint_every", "greater_than_equal")],
+        ),
+        ({"max_items": True}, [("invalid_limit", "max_items", "bool_is_not_a_number")]),
+        ({"timeout": True}, [("invalid_limit_seconds", "timeout", "bool_is_not_a_number")]),
+        (
+            {"max_items": 0, "timeout": -1},
+            [
+                ("invalid_limit", "max_items", "greater_than_equal"),
+                ("invalid_limit_seconds", "timeout", "greater_than"),
+            ],
+        ),
+    ],
+)
+def test_check_limits_refuses_what_a_run_refuses_with_its_problems(
+    limits: dict[str, Any], refused: list[tuple[str, str, str]]
+) -> None:
+    with pytest.raises(InvalidCallError) as error:
+        check_limits(**limits)
+    assert [
+        (p.type, p.ctx["limit"], p.ctx["errors"][0]["type"]) for p in error.value.problems
+    ] == refused
 
 
 @pytest.mark.parametrize("timeout", [0, -1, math.nan, True, "5"])
@@ -2584,6 +2680,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit_seconds",
             {
                 "limit": "timeout",
+                "must_be": "a finite number of seconds above 0",
                 "errors": [
                     {
                         "type": "greater_than",
@@ -2598,6 +2695,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit_seconds",
             {
                 "limit": "checkpoint_every",
+                "must_be": "a finite number of seconds, 0 or more",
                 "errors": [
                     {
                         "type": "bool_is_not_a_number",
@@ -2644,7 +2742,8 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
         ]
 
     taken = _bounded(checkpoints())
-    assert len(taken) > 5 and calls == []
+    # every outcome is reused at once, faster than the host takes each checkpoint, so some are never made
+    assert taken and calls == []
     for snapshot in taken:
         assert Run.from_json(snapshot.to_json(), graph).resume().results == first.results
     assert calls == []
