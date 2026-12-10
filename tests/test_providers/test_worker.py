@@ -3255,10 +3255,11 @@ async def test_a_run_handed_back_after_a_node_asked_shows_the_question_as_its_sa
     # busy returned before the run was handed back, but a running run shows no outputs
     assert view.outputs is None
 
+    # no worker holds the run, so it takes the answer at once; a serving worker could take the run first
     other = _worker(store, registry)
+    answered = await other.answer(run_id, {waiting.id: True}, allows=EVERY_RUN, resume=False)
+    assert (answered.status, answered.waiting) == ("running", [])
     async with other.serving():
-        answered = await other.answer(run_id, {waiting.id: True}, allows=EVERY_RUN)
-        assert answered.waiting == []
         assert (await store.ended(run_id)).outputs == {"ok": True, "text": "x"}
 
 
