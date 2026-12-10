@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.5.0]
+
 - **`graph.values_of(cls, *, inputs=None)` yields every value of a host's class that a compiled graph sets, with its place (additive, provisional).** A host finds its own types in a stored graph with it, such as document references, secret ids or model ids. It walks what compiling typed, so it finds a constant on an input a `compute_added_inputs` hook adds, which the registry's declared hints don't name. It yields `(loc, value)` for each node constant at `(node, input)`, each graph input's default at `("inputs", name)`, and the same inside every subgraph with the subgraph node's id in front. A constant's loc, and a caller's value's, is the one a problem there has; a refused default is named at the input that takes it. Every value found is yielded, equal ones included. A value inside a list, a tuple, a dict's values, or a field of a model or a dataclass counts. `inputs=` checks a caller's inputs as `graph.with_inputs` does and finds them in place of the defaults. A constant on an input typed `T` that no edge binds stays the JSON the record holds, so it isn't found as the host's class: `values_of` is not a complete access check while a graph can pass a value through a generic node, and `values_of(dict)` finds such constants. It is a generator, and never compiles again.
 
 ## [2.4.0]
@@ -854,7 +856,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/syv-ai/conductor/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/syv-ai/conductor/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/syv-ai/conductor/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/syv-ai/conductor/compare/v2.1.0...v2.2.0
