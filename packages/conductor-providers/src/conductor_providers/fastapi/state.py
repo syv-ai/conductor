@@ -127,7 +127,7 @@ class RunState(BaseModel):
     ``status`` and ``cause`` repeat the run's own, so a route reads them without loading a run that can be
     megabytes. Three values are the worker's own, which no saved run can hold: ``running``, while a worker resumes the
     run or is about to; ``failed`` with a cause of the worker's, when a resume call raised and returned no run; and
-    ``cancelled`` over a run that completed or waits, or was never started: a cancel ended it without a resume call
+    ``cancelled`` over a run that completed, waits or is held for the host: a cancel ended it without a resume call
     that heard it (see ``ended_with`` and ``cancelled_at_once``).
 
     Attributes:

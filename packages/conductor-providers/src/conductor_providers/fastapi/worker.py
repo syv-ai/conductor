@@ -73,8 +73,8 @@ class Worker(Generic[M, X]):
     database transaction of the host's own. Call ``resume`` once the transaction commits, or leave the run to the
     next sweep of any serving worker, within a third of a lease. ``answer(..., resume=False)`` and then ``resume``
     does what ``answer`` does, and so does ``admit``. So a transaction that rolls back, or is tried again, never
-    resumes a run twice, nor on a reply that was not stored. A cancel wants no ``resume`` after it, as ``cancel``
-    says.
+    resumes a run twice, nor on a reply that was not stored. A ``decline`` or a cancel wants no ``resume`` after it,
+    as ``decline`` and ``cancel`` say.
 
     A host that keeps runs in a table of its own can make those writes itself, with no async call in its
     transaction: ``writes`` works each one out, as these methods do, and the host applies it (``HostWrites``).
