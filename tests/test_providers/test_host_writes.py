@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import re
 import sys
 from collections.abc import Awaitable, Callable
@@ -178,7 +179,7 @@ async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_
     await worker.cancel(run_id, allows=EVERY_RUN, resume=False)
 
     assert not store.apply(run_id, worker.writes.decline(read, waiting_id))
-    # read again: the run is running with a cancel asked, and no worker holds it, so it takes the decline at once
+    # read again: the run is cancelled, and no worker holds it, so it takes the decline at once
     again = worker.writes.decline(store.rows[run_id], waiting_id)
     assert again != worker.writes.decline(read, waiting_id)
     _applied(store, run_id, again)
@@ -197,6 +198,98 @@ async def test_a_write_that_changes_nothing_is_none() -> None:
     assert worker.writes.admit(row) is None  # a run that isn't held
     _applied(store, run_id, worker.writes.decline(row, waiting_id))
     assert worker.writes.cancel(store.rows[run_id]) is None  # declined, so nothing to cancel
+
+
+# -- a cancel -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("then", ["answer", "decline", "resume"])
+async def test_a_waiting_run_a_cancel_ended_at_once_takes_an_answer_a_decline_or_a_resume_as_before(
+    then: str,
+) -> None:
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    _applied(store, run_id, worker.writes.cancel(store.rows[run_id]))
+    assert store.state(run_id)["status"] == "cancelled"
+
+    async with worker.serving():
+        if then == "answer":
+            await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
+            ended = await store.ended(run_id)
+            assert (ended.status, ended.outputs) == ("complete", {"busy": "x", "after": True})
+        elif then == "decline":
+            declined = await worker.decline(run_id, waiting_id, allows=EVERY_RUN)
+            assert declined.cause is not None
+            assert (declined.status, declined.cause.type) == ("declined", "answer_declined")
+            with pytest.raises(InvalidCallError) as refused:
+                await worker.resume(run_id, allows=EVERY_RUN)
+            assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
+        else:
+            await worker.resume(run_id, allows=EVERY_RUN)
+            ended = await store.ended(run_id)
+            assert (ended.status, ended.cause, [waiting.id for waiting in ended.waiting]) == (
+                "waiting",
+                None,
+                [waiting_id],
+            )
+
+
+@pytest.mark.parametrize("first", ["cancel", "answer"])
+async def test_a_cancel_and_an_answer_worked_out_from_one_waiting_row_land_one_after_the_other(
+    first: str,
+) -> None:
+    """Of two writes worked out from one row, the one that lands second misses, and is worked out again from the row
+    the first wrote."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    read = store.rows[run_id]
+    writes = {
+        "cancel": lambda row: worker.writes.cancel(row),
+        "answer": lambda row: worker.writes.answer(row, {waiting_id: True}),
+    }
+    second = "answer" if first == "cancel" else "cancel"
+
+    _applied(store, run_id, writes[first](read))
+    assert not store.apply(run_id, writes[second](read))
+    again = writes[second](store.rows[run_id])
+    _applied(store, run_id, again)
+
+    row, state = store.rows[run_id], store.state(run_id)
+    # either way the answer is taken, and the run goes on for any worker to take
+    assert (row.status, row.owner, row.lease_until) == ("running", None, 0.0)
+    assert RunOutcome.model_validate_json(row.outcome).waiting == []
+    # an answer after the cancel resumes the cancelled run; a cancel after the answer asks the run to stop
+    assert (state["cause"], state["cancel_asked"]) == (None, first == "answer")
+    assert again.event is None
+
+
+async def test_a_cancel_of_a_run_a_worker_holds_or_is_to_take_only_asks_it_to_stop() -> None:
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    _applied(store, run_id, worker.writes.answer(store.rows[run_id], {waiting_id: True}))
+    free = store.rows[run_id]
+    taken = dataclasses.replace(free, owner="worker-a", lease_until=free.lease_until + 1e9)
+
+    for row in (free, taken):
+        write = worker.writes.cancel(row)
+        # only the state changes: no run_end, and the lease is left to the worker that holds or takes the run
+        assert write is not None and (set(write.changes), write.event) == (
+            {"status", "state"},
+            None,
+        )
+        assert (write.changes["status"], json.loads(write.changes["state"])["cancel_asked"]) == (
+            "running",
+            True,
+        )
 
 
 # -- the start gate -------------------------------------------------------------------------------

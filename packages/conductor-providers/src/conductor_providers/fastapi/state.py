@@ -44,11 +44,14 @@ class RunOutcome(BaseModel):
     A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
     to note when each question started waiting.
 
+    ``of`` makes every one the worker writes: when the run stops, and with each checkpoint while it runs, through
+    ``outcome_at_checkpoint``. So while the run is running, it is the run as of its last checkpoint, as a running row
+    shows it.
+
     Attributes:
         waiting: What waits for a person.
         outputs: The graph's outputs by name once the row's status is ``complete``; ``None`` until then.
-        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. It is
-            written with each checkpoint too, so while the run is running it is as of the last checkpoint. ``None``
+        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. ``None``
             for a run whose row couldn't be read as a run.
     """
 
@@ -60,8 +63,9 @@ class RunOutcome(BaseModel):
     def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
         """The outcome of a run: what waits in it, its progress and, once its row says it is complete, its outputs.
 
-        A row's status can differ from its run's: a run that completes after a cancel was asked ends ``cancelled``,
-        and one given its queue as its resume call fails ends ``failed``. Its outputs show only once the row says
+        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+        ``cancelled``, as does a waiting or held run a cancel ends at once, and one given its queue as its resume
+        call fails ends ``failed``. Its outputs show only once the row says
         ``complete``, so a reader never sees outputs beside another status.
 
         Args:
@@ -76,6 +80,29 @@ class RunOutcome(BaseModel):
         """
         outputs = from_json(run.outputs_to_json()) if status == "complete" else None
         return cls(waiting=run.waiting, outputs=outputs, progress=run.progress)
+
+
+def outcome_at_checkpoint(checkpoint: Run[Any], last: RunOutcome | None) -> RunOutcome:
+    """``RunOutcome.of(checkpoint, "running")``, reusing what waits in ``last`` while no call has asked since.
+
+    A checkpoint can come after every outcome (``checkpoint_every=0``), and ``run.waiting`` is costly: each call in it
+    carries its inputs, rebuilt from the outcomes upstream, so it can be far larger than the run itself. Within one
+    resume call what waits only grows: a run is given answers and declines only between resume calls, and a waiting
+    call keeps its outcome until then. So while the checkpoint's ``progress.waiting`` equals ``last``'s, what waits in
+    it is what waits in ``last``, and only the progress is new.
+
+    Args:
+        checkpoint: The run as the checkpoint saves it.
+        last: The outcome written with the last checkpoint of the same resume call; ``None`` for its first. Never
+            the row's outcome from before the call, which the run's last stop wrote.
+
+    Returns:
+        The outcome to write with the checkpoint.
+    """
+    progress = checkpoint.progress
+    if last is not None and last.progress is not None and last.progress.waiting == progress.waiting:
+        return last.model_copy(update={"progress": progress})
+    return RunOutcome.of(checkpoint, "running")
 
 
 class QueuedAnswer(BaseModel):
@@ -126,7 +153,8 @@ class RunState(BaseModel):
     ``status`` and ``cause`` repeat the run's own, so a route reads them without loading a run that can be
     megabytes. Three values are the worker's own, which no saved run can hold: ``running``, while a worker resumes the
     run or is about to; ``failed`` with a cause of the worker's, when a resume call raised and returned no run; and
-    ``cancelled`` over a run that completed after a cancel was asked of it (see ``ended_with``).
+    ``cancelled`` over a run that completed, waits or is held for the host: a cancel ended it without a resume call
+    that heard it (see ``ended_with`` and ``cancelled_at_once``).
 
     Attributes:
         status: ``running`` while a worker resumes the run or is about to; else the run's status as it was stored.
@@ -135,8 +163,8 @@ class RunState(BaseModel):
             one waiting id, in the order they came. The run is given them when it stops.
         refused: By waiting id, the problems of the last answer or decline to that question, when the run refused
             it.
-        cancel_asked: Whether someone asked the running run to stop. A waiting run that is cancelled is made
-            running with it set, so its resume call ends before any node call.
+        cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds or is
+            to take asks nothing: it ends the run at once (``cancelled_at_once``).
     """
 
     status: RunStatus
@@ -187,12 +215,14 @@ class RunState(BaseModel):
         """This state with a cancel asked."""
         return self.model_copy(update={"cancel_asked": True})
 
-    def cancelled_while_held(self) -> RunState:
-        """This state once a held run is cancelled: ``cancelled`` at once, with conductor's ``run_cancelled``.
+    def cancelled_at_once(self) -> RunState:
+        """This state once a run that no worker holds or is to take is cancelled: ``cancelled`` at once, with
+        conductor's ``run_cancelled``.
 
-        A held run is one the host stored to start later, which no worker holds, so there is no resume call to stop
-        and none is made. A held run takes every reply at once, so it holds no queue. Its run is left as it is, so a
-        ``resume`` goes on from it.
+        That is a held run, which the host stored to start later, or a waiting one. No worker holds either, so there
+        is no resume call to stop and none is made. Each takes every reply at once, so it holds no queue. Its run is
+        left as it is, so a ``resume`` goes on from it. A waiting run's questions still wait, and take an answer or a
+        decline as a cancelled run's do.
         """
         return self.model_copy(
             update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}
@@ -263,12 +293,13 @@ class RunState(BaseModel):
         waits again on the next resume.
 
         Else a run that takes any answer is running again, for the worker to resume at once. A cancel asked that the
-        run didn't end on then stays asked, and ends the next resume call before any node call. So does one asked of
-        a run that ends ``waiting``. A run that completes with a cancel asked ends ``cancelled``. The cancel came
-        before the run's end was written, so the run ends as the cancel's answer said it would, even though its last
-        calls were made: another worker hears a cancel only at its next checkpoint or lease renewal. Every call's
-        outcome is kept, so a resume makes no call and completes the run. Like any row that isn't complete, it shows
-        no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
+        run didn't end on then stays asked, and ends the next resume call before any node call. A run that ends
+        ``waiting`` or completes with a cancel asked ends ``cancelled`` here, as a cancel of a waiting run that no
+        worker holds does, so no resume call is made only to end it. The cancel came before the run's end was
+        written, so the run ends as the cancel's answer said it would, even though its last calls were made: another
+        worker hears a cancel only at its next checkpoint or lease renewal. Its questions still wait, and every
+        call's outcome is kept, so a resume makes no call and completes a run that completed. Like any row that isn't
+        complete, it shows no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
 
         The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
         to never shows as waiting, also while the run is running again.
@@ -293,9 +324,9 @@ class RunState(BaseModel):
             status, why, cancel_asked = given.status, given.cause, False
         elif cause is not None or given is None:
             status, why, cancel_asked = "failed", cause, False
-        elif taken or (unheard and given.status == "waiting"):
+        elif taken:
             status, why, cancel_asked = "running", None, unheard
-        elif unheard and given.status == "complete":
+        elif unheard and given.status in ("waiting", "complete"):
             status, why, cancel_asked = "cancelled", _RUN_CANCELLED(), False
         else:
             status, why, cancel_asked = given.status, given.cause, False
@@ -343,7 +374,7 @@ class RunState(BaseModel):
 
 
 class RunView(RunOutcome):
-    """A run as a reader sees it, as it was when it last stopped running, read without loading the run.
+    """A run as a reader sees it, as of the last write of its outcome, read without loading the run.
 
     ``Worker.read`` gives it, and every route under ``/runs`` but the events route answers with it, so an action
     answers with the run as it wrote it. It shows only what a reader needs: the replies a running run has queued, and a cancel asked of it, are the worker's own business and aren't shown.
@@ -357,14 +388,15 @@ class RunView(RunOutcome):
             ``complete``, how it ended early (``failed``, ``stopped``, ``cancelled``, ``timed_out``), which
             ``Worker.resume`` goes on from, or ``declined``, which a person's decline ended for good.
         cause: Why the run ended early or was declined; ``None`` while it runs, waits or once complete.
-        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, or
-            took an answer while no worker held it, which drops the answered question at once. An answer queued
-            for a worker changes it only when the run stops again. Each ``id`` is what ``Worker.answer`` takes. When
-            the worker raised while resuming the run, what waits in the run's last checkpoint.
+        waiting: What waits for a person, as of the last write of the run's outcome: when the run last stopped, its
+            last checkpoint while it runs, or an answer it took while no worker held it, which drops the answered
+            question at once. An answer queued for a worker changes it only when the run stops again. Each ``id`` is
+            what ``Worker.answer`` takes. When the worker raised while resuming the run, what waits in the run's last
+            checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
         progress: How many calls of each node have an outcome, and how many there will be, as ``run.progress``
-            says it: as of the last checkpoint while the run is running.
+            says it, as of the same write as ``waiting``.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
         admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until

@@ -655,43 +655,49 @@ async def test_a_cancel_sent_while_a_dead_worker_held_the_run_is_kept_when_anoth
         assert (await store.ended("taken")).status == "complete" and calls == ["a", "b"]
 
 
-async def test_a_cancel_of_a_waiting_run_ends_it_cancelled_with_its_question_waiting_and_an_answer_resumes_it() -> (
+async def test_a_cancel_of_a_waiting_run_ends_it_cancelled_at_once_in_one_write_with_no_resume_call() -> (
     None
 ):
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    async with worker.serving():
-        run_id = await _started(worker, graph, inputs)
-        assert (await store.ended(run_id)).status == "waiting"
-        events_while_waiting = len(await store.stored_events(run_id))
+    async with (serving := _worker(store, registry)).serving():
+        run_id = await _started(serving, graph, inputs)
+        waiting = await store.ended(run_id)
+    assert waiting.status == "waiting"
+    before = store.rows[run_id]
+    events_while_waiting = len(await store.stored_events(run_id))
 
-        assert (await worker.cancel(run_id, allows=EVERY_RUN)).status == "running"
-        cancelled = await store.ended(run_id)
-        assert cancelled.cause is not None
-        assert (
-            cancelled.status,
-            cancelled.cause.type,
-            [waiting.id for waiting in cancelled.waiting],
-        ) == (
-            "cancelled",
-            "run_cancelled",
-            [waiting_id],
-        )
-        assert [
-            (event["type"], event.get("status"))
-            for event in (await store.stored_events(run_id))[events_while_waiting:]
-        ] == [("run_start", None), ("run_end", "cancelled")]
-        assert (
-            await worker.cancel(run_id, allows=EVERY_RUN)
-        ).status != "running"  # it ended early: nothing to cancel
+    # a worker that never served: it would raise if the cancel resumed the run
+    cancelled = await _worker(store, registry).cancel(run_id, allows=EVERY_RUN)
 
+    row = store.rows[run_id]
+    assert cancelled.cause is not None
+    assert (cancelled.status, cancelled.cause.type, cancelled.waiting) == (
+        "cancelled",
+        "run_cancelled",
+        waiting.waiting,
+    )
+    assert (row.rev, row.owner, row.lease_until, row.run) == (
+        before.rev + 1,
+        None,
+        None,
+        before.run,
+    )
+    assert [
+        (event["type"], event["status"], event["cause"]["type"])
+        for event in (await store.stored_events(run_id))[events_while_waiting:]
+    ] == [("run_end", "cancelled", "run_cancelled")]
+    assert await _worker(store, registry).read(run_id, allows=EVERY_RUN) == cancelled
+
+    async with (answering := _worker(store, registry)).serving():
+        # it ended early: nothing to cancel
+        assert (await answering.cancel(run_id, allows=EVERY_RUN)) == cancelled
         assert (
-            await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
+            await answering.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
         ).status == "running"
         assert (await store.ended(run_id)).outputs == {"busy": "x", "after": True}
-        assert (await worker.cancel(run_id, allows=EVERY_RUN)).status != "running"
+    assert await _resume_calls(store, run_id) == 2
 
 
 async def test_the_worker_goes_by_a_runs_state_and_never_reads_the_status_column() -> None:
@@ -2413,11 +2419,11 @@ async def test_a_cancel_sent_as_a_resume_call_ends_cancels_the_one_an_answer_que
         assert (await store.ended(run_id)).status == "complete"
 
 
-async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_end_keeps_the_run_running_to_end_cancelled() -> (
+async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_end_ends_the_run_cancelled_in_that_write() -> (
     None
 ):
-    """A run that ends ``waiting`` after a cancel was asked, without hearing it, stays running, and the next resume
-    call ends it ``cancelled`` before calling any node, with its question still waiting."""
+    """A run that ends ``waiting`` after a cancel was asked, without hearing it, ends ``cancelled`` in the write of
+    that end, with its question still waiting: no resume call is made only to end it."""
     registry, graph, gate, inputs, _ = asking()
 
     class LandsFirst(MemoryStore):
@@ -2444,12 +2450,14 @@ async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_
     run_ends = [
         event["status"] for event in await store.stored_events(run_id) if event["type"] == "run_end"
     ]
-    assert (ended.status, len(ended.waiting), run_ends) == (
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type, len(ended.waiting), run_ends) == (
         "cancelled",
+        "run_cancelled",
         1,
-        ["waiting", "cancelled"],
+        ["cancelled"],
     )
-    assert await _resume_calls(store, run_id) == 2
+    assert await _resume_calls(store, run_id) == 1
 
 
 @pytest.mark.parametrize("meanwhile", ["declined", "taken"])
@@ -3145,7 +3153,7 @@ def _slow_items() -> tuple[NodeRegistry, GraphRecord, ThreadEvent, list[int]]:
     return registry, make_graph(many, slow, edges=[("many.result", "slow.x")]), called, calls
 
 
-async def test_a_checkpoint_writes_the_runs_progress_with_the_outcome_as_the_run_last_stopped() -> (
+async def test_a_checkpoint_writes_the_runs_outcome_as_a_running_row_shows_it_with_no_outputs_until_it_completes() -> (
     None
 ):
     registry, graph, _, _ = _slow_items()
@@ -3174,6 +3182,131 @@ async def test_a_checkpoint_writes_the_runs_progress_with_the_outcome_as_the_run
             and finished[0] < 20
             and written[0]["progress"]["nodes"]["slow"]["total"] == 20
         )
+        assert (await store.view(run_id)).outputs == {"result": list(range(20))}
+
+
+def _asks_while_busy(
+    in_subgraph: bool = False,
+) -> tuple[NodeRegistry[Any], GraphRecord, ThreadEvent, dict[str, Any]]:
+    """Builds a graph whose ``approve`` asks while ``busy`` holds the resume call open until ``gate`` is set.
+
+    Nodes that no edge puts in order are called in the order of their ids, so ``approve`` asks before ``busy`` is
+    called. With ``in_subgraph``, ``approve`` is inside the subgraph node ``approval``.
+
+    Returns:
+        The registry, the graph, the gate, and the graph's inputs.
+    """
+    registry, gate = NodeRegistry(), ThreadEvent()
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("busy", title="Busy", description="For a test.")
+    def busy(text: str) -> str:
+        gate.wait(5)
+        return text
+
+    asks = approve
+    if in_subgraph:
+        asks = registry.subgraph("approval", title="Approval", description="For a test.")(
+            make_graph(approve)
+        )
+    graph = make_graph(
+        asks, busy, edges=[], outputs={"ok": f"{asks.id}.result", "text": "busy.result"}
+    )
+    return registry, graph, gate, {"question": "y", "text": "x"}
+
+
+async def _asked_and_handed_back(
+    registry: NodeRegistry[Any], graph: GraphRecord, gate: ThreadEvent, inputs: dict[str, Any]
+) -> tuple[MemoryStore, str]:
+    """Starts a run of ``_asks_while_busy``'s graph, and has the worker hand it back at shutdown once a node asked,
+    so the only checkpoint is the one written as the run is handed back.
+
+    Returns:
+        The store, and the run's id.
+    """
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        async with asyncio.timeout(5):
+            while "node_waiting" not in [
+                event["type"] for event in await store.stored_events(run_id)
+            ]:
+                await asyncio.sleep(0.01)
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+    return store, run_id
+
+
+async def test_a_run_handed_back_after_a_node_asked_shows_the_question_as_its_saved_run_has_it_and_takes_an_answer() -> (
+    None
+):
+    registry, graph, gate, inputs = _asks_while_busy()
+    store, run_id = await _asked_and_handed_back(registry, graph, gate, inputs)
+
+    view = await store.view(run_id)
+    saved = Run.from_json(store.rows[run_id].run, Graph.compile(graph, registry))
+    (waiting,) = view.waiting
+    assert (view.status, waiting.loc) == ("running", ("approve",))
+    assert view.waiting == saved.waiting and view.progress == saved.progress
+    assert view.progress is not None and view.progress.waiting == 1
+    # busy returned before the run was handed back, but a running run shows no outputs
+    assert view.outputs is None
+
+    # no worker holds the run, so it takes the answer at once; a serving worker could take the run first
+    other = _worker(store, registry)
+    answered = await other.answer(run_id, {waiting.id: True}, allows=EVERY_RUN, resume=False)
+    assert (answered.status, answered.waiting) == ("running", [])
+    async with other.serving():
+        assert (await store.ended(run_id)).outputs == {"ok": True, "text": "x"}
+
+
+async def test_a_run_handed_back_after_a_node_in_a_subgraph_asked_shows_the_question_where_its_subgraph_is() -> (
+    None
+):
+    store, run_id = await _asked_and_handed_back(*_asks_while_busy(in_subgraph=True))
+
+    view = await store.view(run_id)
+    assert [waiting.loc for waiting in view.waiting] == [("approval", "approve")]
+    assert view.progress is not None and view.progress.nodes["approval"].waiting == 1
+
+
+async def test_a_run_whose_resume_call_failed_for_a_store_outage_shows_the_question_its_last_checkpoint_saved() -> (
+    None
+):
+    registry, graph, gate, inputs = _asks_while_busy()
+    failed = AsyncioEvent()
+
+    class DownOnceTheQuestionIsSaved(MemoryStore):
+        """Raises on every write after the question's ``node_waiting``, which comes after the checkpoint of the call
+        that asked."""
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if failed.is_set():
+                raise ConnectionError("the store is down")
+            return await super().update(run_id, rev, changes, event)
+
+        async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+            if failed.is_set():
+                raise ConnectionError("the store is down")
+            if json.loads(body)["type"] == "node_waiting":
+                failed.set()
+            return await super().add_event(run_id, owner, body)
+
+    store = DownOnceTheQuestionIsSaved()
+    worker = _worker(store, registry, checkpoint_every=0)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        await asyncio.wait_for(failed.wait(), 5)
+        gate.set()  # busy returns, and the resume call fails for the outage as it writes that
+
+    view = await store.view(run_id)
+    assert (view.status, [waiting.loc for waiting in view.waiting]) == ("running", [("approve",)])
+    assert view.progress is not None and view.progress.waiting == 1 and view.outputs is None
 
 
 async def test_a_run_handed_back_at_shutdown_is_running_with_no_cause_and_no_run_end_and_the_worker_that_takes_it_repeats_no_call() -> (
@@ -4029,13 +4162,12 @@ async def test_a_run_handed_back_with_checkpoint_every_zero_keeps_every_outcome_
 # -- answers and cancels that only write to the store ---------------------------------------------
 
 
-@pytest.mark.parametrize("action", ["answer", "cancel"])
-async def test_an_answer_or_a_cancel_that_only_stores_needs_no_serving_worker_and_a_resume_then_does_the_rest(
-    action: str,
-) -> None:
-    """``answer`` and ``cancel`` with ``resume=False`` write the waiting run running, held by no worker, and start
-    nothing. A worker that never served takes them. The ``resume`` after, or the sweep, then ends the run as the
-    resuming call would have."""
+async def test_an_answer_that_only_stores_needs_no_serving_worker_and_a_resume_then_does_the_rest() -> (
+    None
+):
+    """``answer`` with ``resume=False`` writes the waiting run running, held by no worker, and starts nothing. A
+    worker that never served takes it. The ``resume`` after, or the sweep, then ends the run as the resuming call would
+    have. A cancel of a waiting run resumes nothing either way: it ends the run at once."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
@@ -4045,12 +4177,7 @@ async def test_an_answer_or_a_cancel_that_only_stores_needs_no_serving_worker_an
         assert (await store.ended(run_id)).status == "waiting"
 
     never_served = _worker(store, registry)
-    if action == "answer":
-        stored = await never_served.answer(
-            run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False
-        )
-    else:
-        stored = await never_served.cancel(run_id, allows=EVERY_RUN, resume=False)
+    stored = await never_served.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
     row = store.rows[run_id]
     assert (stored.status, row.owner, row.lease_until) == ("running", None, 0.0)
     assert await _resume_calls(store, run_id) == 1
@@ -4060,13 +4187,7 @@ async def test_an_answer_or_a_cancel_that_only_stores_needs_no_serving_worker_an
         await resuming.resume(run_id, allows=EVERY_RUN)
         ended = await store.ended(run_id)
     assert await _resume_calls(store, run_id) == 2
-    if action == "answer":
-        assert (ended.status, ended.outputs) == ("complete", {"busy": "x", "after": True})
-    else:
-        assert (ended.status, [waiting.id for waiting in ended.waiting]) == (
-            "cancelled",
-            [waiting_id],
-        )
+    assert (ended.status, ended.outputs) == ("complete", {"busy": "x", "after": True})
 
 
 async def test_an_answer_stored_in_a_transaction_that_is_retried_resumes_the_run_once_and_only_after_the_commit() -> (
