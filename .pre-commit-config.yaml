@@ -1,3 +1,5 @@
+# commit-msg too, so a commit message is checked as it is written
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.0
@@ -43,3 +45,10 @@ repos:
         args: [--ignore-case]
         files: ^(packages/[^/]+/src/.*\.py|docs/.*\.md|README\.md|packages/conductor/src/conductor/about/.*\.(txt|md))$
         entry: '\bas it stands\b|\bbirthed\b|\bbarren\b'
+      # A subject line, then a blank line, then the body: a body run into the subject makes one long subject.
+      - id: commit-subject-then-blank-line
+        name: a commit message's second line is blank
+        language: pygrep
+        stages: [commit-msg]
+        args: [--multiline]
+        entry: '\A[^\n]*\n[^\n#]'
