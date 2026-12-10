@@ -1,11 +1,11 @@
 """``HeldRun``: one worker's lease on one run, while the worker resumes it.
 
 When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one resume call after another: it loads
-the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. It writes
-each checkpoint before it asks the stream for the next event, and the stream makes no copy of the run until then.
-So a store slower than the run gets the run as it is when each write lands, and no copies pile up. Meanwhile it
-renews the lease, so no other worker takes the run. When a resume call ends, it writes how it ended, and lets the run
-go unless an answer queued meanwhile means it should go on at once.
+the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds, each with the
+row's outcome as of that checkpoint. It writes each checkpoint before it asks the stream for the next event, and the
+stream makes no copy of the run until then. So a store slower than the run gets the run as it is when each write
+lands, and no copies pile up. Meanwhile it renews the lease, so no other worker takes the run. When a resume call
+ends, it writes how it ended, and lets the run go unless an answer queued meanwhile means it should go on at once.
 
 A held run only ever gets a ``GuardedStore``, so anything the host's store raises comes out as
 ``StoreFailedError``. That is an outage, never the run's fault: the worker gives the run up and lets the lease run
@@ -28,6 +28,7 @@ from conductor.events import RunCheckpoint, RunEnd
 
 from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
+from conductor_providers.fastapi.state import RunOutcome
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
 
 
@@ -211,8 +212,6 @@ class HeldRun:
                 its first problem, and anything else with ``raised_outside_a_node``.
         """
         settings, row = self._settings, self._row
-        # the run as it last stopped: a checkpoint changes only its progress
-        stopped = row.outcome
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
         try:
@@ -233,12 +232,12 @@ class HeldRun:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
                         checkpoint = event.run
-                        saved, progress = await asyncio.to_thread(
-                            lambda: (checkpoint.to_json(), checkpoint.progress)
+                        # the row stays running, so its outcome is the checkpoint's as a running row shows it
+                        saved, outcome = await asyncio.to_thread(
+                            lambda: (checkpoint.to_json(), RunOutcome.of(checkpoint, "running"))
                         )
-                        progressed = stopped.model_copy(update={"progress": progress})
                         await self._write(
-                            lambda row: self._store.update(row, run=saved, outcome=progressed)
+                            lambda row: self._store.update(row, run=saved, outcome=outcome)
                         )
                         # the run as the row has it, once the write lands
                         last = checkpoint

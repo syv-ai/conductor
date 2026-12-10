@@ -276,7 +276,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /compile` | Compiles a graph record and describes it, with every problem. Nothing runs. |
 | `POST /runs` | Starts a run of `{"graph", "inputs"}`. With `"previous": run_id`, the run reuses that run's work. |
 | `POST /estimate` | Says how many calls that run would make, calling only the nodes that cost nothing. Nothing is stored. |
-| `GET /runs/{id}` | The run, as of when it last stopped running. |
+| `GET /runs/{id}` | The run, as of when it last stopped, or as of its last checkpoint while it runs. Its outputs show once it is `complete`. |
 | `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. |
 | `POST /runs/{id}/answers` | Answers what waits, as `{waiting_id: value}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |

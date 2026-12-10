@@ -191,8 +191,8 @@ def run_router(
     async def read_run(
         run_id: str, allows: Annotated[Callable[[M], bool], Depends(run_filter)]
     ) -> RunView:
-        """The run as it was when it last stopped running: its status, what waits for a person, its outputs once
-        complete, the answers that were refused, and why it ended early if it did."""
+        """The run as of when it last stopped, or its last checkpoint while it runs: its status, what waits for a
+        person, its outputs once complete, the answers that were refused, and why it ended early if it did."""
         return await worker.read(run_id, allows=allows)
 
     @router.get(
