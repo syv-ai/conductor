@@ -955,7 +955,7 @@ Retries live on the node's `Policy`, and are counted per call.
 
 **A timeout per resume.** `run.resume(timeout=60)` ends the run `timed_out` when that call of `resume()` takes longer.
 
-- A `timeout` or `checkpoint_every` that is not a finite number of seconds above 0, a `bool` included, is `invalid_limit_seconds`, at the call.
+- A `timeout` that is not a finite number of seconds above 0, or a `checkpoint_every` that is not a finite number of seconds of 0 or more, a `bool` included, is `invalid_limit_seconds`, at the call. `checkpoint_every=0` gives a `run_checkpoint` after every call that completes, so a host whose calls cost money loses only the calls in flight to a crash.
 - A `max_items` of `True` is `invalid_limit` too.
 - Its `ctx.limit` names the limit, an `invalid_limit`'s `ctx.must_be` says in words what the limit takes, and `ctx.errors` has pydantic's error, such as `greater_than` or `finite_number`, without the value.
 - Seconds given as another kind of number, such as a `decimal.Decimal`, are read as a `float`.
@@ -1072,7 +1072,7 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=); p
 | `node_failed` | `loc`, `cause` (a `Problem`, whose `loc` names the call) |
 | `node_waiting` | `loc`, `waiting` (a `Waiting`, whose `loc` names the call) |
 | `run_start` | `waiting` |
-| `run_checkpoint` | `run` (status `running`, or how the run stopped; read back from its JSON, a copy made while the run goes on is what its outcomes say, and the copy made as it stops says how it stopped; a stream of it read back announces complete only the nodes not announced before the checkpoint), which it does not write; only with `stream(checkpoint_every=seconds)`, at most that often and once when the run is stopped with calls on threads; and as the last event of a run handed back (`stream(hand_back=)`), `running`, in place of `run_end` |
+| `run_checkpoint` | `run` (status `running`, or how the run stopped; read back from its JSON, a copy made while the run goes on is what its outcomes say, and the copy made as it stops says how it stopped; a stream of it read back announces complete only the nodes not announced before the checkpoint), which it does not write; only with `stream(checkpoint_every=seconds)`, at most that often (after every call's outcome with `0`) and once when the run is stopped with calls on threads; and as the last event of a run handed back (`stream(hand_back=)`), `running`, in place of `run_end` |
 | `run_end` | `status`, `cause`, and `run`, which it does not write |
 
 ### Saving a graph
@@ -1368,7 +1368,7 @@ The reference, as the command prints it: the rules, one section, the section slu
 
 The core has no HTTP in it. `syv-conductor-providers` serves runs over HTTP with FastAPI, on any number of processes that share one database. `docs/serving-runs.md` is its guide.
 
-**The setup.** `worker = conductor_providers.fastapi.Worker(store, nodes_for=, context=None, metadata_type=dict[str, str], max_items=None, lease=30.0, checkpoint_every=5.0, resume_timeout=300.0, poll=0.1)`, then `app.include_router(conductor_providers.fastapi.run_router(worker, metadata=, run_filter=))`.
+**The setup.** `worker = conductor_providers.fastapi.Worker(store, nodes_for=, context=None, metadata_type=dict[str, str], max_items=None, max_runs=None, lease=30.0, checkpoint_every=5.0, resume_timeout=300.0, poll=0.1)`, then `app.include_router(conductor_providers.fastapi.run_router(worker, metadata=, run_filter=))`.
 
 - The router's lifespan enters `worker.serving()`. A host that calls the worker from routes of its own enters it in its own lifespan.
 - A worker that never served raises `RuntimeError` from a call that would resume a run: a `resume` that starts a run no worker holds, an `answer` or `resume` that would resume a run that isn't running, or a `cancel` of a waiting one. `create`, `again`, `decline`, and `answer` and `cancel` with `resume=False` only write to the store, so they need none. So `POST /runs` on such a worker stores the run and then raises from its `resume`; the stored run is started later by the sweep of some serving worker. With the router, that is a server FastAPI never started: its test client starts it only when it is used in a `with` block, and the error says so.
@@ -1463,7 +1463,8 @@ The core has no HTTP in it. `syv-conductor-providers` serves runs over HTTP with
 
 **Several workers.**
 
-- A lease, renewed while a run is running, lets another worker resume a dead worker's run from its last `run_checkpoint`.
+- A lease, renewed while a run is running, lets another worker resume a dead worker's run from its last `run_checkpoint`. `checkpoint_every=0` saves after every call that completes, so only the calls in flight are made again.
+- `max_runs` caps the runs one worker resumes at once; `None`, the default, is no cap, and a value below 1 is a `ValueError` when the worker is made. Several workers, such as one per web replica, then share the due runs. While a worker resumes `max_runs` runs, its sweep takes no more, and neither do its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run. A slot is counted before the take's write, so two takes at once never both fill the last one. A run left untaken stays due, for another worker's sweep, or this worker's once one of its runs stops. `resume` on a full worker is no error: it returns the run `running` and held by no worker, and writes a run that ended early so. `testing.resume_here` is not capped. It is provisional.
 - A deploy hands its runs back (`run.stream(hand_back=)`), each stored as it is, still `running`.
 - A raise from the store fails no run. The worker gives the run up, and once the lease runs out another worker goes on with it.
 - A `conductor_providers.fastapi.Worker` method whose store call raises raises `conductor_providers.fastapi.StoreFailedError`, which names the store method (`method`) and what it raised (`error`); a route of a host's own can answer it, and `run_router` lets it out as a 500.

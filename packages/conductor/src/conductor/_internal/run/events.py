@@ -310,7 +310,8 @@ class RunCheckpoint(_EventWithRun):
     It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes after a call's
     outcome is written, once at least that many seconds have passed since the stream started or since the last
     copy. Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"``
-    gives ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on.
+    gives ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on. With
+    ``checkpoint_every=0``, a copy comes after every call's outcome.
 
     With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on threads. The
     run may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes

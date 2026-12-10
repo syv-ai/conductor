@@ -4,6 +4,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`Worker(max_runs=None)` caps the runs one worker resumes at once (additive, provisional).** Several workers on one store, such as one per web replica, share the due runs instead of the first sweep taking them all. A full worker's sweep takes no more, and neither do its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run; a run left untaken stays due for another worker, or for this one once a slot frees. `resume` on a full worker returns the run `running` and held by no worker, with no error. A value below 1 is a `ValueError` when the worker is made. `testing.resume_here` is not capped. `docs/serving-runs.md` says so under "Many workers".
+- **`checkpoint_every=0` gives a checkpoint after every completed call (additive).** `run.stream(checkpoint_every=0)` and `Worker(checkpoint_every=0)` were refused as `invalid_limit_seconds`; 0 is now taken, so a host whose calls cost money loses only the calls in flight to a crash. `timeout=0` is still refused, and a negative `checkpoint_every` is now refused as `greater_than_equal` rather than `greater_than`.
+
 ## [2.2.0]
 
 - **A host's own table can be the providers' store, and its contract says so (provisional).** `StoredRun`'s ten columns are what conductor reads and writes; the host owns the table. `metadata` may be a projection of the host's typed columns, if `get` and `expired` give back the JSON `create` was given. Once a run is `complete` or `declined`, its `run` may move to other storage if `get` still gives it back. Each `RunStore` method is one statement at READ COMMITTED, or the database's default where it has none: under SERIALIZABLE a lost race reaches the worker as `StoreFailedError` and the run waits for its lease. `docs/serving-runs.md` says so.

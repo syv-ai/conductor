@@ -371,7 +371,11 @@ logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to ta
 
 Run as many workers on one store as you like. Each of them serves every run.
 
-**A kill.** A running run is saved every few seconds (`checkpoint_every`). Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again.
+**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load (provisional).
+
+While a worker resumes `max_runs` runs, its sweep takes no more, and neither does its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run. A run it leaves stays due: another worker's sweep takes it, or this worker does once one of its runs stops. So `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
+
+**A kill.** A running run is saved every few seconds (`checkpoint_every`). Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again, and the calls that were going on. If your calls cost money, pass `checkpoint_every=0`: the run is saved after every call that completes, so a crash makes again only the calls that were going on.
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 

@@ -88,7 +88,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    In each case ``end`` is called, and no more calls start. The attempts already on threads are waited for, and
    their outcomes are kept, so a later ``resume()`` never makes those calls again. With ``checkpoint_every``, the
-   host is handed a copy of the run at most that often.
+   host is handed a copy of the run at most that often, and with ``0`` after every outcome recorded.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
    an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
@@ -278,7 +278,8 @@ class Scheduler:
                 takes the run back to go on with it somewhere else.
             context: The run's context, passed to each node that takes it. ``None`` when the host passed none.
             checkpoint: Hands the host a copy of the run. It is called with why the scheduler stopped, if it did.
-            checkpoint_every: The fewest seconds between two checkpoints. ``None`` for no checkpoints.
+            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
+                recorded. ``None`` for no checkpoints.
         """
         #: Every function node of the graph and of its subgraphs, in topological order.
         self.nodes = list(outcomes.blueprint.function_nodes.values())

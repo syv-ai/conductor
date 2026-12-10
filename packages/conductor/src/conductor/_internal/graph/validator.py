@@ -170,9 +170,10 @@ _LIMITS = SchemaValidator(
                     core_schema.float_schema(strict=True, gt=0, allow_inf_nan=False)
                 )
             ),
+            # 0 is a checkpoint after every call, so it is the one limit in seconds that takes 0
             "checkpoint_every": core_schema.typed_dict_field(
                 core_schema.nullable_schema(
-                    core_schema.float_schema(strict=True, gt=0, allow_inf_nan=False)
+                    core_schema.float_schema(strict=True, ge=0, allow_inf_nan=False)
                 )
             ),
             "cancel": core_schema.typed_dict_field(
@@ -187,8 +188,8 @@ _LIMITS = SchemaValidator(
 class LimitsValidator(Validator[Limits, Limits]):
     """The validator for the limits a caller gives a run.
 
-    ``max_items`` must be a whole number of at least 1. ``timeout`` and ``checkpoint_every`` are seconds, finite and
-    above 0. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes
+    ``max_items`` must be a whole number of at least 1. ``timeout`` is seconds, finite and above 0.
+    ``checkpoint_every`` is seconds, finite and 0 or more: 0 asks for a checkpoint after every call. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes
     or no is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
 
     It returns ``timeout`` and ``checkpoint_every`` as a ``float``, so ``timeout=Decimal("1.5")`` becomes ``1.5``.

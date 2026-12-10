@@ -3643,6 +3643,141 @@ async def test_a_held_run_that_stops_on_a_row_it_cant_read_logs_it_with_the_runs
     )
 
 
+# -- a cap on the runs a worker resumes, a checkpoint after every call ----------------------------
+
+
+def _waits_on(gate: ThreadEvent) -> tuple[NodeRegistry, GraphRecord]:
+    """A graph of one node that waits on ``gate`` (at most 5 seconds) and returns its text."""
+    registry = NodeRegistry()
+
+    @registry.node("hold", title="Hold", description="For a test.")
+    def hold(text: str) -> str:
+        gate.wait(5)
+        return text
+
+    return registry, make_graph(hold)
+
+
+async def test_two_workers_capped_at_one_run_each_share_three_due_runs_and_complete_them_all() -> (
+    None
+):
+    registry, graph = _waits_on(gate := ThreadEvent())
+
+    class CountsHolders(MemoryStore):
+        """Keeps the most running runs one owner held at once, after every write."""
+
+        most: dict[str, int]
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            written = await super().update(run_id, rev, changes, event)
+            held: dict[str, int] = {}
+            for row in self.rows.values():
+                if row.status == "running" and row.owner is not None:
+                    held[row.owner] = held.get(row.owner, 0) + 1
+            for owner, count in held.items():
+                self.most[owner] = max(self.most.get(owner, 0), count)
+            return written
+
+    store = CountsHolders()
+    store.most = {}
+    first, second = (_worker(store, registry, max_runs=1, lease=0.3) for _ in range(2))
+    run_ids = [
+        (await first.create(graph, {"text": text}, ANNA, allows=EVERY_RUN)).id
+        for text in ("a", "b", "c")
+    ]
+    async with first.serving(), second.serving():
+        # each worker takes one, and the third waits for a slot
+        await store.until(run_ids[0], lambda _: len(store.most) == 2)
+        gate.set()
+        ended = [await store.ended(run_id) for run_id in run_ids]
+
+    assert [(view.status, view.outputs) for view in ended] == [
+        ("complete", {"result": text}) for text in ("a", "b", "c")
+    ]
+    assert list(store.most.values()) == [1, 1]
+
+
+async def test_resume_on_a_full_worker_leaves_the_run_due_and_the_worker_takes_it_once_a_slot_frees() -> (
+    None
+):
+    registry, graph = _waits_on(gate := ThreadEvent())
+    store = MemoryStore()
+    worker = _worker(store, registry, max_runs=1, lease=0.3)
+    async with worker.serving():
+        holding = await _started(worker, graph, {"text": "a"})
+        waiting = await worker.create(graph, {"text": "b"}, ANNA, allows=EVERY_RUN)
+        cancelled = await worker.create(graph, {"text": "c"}, ANNA, allows=EVERY_RUN, start=False)
+        await worker.cancel(cancelled.id, allows=EVERY_RUN)
+
+        # a running run is left as it is, and one that ended early is written running, held by no worker
+        for run_id in (waiting.id, cancelled.id):
+            assert (await worker.resume(run_id, allows=EVERY_RUN)).status == "running"
+            row = store.rows[run_id]
+            assert (row.status, row.owner, row.lease_until) == ("running", None, 0.0)
+            assert await _resume_calls(store, run_id) == 0
+
+        gate.set()
+        ended = [await store.ended(run_id) for run_id in (holding, waiting.id, cancelled.id)]
+
+    assert [view.status for view in ended] == ["complete"] * 3
+
+
+async def test_two_resumes_at_once_on_a_worker_with_one_free_slot_take_one_run() -> None:
+    registry, graph = _waits_on(gate := ThreadEvent())
+    store = MemoryStore()
+    worker = _worker(store, registry, max_runs=1)
+    async with worker.serving():
+        created = [
+            (await worker.create(graph, {"text": text}, ANNA, allows=EVERY_RUN)).id
+            for text in ("a", "b")
+        ]
+        await asyncio.gather(*(worker.resume(run_id, allows=EVERY_RUN) for run_id in created))
+        owners = [store.rows[run_id].owner for run_id in created]
+        gate.set()
+
+    assert sorted(owner is None for owner in owners) == [False, True]
+
+
+@pytest.mark.parametrize("max_runs", [0, -1])
+def test_a_max_runs_below_one_is_refused_when_the_worker_is_made(max_runs: int) -> None:
+    registry, _ = _shout()
+    with pytest.raises(ValueError, match="max_runs must be a whole number of 1 or more"):
+        _worker(MemoryStore(), registry, max_runs=max_runs)
+
+
+async def test_a_worker_with_checkpoint_every_zero_saves_the_run_after_every_completed_call() -> (
+    None
+):
+    registry = NodeRegistry()
+
+    @registry.node("split", title="Split", description="For a test.")
+    def split(n: int) -> Series[int]:
+        return list(range(n))
+
+    @registry.node("double", title="Double", description="For a test.")
+    def double(i: int) -> int:
+        return i * 2
+
+    class CountsCheckpoints(MemoryStore):
+        checkpoints = 0
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            self.checkpoints += changes.keys() == {"run", "outcome"}
+            return await super().update(run_id, rev, changes, event)
+
+    store = CountsCheckpoints()
+    worker = _worker(store, registry, checkpoint_every=0)
+    async with worker.serving():
+        ended = await store.ended(await _started(worker, make_graph(split, double), {"n": 3}))
+
+    # split's call, then one for each of its three items
+    assert (ended.status, store.checkpoints) == ("complete", 4)
+
+
 # -- answers and cancels that only write to the store ---------------------------------------------
 
 

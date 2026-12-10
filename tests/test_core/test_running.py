@@ -2371,6 +2371,24 @@ def test_a_stream_offers_checkpoints_and_resuming_the_last_one_repeats_only_the_
     assert len(calls) == 400 - kept  # only the calls the checkpoint has no outcome for
 
 
+def test_checkpoint_every_zero_yields_a_checkpoint_after_every_completed_call():
+    @node("double", title="Double", description="For a test.")
+    def double(n: int) -> int:
+        return n * 2
+
+    graph = Graph.compile(make_graph(numbers, double), registry_of(numbers, double))
+
+    async def kept_at_each_checkpoint() -> list[int]:
+        return [
+            sum(r is not None for r in event.run.results["double"]["result"] or [])
+            async for event in graph.with_inputs({"n": [1, 2, 3]}).stream(checkpoint_every=0)
+            if event.type == "run_checkpoint"
+        ]
+
+    # one after numbers' call, then one after each call of double, each with one more outcome
+    assert _bounded(kept_at_each_checkpoint()) == [0, 1, 2, 3]
+
+
 def test_a_run_read_back_from_a_checkpoint_announces_complete_only_the_nodes_not_announced_before_it():
     @node("lines", title="Lines", description="For a test.")
     def lines(text: str) -> Series[str]:
@@ -2520,14 +2538,13 @@ def test_a_cancel_set_with_a_hand_back_ends_the_run_cancelled():
 @pytest.mark.parametrize(
     ("every", "error"),
     [
-        (0, "greater_than"),
-        (-1, "greater_than"),
+        (-1, "greater_than_equal"),
         (math.inf, "finite_number"),
         (True, "bool_is_not_a_number"),
         ("5", "float_type"),
     ],
 )
-def test_checkpoint_every_is_a_number_of_seconds_above_zero(every: Any, error: str) -> None:
+def test_checkpoint_every_is_a_number_of_seconds_of_zero_or_more(every: Any, error: str) -> None:
     graph = Graph.compile(make_graph(split), registry_of(split))
     with pytest.raises(InvalidCallError) as refused:
         graph.with_inputs({"text": "a"}).stream(checkpoint_every=every)

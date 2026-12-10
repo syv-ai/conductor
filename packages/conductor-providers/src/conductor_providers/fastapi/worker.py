@@ -87,6 +87,9 @@ class Worker(Generic[M, X]):
     A worker works only inside ``serving()``, which your server's lifespan enters. While this worker resumes a run, it
     holds a lease on it and saves it every few seconds. When a worker dies, another one takes the run over once the
     lease runs out.
+
+    Several workers can share one store, such as one per web replica. ``max_runs`` caps the runs each resumes at
+    once, so they share the load rather than the first sweep taking every run that is due.
     """
 
     def __init__(
@@ -98,6 +101,7 @@ class Worker(Generic[M, X]):
         # mypy can't tie a parameter's default to the TypeVar's default, so it asks for this one ignore
         metadata_type: type[M] = dict[str, str],  # type: ignore[assignment]
         max_items: int | None = None,
+        max_runs: int | None = None,
         lease: float = 30.0,
         checkpoint_every: float = 5.0,
         resume_timeout: float | None = 300.0,
@@ -120,12 +124,24 @@ class Worker(Generic[M, X]):
             metadata_type: The type of a run's metadata: a pydantic model of yours, or ``dict[str, str]``.
             max_items: The item limit a run starts with, for any one Series; ``None`` for none. A resume may raise
                 it for one run.
+            max_runs: The most runs this worker resumes at once; ``None`` for no cap. While it resumes that many,
+                no sweep, ``resume``, ``answer``, ``cancel`` or ``admit`` of this worker takes another. A run left
+                untaken stays due, for this worker once one of its runs stops, or for another worker
+                (provisional).
             lease: The seconds this worker holds a run between renewals.
-            checkpoint_every: The seconds between saves of a running run.
+            checkpoint_every: The seconds between saves of a running run; ``0`` saves after every node call that
+                completes, so a crash makes again only the calls that were going on. Use it when calls cost money.
             resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
                 limit.
             poll: The seconds between a follower's reads of new events.
+
+        Raises:
+            ValueError: ``max_runs`` is below 1.
         """
+        if max_runs is not None and max_runs < 1:
+            raise ValueError(
+                "max_runs must be a whole number of 1 or more. Leave it out for no cap on the runs a worker resumes"
+            )
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
         self._settings = ResumeSettings(
@@ -141,6 +157,10 @@ class Worker(Generic[M, X]):
         self._served = False
         # every run this worker holds, by id, with the task that resumes it
         self._held: dict[str, tuple[HeldRun, Task[None]]] = {}
+        self._max_runs = max_runs
+        # the takes whose write is in flight: each has a slot of max_runs before it writes, so two takes at once
+        # never both fill the last one
+        self._taking = 0
 
     @property
     def nodes_for(self) -> Callable[[M], NodeRegistry[X]]:
@@ -415,6 +435,11 @@ class Worker(Generic[M, X]):
         didn't end early, and a ``declined`` one has ended for good, so each is refused. A run this worker resumes
         whose row asks it to stop, as ``cancel(..., resume=False)`` writes, stops before its next node call.
 
+        A worker that already resumes ``max_runs`` runs takes none. A running run is then left as it is, and a run
+        that ended early is written running and held by no worker, as ``answer(..., resume=False)`` writes one. Either
+        way the run is returned running and unclaimed, and it is due: this worker takes it once one of its runs stops,
+        or another worker's sweep takes it first.
+
         With ``start=False``, no run is taken: a run that ended early is written running and held, for ``admit`` to
         let go, and a running run is left as it is. A host that starts runs under limits of its own passes it, so a
         held run that was cancelled stays held rather than going on.
@@ -569,7 +594,7 @@ class Worker(Generic[M, X]):
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or it was just stored and
         nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged and left for
-        the next call, and the others are taken."""
+        the next call, and the others are taken. Once this worker resumes ``max_runs`` runs, the rest are left due."""
         for row in await self._due():
             try:
                 await self._claim(row, row.state)
@@ -608,7 +633,8 @@ class Worker(Generic[M, X]):
     async def serving(self) -> AsyncGenerator[None]:
         """The time the worker serves: your server's lifespan enters it.
 
-        While it is entered, the worker takes over the runs whose lease ran out, three times a lease. On leaving, it
+        While it is entered, the worker takes over the runs whose lease ran out, three times a lease, as many as
+        ``max_runs`` lets it. On leaving, it
         hands back every run it is resuming: no more nodes are started, the calls going on are waited for and kept,
         and another worker that serves goes on with the run. A run taken while it leaves is handed back too.
 
@@ -765,6 +791,11 @@ class Worker(Generic[M, X]):
     ) -> RunRow[M] | None:
         """Take a run and resume it in the background, if it is still at the ``rev`` read. Of two calls, one wins.
 
+        Every run this worker resumes in the background is taken here, so the cap of ``max_runs`` is kept here. A
+        worker that is full takes nothing: it writes only the ``state`` and ``changed`` the call gives, with the run
+        free for any worker, so the run stays due. A slot is counted from before the store's write, so two takes in
+        flight never both fill the last one.
+
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
@@ -772,13 +803,22 @@ class Worker(Generic[M, X]):
                 out, the row keeps the run it has.
 
         Returns:
-            The row as written; ``None`` when another call wrote it first.
+            The row as written, or as given when a full worker has nothing to write; ``None`` when another call wrote
+            it first.
 
         Raises:
             RuntimeError: The worker has never served.
         """
         self._check_served()
-        written = await self._take(row, state, changed=changed)
+        if self._max_runs is not None and len(self._held) + self._taking >= self._max_runs:
+            if state == row.state and changed is None:
+                return row
+            return await self._store.update(row, holds=False, state=state, run=changed)
+        self._taking += 1
+        try:
+            written = await self._take(row, state, changed=changed)
+        finally:
+            self._taking -= 1
         if written is not None:
             self._resume_in_background(written)
         return written
@@ -787,7 +827,8 @@ class Worker(Generic[M, X]):
         self, row: RunRow[M], state: RunState, *, changed: str | None = None
     ) -> RunRow[M] | None:
         """Write that this worker holds a run, if it is still at the ``rev`` read: the one way a run is taken, for a
-        resume call in the background (``_claim``) or in the caller's task (``_resume_here``).
+        resume call in the background (``_claim``) or in the caller's task (``_resume_here``). ``max_runs`` caps only
+        the first, so ``resume_here`` drives a run whatever the cap.
 
         Args:
             row: The run's row as read.
