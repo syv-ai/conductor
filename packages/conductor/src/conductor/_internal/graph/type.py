@@ -34,12 +34,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import MISSING, JsonValue
 
 from conductor._internal.ask import AnswerAsJsonValidator
-from conductor._internal.base import Loc, json_hash, place_text
+from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
 from conductor._internal.context import ContextValidator
 from conductor._internal.node import NodeDefinition
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import GraphRecord, RecordValidator
+from conductor._internal.record import ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
 from .describe import (
@@ -49,7 +50,7 @@ from .describe import (
     innermost_series,
     input_source_of,
 )
-from .input import Edge
+from .input import ConstantInput, Edge
 from .node import (
     CompiledNode,
     CompiledSubgraphNode,
@@ -262,6 +263,100 @@ class Graph[C]:
             problems=list(self.problems),
         )
 
+    def values_of[V](
+        self, cls: type[V], *, inputs: Mapping[str, object] | None = None
+    ) -> Iterator[tuple[tuple[str, ...], V]]:
+        """Yields every value of the class ``cls`` that the graph sets, with the place it is set.
+
+        A host finds its own types in a stored graph with it, such as every ``DocumentReference`` a graph reads::
+
+            for loc, document in graph.values_of(DocumentReference):
+                ...  # loc is ("read", "document"), or ("inputs", "picked") for a graph input's default
+
+        A value is found if ``isinstance(value, cls)``, wherever it is inside what the graph sets: in a list, a
+        tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass. The graph sets:
+
+        - each constant the record gives a node's input, at ``(node_id, input)``. An input a
+          ``compute_added_inputs`` hook adds counts too.
+        - each graph input's default, at ``("inputs", name)``. With ``inputs``, a graph input the caller gives has
+          the caller's value there instead.
+        - the same inside each subgraph node, at any depth, with the subgraph node's id in front:
+          ``("embed", "read", "document")``, or ``("embed", "inputs", "picked")`` for a default of the subgraph's
+          graph input that the node's own input doesn't set.
+
+        These are the places problems name. A constant a node's input refuses is ``invalid_value`` at
+        ``(node_id, input)``, and a caller's value is refused at ``("inputs", name)``. A value equal to one already
+        yielded at the same place isn't yielded again. They come in the record's order: the graph inputs, then each
+        node, with its constants and then what its subgraph sets. Each value is a copy, so changing it changes
+        nothing in the graph.
+
+        Values are found as compiling typed them, and compiling doesn't guess a type. So a constant given to an
+        input typed by a type variable, such as ``value: T``, stays the JSON the record holds where no edge into the
+        node binds ``T``: a ``dict``, not the model a later node reads it as. A default the node's function declares
+        is the node's, not the graph's, so it isn't yielded. Nor is a value inside a table, since a table's columns
+        can't be a host's class. Only nodes that compiled are read, so the result is complete only for a graph with
+        no problems.
+
+        It reads what the graph compiled, and never compiles again. It is a generator, so a host that stops at the
+        first value found walks no further.
+
+        It is provisional: the name and shape may change.
+
+        Args:
+            cls: The class to find. A subclass counts, as with ``isinstance``.
+            inputs: The graph inputs a caller gives a run, checked as ``graph.with_inputs`` checks them. Leave it
+                out to read the graph's defaults alone.
+
+        Returns:
+            Each place, as a tuple of names, and a value found there.
+
+        Raises:
+            InvalidCallError: Only with ``inputs``, as ``graph.with_inputs`` raises it: the graph's problems, or
+                every fault in the inputs.
+        """
+        if inputs is None:
+            graph_inputs = {
+                name: port.default
+                for name, port in self._inputs.items()
+                if port.default is not REQUIRED
+            }
+        elif self.problems:
+            raise InvalidCallError(self.problems)
+        else:
+            graph_inputs = self._inputs_validator({**inputs})
+        return self._values_set(cls, (), graph_inputs)
+
+    def _values_set[V](
+        self, cls: type[V], path: tuple[str, ...], graph_inputs: Mapping[str, Any]
+    ) -> Iterator[tuple[tuple[str, ...], V]]:
+        """Yields every value of ``cls`` this graph sets, as ``values_of`` says, with ``path`` in front of each place.
+
+        Args:
+            cls: The class to find.
+            path: The ids of the subgraph nodes this graph is inside, outermost first.
+            graph_inputs: The value of each graph input that gets one from this graph, by name: a default, or a
+                caller's value. A subgraph's graph input that its node's input sets isn't here.
+        """
+        for name in self.record.inputs:
+            if name in graph_inputs:
+                yield from _found_in(cls, (*path, "inputs", name), graph_inputs[name])
+        for node_id, node_record in self.record.nodes.items():
+            # a node that didn't compile sets nothing
+            if (node := self._nodes.get(node_id)) is None:
+                continue
+            for name, entry in node_record.inputs.items():
+                compiled = node.inputs.get(name)
+                if isinstance(entry, ConstantEntry) and isinstance(compiled, ConstantInput):
+                    yield from _found_in(cls, (*path, node_id, name), compiled.value)
+            if isinstance(node, CompiledSubgraphNode):
+                # an input the record leaves unset is a ConstantInput of the subgraph's own default
+                defaults = {
+                    name: compiled.value
+                    for name, compiled in node.inputs.items()
+                    if name not in node_record.inputs and isinstance(compiled, ConstantInput)
+                }
+                yield from node.inner._values_set(cls, (*path, node_id), defaults)
+
     # -- what a subgraph node that uses this graph needs ------------------------
 
     def _node_returning(self, output: str) -> tuple[CompiledNode, str]:
@@ -455,3 +550,18 @@ class Graph[C]:
         return self.with_inputs(inputs, max_items=max_items, previous=previous).resume(
             context=context, timeout=timeout, cancel=cancel
         )
+
+
+def _found_in[V](
+    cls: type[V], loc: tuple[str, ...], value: Any
+) -> Iterator[tuple[tuple[str, ...], V]]:
+    """Yields ``loc`` and a copy of each value of ``cls`` in ``value`` or inside it (``value_parts``), once each.
+
+    A value equal to one already yielded is left out, so a list of the same reference twice gives it once.
+    """
+    # a list, not a set: a host's class needn't be hashable, and one place holds few values
+    found: list[V] = []
+    for part in value_parts(value):
+        if isinstance(part, cls) and part not in found:
+            found.append(part)
+            yield loc, own_copy(part)
