@@ -13,7 +13,7 @@ from typing import Annotated
 import pytest
 from annotated_types import Ge
 
-# the one test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
+# a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
     limit_pydantic_compares,
     validated_field_by_field,

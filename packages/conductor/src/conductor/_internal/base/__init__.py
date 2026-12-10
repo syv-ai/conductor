@@ -7,7 +7,8 @@ validator. Every package may use them, so this one imports nothing from conducto
 - ``model.py``: ``ConductorModel``, the base class of every model a host saves or sends as JSON.
 - ``place.py``: how a node, an output or one call of a node is named, as a tuple and as text, and the id of
   a waiting call.
-- ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, and its ``definitions``.
+- ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
+  one walk over every part of it.
 - ``pydantic_private.py``: the two things conductor relies on in pydantic that pydantic doesn't document.
 - ``json.py``: how any value is written as JSON, compared by its JSON, and checked as if it came in as JSON, and
   the one walk over a value and everything inside it.
@@ -19,6 +20,7 @@ validator. Every package may use them, so this one imports nothing from conducto
 from .core_schema import (
     HOSTS_OWN_CLASSES,
     looked_up,
+    parts_of,
     schemas_in,
     under_definitions,
     with_definitions,
@@ -90,6 +92,7 @@ __all__ = [
     "parse_loc",
     "parse_node_path",
     "parse_waiting_id",
+    "parts_of",
     "place_text",
     "write_waiting_id",
     "plain_json",

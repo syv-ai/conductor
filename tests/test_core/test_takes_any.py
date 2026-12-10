@@ -4,6 +4,7 @@ A value given there is kept, at least partly, as its JSON, so ``graph.values_of`
 A node's own description reads the declared type, and a compiled graph's reads the type its edges made.
 """
 
+from ipaddress import IPv4Address
 from typing import Annotated, Any, NamedTuple, TypedDict
 
 import pytest
@@ -76,6 +77,20 @@ class AnyLine(TypedDict):
     extra: Any
 
 
+class Outline(TypedDict):
+    """A type that holds itself, which pydantic writes as a reference to its own definition."""
+
+    text: str
+    children: list["Outline"]
+
+
+class AnyOutline(TypedDict):
+    """A type that holds itself and takes any value, so the walk reaches the ``Any`` through the reference."""
+
+    extra: Any
+    children: list["AnyOutline"]
+
+
 @node(
     "any-kinds", title="Any kinds", description="Takes one input of each kind that takes any value."
 )
@@ -109,6 +124,8 @@ def nested_any(
     loose_line: LooseLine,
     named_tuple: AnyPair,
     passed: Passed,
+    outline: AnyOutline,
+    outlines: list[AnyOutline],
 ) -> int:
     return 0
 
@@ -122,6 +139,8 @@ def typed_kinds[B: Document | int](
     table: Table[Line],
     bounded: B,
     typed_extra: TypedExtra,
+    outline: Outline,
+    address: IPv4Address,
 ) -> int:
     return 0
 
