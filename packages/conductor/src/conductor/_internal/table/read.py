@@ -46,6 +46,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.types import (
     SIZED,
+    TABLE_ROW,
     Type,
     field_hints,
     is_typed_dict,
@@ -604,6 +605,11 @@ def table_and_cells_schema(source: Any, handler: GetCoreSchemaHandler) -> CoreSc
     return _table_schemas(source, handler)[0]
 
 
+def row_of(table: Any) -> Any:
+    """Returns the row type of the hint ``Table[R]``: ``R``, or ``Any`` for a bare ``Table``."""
+    return (get_args(table) or (Any,))[0]
+
+
 def table_schema(
     source: Any, handler: GetCoreSchemaHandler, *, rows_checked: bool = False
 ) -> CoreSchema:
@@ -629,14 +635,15 @@ def table_schema(
     kept = core_schema.no_info_after_validator_function(lambda read: read[0], with_cells)
     # The same schema for JSON and for Python. It is deliberately not a function schema at the top: that way, a
     # limit pydantic has no rule for on a table, like ``Param(ge=1)``, is reported when the node is declared. It says
-    # its values are sized (SIZED), so a length limit, like ``Param(min_length=1)``, counts the table's rows.
+    # its values are sized (SIZED), so a length limit, like ``Param(min_length=1)``, counts the table's rows. It keeps
+    # its row (TABLE_ROW), which ``Type.takes_any`` reads a table by.
     return core_schema.json_or_python_schema(
         json_schema=kept,
         python_schema=kept,
         serialization=core_schema.plain_serializer_function_ser_schema(
             written_table, when_used="json"
         ),
-        metadata={_JSON_SCHEMA: json_schema, SIZED: True},
+        metadata={_JSON_SCHEMA: json_schema, SIZED: True, TABLE_ROW: row_of(source)},
     )
 
 
@@ -662,7 +669,7 @@ def _table_schemas(
     So rows and a frame are checked alike, and a cell of a class that takes the config it sits in, like a plain
     dataclass, is built under the row's config, as one item of a Series of the rows is.
     """
-    row = (get_args(source) or (Any,))[0]
+    row = row_of(source)
     origin = get_origin(row) or row
     # only a TypedDict names a table's columns
     declared = is_typed_dict(row)

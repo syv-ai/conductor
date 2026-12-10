@@ -4,9 +4,9 @@ The scheduler calls a node through ``call``. On the way in, the node's edge vali
 graph's types can't vouch for (see ``validator.py``). Then the function is called. On the way out, the node's
 return validator turns what the function returned into the node's outputs.
 
-For example, ``call(shout, {"line": "b", "mark": "!"}, None)`` returns ``({"result": "B!"}, None)``. If ``shout``
-raises, it returns ``(None, the exception)``. If it returns something that isn't a ``str``, it returns ``(None, a
-Problem)``, here ``invalid_output``.
+For example, ``call(shout, {"line": "b", "mark": "!"}, None, None)`` returns ``({"result": "B!"}, None)``. If
+``shout`` raises, it returns ``(None, the exception)``. If it returns something that isn't a ``str``, it returns
+``(None, a Problem)``, here ``invalid_output``.
 """
 
 from __future__ import annotations
@@ -20,10 +20,11 @@ from conductor._internal.problem import InvalidCallError, Problem, author_code_p
 from conductor._internal.table import json_fallback
 
 from .blueprint import BlueprintFunctionNode
+from .emitted import CALL_SCOPE, CallScope
 
 
 def call(
-    node: BlueprintFunctionNode, arguments: dict[str, Any], context: Any
+    node: BlueprintFunctionNode, arguments: dict[str, Any], context: Any, scope: CallScope | None
 ) -> tuple[Any, BaseException | Problem | None]:
     """Calls the function of ``node`` with ``arguments``, and checks what goes in and what comes out.
 
@@ -33,6 +34,10 @@ def call(
     An edge from an output of type ``Any`` is one example. After the call, the node's return validator turns what
     the function returned into its outputs.
 
+    While the function runs, ``scope`` is where the values it hands to ``emit`` go (``emitted.py``). It is set for
+    this call alone, so a graph the function runs inside it sets its own, and it closes when the function returns or
+    raises. ``None`` drops what the function emits.
+
     The function's own exceptions are returned, not raised, so the scheduler can decide what to do with them. Only
     ``KeyboardInterrupt`` and ``SystemExit`` are raised from the function. From a validator, only an ``Exception``
     is turned into a problem, so any other ``BaseException`` is raised.
@@ -41,15 +46,18 @@ def call(
         node: The node to call.
         arguments: The call's arguments by input name, as ``arguments_for`` returns them.
         context: The run's context, already checked when the run started. Only a node that takes it gets it.
+        scope: Where the values the function emits go, in a stream whose registry names an ``event_type``.
+            ``None`` everywhere else.
 
     Returns:
         One of three pairs:
 
         - ``(outputs, None)``: the call worked. ``outputs`` are the node's outputs by name, as the run stores them.
-        - ``(None, problem)``: a validator refused an argument (``invalid_edge_value``) or what the function
-          returned (``invalid_output``). Or a type's own validator raised an exception pydantic doesn't turn into a
-          refusal, such as a ``KeyError`` (``execution_failed``, logged as ``author_code_problem`` does, and not
-          retried). The problem has no loc yet. The scheduler adds the call's.
+        - ``(None, problem)``: a validator refused an argument (``invalid_edge_value``), a value the function
+          emitted (``invalid_event``) or what the function returned (``invalid_output``). Or a type's own validator
+          raised an exception pydantic doesn't turn into a refusal, such as a ``KeyError`` (``execution_failed``,
+          logged as ``author_code_problem`` does, and not retried). The problem has no loc yet. The scheduler adds
+          the call's.
         - ``(None, error)``: what the function raised. That includes an ``Ask``, which the scheduler checks next
           (a node that didn't declare ``asks=True`` fails with ``ask_not_declared``). It also includes an
           ``InvalidCallError`` raised inside the function, which counts as the node's own failure.
@@ -59,6 +67,7 @@ def call(
     try:
         if (edge_validator := node.edge_validator) is not None:
             arguments = edge_validator(arguments)
+        token = CALL_SCOPE.set(scope)
         try:
             returned = (
                 definition.function(**arguments)
@@ -68,7 +77,14 @@ def call(
         except BaseException as error:  # noqa: BLE001  the scheduler turns it into a problem, or a call that waits for a person
             if isinstance(error, (KeyboardInterrupt, SystemExit)):
                 raise
-            return None, error
+            # a value emit refused fails the call, whatever the function raised after it
+            return None, error if scope is None or scope.refused is None else scope.refused
+        finally:
+            CALL_SCOPE.reset(token)
+            if scope is not None:
+                scope.close()
+        if scope is not None and scope.refused is not None:
+            return None, scope.refused
         return compiled_node.return_validator(returned), None
     # The edge validator or the return validator refused. Each reports only its first fault.
     except InvalidCallError as refused:

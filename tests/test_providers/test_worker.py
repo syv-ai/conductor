@@ -34,9 +34,11 @@ from conductor import (
     Run,
     Series,
     Table,
+    emit,
     host_type,
     make_graph,
 )
+from conductor.events import EventOf, NodeEmitted
 from conductor_providers.fastapi import (
     RunChanges,
     StoredRun,
@@ -45,7 +47,7 @@ from conductor_providers.fastapi import (
     current_run_id,
     run_id_filter,
 )
-from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler
+from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler, TypeAdapter
 from pydantic_core import core_schema
 from pytest import LogCaptureFixture, MonkeyPatch
 
@@ -3045,6 +3047,77 @@ async def test_a_follower_that_got_a_run_end_while_the_row_still_reads_running_k
             "type"
         ] == "run_end"
         assert store.lagged >= 5
+
+
+class PageRead(BaseModel):
+    """What the node in the test below emits for each page it reads."""
+
+    page: int
+
+
+async def test_a_value_a_node_emits_is_stored_and_followed_and_reads_back_typed_through_event_of() -> (
+    None
+):
+    registry, store = NodeRegistry(event_type=PageRead), MemoryStore()
+
+    @registry.node("read", title="Read", description="For a test.")
+    def read(text: str) -> str:
+        emit(PageRead(page=1))
+        return text
+
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(read), {"text": "a"})
+        await store.ended(run_id)
+        async with asyncio.timeout(5):
+            followed = [body async for _, body in await worker.events(run_id, allows=EVERY_RUN)]
+
+    stored = await store.stored_events(run_id)
+    (body,) = [body for body in followed if json.loads(body)["type"] == "node_emitted"]
+    assert [event["type"] for event in stored] == [json.loads(body)["type"] for body in followed]
+    assert TypeAdapter(EventOf[PageRead]).validate_json(body) == NodeEmitted(
+        loc=("read",), call=("read",), event=PageRead(page=1)
+    )
+
+
+class Kroner:
+    """An amount of money with its own pydantic schema, which writes itself as text."""
+
+    def __init__(self, cents: int) -> None:
+        self.cents = cents
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            lambda value: value if isinstance(value, Kroner) else Kroner(value),
+            core_schema.union_schema(
+                [core_schema.is_instance_schema(Kroner), core_schema.int_schema()]
+            ),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda money: f"{money.cents / 100:.2f} kr"
+            ),
+        )
+
+
+async def test_a_value_a_node_emits_is_stored_as_its_types_own_serializer_writes_it() -> None:
+    registry, store = NodeRegistry(event_type=Kroner), MemoryStore()
+
+    @registry.node("pay", title="Pay", description="For a test.")
+    def pay(text: str) -> str:
+        emit(Kroner(1250))
+        return text
+
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(pay), {"text": "a"})
+        assert (await store.ended(run_id)).status == "complete"
+
+    (stored,) = [
+        event for event in await store.stored_events(run_id) if event["type"] == "node_emitted"
+    ]
+    assert stored["event"] == "12.50 kr"
 
 
 # -- several workers, a shutdown ------------------------------------------------------------------

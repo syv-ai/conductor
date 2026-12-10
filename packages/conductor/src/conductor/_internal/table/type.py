@@ -22,7 +22,14 @@ from conductor._internal.types import (
     json_by_its_class,
 )
 
-from .read import as_saved, check_table_row, column_missing, table_json_schema, table_schema
+from .read import (
+    as_saved,
+    check_table_row,
+    column_missing,
+    row_of,
+    table_json_schema,
+    table_schema,
+)
 from .write import (
     table_digest,
     written_table,
@@ -114,7 +121,7 @@ class TableType(Type, of=_Table, value_class=pl.DataFrame):
     @functools.cached_property
     def _row(self) -> Any:
         """The row type ``R``, or ``Any`` for a bare ``Table``."""
-        return (get_args(self.options[0]) or (Any,))[0]
+        return row_of(self.options[0])
 
     @functools.cached_property
     def fields(self) -> Mapping[str, Any]:

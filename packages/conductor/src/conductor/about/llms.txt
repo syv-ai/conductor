@@ -580,7 +580,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - A graph input's or output's `title` and `description` are the record's, where it gives them, and else those of the node ports behind it: the inputs that take the graph input, or the output the graph output is. When the record gives none and the inputs that take a graph input give different ones, it has none, and an editor shows its name. Its `display` is the record's alone. So an outer graph input that feeds a subgraph node's input shows the title the subgraph's record gives, but not its `display`. A title, a description or a `display` never stops a graph from compiling. It is provisional.
 - `graph.inputs` and `graph.outputs` are read-only mappings, shared by every caller and by `describe()`: writing into one is a `TypeError`. `dict(graph.outputs)` is a copy to change.
 - `graph.asks` is whether a node of the graph, or of a subgraph in it at any depth, may stop to ask a person.
-- `graph.values_of(cls, *, inputs=None)` yields `(loc, value)` for each value of `cls` (`isinstance`, so a subclass counts) that the graph sets, so a host finds its own types, such as document references or secret ids, in a stored graph. It reads what compiling made, and never compiles again. It is a generator. What the graph sets is each constant the record gives a node's input, a `compute_added_inputs` hook's input included, at `(node, input)`; each graph input's default, at `("inputs", name)`; and the same in every subgraph node at any depth, with its id in front: `("embed", "read", "document")`, and `("embed", "inputs", "picked")` for a default of the subgraph's graph input that the node's own input leaves unset. A constant's loc is the one a problem with it has (`invalid_value` at `(node, input)`), and so is a caller's value's (`invalid_input` at `("inputs", name)`); a default its type refuses is named at the first input that takes it, not at `("inputs", name)`. A value inside a list, a tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass is found at the place of the whole. They come in the record's order: the graph inputs, then each node, its constants and then what its subgraph sets. Every value found is yielded, so two equal values at one place come twice; a host that wants each once collects them into a set. Each is a copy. With `inputs`, the caller's inputs are checked as `graph.with_inputs` checks them, raising its `InvalidCallError` (the graph's problems first), and a graph input the caller gives is found at `("inputs", name)` in place of its default. Values are found as compiling typed them, and it never guesses a type: a constant on an input typed by a type variable, `value: T`, that no edge into the node binds stays the JSON the record holds, a `dict`. So while a graph can pass a value through a generic node, `values_of` is not a complete access check: a host that relies on it checks or refuses such constants, which `values_of(dict)` finds. A default the node's function declares is the node's, and is not yielded; nor is a value in a table, whose columns can't be a host's class. Only nodes that compiled are read, so it is complete only for a graph with no problems. It is provisional.
+- `graph.values_of(cls, *, inputs=None)` yields `(loc, value)` for each value of `cls` (`isinstance`, so a subclass counts) that the graph sets, so a host finds its own types, such as document references or secret ids, in a stored graph. It reads what compiling made, and never compiles again. It is a generator. What the graph sets is each constant the record gives a node's input, a `compute_added_inputs` hook's input included, at `(node, input)`; each graph input's default, at `("inputs", name)`; and the same in every subgraph node at any depth, with its id in front: `("embed", "read", "document")`, and `("embed", "inputs", "picked")` for a default of the subgraph's graph input that the node's own input leaves unset. A constant's loc is the one a problem with it has (`invalid_value` at `(node, input)`), and so is a caller's value's (`invalid_input` at `("inputs", name)`); a default its type refuses is named at the first input that takes it, not at `("inputs", name)`. A value inside a list, a tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass is found at the place of the whole. They come in the record's order: the graph inputs, then each node, its constants and then what its subgraph sets. Every value found is yielded, so two equal values at one place come twice; a host that wants each once collects them into a set. Each is a copy. With `inputs`, the caller's inputs are checked as `graph.with_inputs` checks them, raising its `InvalidCallError` (the graph's problems first), and a graph input the caller gives is found at `("inputs", name)` in place of its default. A loc of length 2 is the graph's own, `(node, input)` or `("inputs", name)`; a loc inside a subgraph is longer, since the subgraph node's id comes first. Values are found as compiling typed them, and it never guesses a type: a constant on an input whose compiled type takes any value, such as `value: T` that no edge into the node binds, `Any`, `dict[str, Any]` or a model that allows extra fields, stays the JSON the record holds, a `dict`, at least in part. So `values_of` is not a complete access check while such an input can hold a host's value: a host that relies on it checks or refuses the constants of node inputs, and the defaults of graph inputs, whose compiled `PortDescription.takes_any` is true in `graph.describe()`. A default the node's function declares is the node's, and is not yielded; nor is a value in a table, whose columns can't be a host's class. Only nodes that compiled are read, so it is complete only for a graph with no problems. It is provisional.
 
 **`graph.describe()`** is the graph as an editor draws it, a `GraphDescription`. It has each node's ports as its hooks made them, how often each node runs, the inputs, the outputs and the problems.
 
@@ -1058,9 +1058,57 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=); p
 - `run_start` is always first. `run_end` is always last, except for a run handed back (`hand_back=`), whose stream ends with a `run_checkpoint`.
 - The nodes are called on a thread of the run's own, so a slow node never blocks the event loop.
 - `run_end` writes `status` and `cause`. `cause` is the run's `Problem` when it failed, stopped, was cancelled or timed out, and `null` otherwise. So a client sees why the run stopped. An `item_limit` cause carries `items` and `max_items`.
-- `event.run` is for the host to save, and has every value. No event carries a node's outputs. A waiting call does carry its `prompt` and its `inputs`, in `node_waiting` and `run_start`.
+- `event.run` is for the host to save, and has every value. No event carries a node's outputs. A waiting call does carry its `prompt` and its `inputs`, in `node_waiting` and `run_start`. A `node_emitted` carries what the node emitted: the host chooses those values, and owns how large they are and who may see them.
 
-**Events as JSON.** An event writes itself as JSON with `event.model_dump(mode="json")`. `pydantic.TypeAdapter(Event).validate_json(text)` reads it back as an equal event.
+**A node's own events.** A node hands the host a value while it runs with `emit(value)`, such as a page it has read. The host names the value's type once: `NodeRegistry(event_type=X)`, a model or a union of models. The stream gives each value as a `node_emitted`.
+
+```python
+import asyncio
+
+from conductor.events import NodeEmitted
+from pydantic import BaseModel
+
+
+class PageRead(BaseModel):
+    page: int
+
+
+reading = NodeRegistry(event_type=PageRead)
+
+
+@reading.node("read", title="Read", description="Reads a text, a page at a time.")
+def read(text: str) -> int:
+    pages = text.split("|")
+    for number, _ in enumerate(pages, 1):
+        emit(PageRead(page=number))
+    return len(pages)
+
+
+async def emitted_pages() -> list[int]:
+    run = Graph.compile(make_graph(read), reading).with_inputs({"text": "a|b"})
+    pages: list[int] = []
+    async for event in run.stream():
+        if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):
+            pages.append(event.event.page)
+    return pages
+
+
+print(asyncio.run(emitted_pages()))  # [1, 2]
+```
+
+- A value counts only while its call is open, in a stream. So a call's `node_emitted` events come after its node's `node_start`, in the order emitted, and before that call's `node_retry`, `node_failed`, `node_waiting` or its node's `node_complete`. A retry's values come after its `node_retry`.
+- Emit from the call's own thread, or from a thread that runs in a copy of its context: `contextvars.copy_context().run(...)` or `asyncio.to_thread(...)`. A plain `threading.Thread` or a `concurrent.futures.ThreadPoolExecutor` starts in an empty context, so `emit` there finds no call and drops the value.
+- Everywhere else `emit` drops the value, unchecked, and returns: in `run.resume()` and `graph.run()`, in a direct call of the node, from a thread still running after its call returned or timed out (`attempt_timeout`), and with a registry that names no `event_type`. A graph a node runs inside its call sets its own scope, so its nodes' values never reach the outer stream; the node emits again what it wants the host to see. A reused outcome makes no call, so it emits nothing.
+- The value is checked strictly against `event_type`, as a node's return is. A value it refuses fails the call with `invalid_event`, which is never retried, even if the node catches the `InvalidCallError` `emit` raised.
+- `add_subregistry` takes a registry that names the same `event_type`, or none. Otherwise it is `event_type_differs`.
+- In a stream, `event` is the value the node emitted. `Event` types it `object`, as a run's values are, so a type checker makes the host narrow it with `isinstance(event.event, X)`. Read back with `pydantic.TypeAdapter(Event)`, it is plain JSON. `pydantic.TypeAdapter(EventOf[X])` reads every event, with each emitted value as an `X`.
+- A value is written as the declared `event_type`, with that type's own serializer, so a subclass's extra fields aren't written.
+- Each value is one event in the stream, and in a served run one stored row, with no throttle. Emit for milestones, such as a page read or a step done, not for each token.
+- `conductor.testing.emitted(registry)` collects what a node called directly emits, for a unit test.
+- An `event_type` conductor can't check, or can't write inside an event, such as one with no JSON form or a `polars.DataFrame`, is `type_not_supported` at `NodeRegistry(...)`.
+- `node_emitted` is additive and provisional. A host that matches `Event` exhaustively, with `assert_never`, gets a type error until it handles it.
+
+**Events as JSON.** An event writes itself as JSON with `event.model_dump(mode="json")`. `pydantic.TypeAdapter(Event).validate_json(text)` reads it back as an equal event, but for a `node_emitted`, whose value comes back as plain JSON.
 
 - The run of a `run_end` or `run_checkpoint` is not part of the event. It is not in the JSON, equality leaves it out, and only an event a stream yields has it.
 - An event read back from JSON, or made by hand as `RunEnd(status="failed", cause=problem)`, has no `run`. Reading it raises `AttributeError`.
@@ -1069,6 +1117,7 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=); p
 | Event | Carries |
 |---|---|
 | `node_start` | `loc`: the node's id, behind the id of each subgraph's node it is inside, `("emb", "upper")`; every event about a node has it, and names the node, never one call |
+| `node_emitted` | `loc`, `call` (the call, as a `Problem`'s `loc` names it: `("emb", 1, "upper")`), `event`: the value the node emitted, of the registry's `event_type` |
 | `node_progress` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it; at most four a second per node |
 | `node_complete` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it, with every call finished; `reused` (how many calls this stream reused); the values are in the run (`run.results`). A node skipped by a skipped branch was never called, so it has no `node_start`. Nor has a node with no calls at all, such as one looped over an empty series |
 | `node_retry` | `loc`, `attempt`, `retries`, `delay`, `cause` (a `Problem`, whose `loc` names the call: the node's id, then its item indexes; inside a subgraph the subgraph node and its index first, `("emb", 1, "upper")`) |
@@ -1130,10 +1179,11 @@ A palette is the list of nodes an editor offers. Every node in it is a `NodeDesc
 - A subgraph's `takes_added_inputs` and `computes_outputs` are false. Its `asks` is true when a node inside it asks, inside a subgraph of it too.
 - A node's `Policy` is not in it. A subgraph is never called, and a host that wants a function's policy reads it from the definition.
 
-**`PortDescription`.** Each port of a node is a `PortDescription`, one flat model: `name`, `title`, `description`, `is_series`, `loops`, `type`, `type_variables`, `json_schema`, `required`, `default`, `choices`, `widget` and `constant_only`.
+**`PortDescription`.** Each port of a node is a `PortDescription`, one flat model: `name`, `title`, `description`, `is_series`, `loops`, `type`, `type_variables`, `json_schema`, `required`, `default`, `choices`, `widget`, `constant_only` and `takes_any`.
 
 - `type` and `json_schema` are always set. A table's columns are in both: as `Table[name: str]`, and as a `columns` array in the schema.
 - `title`, `description`, `choices` and `widget` are `None` when the port has none.
+- `takes_any` is true when some part of the port's type takes any value, so a value given there is kept, at least partly, as its JSON rather than made a host's class. That is `Any`, `object`, pydantic's JsonValue or a type variable nothing fills in, at any depth: a list's item, a dict's value, a tuple's or a union's member, a field of a `TypedDict`, a model or a dataclass, a `Series`' item and a table's column; a bare `list`, `dict` or `Table` takes any value too, and so do the extra fields of a model, dataclass or `TypedDict` that allows them (`extra="allow"`) without typing them. A bounded type variable reads as its bound. A node's own description reads the type as declared, and a compiled graph's `describe()` reads it as compiled, so `value: T` is false there where an edge binds `T`. It is always written, `false` included, and a description without it reads as `false`. It is provisional.
 - `display` is the host's own data on a graph's input or output, from the graph record. It is `{}`, and left out of the JSON, on every other port. It is provisional.
 - A `Param`'s limits are in `json_schema`, as `minimum`, `maxLength` and the like. Its title and description are the port's own, and are never repeated there.
 - Choices are an `enum` in the JSON schema: their ids, with `null` added when the type takes `None`. `Param(choices=)` writes it at any depth: on the port, a list's item, a `TypedDict`'s field, a table's column and a field of a host's own model. On a question whose `Ask` gives choices, the schema is the type narrowed to them, so its `enum` lists the question's `choices`. Where the type's own schema is a `$ref`, like an enum's, the `enum` sits beside `{"allOf": [{"$ref": ...}]}`, so a draft-07 reader takes it too.
@@ -1171,9 +1221,9 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 `Name` is the type of a node id and of the name of an input, an output, a graph input or a graph output: text that isn't empty and has none of `.`, `/`, `@` and `~`, since places are written with them. A record refuses other text as `not_a_name`, and so does a host's own model with a `Name` field; a value that isn't text is pydantic's `string_type`. Its JSON schema is a component of its own, `Name`, which is `{"type": "string", "pattern": "^[^.\\/@~]+$"}` as JSON: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike. A record's mappings keyed by name refer to it as their `propertyNames`.
 
-`NodeRegistry(*, category="", tags=(), extra={}, types=(), context_type=None)` holds a set of nodes.
+`NodeRegistry(*, category="", tags=(), extra={}, types=(), type_titles={}, context_type=None, event_type=None)` holds a set of nodes.
 
-- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `in`, `[]`, `len`, iteration over the definitions, `types`, `context_type` and `describe`.
+- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `in`, `[]`, `len`, iteration over the definitions, `types`, `context_type`, `event_type` and `describe`.
 - A node entering a registry takes the registry's defaults. Tags add up, outermost first. For `category` and each key of `extra`, the node's own wins, and of two registries the inner one's wins.
 - A second node under one id raises. A subregistry is copied in when it is added.
 
@@ -1354,10 +1404,12 @@ A widget tells an editor how to draw a port. Widgets are frozen models with a `t
 - The checks are `hook_failed`, `example_hook_failed`, `needs_example`, `subgraph_broken`, `upgrade_broken`, `changed_its_inputs`, `example_run_failed`, `example_not_compiled`, `example_refused` and `example_for_no_node`. `python -m conductor.about problems` says what each means and how to fix it. These codes are `check_registry`'s, in `REGISTRY_CHECK_PROBLEMS.codes` and not in `PROBLEMS.codes`.
 - A node known to fail goes in a test of its own, marked `pytest.mark.xfail(strict=True)`, that checks `registry.filter(...)` down to that node. `python -m conductor.about example-run-failed` shows one.
 
+`with emitted(registry) as events:` collects, in order, what a node called directly inside the block hands to `emit`, checked against the registry's `event_type` as a stream checks it. A value the type refuses raises `InvalidCallError` (`invalid_event`) from `emit`, and again as the block ends if the node caught it, since a stream fails the call either way. So a test of a refusal wraps the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`. With a registry that names no `event_type` the list stays empty, as a stream drops the values. It is provisional.
+
 
 ### conductor.events
 
-Every event model, and `Event`, their union on `type`:
+Every event model, `Event`, their union on `type`, and `EventOf[E]`, the same union with each `node_emitted` value read as an `E`:
 
 <!-- names: conductor.events -->
 
@@ -1407,7 +1459,7 @@ The core has no HTTP in it. `syv-conductor-providers` serves runs over HTTP with
 - `/estimate` answers `run.progress` after `run.resume(only_costs_nothing=True)`, and stores nothing.
 - `GET /runs/{run_id}` answers the run.
 - `GET /runs/{run_id}/events` is server-sent events, each frame an event's JSON, from whichever worker runs the run. After a reconnect it goes on from the last event id the client has.
-- Each resume call stores its stream's events, `run_start` to `run_end`. A `run_end` comes alone in two cases: a decline of a run that isn't running, which ends it `declined`, `answer_declined`, with no resume call, and a resume call that raised before its stream started.
+- Each resume call stores its stream's events, `run_start` to `run_end`. So a stored log is a sequence of streams, each opened by `run_start`: after a takeover, a node whose call was going on gets a second `node_start`, and the values its call emitted may come again. The route forwards each stored body as it is, `node_emitted` values included, so a host that shows each reader a different view filters in a route of its own. A `run_end` comes alone in two cases: a decline of a run that isn't running, which ends it `declined`, `answer_declined`, with no resume call, and a resume call that raised before its stream started.
 - The last `run_end` stored says what the run's row says once it stops, since the two are one write. A decline sent while the run runs is taken when the resume call stops, so that call's `run_end` is `declined` with `answer_declined`, though its stream ended `waiting`, or `cancelled` with a cancel asked too. A resume call that ends with the run going on, because it took a queued answer, keeps its stream's own `run_end`.
 - `POST /runs/{run_id}/answers`, `/declines` (`{"waiting_id", "reason"}`), `/resume` (`{"max_items": n}` raises the item limit), `/again` (inputs changed, on the request's nodes) and `/cancel`. How a run takes answers and declines is "Answers and declines", below.
 - The bodies that carry a graph are declared through `openapi_extra`, and every `$ref` in the schema resolves.

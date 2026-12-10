@@ -227,6 +227,9 @@ class Run[C]:
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
         ``only_costs_nothing`` and ``cancel`` as ``resume`` does. The nodes are called on a thread of their own, so a
         slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it ends.
+        A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
+        ``event_type``. The stream is typed ``Event``, so a type checker sees ``event`` as an ``object``: narrow it with
+        ``isinstance(event.event, PageRead)``.
 
         It can also stop in three ways a host controls:
 

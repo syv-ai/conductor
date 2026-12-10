@@ -10,12 +10,15 @@ events start with ``RunStart()`` and ``NodeStart(loc=("lines",))``. They end wit
 ``NodeComplete(loc=("join",), count=CallCount(finished=1, ...))`` and ``RunEnd(status="complete")``.
 
 Each event is a frozen pydantic model with a ``type``, such as ``"node_complete"``. Write one as JSON with
-``model_dump(mode="json")``. ``Event`` is the union of them all, so it reads any of them back.
+``model_dump(mode="json")``. ``Event`` is the union of them all, so it reads any of them back. A node's own values,
+in ``NodeEmitted``, come back as plain JSON. ``EventOf[PageRead]`` reads them back as the host's ``PageRead``.
 """
 
 from conductor._internal.run import (
     Event,
+    EventOf,
     NodeComplete,
+    NodeEmitted,
     NodeFailed,
     NodeProgress,
     NodeRetry,
@@ -29,8 +32,10 @@ from conductor._internal.run import (
 # The reference (``python -m conductor.about``) lists the events in this order, which is the order a run reports them in.
 __all__ = [
     "Event",
+    "EventOf",
     "RunStart",
     "NodeStart",
+    "NodeEmitted",
     "NodeProgress",
     "NodeComplete",
     "NodeFailed",

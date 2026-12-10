@@ -226,7 +226,7 @@ print(city.describe().inputs[0].type)                       # address
 
 Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails where it is declared, with `type_not_named`, and the message gives a line to paste, such as `@host_type("invoice-line", title="Invoice line")` for `InvoiceLine`. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is declared frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, since a node never changes a value it is given (the rule is in `python -m conductor.about types`); one that isn't is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `type_not_frozen`). A node that needs a changed value makes one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
 
-A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place: a constant on a node's input at `(node, input)`, a graph input's default at `("inputs", name)`, and the same inside each subgraph with the subgraph node's id in front. A constant's place is the one a problem with it names, as is a caller's value's; a default its type refuses is named at the input that takes it. Every value found is yielded, so collect them into a set to have each once. One inside a list, a dict's values or a field of a model or a dataclass is found too, and `inputs=` checks a caller's inputs as a run would and finds them in place of the defaults. Values are found as compiling typed them, so a constant on a generic input, typed `T`, that no edge binds stays the plain JSON the record holds. So `values_of` is not a complete access check while a graph can pass a value through a generic node: check or refuse such constants, which `values_of(dict)` finds (provisional):
+A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place: a constant on a node's input at `(node, input)`, a graph input's default at `("inputs", name)`, and the same inside each subgraph with the subgraph node's id in front. A constant's place is the one a problem with it names, as is a caller's value's; a default its type refuses is named at the input that takes it. Every value found is yielded, so collect them into a set to have each once. One inside a list, a dict's values or a field of a model or a dataclass is found too, and `inputs=` checks a caller's inputs as a run would and finds them in place of the defaults. A place of length 2 is the graph's own; one inside a subgraph is longer, since the subgraph node's id comes first. Values are found as compiling typed them, so a constant on an input whose compiled type takes any value stays, at least in part, the plain JSON the record holds: a generic input, typed `T`, that no edge binds, one of `Any` or `dict[str, Any]`, or a model that allows extra fields. So `values_of` is not a complete access check while such an input can hold your value: its port in `graph.describe()` has `takes_any` true, and you check or refuse its constant, or a graph input's default there (provisional):
 
 ```python
 from conductor import Graph
@@ -907,6 +907,53 @@ print(Graph.compile(make_graph(greet_caller), signing).run(context=ida).outputs)
 ```
 
 Write each member as a read-only property, as here: a frozen dataclass can't satisfy a `Protocol` whose member is a plain attribute. Compiling checks each node's `Context[...]` against the registry's class. A node that asks for a member the class lacks gets the problem `context_does_not_fit_missing_member`. The rules are in `python -m conductor.about context`.
+
+## Saying how far a node has got
+
+A slow node can tell the host how far it has got, such as which page of a document it is on. Name the type of what your nodes report on the registry, as you name the class of the context. A node then hands the host a value with `emit`:
+
+```python
+import asyncio
+
+from conductor import emit
+from conductor.events import NodeEmitted
+from conductor.testing import emitted
+
+
+@dataclass(frozen=True)
+class PageRead:
+    page: int
+    of: int
+
+
+reading = NodeRegistry(event_type=PageRead)
+
+
+@reading.node("read_pages", title="Read pages", description="Reads a document, a page at a time.")
+def read_pages(document: str) -> int:
+    pages = document.split("|")
+    for number, _ in enumerate(pages, 1):
+        emit(PageRead(page=number, of=len(pages)))
+    return len(pages)
+
+
+async def pages_read() -> list[PageRead]:
+    run = Graph.compile(make_graph(read_pages), reading).with_inputs({"document": "a|b"})
+    read: list[PageRead] = []
+    async for event in run.stream():
+        if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):
+            read.append(event.event)
+    return read
+
+
+print(asyncio.run(pages_read()))  # [PageRead(page=1, of=2), PageRead(page=2, of=2)]
+
+with emitted(reading) as events:
+    read_pages("a|b|c")
+print(len(events))  # 3
+```
+
+A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`.
 
 ## A second version
 

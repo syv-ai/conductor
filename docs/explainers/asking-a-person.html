@@ -629,7 +629,7 @@ def run_alone(definition, **inputs):
 
 def questions(definition, *, leave_out=(), **inputs):
     """The questions a graph of one node asks, with the fields the explorer leaves out to save room."""
-    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", *leave_out}
+    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
         for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
@@ -680,6 +680,7 @@ print(run.results)</pre><pre class="out">waiting
       "choices": null,
       "widget": null,
       "constant_only": false,
+      "takes_any": false,
       "loops": []
     }
   ],
@@ -760,7 +761,7 @@ print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out
       </div>
       <div class="tabs" role="tablist" id="q-tabs" aria-label="Return types"></div>
       <p class="ex-note" id="q-note"></p>
-      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code> and <code>constant_only</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
+      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code>, <code>constant_only</code> and <code>takes_any</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
     </div>
     <div>
       <p class="eyebrow">The node, and an answer to it</p>
