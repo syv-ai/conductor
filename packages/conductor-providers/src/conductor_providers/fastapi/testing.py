@@ -515,7 +515,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     """Resume a run in this task, as a sweep of a serving worker would, and return it once it stops running.
 
     The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as ``create``,
-    ``again``, and ``answer`` or ``cancel`` with ``resume=False`` leave a run. Then it is resumed through the worker's
+    ``again``, and ``answer`` or ``admit`` with ``resume=False`` leave a run. Then it is resumed through the worker's
     own resume path, with no background task, no sweep and no lease renewed, on the worker's store. So the row ends
     as a serving worker leaves it, and a store that never commits, such as one inside a savepoint of the test's own,
     can run a run end to end. The worker need not serve::
@@ -633,13 +633,13 @@ async def _an_event_lands_with_its_write(
     store: RunStore, apply: Callable[[str, RunWrite], bool | Awaitable[bool]], metadata: _Metadata
 ) -> list[str]:
     """A write with an event appends it, numbered after the run's last, exactly when the row is written, as a cancel
-    of a held run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
+    of a held or waiting run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
     run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
     await guarded("create", store.create(run))
     first = '{"type": "run_start"}'
     if not await guarded("add_event", store.add_event(run.id, "worker-a", first)):
         return []  # check_run_store reports it
-    cancelled = RunState.new().cancelled_while_held()
+    cancelled = RunState.new().cancelled_at_once()
     ended = RunEnd(status=cancelled.status, cause=cancelled.cause).model_dump_json()
     stop: RunChanges = {
         "status": cancelled.status,
