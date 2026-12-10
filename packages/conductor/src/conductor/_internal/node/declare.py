@@ -192,7 +192,7 @@ def node(
                 name
                 for hook in (added_inputs_hook, outputs_hook)
                 if hook is not None
-                for name in hook.values_of
+                for name in hook.value_inputs
             }
             for name in read_by_a_hook:
                 port = inputs[name]

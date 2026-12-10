@@ -980,8 +980,8 @@ def sum_of(count: int, **values: float) -> float:
 def pick(value: Any, names: str, chosen: str) -> dict[str, Any]: ...
 
 
-print(sum_of.compute_added_inputs.values_of)
-print(pick.compute_outputs.values_of)
+print(sum_of.compute_added_inputs.value_inputs)
+print(pick.compute_outputs.value_inputs)
 print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
 
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
@@ -990,7 +990,7 @@ print([i.port.name for i in graph.describe().nodes["sum"].inputs])
 print(graph.run({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
-      <p class="label">printed &middot; the <code class="int" title="Internal">values_of</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
+      <p class="label">printed &middot; the <code class="int" title="Internal">value_inputs</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
       <pre class="out">frozenset({'count'})
 frozenset({'names'})
 [('count', True)]
