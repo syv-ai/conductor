@@ -10,6 +10,7 @@ worker the same way.
 """
 
 import asyncio
+import math
 import time
 import uuid
 from asyncio import Event as AsyncioEvent
@@ -130,9 +131,10 @@ class Worker(Generic[M, X]):
                 takes the runs whose lease ran out longest ago first, so none waits for ever (provisional).
             lease: The seconds this worker holds a run between renewals.
             checkpoint_every: The fewest seconds between saves of a running run; ``0`` saves after every outcome
-                recorded. A save writes the whole run, and a save that a newer one replaces before its turn is
-                skipped, so a crash makes again the calls going on and those since the last save that landed, at
-                most one save's worth. ``0`` suits a few calls that cost money, not a long series of cheap ones.
+                recorded. A save writes the whole run. While one is being written no other is made, and the first
+                outcome recorded after it lands brings the next, with the run as it is then. So a crash makes again
+                the calls going on and those since the last save that landed. ``0`` suits a few calls that cost
+                money, not a long series of cheap ones.
             resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
                 limit.
             poll: The seconds between a follower's reads of new events.
@@ -141,12 +143,17 @@ class Worker(Generic[M, X]):
             InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
                 ``check_limits`` checks it: ``invalid_limit`` or ``invalid_limit_seconds``, whose ``limit`` names
                 ``resume_timeout`` by the run's own name for it, ``timeout``.
-            ValueError: ``max_runs`` isn't a whole number of 1 or more; a ``bool`` isn't one.
+            ValueError: ``max_runs`` isn't a whole number of 1 or more, or ``lease`` or ``poll`` isn't a finite
+                number of seconds above 0; a ``bool`` is neither.
         """
         check_limits(max_items=max_items, timeout=resume_timeout, checkpoint_every=checkpoint_every)
-        # max_runs is the worker's own setting, which no run has, so it is checked here
+        # the worker's own settings, which no run has, are checked here
         if max_runs is not None and (type(max_runs) is not int or max_runs < 1):
             raise ValueError("max_runs must be a whole number of 1 or more, or None for no cap")
+        for name, seconds in (("lease", lease), ("poll", poll)):
+            # a lease or poll of 0 would make the sweep, the renewals or a follower spin
+            if type(seconds) not in (int, float) or not 0 < seconds < math.inf:
+                raise ValueError(f"{name} must be a finite number of seconds above 0")
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
         self._settings = ResumeSettings(

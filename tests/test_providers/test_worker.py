@@ -2706,8 +2706,6 @@ async def test_a_run_whose_resume_call_raised_after_a_checkpoint_lists_the_calls
 
     @registry.node("opaque", title="Opaque", description="For a test.")
     def opaque(text: str) -> Opaque:
-        # long enough for the checkpoint after busy to be written before this one replaces it
-        time.sleep(0.1)
         return Opaque()
 
     graph = make_graph(
@@ -3818,9 +3816,75 @@ def test_a_limit_a_run_refuses_is_refused_when_the_worker_is_made(
     assert [(p.type, p.ctx["limit"]) for p in refused.value.problems] == [problem]
 
 
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("lease", 0),
+        ("lease", -1.0),
+        ("lease", float("inf")),
+        ("poll", 0),
+        ("poll", True),
+        ("poll", float("nan")),
+    ],
+)
+def test_a_lease_or_poll_that_is_not_seconds_above_zero_is_refused_when_the_worker_is_made(
+    setting: str, value: object
+) -> None:
+    registry, _ = _shout()
+    with pytest.raises(ValueError, match=f"{setting} must be a finite number of seconds above 0"):
+        _worker(MemoryStore(), registry, **{setting: value})
+
+
 def test_a_worker_takes_checkpoint_every_zero_and_no_resume_timeout() -> None:
     registry, _ = _shout()
     _worker(MemoryStore(), registry, checkpoint_every=0, resume_timeout=None, max_runs=None)
+
+
+async def test_a_checkpoint_the_store_fails_to_write_stops_a_slow_node_at_once() -> None:
+    registry, stops, slow_started, stopped_after = NodeRegistry(), [], ThreadEvent(), []
+
+    @registry.node("many", title="Many", description="For a test.")
+    def many(n: int) -> Series[int]:
+        return list(range(n))
+
+    @registry.node(
+        "slow", title="Slow", description="Watches its stop event.", policy=Policy(concurrency=2)
+    )
+    def slow(i: int) -> int:
+        if i == 0:
+            # returns once item 1 runs, so the checkpoint after it fails while item 1 goes on
+            slow_started.wait(5)
+            return i
+        slow_started.set()
+        started = time.monotonic()
+        while time.monotonic() - started < 3:
+            if stops[-1].is_set():
+                stopped_after.append(time.monotonic() - started)
+                break
+            time.sleep(0.01)
+        return i
+
+    class CheckpointsFail(MemoryStore):
+        """Fails every checkpoint written once item 1 runs."""
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if changes.keys() == {"run", "outcome"} and slow_started.is_set():
+                raise ConnectionError("the store is down")
+            return await super().update(run_id, rev, changes, event)
+
+    store = CheckpointsFail()
+    worker = _worker(
+        store, registry, checkpoint_every=0, context=lambda metadata, stop: stops.append(stop)
+    )
+    async with worker.serving():
+        await _started(worker, make_graph(many, slow, edges=[("many.result", "slow.i")]), {"n": 2})
+        async with asyncio.timeout(5):
+            while not stopped_after:
+                await asyncio.sleep(0.01)
+
+    assert stopped_after[0] < 1
 
 
 class _SlowCheckpoints(MemoryStore):
@@ -3844,7 +3908,7 @@ class _SlowCheckpoints(MemoryStore):
         return await super().update(run_id, rev, changes, event)
 
 
-async def test_checkpoint_every_zero_on_many_quick_calls_writes_only_the_newest_checkpoint_as_the_store_keeps_up() -> (
+async def test_checkpoint_every_zero_on_many_quick_calls_writes_the_newest_run_as_often_as_the_store_keeps_up() -> (
     None
 ):
     registry = NodeRegistry()
