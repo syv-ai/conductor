@@ -40,9 +40,10 @@ async def stream(
     call, and whether a checkpoint still waits for the host to take it. The check is ``stop_check``'s, from
     ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
 
-    At most one checkpoint waits at a time. Each is a copy of the whole run, so while the host hasn't taken one,
-    the scheduler makes no other; the next outcome recorded after the host takes it makes the next. A host that
-    falls behind gets the newest run in its next checkpoint, and fewer copies are made.
+    Each checkpoint is a copy of the whole run, so while the run goes on, the scheduler makes no copy while the last
+    waits to be taken. A checkpoint is taken once the host asks for the event after it, so a host that saves it in
+    its loop holds the next copy back until the save is done. A host that falls behind gets the newest run in its
+    next checkpoint, and fewer copies are made.
 
     If the host stops iterating, the run is cancelled. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
@@ -78,9 +79,10 @@ async def stream(
     thread.start()
     try:
         while (event := await events.get()) is not None:
+            yield event
+            # taken once the host asks for the next event, so no copy is made while it is still saving this one
             if isinstance(event, RunCheckpoint):
                 checkpoint_waits.clear()
-            yield event
         if failed:
             raise failed[0]
     finally:

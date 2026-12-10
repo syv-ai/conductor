@@ -88,8 +88,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    In each case ``end`` is called, and no more calls start. The attempts already on threads are waited for, and
    their outcomes are kept, so a later ``resume()`` never makes those calls again. With ``checkpoint_every``, the
-   host is handed a copy of the run at most that often, and with ``0`` after every outcome recorded. No copy is
-   made while the last one waits for the host to take it: the next outcome recorded after it is taken makes one.
+   host is handed a copy of the run at most that often, and with ``0`` after every outcome recorded. Until the
+   run stops, no copy is made while the last one waits for the host to take it. One that falls due meanwhile is
+   owed, and is made at the next outcome recorded or while the scheduler waits, once the host has taken the last.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
    an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
@@ -238,11 +239,15 @@ class _Checkpoints:
             scheduler has stopped.
         every: The fewest seconds between two checkpoints.
         next_at: The ``time.monotonic()`` from which the next recorded outcome brings a checkpoint.
+        owed: Whether a checkpoint was due but not made, because the host hadn't taken the last one. The scheduler
+            tries it again each time it wakes while it waits, so an outcome recorded before a long call is saved
+            once the host takes the last checkpoint, not when that call is back.
     """
 
     save: Callable[[LastResume], bool]
     every: float
     next_at: float
+    owed: bool = False
 
 
 class Scheduler:
@@ -400,6 +405,8 @@ class Scheduler:
                         break
                 else:
                     self._wait()
+                    if (checkpoints := self.checkpoints) is not None and checkpoints.owed:
+                        self._checkpoint(checkpoints)
             # Checkpoint now, since the process may die before the attempts on threads are back.
             if self.checkpoints is not None and self.running:
                 self._checkpoint(self.checkpoints)
@@ -1178,8 +1185,10 @@ class Scheduler:
 
     def _checkpoint(self, checkpoints: _Checkpoints) -> None:
         """Hands the host a copy of the run now, and sets when the next is due. A copy not made, because the host
-        hasn't taken the last one, is due again at the next outcome recorded."""
-        if checkpoints.save(self.stopped):
+        hasn't taken the last one, is owed: it is tried again at the next outcome recorded, or as the scheduler
+        waits."""
+        checkpoints.owed = not checkpoints.save(self.stopped)
+        if not checkpoints.owed:
             checkpoints.next_at = time.monotonic() + checkpoints.every
 
     def _log_none_inputs(self) -> None:

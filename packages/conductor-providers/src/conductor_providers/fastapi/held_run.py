@@ -2,8 +2,8 @@
 
 When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one resume call after another: it loads
 the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. It writes
-each checkpoint before it takes the next event, and the stream makes no copy of the run while a checkpoint waits to
-be taken. So a store slower than the run gets the newest run at each write, and no copies pile up. Meanwhile it
+each checkpoint before it asks the stream for the next event, and the stream makes no copy of the run until then.
+So a store slower than the run gets the run as it is when each write lands, and no copies pile up. Meanwhile it
 renews the lease, so no other worker takes the run. When a resume call ends, it writes how it ended, and lets the run
 go unless an answer queued meanwhile means it should go on at once.
 
@@ -231,7 +231,7 @@ class HeldRun:
             ):  # leaving it ends the call before its next node call
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
-                        # written before the next event is taken, so the stream makes no new copy meanwhile
+                        # written before the next event is asked for, so the stream makes no new copy meanwhile
                         checkpoint = event.run
                         saved, progress = await asyncio.to_thread(
                             lambda: (checkpoint.to_json(), checkpoint.progress)

@@ -243,8 +243,8 @@ class Run[C]:
           more when the stream stops with calls still on threads. If the process dies, a host that saves each
           checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
           checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
-          suits a few calls that cost money, not a long series of cheap ones. No checkpoint is made while the
-          last one waits for you to take it; the first outcome after you take it brings the next.
+          suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
+          is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:
             InvalidCallError: Whatever ``resume`` raises, ``invalid_limit_seconds`` if ``checkpoint_every`` isn't a
@@ -287,7 +287,7 @@ class Run[C]:
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
             checkpoint_waits: Says whether the last checkpoint still waits for the host to take it, for ``stream``.
-                While it does, no new checkpoint is made but the one made as the scheduler stops.
+                While it does, no checkpoint is made until the scheduler stops; from then on, every one is.
             checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
                 recorded.
                 ``None`` means no checkpoints.
