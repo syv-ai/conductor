@@ -272,7 +272,7 @@ class NodeRegistry[C]:
         nodes does. Its nodes are checked against this registry's class when a graph is compiled.
 
         Its ``type_titles`` are added too. Where both title one type, this registry's title wins, as its defaults
-        do. Its nodes keep their titles (``with_titles``), and titles given to this registry later go on top.
+        do. Its nodes keep their titles (``with_titles``), and a registry made from this one by ``with_titles`` puts its titles on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
