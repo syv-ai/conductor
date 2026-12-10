@@ -12,8 +12,9 @@ Later, each value is checked against the choices. That second step compares JSON
 the text of each choice, ``pick_texts`` the text of each value picked, and ``check_one_of`` refuses a pick that
 isn't one of the choices. A message names the choices with ``choices_in_message``.
 
-A registry may give choices titles of its own (``registry.retitle``), keyed by ``choice_key``. ``retitled_choices``
-puts them on, for what a host is shown only: the type keeps the choices it declares.
+A registry may give choices titles of its own (``registry.with_titles``), keyed by ``choice_key``. ``retitled_choices``
+puts them on, for what a host is shown only: the type keeps the choices it declares, and an ``Ask``'s own title for a
+choice wins over the registry's.
 """
 
 from __future__ import annotations
@@ -294,11 +295,19 @@ def choice_key(choice_id: object) -> str:
     return choice_id if isinstance(choice_id, str) else canonical_json(choice_id)
 
 
-def retitled_choices(choices: Iterable[Choice], titles: Mapping[str, str]) -> tuple[Choice, ...]:
-    """Returns ``choices``, each with the title ``titles`` gives its key (``choice_key``), where it gives one."""
+def retitled_choices(
+    choices: Iterable[Choice], titles: Mapping[str, str], own: Iterable[Choice]
+) -> tuple[Choice, ...]:
+    """Returns ``choices``, each with the title ``titles`` gives its key (``choice_key``), where the choice has the
+    title its type gives it.
+
+    ``own`` is the type's own choices. A choice titled otherwise, as an ``Ask`` may title it, keeps its title, since
+    the ``Ask`` is the more specific of the two.
+    """
+    own_titles = {choice_key(choice.id): choice.title for choice in own}
     return tuple(
         choice.model_copy(update={"title": titles[key]})
-        if (key := choice_key(choice.id)) in titles
+        if (key := choice_key(choice.id)) in titles and choice.title == own_titles.get(key)
         else choice
         for choice in choices
     )

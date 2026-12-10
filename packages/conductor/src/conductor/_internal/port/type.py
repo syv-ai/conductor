@@ -64,7 +64,7 @@ class Port:
         display: The host's own data on the port, which conductor passes on and never reads. Only a graph's own
             input or output has any, from its graph record. Empty for a node's port.
         titles: A registry's own words for the port, which its description shows in place of the node's
-            (``registry.retitle``). They are only what a person reads, so they are kept apart from the hint and
+            (``registry.with_titles``). They are only what a person reads, so they are kept apart from the hint and
             change nothing a value is checked or a call is reused by. Empty for a port no registry titled.
     """
 
@@ -189,10 +189,12 @@ class Port:
         A question saved before a deploy keeps the choices it offered, and the port's type may refuse some of them
         now, as when ``-> str`` became ``-> Annotated[str, Param(max_length=3)]``. Only the choices the type takes
         now limit it, so the form a person answers offers only those, or the type's own choices when it takes none.
-        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked``, as they were shown.
+        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked``, the ones the type refuses
+        now included.
 
         The title, the description and each choice's title are the registry's own where ``titles`` gives one
-        (``registry.retitle``), and the node's everywhere else.
+        (``registry.with_titles``), and the node's everywhere else. A choice the ``Ask`` titles itself keeps the
+        ``Ask``'s title: the registry's replaces only the title the port's type gives a choice.
 
         Args:
             asked: The choices an ``Ask`` offers for the port, or ``None`` for the type's own.
@@ -202,7 +204,9 @@ class Port:
         value_type = self.type if taken is None else self.type.narrowed(taken)
         choices = asked if as_asked and asked is not None else value_type.choices
         if choices is not None:
-            choices = retitled_choices(choices, self.titles.get("choices", {}))
+            choices = retitled_choices(
+                choices, self.titles.get("choices", {}), self.type.choices or ()
+            )
         json_schema = value_type.json_schema
         branch = self.is_branch
         default: JsonValue | MISSING

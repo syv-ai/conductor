@@ -17,7 +17,7 @@ from conductor._internal.types import Choice, NotBlank
 class PortTitles(TypedDict, total=False):
     """A host's own title, description and choice titles for one input or output of a node.
 
-    ``registry.retitle`` gives them to a port, as in another language. The port's description shows each one in
+    ``registry.with_titles`` gives them to a port, as in another language. The port's description shows each one in
     place of the node's own, and what it leaves out keeps the node's words::
 
         {"title": "Tekst", "choices": {"upper": "Store bogstaver"}}
@@ -57,7 +57,7 @@ class PortDescription(ConductorModel):
     Attributes:
         name: The parameter's name, or the output's.
         title: The name a person reads, from ``Param(title=)``, or for a graph's input or output from its graph
-            record. A registry's own title for the port (``registry.retitle``) comes first. ``None`` when there is
+            record. A registry's own title for the port (``registry.with_titles``) comes first. ``None`` when there is
             none.
         description: A longer help text, from the same places as ``title``.
         is_series: Whether the value is a list the graph can loop over. That is an output declared ``Series[T]``, an
@@ -75,7 +75,7 @@ class PortDescription(ConductorModel):
             and isn't ``required``. ``MISSING``, with no key in the JSON, when there is none.
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
-            gave it, and the registry's own title for it, if ``registry.retitle`` gives one.
+            gave it, and the registry's own title for it, if ``registry.with_titles`` gives one.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,

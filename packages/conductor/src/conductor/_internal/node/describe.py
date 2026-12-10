@@ -22,7 +22,7 @@ from .policy import Deprecation
 class NodeTitles(TypedDict, total=False):
     """A host's own title and description for a node, and the titles of its inputs and outputs.
 
-    ``registry.retitle`` gives them to a node by its id, as in another language. Every place a host reads the node
+    ``registry.with_titles`` gives them to a node by its id, as in another language. Every place a host reads the node
     shows them in place of the node's own, and what they leave out keeps the node's words::
 
         {

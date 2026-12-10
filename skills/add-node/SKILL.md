@@ -30,6 +30,8 @@ assert greet("Ida") == "hello Ida"    # a node is called like its function
 assert registry["greet"] is greet
 ```
 
+A registry made by `registry.with_titles(...)` holds retitled copies, so there `registry["greet"] is greet` no longer holds: compare by `.id` and `.version`.
+
 ## What `@node` checks
 
 `@node` checks the declaration when the module is imported. A mistake raises `NodeDeclarationError`. Its `problems` holds one problem, whose `type` is the code.
@@ -86,7 +88,7 @@ assert registry["greet"] is greet
 
 - `@registry.node` takes the same arguments as `@node`, and adds the node to the registry.
 - Plain `@node` registers nothing. Add such nodes later with `registry.add(node_a, node_b)`.
-- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`. `registry.retitle({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` titles nodes already in the registry, their ports and their choices, in your own words, instead of declaring them again.
+- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`. `danish = registry.with_titles({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices, instead of declaring them again; the original is left as it was.
 - Two definitions under one id raise. `replace` and `remove` change one. `registry.filter(predicate)` gives a narrower registry.
 - `extra=` is your own JSON about a node: JSON values only, no tuple, date or `inf`. Conductor keeps it and never reads it. Every argument of `@node` is held to its signature's type where the node is declared (`invalid_declaration_argument`), so `tags=["text"]`, never `tags="text"`.
 

@@ -20,8 +20,8 @@ A registry also knows every value type its nodes use, each by its id. Types belo
 process, so two registries may each have their own ``text`` type. ``registry.describe()`` shows an editor every node
 and every type.
 
-A host can give the nodes here titles of its own, as in another language, with ``registry.retitle``. Each node it
-titles is replaced by a copy with those titles, so everything that reads the node shows them.
+A host can give the nodes titles of its own, as in another language: ``registry.with_titles`` returns a new registry
+whose nodes are copies with those titles, so everything that reads them shows them.
 
 ``Graph.compile(record, registry)`` compiles a graph record against a registry. The graph keeps its own copy of the
 nodes it used, so a later change to the registry doesn't reach it.
@@ -56,6 +56,7 @@ from conductor._internal.utils import comma_separated, plural, qualified_name
 
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
+from .validator import TitlesValidator
 
 
 def _takes_the_arguments_of[**P, R](
@@ -271,7 +272,7 @@ class NodeRegistry[C]:
         nodes does. Its nodes are checked against this registry's class when a graph is compiled.
 
         Its ``type_titles`` are added too. Where both title one type, this registry's title wins, as its defaults
-        do. Its nodes keep the titles its ``retitle`` gave them, and this registry's ``retitle`` goes on top.
+        do. Its nodes keep their titles (``with_titles``), and titles given to this registry later go on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
@@ -298,12 +299,13 @@ class NodeRegistry[C]:
         self._set_contents(self._nodes_with(added), named)
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
 
-    def retitle(self, titles: Mapping[str, NodeTitles]) -> None:
-        """Gives nodes here a title and description of the host's own, and their inputs, outputs and choices too.
+    def with_titles(self, titles: Mapping[str, NodeTitles]) -> NodeRegistry[C]:
+        """Returns a new registry whose nodes have the host's own titles, as in another language.
 
-        A host that shows nodes in another language titles them here, by id, rather than declaring each node again::
+        A host titles nodes by id, rather than declaring each node again: its title and description, and its inputs,
+        outputs and choices::
 
-            registry.retitle({
+            danish = registry.with_titles({
                 "text-uppercase": {
                     "title": "Store bogstaver",
                     "description": "Skriver teksten med store bogstaver.",
@@ -312,14 +314,18 @@ class NodeRegistry[C]:
                 },
             })
 
-        Everywhere a host reads a node shows its titles: ``describe()``, and every graph compiled here afterwards, in
-        ``graph.describe()``, ``graph.inputs``, ``graph.outputs``, a subgraph node's ports and the questions a
-        waiting call asks. What ``titles`` leaves out keeps the node's own words. A title is only what a person
-        reads, so it changes no fingerprint, no run's results and no saved run.
+        This registry is left as it is, so one registry can serve several languages, and a module's registry is never
+        retitled for the whole process. The new one has the same defaults, named types, ``type_titles`` and
+        ``context_type``, as ``filter`` gives.
 
-        It retitles the nodes here now, each version of them. A node that comes in later, or replaces one, has its own
-        titles, so retitle after adding. A subregistry's nodes come with the titles it gave them, and this registry's
-        go on top, so this registry's titles win.
+        Everywhere a host reads a node of the new registry shows its titles: ``describe()``, and every graph compiled
+        against it, in ``graph.describe()``, ``graph.inputs``, ``graph.outputs``, a subgraph node's ports and the
+        questions a waiting call asks. What ``titles`` leaves out keeps the node's own words. A title is only what a
+        person reads, so it changes no fingerprint, no run's results and no saved run.
+
+        It titles the nodes here when it is called, each version of them. A node added to the new registry later has
+        its own titles, so add the nodes first. Titles given again go on top of earlier ones, so a registry that
+        takes a subregistry's titled nodes, or titles a titled registry, wins.
 
         Args:
             titles: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
@@ -329,22 +335,23 @@ class NodeRegistry[C]:
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument`` if ``titles`` isn't of the shape ``NodeTitles``
                 says, or a title in it is blank (``blank_text``). A key that names no node here, no port the node
-                declares or no choice of that port is ``not_in_registry`` in its ``ctx.errors``. A port of a
+                declares or no one choice of that port is ``not_in_registry`` in its ``ctx.errors``. A port of a
                 subgraph is its graph's, so it is titled in the subgraph's graph record or by the nodes behind it.
         """
-        read = DeclarationValidator("registry.retitle", nodes=self._nodes)({"titles": titles})
-        given = read["titles"]
+        given = TitlesValidator(self._nodes)(titles)
         nodes = {
             node_id: retitled(definition, given[node_id]) if node_id in given else definition
             for node_id, definition in self._nodes.items()
         }
-        self._set_contents(nodes, self._named_types)
+        titled = copy.copy(self)
+        titled._set_contents(nodes, self._named_types)
+        return titled
 
     def filter(self, predicate: Callable[[NodeDefinition], bool]) -> NodeRegistry[C]:
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
         It has the same defaults, named types, ``type_titles`` and ``context_type`` as this one, and its nodes keep
-        the titles ``retitle`` gave them.
+        their titles (``with_titles``).
         """
         kept = copy.copy(self)
         nodes = {

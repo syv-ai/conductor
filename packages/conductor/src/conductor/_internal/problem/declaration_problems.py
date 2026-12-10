@@ -765,7 +765,7 @@ def input_without_type() -> str:
 def invalid_declaration_argument(
     *, declared_with: str, reason: str, errors: list[dict[str, Any]]
 ) -> str:
-    """``@node``, ``subgraph``, ``NodeRegistry``, ``registry.retitle``, ``@host_type`` or ``Param`` is given an argument
+    """``@node``, ``subgraph``, ``NodeRegistry``, ``registry.with_titles``, ``@host_type`` or ``Param`` is given an argument
     it can't take, such as ``tags="text"``, ``version=True``, an id with a ``.``, a blank title or a dataclass that
     isn't frozen.
 
@@ -784,7 +784,7 @@ def invalid_declaration_argument(
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of a registry's
     ``type_titles`` is the other way round: it is the id of one of conductor's own types, since a host's own type takes
     its title from its ``@host_type`` (``not_conductors_own_type_id``). A key of the ``titles`` given to
-    ``registry.retitle`` names a node of the registry, a port that node declares, or a choice of that port
+    ``registry.with_titles`` names a node of the registry, a port that node declares, or one choice of that port
     (``not_in_registry``). A title or description is what a
     person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class
     conductor names itself, such as ``HttpUrl``, is refused too (``conductors_own_type``, at ``loc`` ``["cls"]``, the
@@ -804,7 +804,7 @@ def invalid_declaration_argument(
     To fix it, give each argument the type the signature says, or as its fault says.
 
     Args:
-        declared_with: ``@node``, ``subgraph``, ``NodeRegistry``, ``registry.retitle``, ``@host_type`` or ``Param``.
+        declared_with: ``@node``, ``subgraph``, ``NodeRegistry``, ``registry.with_titles``, ``@host_type`` or ``Param``.
         reason: Every fault, each after the argument it is in, with ``; `` between them.
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 

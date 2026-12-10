@@ -419,7 +419,7 @@ def with_defaults(
 
 
 def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
-    """Returns ``definition`` with a registry's own words for it (``registry.retitle``).
+    """Returns ``definition`` with a registry's own words for it (``registry.with_titles``).
 
     The title and description ``titles`` gives replace the node's own. Each port it names gets its titles on top of
     any it has (``Port.retitled``). Every older version it replaces is retitled the same way, each port where that
