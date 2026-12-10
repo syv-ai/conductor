@@ -1,7 +1,9 @@
 """``HeldRun``: one worker's lease on one run, while the worker resumes it.
 
 When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one resume call after another: it loads
-the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. Meanwhile it
+the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. A checkpoint
+is written in the background, and one that a newer checkpoint replaces before its turn is never written, so the
+writes never fall behind the run by more than one. Meanwhile it
 renews the lease, so no other worker takes the run. When a resume call ends, it writes how it ended, and lets the run
 go unless an answer queued meanwhile means it should go on at once.
 
@@ -15,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from asyncio import Event as AsyncioEvent
-from asyncio import Lock
+from asyncio import Lock, Task
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from threading import Event
@@ -86,6 +88,78 @@ class ResumeSettings:
         Call it on a thread: the host's ``context`` may read a database.
         """
         return None if self.context is None else self.context(metadata, stop)
+
+
+class _CheckpointWriter:
+    """Writes one resume call's checkpoints in a task of its own, only ever the newest.
+
+    The stream hands it each checkpoint as it comes (``note``) and goes on at once. The task writes the newest
+    checkpoint not yet written, and a checkpoint that a newer one replaced while a write was going on is dropped.
+    So with ``checkpoint_every=0`` on a long series of quick calls, the store gets as many writes as it can take,
+    and the run is held in memory once, however many checkpoints come.
+
+    Args:
+        write: Writes one checkpoint to the store.
+    """
+
+    def __init__(self, write: Callable[[Run[Any]], Awaitable[None]]) -> None:
+        self._write = write
+        # the newest checkpoint not yet being written
+        self._newest: Run[Any] | None = None
+        # set when a checkpoint is noted or the writer is closed
+        self._noted = AsyncioEvent()
+        self._closing = False
+        self._task: Task[None] = asyncio.create_task(self._writing())
+
+    def note(self, checkpoint: Run[Any]) -> None:
+        """Hand the writer a checkpoint, in place of any it hasn't begun to write.
+
+        Raises:
+            Exception: What a write of an earlier checkpoint raised, such as ``StoreFailedError``.
+        """
+        self.raise_if_failed()
+        self._newest = checkpoint
+        self._noted.set()
+
+    def raise_if_failed(self) -> None:
+        """Raise what a write raised, if one did, so the resume call stops as it did when it wrote the checkpoint
+        itself."""
+        if self._task.done() and not self._task.cancelled():
+            self._task.result()
+
+    async def close(self, *, flush: bool) -> None:
+        """Stop writing once the write going on lands, so that a write made after this lands after it.
+
+        Args:
+            flush: Whether to write the newest checkpoint first: ``True`` for a run handed back, whose last
+                checkpoint is the run another worker goes on from; ``False`` when the call's end is written next,
+                which holds everything a checkpoint would.
+
+        Raises:
+            Exception: What a write raised.
+        """
+        if not flush:
+            self._newest = None
+        self._closing = True
+        self._noted.set()
+        await self._task
+
+    async def stop(self) -> None:
+        """Stop the task as it is, for a resume call that raised; what it raised is left to the call's own raise."""
+        self._task.cancel()
+        with contextlib.suppress(BaseException):
+            await self._task
+
+    async def _writing(self) -> None:
+        """Write the newest checkpoint each time one is noted, until the writer is closed."""
+        while True:
+            await self._noted.wait()
+            self._noted.clear()
+            while (checkpoint := self._newest) is not None:
+                self._newest = None
+                await self._write(checkpoint)
+            if self._closing:
+                return
 
 
 class HeldRun:
@@ -213,6 +287,17 @@ class HeldRun:
         stopped = row.outcome
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
+
+        async def write_checkpoint(checkpoint: Run[Any]) -> None:
+            nonlocal last
+            saved, progress = await asyncio.to_thread(
+                lambda: (checkpoint.to_json(), checkpoint.progress)
+            )
+            last = checkpoint
+            progressed = stopped.model_copy(update={"progress": progress})
+            await self._write(lambda row: self._store.update(row, run=saved, outcome=progressed))
+
+        checkpoints = _CheckpointWriter(write_checkpoint)
         try:
             run = await settings.load(row, row.metadata)
             last = run
@@ -228,22 +313,19 @@ class HeldRun:
                 stream
             ):  # leaving it ends the call before its next node call
                 async for event in stream:
+                    checkpoints.raise_if_failed()
                     if isinstance(event, RunCheckpoint):
-                        checkpoint = event.run
-                        saved, progress = await asyncio.to_thread(
-                            lambda: (checkpoint.to_json(), checkpoint.progress)
-                        )
-                        last = checkpoint
-                        progressed = stopped.model_copy(update={"progress": progress})
-                        await self._write(
-                            lambda row: self._store.update(row, run=saved, outcome=progressed)
-                        )
+                        checkpoints.note(event.run)
                     elif isinstance(event, RunEnd):
+                        # the end is written after the last checkpoint write lands, so it is the write that stays
+                        await checkpoints.close(flush=False)
                         # written here, so a run that can't be written fails this call (run_unwritable)
                         saved = await asyncio.to_thread(event.run.to_json)
                         return (event, saved), None
                     elif not await self._store.add_event(self.run_id, event.model_dump_json()):
                         self._stop.set()  # another worker holds the run
+            # a run handed back: its last checkpoint is what another worker goes on from
+            await checkpoints.close(flush=True)
             return None, None
         except StoreFailedError:
             raise
@@ -263,6 +345,9 @@ class HeldRun:
         except Exception as error:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             cause = raised_outside_a_node(error=type(error).__name__)
+        finally:
+            # a call that raised leaves the writer as it is; one that returned has closed it already
+            await checkpoints.stop()
         return None, (cause, last)
 
     async def _finish(

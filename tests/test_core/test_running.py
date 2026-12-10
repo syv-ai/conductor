@@ -2371,7 +2371,7 @@ def test_a_stream_offers_checkpoints_and_resuming_the_last_one_repeats_only_the_
     assert len(calls) == 400 - kept  # only the calls the checkpoint has no outcome for
 
 
-def test_checkpoint_every_zero_yields_a_checkpoint_after_every_completed_call():
+def test_checkpoint_every_zero_yields_a_checkpoint_after_every_outcome_recorded():
     @node("double", title="Double", description="For a test.")
     def double(n: int) -> int:
         return n * 2
@@ -2601,6 +2601,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit_seconds",
             {
                 "limit": "timeout",
+                "must_be": "a finite number of seconds above 0",
                 "errors": [
                     {
                         "type": "greater_than",
@@ -2615,6 +2616,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit_seconds",
             {
                 "limit": "checkpoint_every",
+                "must_be": "a finite number of seconds, 0 or more",
                 "errors": [
                     {
                         "type": "bool_is_not_a_number",

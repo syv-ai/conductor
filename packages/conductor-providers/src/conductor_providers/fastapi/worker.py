@@ -15,14 +15,14 @@ import uuid
 from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 from threading import Event
-from typing import Generic
+from typing import Annotated, Any, Generic
 
 from conductor import GraphRecord, InvalidCallError, NodeRegistry, RunProgress
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
@@ -48,6 +48,38 @@ from conductor_providers.fastapi.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
 X = TypeVar("X", default=None)
+
+#: The worker's settings that a value can be wrong for, each with its check and what it must be. They are checked
+#: when the worker is made, as conductor checks a run's limits of the same kind, so a wrong one fails at once rather
+#: than every run it would resume.
+_SETTINGS: dict[str, tuple[TypeAdapter[Any], str]] = {
+    "max_runs": (
+        TypeAdapter(Annotated[int, Field(strict=True, ge=1)] | None),
+        "a whole number of 1 or more, or None for no cap",
+    ),
+    "checkpoint_every": (
+        TypeAdapter(Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]),
+        "a finite number of seconds, 0 or more",
+    ),
+    "resume_timeout": (
+        TypeAdapter(Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)] | None),
+        "a finite number of seconds above 0, or None for no limit",
+    ),
+}
+
+
+def _check_settings(**settings: object) -> None:
+    """Check the worker's settings in ``_SETTINGS``, by name.
+
+    Raises:
+        ValueError: A setting isn't what it must be. The message names the first such setting.
+    """
+    for name, value in settings.items():
+        check, must_be = _SETTINGS[name]
+        try:
+            check.validate_python(value)
+        except ValidationError:
+            raise ValueError(f"{name} must be {must_be}") from None
 
 
 class Worker(Generic[M, X]):
@@ -126,22 +158,25 @@ class Worker(Generic[M, X]):
                 it for one run.
             max_runs: The most runs this worker resumes at once; ``None`` for no cap. While it resumes that many,
                 no sweep, ``resume``, ``answer``, ``cancel`` or ``admit`` of this worker takes another. A run left
-                untaken stays due, for this worker once one of its runs stops, or for another worker
-                (provisional).
+                untaken stays due, for another worker, or for this one as soon as one of its runs stops. The sweep
+                takes the runs whose lease ran out longest ago first, so none waits for ever (provisional).
             lease: The seconds this worker holds a run between renewals.
-            checkpoint_every: The seconds between saves of a running run; ``0`` saves after every node call that
-                completes, so a crash makes again only the calls that were going on. Use it when calls cost money.
+            checkpoint_every: The fewest seconds between saves of a running run; ``0`` saves after every outcome
+                recorded. A save writes the whole run, and a save that a newer one replaces before its turn is
+                skipped, so a crash makes again the calls going on and those since the last save that landed, at
+                most one save's worth. ``0`` suits a few calls that cost money, not a long series of cheap ones.
             resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
                 limit.
             poll: The seconds between a follower's reads of new events.
 
         Raises:
-            ValueError: ``max_runs`` is below 1.
+            ValueError: ``max_runs``, ``checkpoint_every`` or ``resume_timeout`` isn't what it must be: a whole
+                number of 1 or more, seconds of 0 or more, and seconds above 0. Each may be ``None`` but
+                ``checkpoint_every``, and a ``bool`` is none of them.
         """
-        if max_runs is not None and max_runs < 1:
-            raise ValueError(
-                "max_runs must be a whole number of 1 or more. Leave it out for no cap on the runs a worker resumes"
-            )
+        _check_settings(
+            max_runs=max_runs, checkpoint_every=checkpoint_every, resume_timeout=resume_timeout
+        )
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
         self._settings = ResumeSettings(
@@ -161,6 +196,8 @@ class Worker(Generic[M, X]):
         # the takes whose write is in flight: each has a slot of max_runs before it writes, so two takes at once
         # never both fill the last one
         self._taking = 0
+        # set when a run this worker resumed stops, under max_runs, so the sweep fills the slot at once
+        self._slot_freed = AsyncioEvent()
 
     @property
     def nodes_for(self) -> Callable[[M], NodeRegistry[X]]:
@@ -437,8 +474,9 @@ class Worker(Generic[M, X]):
 
         A worker that already resumes ``max_runs`` runs takes none. A running run is then left as it is, and a run
         that ended early is written running and held by no worker, as ``answer(..., resume=False)`` writes one. Either
-        way the run is returned running and unclaimed, and it is due: this worker takes it once one of its runs stops,
-        or another worker's sweep takes it first.
+        way the run is returned running and unclaimed, and it is due: this worker's sweep takes it as soon as one of
+        its runs stops, unless another worker's sweep takes it first. The sweep takes the run whose lease ran out
+        longest ago first.
 
         With ``start=False``, no run is taken: a run that ended early is written running and held, for ``admit`` to
         let go, and a running run is left as it is. A host that starts runs under limits of its own passes it, so a
@@ -594,8 +632,13 @@ class Worker(Generic[M, X]):
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or it was just stored and
         nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged and left for
-        the next call, and the others are taken. Once this worker resumes ``max_runs`` runs, the rest are left due."""
+        the next call, and the others are taken. Once this worker resumes ``max_runs`` runs, the rest are left due,
+        and a full worker doesn't ask the store at all."""
+        if self._full:
+            return
         for row in await self._due():
+            if self._full:
+                break
             try:
                 await self._claim(row, row.state)
             except Exception:
@@ -621,22 +664,33 @@ class Worker(Generic[M, X]):
             await HeldRun(self._store, taken, self._settings).make_resume_calls()
 
     async def _due(self) -> list[RunRow[M]]:
-        """The runs a sweep takes: those whose lease ran out, that this worker isn't resuming and that aren't held."""
-        return [
+        """The runs a sweep takes: those whose lease ran out, that this worker isn't resuming and that aren't held.
+
+        The run whose lease ran out longest ago comes first, so a worker that takes only some of them leaves none
+        waiting for ever.
+        """
+        due = [
             row
             for row in await self._store.expired(time.time())
             # a held run is never expired; this guards against a store whose expired gives one anyway
             if row.stored.id not in self._held and not row.held
         ]
+        # a row that isn't held has a lease_until
+        return sorted(due, key=lambda row: row.stored.lease_until or 0.0)
+
+    @property
+    def _full(self) -> bool:
+        """Whether this worker resumes ``max_runs`` runs, counting the takes whose write is in flight."""
+        return self._max_runs is not None and len(self._held) + self._taking >= self._max_runs
 
     @asynccontextmanager
     async def serving(self) -> AsyncGenerator[None]:
         """The time the worker serves: your server's lifespan enters it.
 
         While it is entered, the worker takes over the runs whose lease ran out, three times a lease, as many as
-        ``max_runs`` lets it. On leaving, it hands back every run it is resuming: no more nodes are started, the
-        calls going on are waited for and kept, and another worker that serves goes on with the run. A run taken
-        while it leaves is handed back too.
+        ``max_runs`` lets it. Under ``max_runs`` it sweeps at once too, each time one of its runs stops. On leaving,
+        it hands back every run it is resuming: no more nodes are started, the calls going on are waited for and
+        kept, and another worker that serves goes on with the run. A run taken while it leaves is handed back too.
 
         A worker that has never served raises ``RuntimeError`` from any call that would resume a run here, since it
         would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, a
@@ -658,7 +712,11 @@ class Worker(Generic[M, X]):
                     log.exception(
                         "the sweep for runs whose lease ran out failed; the next one tries again"
                     )
-                await asyncio.sleep(self._store.lease / 3)
+                # a slot freed under max_runs is filled at once, rather than at the next sweep
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(self._store.lease / 3):
+                        await self._slot_freed.wait()
+                self._slot_freed.clear()
 
         self._settings.handing_back.clear()
         self._served = True
@@ -810,7 +868,7 @@ class Worker(Generic[M, X]):
             RuntimeError: The worker has never served.
         """
         self._check_served()
-        if self._max_runs is not None and len(self._held) + self._taking >= self._max_runs:
+        if self._full:
             if state == row.state and changed is None:
                 return row
             return await self._store.update(row, holds=False, state=state, run=changed)
@@ -868,5 +926,7 @@ class Worker(Generic[M, X]):
                 # is the newer task's, and that task removes it.
                 if self._held.get(row.stored.id, (None,))[0] is held:
                     del self._held[row.stored.id]
+                    if self._max_runs is not None:
+                        self._slot_freed.set()
 
         self._held[row.stored.id] = (held, asyncio.get_running_loop().create_task(hold()))

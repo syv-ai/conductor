@@ -150,13 +150,17 @@ def _event_schema(named: str, *classes: type) -> core_schema.CoreSchema:
     )
 
 
-#: What each limit refused as ``invalid_limit`` must be, in words. The two in seconds, ``timeout`` and
-#: ``checkpoint_every``, aren't here: they are refused as ``invalid_limit_seconds``.
+#: What each limit must be, in words, for the problem that refuses it.
 _MUST_BE = {
     "max_items": "a whole number of 1 or more",
+    "timeout": "a finite number of seconds above 0",
+    "checkpoint_every": "a finite number of seconds, 0 or more",
     "cancel": "an asyncio.Event or a threading.Event",
     "hand_back": "an asyncio.Event",
 }
+
+#: The limits in seconds, which are refused as ``invalid_limit_seconds`` rather than ``invalid_limit``.
+_IN_SECONDS = frozenset({"timeout", "checkpoint_every"})
 
 #: Checks the limits a caller gives a run. A limit left out is ``None``, which isn't checked.
 _LIMITS = SchemaValidator(
@@ -189,8 +193,9 @@ class LimitsValidator(Validator[Limits, Limits]):
     """The validator for the limits a caller gives a run.
 
     ``max_items`` must be a whole number of at least 1. ``timeout`` is seconds, finite and above 0.
-    ``checkpoint_every`` is seconds, finite and 0 or more: 0 asks for a checkpoint after every call. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes
-    or no is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
+    ``checkpoint_every`` is seconds, finite and 0 or more: 0 asks for a checkpoint after every outcome recorded.
+    ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes or no
+    is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
 
     It returns ``timeout`` and ``checkpoint_every`` as a ``float``, so ``timeout=Decimal("1.5")`` becomes ``1.5``.
 
@@ -223,9 +228,10 @@ class LimitsValidator(Validator[Limits, Limits]):
 def _refusal(limit: str, error: ValidationError) -> Problem:
     """The problem for one limit that ``error`` refused: ``invalid_limit``, or ``invalid_limit_seconds`` for seconds."""
     errors = UNTYPED.refusal(error, (limit,))["errors"]
-    if limit in _MUST_BE:
-        return call_problems.invalid_limit(limit, must_be=_MUST_BE[limit], errors=errors)
-    return call_problems.invalid_limit_seconds(limit, errors=errors)
+    refusal = (
+        call_problems.invalid_limit_seconds if limit in _IN_SECONDS else call_problems.invalid_limit
+    )
+    return refusal(limit, must_be=_MUST_BE[limit], errors=errors)
 
 
 class ConstantValidator(Validator[JsonValue, Any]):

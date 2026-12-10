@@ -242,8 +242,8 @@ class Run[C]:
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often while calls return, and one
           more when the stream stops with calls still on threads. If the process dies, a host that saves each
           checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
-          checkpoint after every call that completes, for a host whose calls cost money: a crash then repeats only
-          the calls in flight.
+          checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
+          suits a few calls that cost money, not a long series of cheap ones.
 
         Raises:
             InvalidCallError: Whatever ``resume`` raises, ``invalid_limit_seconds`` if ``checkpoint_every`` isn't a
@@ -284,7 +284,8 @@ class Run[C]:
             context: The run's context, given to each node that takes it.
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
-            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every call.
+            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
+                recorded.
                 ``None`` means no checkpoints.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``. Every call of
                 any other node is treated as not ready.

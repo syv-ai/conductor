@@ -970,7 +970,7 @@ ended: complete {'result': True} refused: {}</pre>
     <p class="eyebrow">Many workers share one store</p>
     <h2 id="leases-h">A lease passes between two workers</h2>
     <p class="muted">While a worker resumes a run, it is the row's <code>owner</code> and keeps moving <code>lease_until</code> on. Every serving worker sweeps the store three times a lease for rows whose <code>lease_until</code> is past, and claims each at the <code>rev</code> it read. Pick what happens to worker A.</p>
-    <p class="muted">The leases and the sweep are internal. You set their pace with the <code>Worker</code>'s <code>lease=</code> (30 seconds by default), and how often a running run is saved with <a href="running-and-streaming.html#checkpoint"><code>checkpoint_every=</code></a> (5 seconds; <code>0</code> after every call). <code>max_runs=</code> caps the runs one worker resumes at once, so workers on several replicas share them. What a host sees is a run that goes on after its worker shuts down or dies.</p>
+    <p class="muted">The leases and the sweep are internal. You set their pace with the <code>Worker</code>'s <code>lease=</code> (30 seconds by default), and how often a running run is saved with <a href="running-and-streaming.html#checkpoint"><code>checkpoint_every=</code></a> (5 seconds; <code>0</code> after every outcome recorded). <code>max_runs=</code> caps the runs one worker resumes at once, so workers on several replicas share them. What a host sees is a run that goes on after its worker shuts down or dies.</p>
   </div>
     <div class="tabs" id="scen" role="group" aria-label="What happens to worker A"></div>
       <div class="stage-text" id="lease-text" aria-live="polite"></div>
