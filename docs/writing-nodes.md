@@ -939,7 +939,11 @@ def read_pages(document: str) -> int:
 
 async def pages_read() -> list[PageRead]:
     run = Graph.compile(make_graph(read_pages), reading).with_inputs({"document": "a|b"})
-    return [event.event async for event in run.stream() if isinstance(event, NodeEmitted)]
+    read: list[PageRead] = []
+    async for event in run.stream():
+        if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):
+            read.append(event.event)
+    return read
 
 
 print(asyncio.run(pages_read()))  # [PageRead(page=1, of=2), PageRead(page=2, of=2)]

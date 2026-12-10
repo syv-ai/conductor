@@ -82,7 +82,7 @@ class Definitions[C](Protocol):
     def context_type(self) -> type[C] | None: ...
 
     @property
-    def event_type(self) -> Any: ...
+    def event_type(self) -> object: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -123,7 +123,7 @@ class Graph[C]:
     #: and a run's ``context=`` is an instance of it.
     _context_type: type[C] | None
     #: The ``event_type`` the registry names, or ``None``. What a node emits in a stream is checked against it.
-    _event_type: Any
+    _event_type: object
 
     @staticmethod
     def compile[R](

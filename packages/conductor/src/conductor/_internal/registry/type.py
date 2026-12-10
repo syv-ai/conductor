@@ -101,7 +101,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: None = None,
-        event_type: Any = None,
+        event_type: object = None,
     ) -> None: ...
 
     @overload
@@ -114,7 +114,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C],
-        event_type: Any = None,
+        event_type: object = None,
     ) -> None: ...
 
     def __init__(
@@ -126,7 +126,7 @@ class NodeRegistry[C]:
         types: Iterable[type] = (),
         type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C] | None = None,
-        event_type: Any = None,
+        event_type: object = None,
     ) -> None:
         """Makes an empty registry.
 
@@ -424,7 +424,7 @@ class NodeRegistry[C]:
         return self._context_type
 
     @property
-    def event_type(self) -> Any:
+    def event_type(self) -> object:
         """The type of what the nodes emit, which a stream checks each value against, or ``None`` if it names none."""
         return self._event_type
 

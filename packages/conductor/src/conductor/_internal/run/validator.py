@@ -257,7 +257,7 @@ class EventValidator(Validator[Any, Any]):
         InvalidCallError: One ``invalid_event`` problem, which never quotes the value.
     """
 
-    def __init__(self, event_type: Any) -> None:
+    def __init__(self, event_type: object) -> None:
         """Builds the validator for the registry's ``event_type``, such as ``PageRead`` or a union of models.
 
         Raises:

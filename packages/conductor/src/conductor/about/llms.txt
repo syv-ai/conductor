@@ -1086,7 +1086,11 @@ def read(text: str) -> int:
 
 async def emitted_pages() -> list[int]:
     run = Graph.compile(make_graph(read), reading).with_inputs({"text": "a|b"})
-    return [event.event.page async for event in run.stream() if isinstance(event, NodeEmitted)]
+    pages: list[int] = []
+    async for event in run.stream():
+        if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):
+            pages.append(event.event.page)
+    return pages
 
 
 print(asyncio.run(emitted_pages()))  # [1, 2]
@@ -1096,7 +1100,7 @@ print(asyncio.run(emitted_pages()))  # [1, 2]
 - Everywhere else `emit` drops the value, unchecked, and returns: in `run.resume()` and `graph.run()`, in a direct call of the node, from a thread the node left running after its call returned or timed out (`attempt_timeout`), and with a registry that names no `event_type`. A graph a node runs inside its call sets its own scope, so its nodes' values never reach the outer stream; the node emits again what it wants the host to see. A reused outcome makes no call, so it emits nothing.
 - The value is checked strictly against `event_type`, as a node's return is. A value it refuses fails the call with `invalid_event`, which is never retried, even if the node catches the `InvalidCallError` `emit` raised.
 - `add_subregistry` takes a registry that names the same `event_type`, or none. Otherwise it is `event_type_differs`.
-- In a stream, `event` is the value the node emitted. Read back with `pydantic.TypeAdapter(Event)`, it is plain JSON. `pydantic.TypeAdapter(EventOf[X])` reads every event, with each emitted value as an `X`.
+- In a stream, `event` is the value the node emitted. The stream is typed `Event`, so a type checker sees it as JSON until `isinstance(event.event, X)` narrows it. Read back with `pydantic.TypeAdapter(Event)`, it is plain JSON. `pydantic.TypeAdapter(EventOf[X])` reads every event, with each emitted value as an `X`.
 - Each value is one event in the stream, and in a served run one stored row, with no throttle. Emit for milestones, such as a page read or a step done, not for each token.
 - `conductor.testing.emitted(registry)` collects what a node called directly emits, for a unit test.
 - `node_emitted` is additive and provisional. A host that matches `Event` exhaustively, with `assert_never`, gets a type error until it handles it.
