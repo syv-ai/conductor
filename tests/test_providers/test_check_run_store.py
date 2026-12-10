@@ -11,14 +11,16 @@ import dataclasses
 import json
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from uuid import UUID
 
 import pytest
-from conductor import NodeRegistry
-from conductor_providers.fastapi import RunChanges, RunOutcome, StoredRun, Worker
-from conductor_providers.fastapi.testing import check_run_store, resume_here
+from conductor import GraphRecord, NodeRegistry
+from conductor_providers.fastapi import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
+from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
 from pydantic import BaseModel, Field
 from pytest import MonkeyPatch
 
@@ -169,6 +171,48 @@ class _KeepsJsonAsJsonb(MemoryStore):
 
 async def test_a_store_that_writes_its_json_another_way_passes() -> None:
     assert await check_run_store(_KeepsJsonAsJsonb()) == []
+
+
+class _ReadsEachRowAsTyped(MemoryStore):
+    """Keys its runs by a UUID column and reads each row it writes through conductor's own types, as a host's typed
+    store does: a ``graph`` as a ``GraphRecord``, an ``outcome`` as a ``RunOutcome``. Each raises for a value it
+    can't read, as the database or the model does."""
+
+    @staticmethod
+    def _read(run_id: str, changes: Mapping[str, object]) -> None:
+        UUID(run_id)
+        if "graph" in changes:
+            GraphRecord.model_validate_json(str(changes["graph"]))
+        if "outcome" in changes:
+            RunOutcome.model_validate_json(str(changes["outcome"]))
+
+    async def create(self, run: StoredRun) -> None:
+        self._read(run.id, dataclasses.asdict(run))
+        await super().create(run)
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        UUID(run_id)
+        return await super().get(run_id)
+
+    def apply(self, run_id: str, write: RunWrite) -> bool:
+        self._read(run_id, write.changes)
+        return super().apply(run_id, write)
+
+
+async def test_a_store_that_reads_each_row_as_typed_passes_both_checks() -> None:
+    """Every id the checks make is a UUID, and every row they write is one conductor itself writes."""
+    store = _ReadsEachRowAsTyped()
+
+    assert await check_run_store(store) == []
+    assert await check_run_writes(store, store.apply) == []
+
+
+async def test_the_pages_waiting_since_store_passes_the_check(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    store = _store_section(monkeypatch).WaitingSinceStore(str(tmp_path / "check.db"))
+
+    assert await check_run_store(store) == []
 
 
 # -- one broken store for each kind of fault ------------------------------------------------------
