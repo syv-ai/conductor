@@ -6,6 +6,7 @@ hint once, when the port is made: the type of its value, its ``Param`` and wheth
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -22,13 +23,14 @@ from conductor._internal.types import (
     Param,
     Type,
     read_as_output,
+    retitled_choices,
     split_hint,
     union_members,
     union_of,
 )
 from conductor._internal.widget import Widget
 
-from .describe import PortDescription
+from .describe import PortDescription, PortTitles
 
 
 @dataclass(frozen=True, eq=False)
@@ -61,6 +63,9 @@ class Port:
             written as JSON by this type.
         display: The host's own data on the port, which conductor passes on and never reads. Only a graph's own
             input or output has any, from its graph record. Empty for a node's port.
+        titles: A registry's own words for the port, which its description shows in place of the node's
+            (``registry.with_titles``). They are only what a person reads, so they are kept apart from the hint and
+            change nothing a value is checked or a call is reused by. Empty for a port no registry titled.
     """
 
     name: str
@@ -68,6 +73,7 @@ class Port:
     default: Any = REQUIRED
     is_output: bool = field(kw_only=True)
     display: Mapping[str, Any] = field(default=MappingProxyType({}), kw_only=True, repr=False)
+    titles: PortTitles = field(default_factory=PortTitles, kw_only=True, repr=False)
     param: Param = field(init=False, compare=False, repr=False)
     type: Type = field(init=False, compare=False)
     whole: Type = field(init=False, compare=False, repr=False)
@@ -141,6 +147,17 @@ class Port:
         """
         return self.is_series and self.type.optional
 
+    def retitled(self, titles: PortTitles) -> Port:
+        """Returns the port with ``titles`` over its own ``titles``.
+
+        Each title ``titles`` gives wins, a choice's included, and the port keeps every other one. So a registry's
+        titles go over those of the subregistry its node came from.
+        """
+        merged: PortTitles = {**self.titles, **titles}
+        if "choices" in self.titles and "choices" in titles:
+            merged["choices"] = {**self.titles["choices"], **titles["choices"]}
+        return dataclasses.replace(self, titles=merged)
+
     @functools.cached_property
     def description(self) -> PortDescription:
         """The port as JSON for an editor, with the choices its own type names.
@@ -172,7 +189,12 @@ class Port:
         A question saved before a deploy keeps the choices it offered, and the port's type may refuse some of them
         now, as when ``-> str`` became ``-> Annotated[str, Param(max_length=3)]``. Only the choices the type takes
         now limit it, so the form a person answers offers only those, or the type's own choices when it takes none.
-        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked``, as they were shown.
+        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked``, the ones the type refuses
+        now included.
+
+        The title, the description and each choice's title are the registry's own where ``titles`` gives one
+        (``registry.with_titles``), and the node's everywhere else. A choice the ``Ask`` titles itself keeps the
+        ``Ask``'s title: the registry's replaces only the title the port's type gives a choice.
 
         Args:
             asked: The choices an ``Ask`` offers for the port, or ``None`` for the type's own.
@@ -181,6 +203,10 @@ class Port:
         taken = self.taken(asked)
         value_type = self.type if taken is None else self.type.narrowed(taken)
         choices = asked if as_asked and asked is not None else value_type.choices
+        if choices is not None:
+            choices = retitled_choices(
+                choices, self.titles.get("choices", {}), self.type.choices or ()
+            )
         json_schema = value_type.json_schema
         branch = self.is_branch
         default: JsonValue | MISSING
@@ -199,8 +225,8 @@ class Port:
         widget = self.param.widget
         return PortDescription(
             name=self.name,
-            title=self.param.title,
-            description=self.param.description,
+            title=self.titles.get("title", self.param.title),
+            description=self.titles.get("description", self.param.description),
             is_series=self.is_series,
             type=self.type.id,
             type_variables=[variable.__name__ for variable in self.whole.variables],

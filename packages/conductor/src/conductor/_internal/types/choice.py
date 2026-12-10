@@ -11,11 +11,15 @@ question a saved run keeps declares its choices as ``Choices``, held to that rul
 Later, each value is checked against the choices. That second step compares JSON texts: ``choice_texts`` gives
 the text of each choice, ``pick_texts`` the text of each value picked, and ``check_one_of`` refuses a pick that
 isn't one of the choices. A message names the choices with ``choices_in_message``.
+
+A registry may give choices titles of its own (``registry.with_titles``), keyed by ``choice_key``. ``retitled_choices``
+puts them on, for what a host is shown only: the type keeps the choices it declares, and an ``Ask``'s own title for a
+choice wins over the registry's.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from enum import Enum
 from typing import Annotated, Any, cast
 
@@ -280,6 +284,33 @@ def choice_texts(choices: Iterable[Choice]) -> frozenset[str]:
     And ``{"a": 1, "b": 2}`` and ``{"b": 2, "a": 1}`` have the same text, since the keys are sorted.
     """
     return frozenset(canonical_json(choice.id) for choice in choices)
+
+
+def choice_key(choice_id: object) -> str:
+    """Returns the key a registry's titles name a choice by: a text id as it is, and any other id as its JSON text.
+
+    That is how a JSON object writes a key, so a host's titles can be kept in a JSON file. The choice ``"upper"`` is
+    keyed ``"upper"``, ``1`` is ``"1"`` and ``True`` is ``"true"``.
+    """
+    return choice_id if isinstance(choice_id, str) else canonical_json(choice_id)
+
+
+def retitled_choices(
+    choices: Iterable[Choice], titles: Mapping[str, str], own: Iterable[Choice]
+) -> tuple[Choice, ...]:
+    """Returns ``choices``, each with the title ``titles`` gives its key (``choice_key``), where the choice has the
+    title its type gives it.
+
+    ``own`` is the type's own choices. A choice titled otherwise, as an ``Ask`` may title it, keeps its title, since
+    the ``Ask`` is the more specific of the two.
+    """
+    own_titles = {choice_key(choice.id): choice.title for choice in own}
+    return tuple(
+        choice.model_copy(update={"title": titles[key]})
+        if (key := choice_key(choice.id)) in titles and choice.title == own_titles.get(key)
+        else choice
+        for choice in choices
+    )
 
 
 def pick_texts(written: Any, *, several: bool) -> list[str]:

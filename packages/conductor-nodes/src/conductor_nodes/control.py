@@ -1,4 +1,5 @@
-"""Nodes that send a value one way or another: ``control-decide``, ``control-switch`` and ``control-default``.
+"""Nodes that send a value one way or another: ``control-decide``, ``control-switch``, ``control-choose`` and
+``control-default``.
 
 ``control-decide`` and ``control-switch`` send their value down one of several outputs. Each output is a branch: its
 default is ``SKIPPED``. One branch gets the value and the others are skipped, so the nodes after them are skipped for
@@ -6,12 +7,15 @@ that call. You can wire several branches into one input. That node then takes th
 it, so you don't need a node to join the branches again.
 
 ``control-decide`` picks its branch by ``when``, a yes or no. It doesn't parse a condition. Another node works out
-the yes or no, and you wire it in: ``logic-equals``, ``logic-is-empty``, ``text-contains``, ``regex-match`` or
-``logic-not``.
+the yes or no, and you wire it in: ``logic-compare``, joined by ``logic-all`` or ``logic-any`` where there are
+several, or ``logic-not``.
 
-All three nodes pass ``value`` on, so it can be anything. ``control-default`` only checks whether it is ``None``.
-Its type is a type variable, and the outputs take the type of whatever is wired to it. Wire in an ``int`` from
-``text-length`` and the outputs are ``int`` too.
+``control-choose`` is no branch. It takes two values and gives one of them, by a yes or no. Wire the same yes or no
+into it and into a ``control-decide``, and each way gets a value of its own, such as a fixed text per way.
+
+``control-decide``, ``control-switch`` and ``control-default`` pass ``value`` on, so it can be anything.
+``control-default`` only checks whether it is ``None``. Its type is a type variable, and the outputs take the type of
+whatever is wired to it. Wire in an ``int`` from ``text-length`` and the outputs are ``int`` too.
 """
 
 from dataclasses import dataclass
@@ -88,6 +92,22 @@ def switch[T](value: T, case: str, cases: list[str]) -> dict[str, Any]:
     """
     taken = case if case in cases else _OTHER
     return {name: value if name == taken else SKIPPED for name in [*cases, _OTHER]}
+
+
+@registry.node(
+    "control-choose",
+    title="Choose",
+    description="Gives the first value when the switch is on, and the second when it is off.",
+    policy=Policy(costs_nothing=True),
+)
+def choose[T](when: bool, if_true: T, if_false: T) -> Annotated[T, Param(title="Chosen")]:
+    """Returns ``if_true`` when ``when`` is true, and ``if_false`` when it is false.
+
+    Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
+    makes it no branch: wire the outputs of a ``control-decide`` into it and it is always skipped. Give it values
+    from before the decision instead, such as a fixed text for each way.
+    """
+    return if_true if when else if_false
 
 
 @registry.node(
