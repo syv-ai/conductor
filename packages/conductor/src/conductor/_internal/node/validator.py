@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Mapping, Sequence
-from typing import Annotated, Any, TypedDict
+from types import MappingProxyType
+from typing import Annotated, Any, TypedDict, cast
 
 from annotated_types import Ge
 from pydantic import (
@@ -43,9 +44,16 @@ from pydantic import (
     StrictStr,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     with_config,
 )
-from pydantic_core import ErrorDetails, PydanticCustomError, SchemaValidator, core_schema
+from pydantic_core import (
+    ErrorDetails,
+    InitErrorDetails,
+    PydanticCustomError,
+    SchemaValidator,
+    core_schema,
+)
 
 from conductor._internal.base import (
     READ_BY_NAME,
@@ -75,8 +83,9 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, TitledTypeId
+from conductor._internal.types import NotBlank, TitledTypeId, choice_key
 
+from .describe import NodeTitles
 from .policy import Deprecation, Policy
 from .type import (
     FunctionDefinition,
@@ -411,14 +420,87 @@ def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     return extra
 
 
+def _titled_here(
+    titles: Mapping[str, NodeTitles], info: ValidationInfo
+) -> Mapping[str, NodeTitles]:
+    """Returns ``titles`` if every key in it names a node of the registry, or a port or a choice of that node.
+
+    ``info.context`` is the registry's nodes, by id. A port is named if any function version of the node declares
+    it, and a choice by its key (``choice_key``) if the type of one value of such a port offers it. A subgraph
+    declares no ports of its own: its ports are its graph's inputs and outputs.
+
+    Raises:
+        ValidationError: ``not_in_registry`` for every key that names nothing, at the key: ``[id, "[key]"]`` for a
+            node, ``[id, "inputs", name, "[key]"]`` for a port, and ``[..., "choices", key, "[key]"]`` for a choice.
+    """
+    nodes = cast("Mapping[str, NodeDefinition]", info.context)
+    faults: list[InitErrorDetails] = []
+
+    def refuse(loc: tuple[str, ...], message: str, **ctx: str) -> None:
+        faults.append(
+            {
+                "type": conductor_error("not_in_registry", message, ctx),
+                "loc": (*loc, "[key]"),
+                "input": loc[-1],
+            }
+        )
+
+    for node_id, node_titles in titles.items():
+        definition = nodes.get(node_id)
+        if definition is None:
+            refuse((node_id,), "'{key}' isn't the id of a node in the registry", key=node_id)
+            continue
+        declared = _declared_ports(definition)
+        named = {"inputs": node_titles.get("inputs", {}), "outputs": node_titles.get("outputs", {})}
+        for side, ports in named.items():
+            for name, port_titles in ports.items():
+                if name not in declared[side]:
+                    refuse(
+                        (node_id, side, name),
+                        "'{key}' isn't one of the {side} the node '{node}' declares",
+                        key=name,
+                        side=side,
+                        node=node_id,
+                    )
+                    continue
+                for key in port_titles.get("choices", {}):
+                    if key not in declared[side][name]:
+                        refuse(
+                            (node_id, side, name, "choices", key),
+                            "'{key}' isn't the id of a choice of '{port}' on the node '{node}'",
+                            key=key,
+                            port=name,
+                            node=node_id,
+                        )
+    if faults:
+        raise ValidationError.from_exception_data("titles", faults)
+    return titles
+
+
+def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, set[str]]]:
+    """Returns the ports the function versions of ``definition`` declare, by side (``"inputs"`` or ``"outputs"``)
+    and name, each with the keys of its choices (``choice_key``) across those versions."""
+    declared: dict[str, dict[str, set[str]]] = {"inputs": {}, "outputs": {}}
+    for version in definition.versions.values():
+        match version:
+            case FunctionDefinition():
+                for side, ports in (("inputs", version.inputs), ("outputs", version.outputs)):
+                    for name, port in ports.items():
+                        keys = declared[side].setdefault(name, set())
+                        keys.update(choice_key(choice.id) for choice in port.type.choices or ())
+            case SubgraphDefinition():
+                pass
+    return declared
+
+
 @with_config(ConfigDict(strict=True))
 class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
-    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, and a registry only
-    ``category``, ``tags``, ``extra`` and ``type_titles``. Each argument's default is in its caller's signature. The
-    id is a name, as a node's id in a graph record is, and the title and description are text a person reads, so
-    they aren't blank.
+    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
+    ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.retitle`` only ``titles``. Each argument's
+    default is in its caller's signature. The id is a name, as a node's id in a graph record is, and the title and
+    description are text a person reads, so they aren't blank.
     """
 
     id: Name
@@ -437,6 +519,7 @@ class DeclarationArguments(TypedDict, total=False):
     upgrade: Upgrade | None
     asks: bool
     type_titles: Mapping[TitledTypeId, NotBlank]
+    titles: Annotated[Mapping[StrictStr, NodeTitles], AfterValidator(_titled_here)]
 
 
 _DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)
@@ -449,8 +532,9 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
     ``extra={"when": date.today()}`` are refused where the node is declared, never later. ``extra`` is JSON a host is
     shown: its values are JSON values, and a number in it is finite. An ``Upgrade``'s own fields are held to its
     annotations too, so ``Upgrade(renamed_inputs=5)`` is refused here. The id is refused if it isn't a name
-    (``not_a_name``), and a title or description that is empty or only whitespace (``blank_text``). What the
-    arguments say together, such as whether ``replaces=`` names the same node, is checked after it, by the caller.
+    (``not_a_name``), and a title or description that is empty or only whitespace (``blank_text``). A key of a
+    registry's ``titles`` that names no node, port or choice of it is ``not_in_registry``. What the arguments say
+    together, such as whether ``replaces=`` names the same node, is checked after it, by the caller.
 
     Raises (when called):
         NodeDeclarationError: One ``invalid_declaration_argument``, with every fault in ``ctx.errors`` and in its
@@ -458,13 +542,21 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
             for a registry. Its text names the node's version, unless the version itself is unknown.
     """
 
-    def __init__(self, declared_with: str) -> None:
+    def __init__(
+        self,
+        declared_with: str,
+        *,
+        nodes: Mapping[str, NodeDefinition] = MappingProxyType({}),
+    ) -> None:
         """Builds the validator for one way of declaring.
 
         Args:
-            declared_with: ``"@node"``, ``"subgraph"`` or ``"NodeRegistry"``. The message starts with it.
+            declared_with: ``"@node"``, ``"subgraph"``, ``"NodeRegistry"`` or ``"registry.retitle"``. The message
+                starts with it.
+            nodes: The registry's nodes, by id, which each key of ``titles`` must name, or a port or a choice of.
         """
         self._declared_with = declared_with
+        self._nodes = nodes
 
     def __call__(self, arguments: Mapping[str, Any]) -> DeclarationArguments:
         """Checks ``arguments`` and returns them.
@@ -473,7 +565,7 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
             NodeDeclarationError: See the class.
         """
         try:
-            return _DECLARATION_ARGUMENTS.validate_python(dict(arguments))
+            return _DECLARATION_ARGUMENTS.validate_python(dict(arguments), context=self._nodes)
         except ValidationError as error:
             faults = [
                 {**fault, "loc": [argument, *fault["loc"]]}

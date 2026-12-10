@@ -23,11 +23,11 @@ from pydantic import MISSING, ConfigDict, JsonValue
 
 from conductor._internal.base import REQUIRED
 from conductor._internal.context import ContextParameter
-from conductor._internal.port import Port, PortDescription, ReturnShape
+from conductor._internal.port import Port, PortDescription, PortTitles, ReturnShape
 from conductor._internal.record import GraphRecord
 from conductor._internal.utils import qualified_name
 
-from .describe import NodeDescription
+from .describe import NodeDescription, NodeTitles
 from .policy import Deprecation, Policy
 from .running_calls import RunningCalls
 
@@ -416,3 +416,38 @@ def with_defaults(
         extra=MappingProxyType(merged_extra),
         replaces=replaces,
     )
+
+
+def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
+    """Returns ``definition`` with a registry's own words for it (``registry.retitle``).
+
+    The title and description ``titles`` gives replace the node's own. Each port it names gets its titles on top of
+    any it has (``Port.retitled``). Every older version it replaces is retitled the same way, each port where that
+    version declares it. A subgraph's ports are its graph's inputs and outputs, so only its title and description
+    are here.
+    """
+    title = titles.get("title", definition.title)
+    description = titles.get("description", definition.description)
+    replaces = None if definition.replaces is None else retitled(definition.replaces, titles)
+    match definition:
+        case FunctionDefinition():
+            return dataclasses.replace(
+                definition,
+                title=title,
+                description=description,
+                inputs=_retitled_ports(definition.inputs, titles.get("inputs", {})),
+                outputs=_retitled_ports(definition.outputs, titles.get("outputs", {})),
+                replaces=replaces,
+            )
+        case SubgraphDefinition():
+            return dataclasses.replace(
+                definition, title=title, description=description, replaces=replaces
+            )
+
+
+def _retitled_ports(ports: Mapping[str, Port], titles: Mapping[str, PortTitles]) -> dict[str, Port]:
+    """Returns ``ports``, each one ``titles`` names with those titles on top of its own."""
+    return {
+        name: port.retitled(titles[name]) if name in titles else port
+        for name, port in ports.items()
+    }

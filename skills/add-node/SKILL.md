@@ -86,7 +86,7 @@ assert registry["greet"] is greet
 
 - `@registry.node` takes the same arguments as `@node`, and adds the node to the registry.
 - Plain `@node` registers nothing. Add such nodes later with `registry.add(node_a, node_b)`.
-- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`.
+- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`. `registry.retitle({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` titles nodes already in the registry, their ports and their choices, in your own words, instead of declaring them again.
 - Two definitions under one id raise. `replace` and `remove` change one. `registry.filter(predicate)` gives a narrower registry.
 - `extra=` is your own JSON about a node: JSON values only, no tuple, date or `inf`. Conductor keeps it and never reads it. Every argument of `@node` is held to its signature's type where the node is declared (`invalid_declaration_argument`), so `tags=["text"]`, never `tags="text"`.
 
