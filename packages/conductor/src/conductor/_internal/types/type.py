@@ -1158,7 +1158,7 @@ def _holds_any(schema: CoreSchema) -> bool:
     A table is read by its row (``TABLE_ROW``) and not walked, since conductor reads a table's JSON form with ``any``
     schemas of its own, whatever its columns are.
     """
-    return any(_takes_any_itself(part) for part in parts_of(schema, _read_strictly_inside))
+    return any(_takes_any_itself(part) for part in parts_of(schema, _walked_by_takes_any))
 
 
 def _takes_any_itself(part: Mapping[str, Any]) -> bool:
@@ -1166,12 +1166,17 @@ def _takes_any_itself(part: Mapping[str, Any]) -> bool:
     ``_holds_any``. A table says it by its row."""
     if part["type"] in ("any", "function-plain") or _keeps_extra_fields(part):
         return True
-    if TABLE_ROW in (metadata := part.get("metadata", {})):
-        return Type(metadata[TABLE_ROW]).takes_any
+    if _is_table(part):
+        return Type(part["metadata"][TABLE_ROW]).takes_any
     return False
 
 
-def _read_strictly_inside(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
+def _is_table(part: Mapping[str, Any]) -> bool:
+    """Says whether a part of a core schema is a table's, which keeps its row in its metadata (``TABLE_ROW``)."""
+    return TABLE_ROW in part.get("metadata", {})
+
+
+def _walked_by_takes_any(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     """Returns the schemas inside one part of a core schema that ``_holds_any`` walks into.
 
     Of a ``lax-or-strict`` schema it is only the strict one. Of a table it is none, since its row says whether it
@@ -1179,7 +1184,7 @@ def _read_strictly_inside(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     """
     if part["type"] == "lax-or-strict":
         return (part["strict_schema"],)
-    if TABLE_ROW in part.get("metadata", {}):
+    if _is_table(part):
         return ()
     return (one for one, _ in schemas_in(part))
 
@@ -1374,7 +1379,12 @@ _PYTHON_NAME = {"decimal": "Decimal", "uuid": "UUID"}
 def _class_of(schema: Mapping[str, Any]) -> type | None:
     """Returns the class a member's schema names: a model's, dataclass's, ``TypedDict``'s or enum's own, or else the
     first class inside it, such as the class a ``Path``'s check asks a Python value to be an instance of, or a
-    table's row, or ``None``."""
+    table's row, or ``None``.
+
+    The walk (``parts_of``) follows a reference into the definitions written inside ``schema``. A member's schema has
+    none: ``_member`` looks a reference up before it asks, and pydantic writes a type's definitions around the whole
+    type, not inside a member. So for a member it finds the same class as a walk that never follows a reference.
+    """
     return next(
         (part["cls"] for part in parts_of(schema) if isinstance(part.get("cls"), type)), None
     )

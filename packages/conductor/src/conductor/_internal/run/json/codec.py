@@ -161,7 +161,7 @@ def _holds_a_model(schema: CoreSchema) -> bool:
     return any(part["type"] in HOSTS_OWN_CLASSES for part in parts_of(schema, _with_serialization))
 
 
-def _with_serialization(part: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _with_serialization(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     """Returns the schemas inside one part of a core schema that ``_holds_a_model`` walks into: every schema inside
     it (``schemas_in``), and the ``serialization`` schema it is written by, if it has one."""
     inside = [one for one, _ in schemas_in(part)]

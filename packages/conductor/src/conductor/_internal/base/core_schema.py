@@ -167,8 +167,9 @@ def parts_of(
     """Yields a core schema and every schema inside it, at any depth, following each reference once.
 
     The parts come depth first, in the order they are written: for the schema of ``list[int]``, the list and then
-    its ``int``. A ``definition-ref`` is yielded, and then the schema it names, from the ``definitions`` schema
-    around it. Each reference is followed only the first time, so a type that holds itself, like a tree, ends.
+    its ``int``. A ``definition-ref`` is yielded, and then the schema it names, from the ``definitions`` schemas met
+    so far. Each reference is followed only the first time it names a schema, so a type that holds itself, like a
+    tree, ends.
 
     A walk that asks whether any part matches, or which part matches first, reads the parts with ``any`` or
     ``next``, which stop at the first part that matches.
@@ -182,15 +183,15 @@ def parts_of(
     definitions: dict[str, Any] = {}
     followed: set[str] = set()
     # the parts still to yield, the next one last
-    waiting: list[Any] = [schema]
+    waiting: list[Mapping[str, Any]] = [schema]
     while waiting:
-        part = waiting.pop()
+        part: Any = waiting.pop()
         yield part
         if part["type"] == "definition-ref":
-            if part["schema_ref"] not in followed:
+            referred = looked_up(part, definitions)
+            if referred is not None and part["schema_ref"] not in followed:
                 followed.add(part["schema_ref"])
-                if (referred := looked_up(part, definitions)) is not None:
-                    waiting.append(referred)
+                waiting.append(referred)
             continue
         if part["type"] == "definitions":
             definitions.update(under_definitions(part)[1])
