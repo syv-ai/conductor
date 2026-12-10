@@ -4,11 +4,13 @@ A value given there is kept, at least partly, as its JSON, so ``graph.values_of`
 A node's own description reads the declared type, and a compiled graph's reads the type its edges made.
 """
 
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NamedTuple, TypedDict
 
 import pytest
 from conductor import Graph, Param, PortDescription, Series, Table, host_type, node
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler, JsonValue, with_config
+from pydantic.dataclasses import dataclass
+from pydantic_core import CoreSchema, core_schema
 
 from tests.test_core.nodes import registry_of
 
@@ -24,6 +26,45 @@ class Envelope(BaseModel):
     model_config = ConfigDict(frozen=True)
     to: str
     body: Any
+
+
+@host_type("takes-any-loose", title="Loose")
+class Loose(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="allow")
+    to: str
+
+
+@host_type("takes-any-typed-extra", title="Typed extra")
+class TypedExtra(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="allow")
+    __pydantic_extra__: dict[str, Document]
+    to: str
+
+
+@host_type("takes-any-loose-dataclass", title="Loose dataclass")
+@dataclass(frozen=True, config=ConfigDict(extra="allow"))
+class LooseDataclass:
+    to: str
+
+
+@with_config(ConfigDict(extra="allow"))
+class LooseLine(TypedDict):
+    text: str
+
+
+@host_type("takes-any-pair", title="Pair")
+class AnyPair(NamedTuple):
+    number: int
+    anything: Any
+
+
+@host_type("takes-any-passed", title="Passed")
+class Passed:
+    """A host class whose own schema is a plain validator that gives the value back as it is."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.no_info_plain_validator_function(lambda value: value)
 
 
 class Line(TypedDict):
@@ -62,6 +103,12 @@ def nested_any(
     bare_table: Table,
     table: Table[AnyLine],
     tables: list[Table[AnyLine]],
+    loose: Loose,
+    loose_items: list[Loose],
+    loose_dataclass: LooseDataclass,
+    loose_line: LooseLine,
+    named_tuple: AnyPair,
+    passed: Passed,
 ) -> int:
     return 0
 
@@ -74,6 +121,7 @@ def typed_kinds[B: Document | int](
     lines: Series[Line],
     table: Table[Line],
     bounded: B,
+    typed_extra: TypedExtra,
 ) -> int:
     return 0
 
@@ -150,3 +198,24 @@ def test_a_description_written_before_takes_any_reads_as_taking_none():
     del written["takes_any"]
 
     assert PortDescription.model_validate(written).takes_any is False
+
+
+@node("read-loose", title="Read loose", description="Reads a model that allows extra fields.")
+def read_loose(value: Loose) -> str:
+    return value.to
+
+
+def test_an_extra_fields_value_stays_json_where_takes_any_is_true():
+    record = {
+        "nodes": {
+            "r": {
+                "node": "read-loose",
+                "inputs": {"value": {"constant": {"to": "x", "more": {"id": "a"}}}},
+            }
+        },
+        "outputs": {"v": {"node": "r", "output": "result"}},
+    }
+    graph = Graph.compile(record, registry_of(read_loose))
+
+    assert graph.describe().nodes["r"].inputs[0].port.takes_any is True
+    assert list(graph.values_of(dict)) == [(("r", "value"), {"id": "a"})]

@@ -304,13 +304,13 @@ class Graph[C]:
 
         Values are found as compiling typed them, and compiling doesn't guess a type. So a constant given to an
         input whose compiled type takes any value stays, at least in part, the JSON the record holds: a ``dict``,
-        not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, or ``value: T``
-        where no edge into the node binds ``T``. Such an input's port in ``graph.describe()`` has ``takes_any``
-        true. So this isn't a complete list of the host's values: a host that relies on it checks or refuses the
-        constants of node inputs, and the defaults of graph inputs, whose compiled ``takes_any`` is true. A default
-        the node's function declares is the node's, not the graph's, so it isn't yielded. Nor is a value inside a table, since a table's columns
-        can't be a host's class. Only nodes that compiled are read, so the result is complete only for a graph with
-        no problems.
+        not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, a model that
+        allows extra fields, or ``value: T`` where no edge into the node binds ``T``. Such an input's port in
+        ``graph.describe()`` has ``takes_any`` true. So this isn't a complete list of the host's values: a host that
+        relies on it checks or refuses the constants of node inputs, and the defaults of graph inputs, whose compiled
+        ``takes_any`` is true. A default the node's function declares is the node's, not the graph's, so it isn't
+        yielded. Nor is a value inside a table, since a table's columns can't be a host's class. Only nodes that
+        compiled are read, so the result is complete only for a graph with no problems.
 
         It reads what the graph compiled, and never compiles again. It is a generator, so a host that stops at the
         first value found walks no further.

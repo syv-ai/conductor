@@ -684,8 +684,9 @@ class Type:
         variable no edge filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
         list's item, a dict's value, a tuple's or a union's member, a field of a ``TypedDict``, a model or a
         dataclass, a ``Series``' item and a table's column. ``dict[str, Any]`` and a bare ``list`` take any value,
-        and so does a bare ``Table``, whose columns may be anything. A type variable with a bound, ``T: Doc | int``,
-        reads as its bound and takes no value of any kind.
+        and so does a bare ``Table``, whose columns may be anything. A model, dataclass or ``TypedDict`` that allows
+        extra fields (``extra="allow"``) takes any value in them, unless it types them. A type variable with a bound,
+        ``T: Doc | int``, reads as its bound and takes no value of any kind.
 
         It reads the schema pydantic built (``_holds_any``), which is what really checks a value, so it reaches a
         host's own model and a class that builds its own schema.
@@ -1144,7 +1145,14 @@ def _holds_any(schema: CoreSchema) -> bool:
 
     Pydantic builds ``Any``, ``object``, a type variable read as ``Any`` and the values inside ``JsonValue`` as an
     ``any`` schema, which keeps a value as it is given. So the walk looks for one at any depth, the way ``_member``
-    reads ``Any``. A validator around an ``any`` schema counts too, since it may give the value back as it is.
+    reads ``Any``. A validator around an ``any`` schema counts too, since it may give the value back as it is, and so
+    does a host's plain validator (``function-plain``), which takes the value with no schema checking it first. Of a
+    schema that reads a value one way laxly and another strictly (``lax-or-strict``), only the strict way is walked,
+    since a constant, a default and a caller's input are read strictly (``read_as_argument``). So pydantic's lax
+    reading of an ``IPv4Address``, a plain validator, doesn't count.
+
+    A model, dataclass or ``TypedDict`` that allows extra fields (``extra="allow"``) keeps an extra field's value as
+    it is given, unless it types its extra fields (``__pydantic_extra__: dict[str, Doc]``), so it counts as well.
 
     A table is read by its row (``TABLE_ROW``) and not walked, since conductor reads a table's JSON form with ``any``
     schemas of its own, whatever its columns are.
@@ -1154,8 +1162,10 @@ def _holds_any(schema: CoreSchema) -> bool:
 
     def walk(part: Any) -> bool:
         kind = part["type"]
-        if kind == "any":
+        if kind in ("any", "function-plain") or _keeps_extra_fields(part):
             return True
+        if kind == "lax-or-strict":
+            return walk(part["strict_schema"])
         if TABLE_ROW in (metadata := part.get("metadata", {})):
             return Type(metadata[TABLE_ROW]).takes_any
         if kind == "definition-ref":
@@ -1169,6 +1179,23 @@ def _holds_any(schema: CoreSchema) -> bool:
         return any(walk(one) for one, _ in schemas_in(part))
 
     return walk(schema)
+
+
+def _keeps_extra_fields(schema: Mapping[str, Any]) -> bool:
+    """Says whether a core schema is a class that declares fields and keeps an extra field's value as it is given.
+
+    A model or a dataclass says ``extra="allow"`` in its config, and a ``TypedDict`` on itself. A model that types its
+    extra fields has an ``extras_schema`` in its fields' schema, which checks them, so it keeps no value as it is.
+    """
+    if schema["type"] not in _DECLARES_FIELDS:
+        return False
+    fields = schema.get("schema", {})
+    allowed = "allow" in (
+        schema.get("extra_behavior"),
+        fields.get("extra_behavior"),
+        schema.get("config", {}).get("extra_fields_behavior"),
+    )
+    return allowed and "extras_schema" not in schema and "extras_schema" not in fields
 
 
 def _field_or(held: tuple[str, str] | None, otherwise: str) -> str:
