@@ -13,6 +13,12 @@ plain message that starts with the method at fault, such as ``"update: wrote at 
 write only while the run is at the rev given"``. The runs it writes stay in the database, so don't point a serving
 worker at the same one.
 
+Each run's id is one the worker would make, a UUID as 32 hex digits, and each row and event is one the worker
+writes. So a store that reads a run's ``outcome`` as a ``RunOutcome`` passes. A store keyed by a UUID column passes
+when it gives each id back as it was written, in the 32-hex form, such as ``UUID(value).hex`` in Python or
+``replace(id::text, '-', '')`` in SQL. A plain cast to text, ``str(UUID)`` or ``uuid::text``, gives the hyphenated
+form, which fails.
+
 ``resume_here(worker, run_id)`` resumes a run in the test's own task, on the worker's store, until the run stops
 running. So a test whose store never commits, such as one inside a savepoint, can run a run end to end.
 
@@ -32,24 +38,27 @@ import dataclasses
 import inspect
 import json
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from conductor import GraphRecord
-from conductor.events import RunEnd
+from conductor import CallCount, Graph, NodeRegistry, Run, make_graph
+from conductor.events import NodeComplete, RunEnd, RunStart
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
 from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
 from conductor_providers.fastapi.store import (
+    ANY_WORKER,
+    HELD,
     RunChanges,
     RunStore,
     RunWrite,
     StoredRun,
     StoreFailedError,
     guarded,
+    new_run_id,
     refuse_an_update_without_an_event,
+    run_write,
 )
 from conductor_providers.fastapi.worker import Worker
 
@@ -65,25 +74,78 @@ _ROUNDS = 5
 _JSON_COLUMNS = frozenset({"graph", "metadata", "run", "state", "outcome"})
 
 
+#: The registry of the one node the checks' runs call, ``echo``.
+_ECHO = NodeRegistry()
+
+
+@_ECHO.node("echo", title="Echo", description="Gives its text back.")
+def _echo(text: str) -> str:
+    return text
+
+
+#: The graph the checks' runs are of, one ``echo`` node, so each row they write is one conductor itself writes.
+_GRAPH = Graph.compile(make_graph(_echo), _ECHO)
+
+
+def _echoing(text: str) -> Run[Any]:
+    """A new run of ``_GRAPH`` on ``text``, which its saved form keeps, so a large text makes a large ``run``."""
+    return _GRAPH.with_inputs({"text": text})
+
+
+#: A ``run_start`` event, as a run's stream writes it.
+_RUN_START = RunStart(waiting=()).model_dump_json()
+
+#: A ``run_end`` event of a run that completed, as a run's stream writes it.
+_RUN_END = RunEnd(status="complete").model_dump_json()
+
+
+def _node_complete(node: str) -> str:
+    """The ``node_complete`` event of ``node``'s one call, as a run's stream writes it."""
+    count = CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1)
+    return NodeComplete(loc=(node,), count=count).model_dump_json()
+
+
+#: The state of a run a cancel ended at once, as ``HostWrites.cancel`` writes a held or waiting one.
+_CANCELLED = RunState.new().cancelled_at_once()
+
+#: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
+_CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_dump_json()
+
+
+def _cancel(rev: int) -> RunWrite:
+    """The write, at ``rev``, that ends a held or waiting run cancelled at once, with its ``run_end``."""
+    return RunWrite(rev, run_write(rev, state=_CANCELLED).changes, _CANCELLED_END)
+
+
 def _new_run(
-    metadata: _Metadata, *, owner: str | None, lease_until: float | None, stopped: bool = False
+    metadata: _Metadata,
+    *,
+    owner: str | None,
+    lease_until: float | None,
+    text: str = "",
 ) -> StoredRun:
-    """A run like one the worker creates, under an id that starts ``check-run-store-``; ``stopped``, one that waits."""
-    state = RunState.new().model_copy(update={"status": "waiting" if stopped else "running"})
-    written: RunChanges = {
-        "run": '{"outcomes": {}}',
-        "status": state.status,
-        "state": state.model_dump_json(),
-        "outcome": RunOutcome(waiting=[], outputs=None, progress=None).model_dump_json(),
-        "owner": owner,
-        "lease_until": lease_until,
-    }
+    """A new run on ``text``, its columns as the worker writes them, under an id the worker would give it.
+
+    Args:
+        metadata: Its metadata.
+        owner: The worker that holds it.
+        lease_until: Until when the owner's lease holds.
+        text: The run's input.
+    """
+    run, state = _echoing(text), RunState.new()
+    written = run_write(
+        0,
+        state=state,
+        run=run.to_json(),
+        outcome=RunOutcome.of(run, state.status),
+        lease=(owner, lease_until),
+    )
     return StoredRun(
-        id=f"check-run-store-{uuid.uuid4().hex}",
-        graph=GraphRecord().model_dump_json(),
+        id=new_run_id(),
+        graph=_GRAPH.record.model_dump_json(),
         metadata=metadata.written,
         rev=0,
-        **written,
+        **written.changes,
     )
 
 
@@ -217,15 +279,14 @@ async def _sent_at_once(calls: list[Awaitable[bool]], sent: str, loses: str) -> 
 async def _created_runs_are_kept(store: RunStore, metadata: _Metadata) -> list[str]:
     """A run with a large text that isn't ASCII, an owner and a lease reads back as written, and so does one with
     neither. An id no run has reads as ``None``."""
-    held = dataclasses.replace(
-        _new_run(metadata, owner="worker-a", lease_until=time.time() + 3600.25),
-        run=json.dumps({"outcomes": {"x": "é" * 500_000}}),
+    held = _new_run(
+        metadata, owner="worker-a", lease_until=time.time() + 3600.25, text="é" * 500_000
     )
     found = []
     for run in (held, _new_run(metadata, owner=None, lease_until=None)):
         await guarded("create", store.create(run))
         found.append(await _read_back(store, run, "create", metadata))
-    if await guarded("get", store.get(f"check-run-store-{uuid.uuid4().hex}")) is not None:
+    if await guarded("get", store.get(new_run_id())) is not None:
         found.append(
             "get: gave a run for an id no run has; give None when there is no run by the id"
         )
@@ -242,25 +303,27 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: _Metadata) ->
     # each as get gives it, so a column create didn't keep is the check of create's to report
     read = [await guarded("get", store.get(each.id)) for each in created]
     run, beside = [found or each for found, each in zip(read, created, strict=True)]
-    writes: tuple[RunChanges, ...] = (
-        {
-            "run": json.dumps({"outcomes": {"y": "ü" * 200_000}}),
-            "status": "waiting",
-            "state": RunState.new().model_copy(update={"status": "waiting"}).model_dump_json(),
-            "outcome": '{"waiting": [], "outputs": null}',
-            "owner": None,
-            "lease_until": None,
-        },
-        {"owner": "worker-b", "lease_until": 7.75},
+    ended = _echoing("ü" * 200_000)
+    # each write as a function of the rev it is made at
+    writes: tuple[Callable[[int], RunWrite], ...] = (
+        # a run a cancel ends, as the worker writes it, with its run_end
+        lambda rev: run_write(
+            rev,
+            state=_CANCELLED,
+            run=ended.to_json(),
+            outcome=RunOutcome.of(ended, _CANCELLED.status),
+        ),
+        lambda rev: run_write(rev, lease=("worker-b", 7.75)),
     )
     not_written = (
         "update: gave False for a run at the rev it was given; write the changes and give True while the run is at "
         "the rev given"
     )
-    for changes in writes:
-        if not await guarded("update", store.update(run.id, run.rev, changes)):
+    for make in writes:
+        write = make(run.rev)
+        if not await guarded("update", store.update(run.id, write.rev, write.changes, write.event)):
             return [not_written]
-        run = dataclasses.replace(run, **changes, rev=run.rev + 1)
+        run = dataclasses.replace(run, **write.changes, rev=run.rev + 1)
         if fault := await _read_back(store, run, "update", metadata) or await _read_back(
             store, beside, "update", metadata
         ):
@@ -343,14 +406,16 @@ async def _events_are_numbered_and_kept_for_the_owner(
     other, run = (
         _new_run(metadata, owner=owner, lease_until=None) for owner in ("worker-b", "worker-a")
     )
-    stopped = _new_run(metadata, owner=None, lease_until=None, stopped=True)
-    for each in (other, run, stopped):
+    held = _new_run(metadata, owner=None, lease_until=None)
+    for each in (other, run, held):
         await guarded("create", store.create(each))
-    bodies = [
-        '{"type": "run_start"}',
-        '{"type": "node_complete", "node_id": "ü"}',
-        '{"type": "run_end"}',
-    ]
+    # held, then cancelled, as a cancel ends it: no owner, and its run_end
+    stopped = _cancel(held.rev)
+    if not await guarded(
+        "update", store.update(held.id, stopped.rev, stopped.changes, stopped.event)
+    ):
+        return []  # the check of update reports it
+    bodies = [_RUN_START, _node_complete("ü"), _RUN_END]
     added = [await guarded("add_event", store.add_event(other.id, "worker-b", bodies[0]))]
     added += [
         await guarded("add_event", store.add_event(run.id, "worker-a", body)) for body in bodies
@@ -375,10 +440,8 @@ async def _events_are_numbered_and_kept_for_the_owner(
         "the run's owner"
     )
     # by worker-a, which holds none of them now
-    for not_held in (run, other, stopped):
-        if await guarded(
-            "add_event", store.add_event(not_held.id, "worker-a", '{"type": "run_end"}')
-        ):
+    for not_held in (run, other, held):
+        if await guarded("add_event", store.add_event(not_held.id, "worker-a", _RUN_END)):
             return [by_another]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
         list(enumerate(bodies))
@@ -396,10 +459,10 @@ async def _the_owner_and_a_worker_that_lost_the_run_add_at_once(
     await guarded("create", store.create(run))
     bodies = []
     for number in range(_ROUNDS):
-        body = json.dumps({"type": "node_complete", "node_id": f"n{number}"})
+        body = _node_complete(f"n{number}")
         added = await _sent_at_once(
             [
-                guarded("add_event", store.add_event(run.id, "worker-a", '{"type": "run_end"}')),
+                guarded("add_event", store.add_event(run.id, "worker-a", _RUN_END)),
                 guarded("add_event", store.add_event(run.id, "worker-b", body)),
             ],
             "add_event by the run's owner and by a worker that lost it",
@@ -427,32 +490,29 @@ async def _an_update_with_an_event_writes_both_or_neither(
     run's ``rev``, on a row with no owner, as the worker writes a run's end. At an older ``rev`` it writes neither."""
     run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
     await guarded("create", store.create(run))
-    first, ended = '{"type": "run_start"}', '{"type": "run_end", "status": "failed"}'
-    if not await guarded("add_event", store.add_event(run.id, "worker-a", first)):
+    if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):
         return []  # the check of add_event reports it
     unheld: RunChanges = {"owner": None, "lease_until": None}
     if not await guarded("update", store.update(run.id, run.rev, unheld)) or await guarded(
         "update", store.update(run.id, run.rev, unheld)
     ):
         return []  # the check of update reports it
-    run = dataclasses.replace(run, **unheld, rev=run.rev + 1)
-    if not await guarded(
-        "update", store.update(run.id, run.rev, {"status": "failed", **unheld}, ended)
-    ):
+    stop = _cancel(run.rev + 1)
+    if not await guarded("update", store.update(run.id, stop.rev, stop.changes, stop.event)):
         return [
             "update: gave False for an update with an event at the run's rev; write the changes, append the event "
             "and give True while the run is at the rev given"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, first), (1, ended)]
+        [(0, _RUN_START), (1, _CANCELLED_END)]
     ):
         return [
             "update: an update with an event, at the run's rev, did not append the event numbered after the run's "
             "last; append it in the same statement or transaction as the write, whatever the row's owner"
         ]
     await guarded(
-        "update", store.update(run.id, run.rev, {"status": "complete"}, '{"type": "run_end"}')
-    )
+        "update", store.update(run.id, stop.rev, stop.changes, stop.event)
+    )  # again, at an old rev
     if len(await guarded("events", store.events(run.id, -1))) != 2:
         return [
             "update: appended the event of an update that was not written; append it only when the write lands, "
@@ -579,26 +639,22 @@ async def _writes_land_at_the_rows_rev(
     await guarded("create", store.create(created))
     # as get gives it, so a column create didn't keep is check_run_store's to report
     run = await guarded("get", store.get(created.id)) or created
-    held = RunState.new()
-    writes: tuple[RunChanges, ...] = (
+    held = _echoing("é" * 100_000)
+    # each write as a function of the rev it is made at
+    writes: tuple[Callable[[int], RunWrite], ...] = (
         # a run written held: no owner and no lease at all
-        {
-            "run": json.dumps({"outcomes": {"x": "é" * 100_000}}),
-            "status": held.status,
-            "state": held.model_dump_json(),
-            "owner": None,
-            "lease_until": None,
-        },
+        lambda rev: run_write(rev, state=RunState.new(), run=held.to_json(), lease=HELD),
         # an admit: a lease already out
-        {"owner": None, "lease_until": 0.0},
+        lambda rev: run_write(rev, lease=ANY_WORKER),
     )
-    for changes in writes:
-        if not await _applied(apply, run.id, RunWrite(run.rev, changes, None)):
+    for make in writes:
+        write = make(run.rev)
+        if not await _applied(apply, run.id, write):
             return [
                 "apply: gave False for a write at the run's rev; write the changes, move rev one on and give True "
                 "while the run is at the write's rev"
             ]
-        run = dataclasses.replace(run, **changes, rev=run.rev + 1)
+        run = dataclasses.replace(run, **write.changes, rev=run.rev + 1)
         if fault := await _read_back(store, run, "apply", metadata):
             return [fault]
     if await _applied(apply, run.id, RunWrite(run.rev - 1, {"owner": "worker-c"}, None)):
@@ -636,30 +692,22 @@ async def _an_event_lands_with_its_write(
     of a held or waiting run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
     run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
     await guarded("create", store.create(run))
-    first = '{"type": "run_start"}'
-    if not await guarded("add_event", store.add_event(run.id, "worker-a", first)):
+    if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):
         return []  # check_run_store reports it
-    cancelled = RunState.new().cancelled_at_once()
-    ended = RunEnd(status=cancelled.status, cause=cancelled.cause).model_dump_json()
-    stop: RunChanges = {
-        "status": cancelled.status,
-        "state": cancelled.model_dump_json(),
-        "owner": None,
-        "lease_until": None,
-    }
-    if not await _applied(apply, run.id, RunWrite(run.rev, stop, ended)):
+    stop = _cancel(run.rev)
+    if not await _applied(apply, run.id, stop):
         return [
             "apply: gave False for a write with an event at the run's rev; write the changes, insert the event and "
             "give True while the run is at the write's rev"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, first), (1, ended)]
+        [(0, _RUN_START), (1, _CANCELLED_END)]
     ):
         return [
             "apply: a write with an event, at the run's rev, did not append the event numbered after the run's "
             "last; insert it in the same transaction as the row, numbered as add_event numbers one"
         ]
-    await _applied(apply, run.id, RunWrite(run.rev, {"status": "complete"}, '{"type": "run_end"}'))
+    await _applied(apply, run.id, stop)  # again, at a rev the row has moved on from
     if len(await guarded("events", store.events(run.id, -1))) != 2:
         return [
             "apply: appended the event of a write that was not written; insert it only when the row is written, "

@@ -122,7 +122,7 @@ async def test_run_store(tmp_path: Path) -> None:
     assert await check_run_store(SqliteRunStore(str(tmp_path / "check.db"))) == []
 ```
 
-The check creates its runs with the metadata `{"user": "Zoë"}`. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
+The check creates its runs with the metadata `{"user": "Zoë"}`, under ids the worker would give them: a random UUID as 32 hex digits, such as `"9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b"`, which a UUID column takes as well as a text one. A store keyed by a UUID column must give each id back as it was written, in that 32-hex form, such as `UUID(value).hex` in Python or `replace(id::text, '-', '')` in SQL (a plain cast to text, `str(UUID)` or `uuid::text`, gives the hyphenated form): the worker finds a run by the id it wrote, and the check reports an id given back in another form. Each row it writes is one the worker writes, so a store that reads a run's `outcome` as a `RunOutcome`, as `WaitingSinceStore` below does, passes too. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
 
 ### Reading what waits
 

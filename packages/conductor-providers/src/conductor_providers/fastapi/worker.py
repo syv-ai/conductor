@@ -43,6 +43,7 @@ from conductor_providers.fastapi.store import (
     RunStore,
     RunWrite,
     StoredRun,
+    new_run_id,
     run_write,
 )
 from conductor_providers.fastapi.writes import HostWrites, new_run
@@ -265,7 +266,7 @@ class Worker(Generic[M, X]):
             graph,
             inputs,
             metadata,
-            run_id=uuid.uuid4().hex if run_id is None else run_id,
+            run_id=new_run_id() if run_id is None else run_id,
             previous=lends,
             start=start,
         )
@@ -347,7 +348,7 @@ class Worker(Generic[M, X]):
         """
         row = await self._row(run_id, allows)
         stored = await asyncio.to_thread(
-            self._writes.again, row.stored, inputs, metadata, run_id=uuid.uuid4().hex, start=start
+            self._writes.again, row.stored, inputs, metadata, run_id=new_run_id(), start=start
         )
         return self._view(await self._store.create(stored))
 
