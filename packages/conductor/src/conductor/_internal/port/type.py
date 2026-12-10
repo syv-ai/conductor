@@ -236,6 +236,7 @@ class Port:
             choices=choices,
             widget=None if widget is None else widget.model_dump(mode="json"),
             constant_only=self.param.constant_only is True,
+            takes_any=self.whole.takes_any,
             display=dict(self.display),
         )
 

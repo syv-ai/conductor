@@ -1430,6 +1430,7 @@ def test_an_any_input_has_a_json_form_before_anything_is_wired():
         "type_variables": [],
         "json_schema": {},
         "constant_only": False,
+        "takes_any": True,
         "loops": [],
     }
 
