@@ -81,8 +81,9 @@ class PortDescription(ConductorModel):
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least
             partly, as its JSON, and isn't made a host's class. That is ``Any``, ``object``, ``JsonValue`` or a type
             variable nothing fills in, at any depth of the type: ``dict[str, Any]``'s values, a model's field of
-            ``Any``, or the extra fields of a model that allows them. In a compiled graph's ``describe()`` it says what the edges made of the type, so ``value: T`` is
-            ``false`` where an edge binds ``T``. ``graph.values_of`` may not find a host's class in such a constant.
+            ``Any``, or the extra fields of a model that allows them. In a compiled graph's ``describe()`` it says what
+            the edges made of the type, so ``value: T`` is ``false`` where an edge binds ``T``. ``graph.values_of`` may
+            not find a host's class in such a constant.
             It is provisional.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
             each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes
