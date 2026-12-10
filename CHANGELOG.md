@@ -4,6 +4,15 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.3.0]
+
+- **`Worker(max_runs=None)` caps the runs one worker resumes at once (additive, provisional).** Several workers on one store, such as one per web replica, share the due runs instead of the first sweep taking them all. A full worker's sweep takes no more, and neither do its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run; a run left untaken stays due for another worker, or for this one, which sweeps at once when a slot frees. A sweep takes the run whose lease ran out longest ago first. `resume` on a full worker returns the run `running` and held by no worker, with no error. A value that isn't a whole number of 1 or more, a `bool` included, is a `ValueError` when the worker is made. `testing.resume_here` is not capped. `docs/serving-runs.md` says so under "Many workers".
+- **`checkpoint_every=0` gives a checkpoint after every outcome recorded (additive).** `run.stream(checkpoint_every=0)` and `Worker(checkpoint_every=0)` were refused as `invalid_limit_seconds`; 0 is now taken. Each checkpoint is the whole run, so `0` suits a few calls that cost money, not a long series of cheap ones. `timeout=0` is still refused, and a negative `checkpoint_every` is now refused as `greater_than_equal` rather than `greater_than`.
+- **`invalid_limit_seconds` has `ctx.must_be` (additive).** As `invalid_limit` has: what the limit takes, in words, which its message is made from.
+- **A stream makes no checkpoint while the last one waits to be taken (behaviour change).** Each `RunCheckpoint` is a copy of the whole run, and `run.stream` used to make and queue one for every due outcome, however far behind its host was, so a host that saved each one to a slow store got an ever longer queue of copies. Now, while the run goes on, no checkpoint is made until the host asks for the event after the last one, so a host that saves each in its loop gets the run as it is once the save is done. One that fell due meanwhile comes then, at the next outcome or within a moment while the run waits for a call. Once the run has stopped, every checkpoint is made. A host that keeps up sees the same events as before, and one that falls behind gets fewer checkpoints, each the newest. The worker writes each checkpoint before it asks for the next event, so a store slower than the run gets fewer, newer writes.
+- **`check_limits(*, max_items=None, timeout=None, checkpoint_every=None)` (additive, provisional).** It checks a run's limits as a run does, with no run, and raises the same `InvalidCallError` of `invalid_limit` or `invalid_limit_seconds`. A host that keeps limits in its own settings calls it at startup.
+- **`Worker` checks its settings when it is made (fix).** In 2.2 a value a run refuses, such as `checkpoint_every=-1` or `resume_timeout=0`, made a worker that then failed every run it resumed, and `lease=0` made its sweep and renewals spin. Now `max_items`, `checkpoint_every` and `resume_timeout` go through `check_limits`, which raises its `InvalidCallError` (a `ValueError` too), `resume_timeout` under the run's own name, `timeout`. `max_runs` must be a whole number of 1 or more, and `lease` and `poll` a finite number of seconds above 0, each a `ValueError`; a `bool` is none of these.
+
 ## [2.2.0]
 
 - **A host's own table can be the providers' store, and its contract says so (provisional).** `StoredRun`'s ten columns are what conductor reads and writes; the host owns the table. `metadata` may be a projection of the host's typed columns, if `get` and `expired` give back the JSON `create` was given. Once a run is `complete` or `declined`, its `run` may move to other storage if `get` still gives it back. Each `RunStore` method is one statement at READ COMMITTED, or the database's default where it has none: under SERIALIZABLE a lost race reaches the worker as `StoreFailedError` and the run waits for its lease. `docs/serving-runs.md` says so.
@@ -838,7 +847,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/syv-ai/conductor/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/syv-ai/conductor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/syv-ai/conductor/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1

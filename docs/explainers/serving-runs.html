@@ -940,8 +940,9 @@ async def race():
             return_exceptions=True,
         )
         store.log = None
-        for each in answered:
-            print("answered:", each.status if isinstance(each, RunView) else [p.type for p in each.problems])
+        # either worker can win, so the two answers are printed in a fixed order
+        for each in sorted(str(each.status if isinstance(each, RunView) else [p.type for p in each.problems]) for each in answered):
+            print("answered:", each)
         view = await until_stopped(one, view.id)
         print("ended:", view.status, view.outputs, "refused:", dict(view.refused))
 
@@ -952,8 +953,8 @@ asyncio.run(race())</pre>
       <pre class="out">  answer at rev 2: written
   answer at rev 2: refused, the row had moved on
   claim at rev 3: written
-answered: running
 answered: ['not_waiting']
+answered: running
 ended: complete {'result': True} refused: {}</pre>
       <p class="muted">Each answer loads the run on a thread before it writes, so either worker can win, even on one event loop. The winner's answer makes the run running for any worker, and the winner then claims it. The loser reads the row again before the claim lands: the run is running, but no worker holds it, so the loser acts on it at once, finds the question answered, and raises <code>not_waiting</code>, a 422 over HTTP. Read after the claim, it would queue its answer instead, for the run to refuse when its resume call ends. Either way: one answer given, one claim, one resume call, and the other answer refused. <code>check_run_store</code> sends updates at one <code>rev</code> at once, several times over, and fails a store that lets more than one through.</p>
     </div>
@@ -970,7 +971,7 @@ ended: complete {'result': True} refused: {}</pre>
     <p class="eyebrow">Many workers share one store</p>
     <h2 id="leases-h">A lease passes between two workers</h2>
     <p class="muted">While a worker resumes a run, it is the row's <code>owner</code> and keeps moving <code>lease_until</code> on. Every serving worker sweeps the store three times a lease for rows whose <code>lease_until</code> is past, and claims each at the <code>rev</code> it read. Pick what happens to worker A.</p>
-    <p class="muted">The leases and the sweep are internal. You set their pace with the <code>Worker</code>'s <code>lease=</code> (30 seconds by default), and how often a running run is saved with <a href="running-and-streaming.html#checkpoint"><code>checkpoint_every=</code></a> (5 seconds). What a host sees is a run that goes on after its worker shuts down or dies.</p>
+    <p class="muted">The leases and the sweep are internal. You set their pace with the <code>Worker</code>'s <code>lease=</code> (30 seconds by default), and how often a running run is saved with <a href="running-and-streaming.html#checkpoint"><code>checkpoint_every=</code></a> (5 seconds; <code>0</code> after every outcome recorded). <code>max_runs=</code> caps the runs one worker resumes at once, so workers on several replicas share them. What a host sees is a run that goes on after its worker shuts down or dies.</p>
   </div>
     <div class="tabs" id="scen" role="group" aria-label="What happens to worker A"></div>
       <div class="stage-text" id="lease-text" aria-live="polite"></div>

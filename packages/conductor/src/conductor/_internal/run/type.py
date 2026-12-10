@@ -241,12 +241,15 @@ class Run[C]:
           ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it wins.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often while calls return, and one
           more when the stream stops with calls still on threads. If the process dies, a host that saves each
-          checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint.
+          checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
+          checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
+          suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
+          is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:
             InvalidCallError: Whatever ``resume`` raises, ``invalid_limit_seconds`` if ``checkpoint_every`` isn't a
-                number of seconds above 0, and ``invalid_limit`` if ``hand_back`` isn't an ``asyncio.Event``. All are
-                raised at this call, before any event.
+                number of seconds of 0 or more, and ``invalid_limit`` if ``hand_back`` isn't an ``asyncio.Event``.
+                All are raised at this call, before any event.
         """
         limits = LimitsValidator()(
             {
@@ -269,6 +272,7 @@ class Run[C]:
         context: C | None,
         emit: Callable[[EventBase], None] | None,
         stop: Callable[[], LastResume] | None,
+        checkpoint_waits: Callable[[], bool] | None = None,
         checkpoint_every: float | None = None,
         only_costs_nothing: bool = False,
     ) -> Run[C]:
@@ -282,7 +286,11 @@ class Run[C]:
             context: The run's context, given to each node that takes it.
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
-            checkpoint_every: The fewest seconds between two checkpoints. ``None`` means no checkpoints.
+            checkpoint_waits: Says whether the last checkpoint still waits for the host to take it, for ``stream``.
+                While it does, no checkpoint is made until the scheduler stops; from then on, every one is.
+            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
+                recorded.
+                ``None`` means no checkpoints.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``. Every call of
                 any other node is treated as not ready.
 
@@ -299,7 +307,7 @@ class Run[C]:
         nodes = self.graph._blueprint.function_nodes
         complete_before = self._complete_nodes
         node_events: NodeEvents | None = None
-        checkpoint: Callable[[LastResume], None] | None = None
+        checkpoint: Callable[[LastResume], bool] | None = None
         if emit is not None:
             emit(RunStart(waiting=tuple(self.waiting)))
             node_events = NodeEvents(emit, outcomes, complete_before)
@@ -308,7 +316,10 @@ class Run[C]:
 
                 # A checkpoint lists the nodes announced complete so far, so a run read back from it doesn't
                 # announce them again.
-                def checkpoint(stopped: LastResume) -> None:
+                def checkpoint(stopped: LastResume) -> bool:
+                    # a copy costs the whole run, so none is made while the last one waits to be taken
+                    if stopped is None and checkpoint_waits is not None and checkpoint_waits():
+                        return False
                     saved = dataclasses.replace(
                         self,
                         _outcomes=outcomes.copy(),
@@ -319,6 +330,7 @@ class Run[C]:
                         ),
                     )
                     listener(with_run(RunCheckpoint(), saved))
+                    return True
 
         stopped: LastResume
         if self.status == "declined":
