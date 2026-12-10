@@ -19,9 +19,10 @@ from uuid import UUID
 
 import pytest
 from conductor import GraphRecord, NodeRegistry
+from conductor.events import Event
 from conductor_providers.fastapi import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
 from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 from pytest import MonkeyPatch
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
@@ -175,16 +176,20 @@ async def test_a_store_that_writes_its_json_another_way_passes() -> None:
 
 class _ReadsEachRowAsTyped(MemoryStore):
     """Keys its runs by a UUID column and reads each row it writes through conductor's own types, as a host's typed
-    store does: a ``graph`` as a ``GraphRecord``, an ``outcome`` as a ``RunOutcome``. Each raises for a value it
-    can't read, as the database or the model does."""
+    store does: a ``graph`` as a ``GraphRecord``, an ``outcome`` as a ``RunOutcome``, an event as an ``Event``. Each
+    raises for a value it can't read, as the database or the model does."""
 
-    @staticmethod
-    def _read(run_id: str, changes: Mapping[str, object]) -> None:
+    _EVENT = TypeAdapter(Event)
+
+    @classmethod
+    def _read(cls, run_id: str, changes: Mapping[str, object], event: str | None = None) -> None:
         UUID(run_id)
         if "graph" in changes:
             GraphRecord.model_validate_json(str(changes["graph"]))
         if "outcome" in changes:
             RunOutcome.model_validate_json(str(changes["outcome"]))
+        if event is not None:
+            cls._EVENT.validate_json(event)
 
     async def create(self, run: StoredRun) -> None:
         self._read(run.id, dataclasses.asdict(run))
@@ -195,12 +200,16 @@ class _ReadsEachRowAsTyped(MemoryStore):
         return await super().get(run_id)
 
     def apply(self, run_id: str, write: RunWrite) -> bool:
-        self._read(run_id, write.changes)
+        self._read(run_id, write.changes, write.event)
         return super().apply(run_id, write)
+
+    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+        self._read(run_id, {}, body)
+        return await super().add_event(run_id, owner, body)
 
 
 async def test_a_store_that_reads_each_row_as_typed_passes_both_checks() -> None:
-    """Every id the checks make is a UUID, and every row they write is one conductor itself writes."""
+    """Every id the checks make is a UUID, and every row and event they write is one conductor itself writes."""
     store = _ReadsEachRowAsTyped()
 
     assert await check_run_store(store) == []
