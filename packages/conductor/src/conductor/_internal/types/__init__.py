@@ -56,11 +56,12 @@ from .host_type import NAMES, NotBlank, TitledTypeId, host_type, is_declared
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import read_as_argument, read_as_output, written_as_json
-from .type import UNTYPED, Type, TypeRefusal, json_by_its_class
+from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class
 
 __all__ = [
     "NAMES",
     "SIZED",
+    "TABLE_ROW",
     "UNTYPED",
     "Choice",
     "Choices",

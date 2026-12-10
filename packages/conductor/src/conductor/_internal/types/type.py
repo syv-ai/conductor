@@ -106,6 +106,11 @@ _CONTAINERS = (list, dict, tuple, set, frozenset)
 #: ``TableType``.
 _KINDS: dict[Any, type[Type]] = {}
 
+#: The key of a table's core schema metadata that keeps its row type: the ``TypedDict`` ``R`` of ``Table[R]``, or
+#: ``Any`` for a bare ``Table``. ``Type.takes_any`` reads a table by its row, since the schema that reads a table's
+#: JSON form takes any value in places of its own.
+TABLE_ROW = "conductor_table_row"
+
 
 def _made_key(hint: Any) -> tuple[Any, ...]:
     """Returns the key ``Type`` keeps the ``Type`` of ``hint`` by: its class, itself, and its arguments in order.
@@ -670,6 +675,24 @@ class Type:
             return {}
 
     @functools.cached_property
+    def takes_any(self) -> bool:
+        """Whether some part of the type takes any value, so a value given there is kept, at least partly, as its
+        JSON.
+
+        A constant ``{"id": "a"}`` on an input of ``Any`` stays that ``dict``, where on an input of a host's model
+        ``Doc`` it becomes a ``Doc``. ``Any``, ``object`` and ``JsonValue`` take any value, and so does a type
+        variable no edge filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
+        list's item, a dict's value, a tuple's or a union's member, a field of a ``TypedDict``, a model or a
+        dataclass, a ``Series``' item and a table's column. ``dict[str, Any]`` and a bare ``list`` take any value,
+        and so does a bare ``Table``, whose columns may be anything. A type variable with a bound, ``T: Doc | int``,
+        reads as its bound and takes no value of any kind.
+
+        It reads the schema pydantic built (``_holds_any``), which is what really checks a value, so it reaches a
+        host's own model and a class that builds its own schema.
+        """
+        return _holds_any(self.schema)
+
+    @functools.cached_property
     def choices(self) -> tuple[Choice, ...] | None:
         """The choices the type takes, if it names any, or ``None``.
 
@@ -1114,6 +1137,38 @@ def _check_built(schema: CoreSchema) -> None:
             walk(one, _in_field(held, field), _in_field(as_text, field))
 
     walk(schema, None, None)
+
+
+def _holds_any(schema: CoreSchema) -> bool:
+    """Says whether a type's core schema takes any value somewhere inside it, for ``Type.takes_any``.
+
+    Pydantic builds ``Any``, ``object``, a type variable read as ``Any`` and the values inside ``JsonValue`` as an
+    ``any`` schema, which keeps a value as it is given. So the walk looks for one at any depth, the way ``_member``
+    reads ``Any``. A validator around an ``any`` schema counts too, since it may give the value back as it is.
+
+    A table is read by its row (``TABLE_ROW``) and not walked, since conductor reads a table's JSON form with ``any``
+    schemas of its own, whatever its columns are.
+    """
+    definitions: dict[str, Any] = {}
+    walked: set[str] = set()
+
+    def walk(part: Any) -> bool:
+        kind = part["type"]
+        if kind == "any":
+            return True
+        if TABLE_ROW in (metadata := part.get("metadata", {})):
+            return Type(metadata[TABLE_ROW]).takes_any
+        if kind == "definition-ref":
+            if part["schema_ref"] in walked:
+                return False
+            walked.add(part["schema_ref"])
+            referred = looked_up(part, definitions)
+            return referred is not None and walk(referred)
+        if kind == "definitions":
+            definitions.update(under_definitions(part)[1])
+        return any(walk(one) for one, _ in schemas_in(part))
+
+    return walk(schema)
 
 
 def _field_or(held: tuple[str, str] | None, otherwise: str) -> str:

@@ -78,6 +78,12 @@ class PortDescription(ConductorModel):
             gave it, and the registry's own title for it, if ``registry.with_titles`` gives one.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
+        takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least
+            partly, as its JSON, and isn't made a host's class. That is ``Any``, ``object``, ``JsonValue`` or a type
+            variable nothing fills in, at any depth of the type: ``dict[str, Any]``'s values, or a model's field of
+            ``Any``. In a compiled graph's ``describe()`` it says what the edges made of the type, so ``value: T`` is
+            ``false`` where an edge binds ``T``. ``graph.values_of`` doesn't find a host's class in such a constant.
+            It is provisional.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
             each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes
             last. Empty for every other port.
@@ -105,6 +111,7 @@ class PortDescription(ConductorModel):
     choices: tuple[Choice, ...] | None = None
     widget: dict[str, object] | None = None
     constant_only: bool = False
+    takes_any: bool = False
     loops: list[str] = []
     display: dict[str, JsonValue] = Field(
         default_factory=dict, exclude_if=lambda display: not display
