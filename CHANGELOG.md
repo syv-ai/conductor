@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.3.0]
+
 - **`Worker(max_runs=None)` caps the runs one worker resumes at once (additive, provisional).** Several workers on one store, such as one per web replica, share the due runs instead of the first sweep taking them all. A full worker's sweep takes no more, and neither do its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run; a run left untaken stays due for another worker, or for this one, which sweeps at once when a slot frees. A sweep takes the run whose lease ran out longest ago first. `resume` on a full worker returns the run `running` and held by no worker, with no error. A value that isn't a whole number of 1 or more, a `bool` included, is a `ValueError` when the worker is made. `testing.resume_here` is not capped. `docs/serving-runs.md` says so under "Many workers".
 - **`checkpoint_every=0` gives a checkpoint after every outcome recorded (additive).** `run.stream(checkpoint_every=0)` and `Worker(checkpoint_every=0)` were refused as `invalid_limit_seconds`; 0 is now taken. Each checkpoint is the whole run, so `0` suits a few calls that cost money, not a long series of cheap ones. `timeout=0` is still refused, and a negative `checkpoint_every` is now refused as `greater_than_equal` rather than `greater_than`.
 - **`invalid_limit_seconds` has `ctx.must_be` (additive).** As `invalid_limit` has: what the limit takes, in words, which its message is made from.
@@ -845,7 +847,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/syv-ai/conductor/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/syv-ai/conductor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/syv-ai/conductor/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/syv-ai/conductor/compare/v2.0.0...v2.0.1
