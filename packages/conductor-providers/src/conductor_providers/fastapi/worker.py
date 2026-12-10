@@ -670,9 +670,9 @@ class Worker(Generic[M, X]):
 
         A worker that has never served raises ``RuntimeError`` from any call that would resume a run here, since it
         would hand no run back and take over none: a ``resume``, an ``answer`` to a run that isn't running, a
-        ``cancel`` of a running run that no worker holds yet, or an ``admit``. The calls that only write to the store (``create``, ``again``,
-        ``decline``, and ``answer``, ``cancel`` and ``admit`` with ``resume=False``) don't raise, and a serving
-        worker's sweep starts the run later. One that served and left takes such a call and hands the run back at
+        ``cancel`` of a running run that no worker holds yet, or an ``admit``. The calls that only write to the store
+        (``create``, ``again``, ``decline``, and ``answer``, ``cancel`` and ``admit`` with ``resume=False``) don't
+        raise, and a serving worker's sweep starts the run later. One that served and left takes such a call and hands the run back at
         once. A server with ``run_router`` starts serving when FastAPI starts it, and FastAPI's ``TestClient``
         starts it only inside ``with TestClient(app) as client:``.
 

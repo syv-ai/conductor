@@ -2419,11 +2419,11 @@ async def test_a_cancel_sent_as_a_resume_call_ends_cancels_the_one_an_answer_que
         assert (await store.ended(run_id)).status == "complete"
 
 
-async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_end_keeps_the_run_running_to_end_cancelled() -> (
+async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_end_ends_the_run_cancelled_in_that_write() -> (
     None
 ):
-    """A run that ends ``waiting`` after a cancel was asked, without hearing it, stays running, and the next resume
-    call ends it ``cancelled`` before calling any node, with its question still waiting."""
+    """A run that ends ``waiting`` after a cancel was asked, without hearing it, ends ``cancelled`` in the write of
+    that end, with its question still waiting: no resume call is made only to end it."""
     registry, graph, gate, inputs, _ = asking()
 
     class LandsFirst(MemoryStore):
@@ -2450,12 +2450,14 @@ async def test_a_cancel_that_lands_just_before_a_resume_call_writes_its_waiting_
     run_ends = [
         event["status"] for event in await store.stored_events(run_id) if event["type"] == "run_end"
     ]
-    assert (ended.status, len(ended.waiting), run_ends) == (
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type, len(ended.waiting), run_ends) == (
         "cancelled",
+        "run_cancelled",
         1,
-        ["waiting", "cancelled"],
+        ["cancelled"],
     )
-    assert await _resume_calls(store, run_id) == 2
+    assert await _resume_calls(store, run_id) == 1
 
 
 @pytest.mark.parametrize("meanwhile", ["declined", "taken"])

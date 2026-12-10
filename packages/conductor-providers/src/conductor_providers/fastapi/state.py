@@ -265,12 +265,13 @@ class RunState(BaseModel):
         waits again on the next resume.
 
         Else a run that takes any answer is running again, for the worker to resume at once. A cancel asked that the
-        run didn't end on then stays asked, and ends the next resume call before any node call. So does one asked of
-        a run that ends ``waiting``. A run that completes with a cancel asked ends ``cancelled``. The cancel came
-        before the run's end was written, so the run ends as the cancel's answer said it would, even though its last
-        calls were made: another worker hears a cancel only at its next checkpoint or lease renewal. Every call's
-        outcome is kept, so a resume makes no call and completes the run. Like any row that isn't complete, it shows
-        no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
+        run didn't end on then stays asked, and ends the next resume call before any node call. A run that ends
+        ``waiting`` or completes with a cancel asked ends ``cancelled`` here, as a cancel of a waiting run that no
+        worker holds does, so no resume call is made only to end it. The cancel came before the run's end was
+        written, so the run ends as the cancel's answer said it would, even though its last calls were made: another
+        worker hears a cancel only at its next checkpoint or lease renewal. Its questions still wait, and every
+        call's outcome is kept, so a resume makes no call and completes a run that completed. Like any row that isn't
+        complete, it shows no outputs until then. A run that ended early keeps how it ended, and any other cancel is cleared.
 
         The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
         to never shows as waiting, also while the run is running again.
@@ -295,9 +296,9 @@ class RunState(BaseModel):
             status, why, cancel_asked = given.status, given.cause, False
         elif cause is not None or given is None:
             status, why, cancel_asked = "failed", cause, False
-        elif taken or (unheard and given.status == "waiting"):
+        elif taken:
             status, why, cancel_asked = "running", None, unheard
-        elif unheard and given.status == "complete":
+        elif unheard and given.status in ("waiting", "complete"):
             status, why, cancel_asked = "cancelled", _RUN_CANCELLED(), False
         else:
             status, why, cancel_asked = given.status, given.cause, False
