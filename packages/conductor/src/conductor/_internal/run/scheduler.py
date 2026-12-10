@@ -405,7 +405,12 @@ class Scheduler:
                         break
                 else:
                     self._wait()
-                    if (checkpoints := self.checkpoints) is not None and checkpoints.owed:
+                    # only while the run goes on: once it stops, the checkpoint below is the one made
+                    if (
+                        self.going
+                        and (checkpoints := self.checkpoints) is not None
+                        and checkpoints.owed
+                    ):
                         self._checkpoint(checkpoints)
             # Checkpoint now, since the process may die before the attempts on threads are back.
             if self.checkpoints is not None and self.running:

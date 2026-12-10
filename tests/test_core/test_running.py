@@ -2460,6 +2460,32 @@ def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not
     assert any(kept == 2 and at < 0.5 for at, kept in seen), seen
 
 
+def test_a_run_that_fails_while_a_checkpoint_is_owed_yields_one_failed_checkpoint_before_the_long_call_is_back():
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=4))
+    def paid(n: int) -> int:
+        time.sleep([0.01, 0.02, 0.03, 0.6][n])
+        if n == 2:
+            raise RuntimeError("boom")
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def checkpoints() -> list[tuple[str, bool]]:
+        seen = []
+        async for event in graph.with_inputs({"n": [0, 1, 2, 3]}).stream(checkpoint_every=0):
+            if event.type == "run_checkpoint":
+                results = event.run.results["paid"]["result"] or []
+                seen.append((event.run.status, len(results) == 4 and results[3] is not None))
+                await asyncio.sleep(0.05)  # the save, while the quick calls come back and one fails
+        return seen
+
+    seen = _bounded(checkpoints())
+    # (status, whether the long call is back): the run fails once, before the long call is back
+    assert [status for status, long_call_back in seen if not long_call_back].count("failed") == 1, (
+        seen
+    )
+
+
 def test_the_checkpoint_made_as_a_run_stops_with_calls_on_threads_comes_though_another_waits_to_be_taken():
     calls: list[int] = []
     llm = _counting_llm(calls, 0.3)
