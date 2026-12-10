@@ -2410,6 +2410,82 @@ def test_a_host_that_falls_behind_gets_fewer_checkpoints_each_with_the_run_as_it
     assert len(kept) < 50 and kept == sorted(kept)
 
 
+def test_a_host_that_saves_each_checkpoint_in_its_loop_gets_the_run_as_it_is_once_the_save_is_done():
+    calls: list[int] = []
+
+    @node("step", title="Step", description="For a test.")
+    def step(n: int) -> int:
+        time.sleep(0.01)
+        calls.append(n)
+        return n
+
+    graph = Graph.compile(make_graph(numbers, step), registry_of(numbers, step))
+
+    async def kept_and_called() -> list[tuple[int, int]]:
+        seen = []
+        async for event in graph.with_inputs({"n": list(range(30))}).stream(checkpoint_every=0):
+            if event.type == "run_checkpoint":
+                kept = sum(r is not None for r in event.run.results["step"]["result"] or [])
+                await asyncio.sleep(0.05)  # the save
+                seen.append((kept, len(calls)))
+        return seen
+
+    seen = _bounded(kept_and_called())
+    # each checkpoint is made once the last save is done, so it has what was called by then, give or take the call
+    # whose outcome was being written
+    assert len(seen) > 2
+    for (_, called_by_the_end_of_a_save), (kept_by_the_next, _) in zip(seen, seen[1:]):
+        assert kept_by_the_next >= called_by_the_end_of_a_save - 1
+
+
+def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not_after_it():
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=3))
+    def paid(n: int) -> int:
+        time.sleep([0.01, 0.02, 1.0][n])
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def saved() -> list[tuple[float, int]]:
+        started, seen = time.monotonic(), []
+        async for event in graph.with_inputs({"n": [0, 1, 2]}).stream(checkpoint_every=0):
+            if event.type == "run_checkpoint":
+                kept = sum(r is not None for r in event.run.results["paid"]["result"] or [])
+                await asyncio.sleep(0.05)  # the save, during which both quick calls come back
+                seen.append((time.monotonic() - started, kept))
+        return seen
+
+    seen = _bounded(saved())
+    # both quick outcomes are saved well before the long call is back, at a second
+    assert any(kept == 2 and at < 0.5 for at, kept in seen), seen
+
+
+def test_a_run_that_fails_while_a_checkpoint_is_owed_yields_one_failed_checkpoint_before_the_long_call_is_back():
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=4))
+    def paid(n: int) -> int:
+        time.sleep([0.01, 0.02, 0.03, 0.6][n])
+        if n == 2:
+            raise RuntimeError("boom")
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def checkpoints() -> list[tuple[str, bool]]:
+        seen = []
+        async for event in graph.with_inputs({"n": [0, 1, 2, 3]}).stream(checkpoint_every=0):
+            if event.type == "run_checkpoint":
+                results = event.run.results["paid"]["result"] or []
+                seen.append((event.run.status, len(results) == 4 and results[3] is not None))
+                await asyncio.sleep(0.05)  # the save, while the quick calls come back and one fails
+        return seen
+
+    seen = _bounded(checkpoints())
+    # (status, whether the long call is back): the run fails once, before the long call is back
+    assert [status for status, long_call_back in seen if not long_call_back].count("failed") == 1, (
+        seen
+    )
+
+
 def test_the_checkpoint_made_as_a_run_stops_with_calls_on_threads_comes_though_another_waits_to_be_taken():
     calls: list[int] = []
     llm = _counting_llm(calls, 0.3)
@@ -2742,8 +2818,10 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
         ]
 
     taken = _bounded(checkpoints())
-    # every outcome is reused at once, faster than the host takes each checkpoint, so some are never made
-    assert taken and calls == []
+    kept = [sum(r is not None for r in run.results["llm"]["result"] or []) for run in taken]
+    # every outcome is reused at once, faster than the host takes each checkpoint, so some are never made; one
+    # is made while the reuse goes on
+    assert any(0 < each < 300 for each in kept) and calls == []
     for snapshot in taken:
         assert Run.from_json(snapshot.to_json(), graph).resume().results == first.results
     assert calls == []
