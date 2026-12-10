@@ -37,7 +37,7 @@ from conductor._internal.node import (
     NodeDefinition,
     SubgraphDefinition,
 )
-from conductor._internal.port import Port
+from conductor._internal.port import Port, PortTitles
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
     PORT_LABELS,
@@ -49,7 +49,7 @@ from conductor._internal.record import (
     NodeRecord,
     SourcesEntry,
 )
-from conductor._internal.types import Param
+from conductor._internal.types import Param, choice_key
 
 from .branches import conflicting_edges, required_branches
 from .edge_types import (
@@ -790,7 +790,8 @@ def _graph_port(
 
     It has the first port's type and widget, so it reads and writes the same values. Its title is the record's,
     when the record gives one. Otherwise it is the title the ports behind it agree on, and none when they don't, so
-    an editor shows the name. Its description follows the same rule. Say ``shout`` and ``whisper`` take the graph
+    an editor shows the name. Its description follows the same rule. So does each choice's title, which a registry
+    may give (``registry.with_titles``): the one every port behind it shows, or else the type's own. Say ``shout`` and ``whisper`` take the graph
     input ``line``, titled "Line" and "Text". The graph input has no title, unless the record gives it one, as in
     ``{"title": "Text"}``. Had both been titled "Line", it would be "Line". The record's ``display`` is passed on as
     it is.
@@ -802,8 +803,17 @@ def _graph_port(
         declared: What the record declares for the graph input or output.
     """
     first = behind[0]
-    titles = {port.param.title for port in behind}
-    descriptions = {port.param.description for port in behind}
+    shown_choices = [
+        {choice_key(choice.id): choice.title for choice in port.description.choices or ()}
+        for port in behind
+    ]
+    choice_titles = {
+        key: title
+        for key, title in shown_choices[0].items()
+        if all(shown.get(key) == title for shown in shown_choices)
+    }
+    titles = {port.description.title for port in behind}
+    descriptions = {port.description.description for port in behind}
     shown = Param(
         title=declared.title or (titles.pop() if len(titles) == 1 else None),
         description=declared.description
@@ -816,6 +826,7 @@ def _graph_port(
         default,
         is_output=first.is_output,
         display=declared.display,
+        titles=PortTitles(choices=choice_titles),
     )
 
 
@@ -824,14 +835,17 @@ def _same_graph_input(first: Port, other: Port) -> bool:
 
     ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor do what
     only a person reads or the host keeps (``PORT_LABELS``): a title, a description and a subgraph record's
-    ``display``.
+    ``display``. Nor do the titles of the choices, which a registry may give anew (``registry.with_titles``): the
+    choices themselves are in the hint.
 
     Args:
         first: The first input that takes the graph input.
         other: One more input that takes it.
     """
     shown, shown_again = (
-        port.description.model_dump(exclude={"name", "default", "required", *PORT_LABELS})
+        port.description.model_dump(
+            exclude={"name", "default", "required", "choices", *PORT_LABELS}
+        )
         for port in (first, other)
     )
     return first.whole.hint == other.whole.hint and shown == shown_again

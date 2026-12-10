@@ -1,14 +1,37 @@
-"""``PortDescription``, one input or output of a node as JSON, for an editor to show."""
+"""``PortDescription``, one input or output of a node as JSON, for an editor to show, and ``PortTitles``, a
+host's own words for it."""
 
 from __future__ import annotations
 
-from typing import Self
+from collections.abc import Mapping
+from typing import Self, TypedDict
 
-from pydantic import MISSING, Field, JsonValue, model_validator
+from pydantic import MISSING, ConfigDict, Field, JsonValue, model_validator, with_config
 
 from conductor._internal.base import ConductorModel
 from conductor._internal.problem import conductor_error
-from conductor._internal.types import Choice
+from conductor._internal.types import Choice, NotBlank
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class PortTitles(TypedDict, total=False):
+    """A host's own title, description and choice titles for one input or output of a node.
+
+    ``registry.with_titles`` gives them to a port, as in another language. The port's description shows each one in
+    place of the node's own, and what it leaves out keeps the node's words::
+
+        {"title": "Tekst", "choices": {"upper": "Store bogstaver"}}
+
+    Attributes:
+        title: The port's title.
+        description: The port's help text.
+        choices: A title for each choice, by the choice's id. A text id is its own key. Any other id is keyed by its
+            JSON text, as a JSON object writes a key: ``"1"`` for the choice ``1``, and ``"true"`` for ``True``.
+    """
+
+    title: NotBlank
+    description: NotBlank
+    choices: Mapping[str, NotBlank]
 
 
 class PortDescription(ConductorModel):
@@ -34,7 +57,8 @@ class PortDescription(ConductorModel):
     Attributes:
         name: The parameter's name, or the output's.
         title: The name a person reads, from ``Param(title=)``, or for a graph's input or output from its graph
-            record. ``None`` when the port declares none.
+            record. A registry's own title for the port (``registry.with_titles``) comes first. ``None`` when there is
+            none.
         description: A longer help text, from the same places as ``title``.
         is_series: Whether the value is a list the graph can loop over. That is an output declared ``Series[T]``, an
             input that collects every item of a loop, or an output of a subgraph that comes from inside a loop.
@@ -51,7 +75,7 @@ class PortDescription(ConductorModel):
             and isn't ``required``. ``MISSING``, with no key in the JSON, when there is none.
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
-            gave it.
+            gave it, and the registry's own title for it, if ``registry.with_titles`` gives one.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,

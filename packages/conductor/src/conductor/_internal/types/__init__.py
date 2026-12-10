@@ -31,10 +31,12 @@ from .choice import (
     Choice,
     Choices,
     check_one_of,
+    choice_key,
     choice_texts,
     choices_in_message,
     choices_schema,
     pick_texts,
+    retitled_choices,
 )
 from .fields import UnreadableFieldError, field_of
 from .fit import fit
@@ -73,6 +75,7 @@ __all__ = [
     "allows_extra",
     "as_written",
     "check_one_of",
+    "choice_key",
     "choice_texts",
     "choices_in_message",
     "choices_schema",
@@ -89,6 +92,7 @@ __all__ = [
     "pick_texts",
     "read_as_argument",
     "read_as_output",
+    "retitled_choices",
     "split_hint",
     "type_fields",
     "union_members",

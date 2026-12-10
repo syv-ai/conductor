@@ -19,6 +19,7 @@ differs between an input and an output is checked here.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Mapping
 from typing import Any, TypeVar
@@ -197,9 +198,7 @@ class BoundDefaultValidator(Validator[Port, Port]):
         hint = Type(port.hint).bind(self._bound).hint
         whole = Port(port.name, hint, is_output=port.is_output).whole
         try:
-            return Port(
-                port.name, hint, _read_default(whole, port.default), is_output=port.is_output
-            )
+            return dataclasses.replace(port, hint=hint, default=_read_default(whole, port.default))
         except ValidationError as error:
             kind = (
                 compile_problems.output_default_bound_invalid

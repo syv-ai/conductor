@@ -20,14 +20,15 @@ The package has these parts:
   package, for the code fingerprint, and whether it raises ``Ask``.
 - ``policy.py`` has ``Policy``, how the engine calls a node, and ``Deprecation``, a notice that it is going away.
 - ``running_calls.py`` has ``RunningCalls``, which counts how many calls of a node are running at once.
-- ``describe.py`` has ``NodeDescription``, a node as an editor's palette shows it.
+- ``describe.py`` has ``NodeDescription``, a node as an editor's palette shows it, and ``NodeTitles``, a
+  registry's own words for a node, which ``type.py``'s ``retitled`` gives it.
 - ``validator.py`` checks what a developer gives ``@node``, ``subgraph`` and ``NodeRegistry`` (``DeclarationValidator``),
   and what a node's code returns: ``ReturnValidator`` for the function, ``HookValidator`` for
   its hooks, and ``RewriteValidator`` for the rewrite of an ``Upgrade``.
 """
 
 from .declare import node, subgraph
-from .describe import NodeDescription
+from .describe import NodeDescription, NodeTitles
 from .hook import Hook
 from .policy import LONGEST_WAIT, Deprecation, Policy
 from .running_calls import RunningCalls
@@ -37,6 +38,7 @@ from .type import (
     SubgraphDefinition,
     Upgrade,
     gone_inputs,
+    retitled,
     with_defaults,
 )
 from .validator import DeclarationValidator, HookValidator, ReturnValidator, RewriteValidator
@@ -50,6 +52,7 @@ __all__ = [
     "HookValidator",
     "NodeDefinition",
     "NodeDescription",
+    "NodeTitles",
     "Policy",
     "ReturnValidator",
     "RewriteValidator",
@@ -58,6 +61,7 @@ __all__ = [
     "Upgrade",
     "gone_inputs",
     "node",
+    "retitled",
     "subgraph",
     "with_defaults",
 ]

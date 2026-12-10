@@ -17,6 +17,7 @@ Every function here is given what it judges and returns its answer. None of them
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import operator
 import typing
@@ -24,6 +25,7 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any, Literal, TypeVar
 
+from conductor._internal.base import REQUIRED
 from conductor._internal.port import BoundDefaultValidator, Port
 from conductor._internal.problem import (
     InvalidCallError,
@@ -159,8 +161,8 @@ def bind_ports(
         try:
             bound_ports[name] = check(port)
         except InvalidCallError as error:
-            bound_ports[name] = Port(
-                name, Type(port.hint).bind(variables).hint, is_output=port.is_output
+            bound_ports[name] = dataclasses.replace(
+                port, hint=Type(port.hint).bind(variables).hint, default=REQUIRED
             )
             refused[name] = error.problems
     return bound_ports, refused

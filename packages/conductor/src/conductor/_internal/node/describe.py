@@ -1,4 +1,4 @@
-"""``NodeDescription``, a node as an editor's palette shows it.
+"""``NodeDescription``, a node as an editor's palette shows it, and ``NodeTitles``, a host's own words for it.
 
 ``shout.describe()`` gives ``NodeDescription(id="shout", ...)``. A function node and a subgraph are described the
 same way.
@@ -6,12 +6,44 @@ same way.
 
 from __future__ import annotations
 
-from pydantic import JsonValue
+from collections.abc import Mapping
+from typing import TypedDict
+
+from pydantic import ConfigDict, JsonValue, with_config
 
 from conductor._internal.base import ConductorModel
-from conductor._internal.port import PortDescription
+from conductor._internal.port import PortDescription, PortTitles
+from conductor._internal.types import NotBlank
 
 from .policy import Deprecation
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class NodeTitles(TypedDict, total=False):
+    """A host's own title and description for a node, and the titles of its inputs and outputs.
+
+    ``registry.with_titles`` gives them to a node by its id, as in another language. Every place a host reads the node
+    shows them in place of the node's own, and what they leave out keeps the node's words::
+
+        {
+            "title": "Store bogstaver",
+            "inputs": {"text": {"title": "Tekst"}},
+            "outputs": {"result": {"title": "Med store bogstaver"}},
+        }
+
+    They go to every version of the node, and each port to every version that declares it.
+
+    Attributes:
+        title: The node's title.
+        description: What the node does.
+        inputs: The titles of the node's inputs, by name.
+        outputs: The titles of the node's outputs, by name.
+    """
+
+    title: NotBlank
+    description: NotBlank
+    inputs: Mapping[str, PortTitles]
+    outputs: Mapping[str, PortTitles]
 
 
 class NodeDescription(ConductorModel):
