@@ -23,6 +23,10 @@ from conductor import (
     make_graph,
     node,
 )
+
+# a test that reaches inside: a schema with definitions nested inside it can't be written as a hint,
+# since pydantic moves every definition up around the whole type
+from conductor._internal.base import parts_of  # noqa: TID251, PLC2701
 from pydantic import BaseModel, ConfigDict, Discriminator, GetPydanticSchema, WrapValidator
 from pydantic_core import core_schema
 
@@ -148,3 +152,24 @@ def test_a_model_at_each_place_in_a_schema_is_saved_and_read_back(shape: str) ->
     graph = _graph(make, **{"return": hint(Reading)})
     run = graph.run({})
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs == {"result": returned}
+
+
+def test_a_reference_met_before_the_definitions_that_declare_it_is_followed_once_they_are_met() -> (
+    None
+):
+    """The walk follows a reference the first time it can look it up, not the first time it meets it.
+
+    A tuple whose first item refers to ``Leaf`` before the second item declares it: the first reference names nothing
+    yet, and the second, met after the ``definitions`` schema, reaches ``Leaf``'s ``int``.
+    """
+    leaf = core_schema.definition_reference_schema("Leaf")
+    declared = core_schema.definitions_schema(leaf, [core_schema.int_schema(ref="Leaf")])
+    schema = core_schema.tuple_schema([leaf, declared])
+
+    assert [part["type"] for part in parts_of(schema)] == [
+        "tuple",
+        "definition-ref",
+        "definitions",
+        "definition-ref",
+        "int",
+    ]
