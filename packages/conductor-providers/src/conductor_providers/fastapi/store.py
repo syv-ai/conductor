@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -199,6 +200,17 @@ class RunWrite:
     rev: int
     changes: RunChanges
     event: str | None
+
+
+def new_run_id() -> str:
+    """The id of a new run: a random UUID as 32 hex digits, such as ``"9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b"``.
+
+    ``Worker.create`` and ``Worker.again`` name a run with it, and so does ``check_run_store``. A UUID column takes
+    this form. A store keyed by one gives each id back as it was written, such as ``UUID(value).hex`` in Python or
+    ``replace(id::text, '-', '')`` in SQL; a plain cast to text, ``str(UUID)`` or ``uuid::text``, gives the hyphenated
+    form, which the worker can't find its runs by.
+    """
+    return uuid.uuid4().hex
 
 
 #: The ``owner`` and ``lease_until`` of a run that is to go on, held by no worker: its lease has already run out, so
