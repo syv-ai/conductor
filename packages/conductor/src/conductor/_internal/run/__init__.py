@@ -21,7 +21,7 @@ The files, roughly in the order a run uses them:
 - ``asked.py``: ``Asked``, a call a person answered or declined, with their reply, for ``run.asked``.
 - ``results.py``: ``run.results`` and ``run.outputs``.
 - ``progress.py``: ``run.progress``, how far a run is.
-- ``state.py``: ``run.status``.
+- ``state.py``: ``run.status``, and the three groups of its statuses.
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
@@ -51,7 +51,7 @@ from .events import (
 )
 from .json import SavedRun, codec_of
 from .progress import CallCount, RunProgress
-from .state import RunStatus
+from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
 from .type import (
     NoneInputCall,
     Run,
@@ -61,6 +61,9 @@ from .validator import WaitingIdValidator
 from .waiting import Question, Waiting
 
 __all__ = [
+    "RUN_ENDED_EARLY",
+    "RUN_ENDED_FOR_GOOD",
+    "RUN_GOING_ON",
     "CALL_SCOPE",
     "Asked",
     "CallCount",

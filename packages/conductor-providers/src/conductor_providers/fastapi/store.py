@@ -101,11 +101,11 @@ class StoredRun:
 class RunRow(Generic[M]):
     """A run's row as the worker reads it: the ``StoredRun`` the host's store gave, with its JSON read into types.
 
-    The worker's store wraps each row in one as it gets it, so nothing else in the worker parses a row's JSON. The
-    ``state`` is read at once: it is small, and every action on a run looks at it first. The ``outcome`` can be
-    megabytes, and only a reader's view and a resume call need it, so it is read the first time it is asked for.
-    So is the ``metadata``, so that a row whose metadata the worker's type refuses can still be taken over, and its
-    resume call then fails it.
+    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is small, and every
+    action on a run looks at it first. The ``metadata`` is read the first time it is asked for, so that a row whose
+    metadata the worker's type refuses can still be taken over, and its resume call then fails it. The ``outcome``
+    isn't read here: only a reader's view needs it, and ``RunView.of_row`` reads it from the row, as it does for a
+    host that read the row itself.
 
     Attributes:
         stored: The row as the host's store keeps it.
@@ -119,7 +119,7 @@ class RunRow(Generic[M]):
 
     @classmethod
     def of(cls, stored: StoredRun, metadata_type: TypeAdapter[M]) -> RunRow[M]:
-        """The row ``stored``, with its state read; its metadata and outcome are read when they are first asked for.
+        """The row ``stored``, with its state read; its metadata is read when it is first asked for.
 
         Raises:
             ValidationError: The row's state can't be read.
@@ -128,8 +128,8 @@ class RunRow(Generic[M]):
 
     @property
     def held(self) -> bool:
-        """Whether the run is held: running, with no lease at all, so no worker takes it until the host admits it."""
-        return self.state.is_running and self.stored.lease_until is None
+        """Whether the run is held, as ``RunState.is_held`` says, from the row's state and ``lease_until``."""
+        return self.state.is_held(self.stored.lease_until)
 
     @property
     def queues(self) -> bool:
@@ -158,15 +158,6 @@ class RunRow(Generic[M]):
             ValidationError: The worker's ``metadata_type`` refuses the row's metadata.
         """
         return self.metadata_type.validate_json(self.stored.metadata)
-
-    @cached_property
-    def outcome(self) -> RunOutcome:
-        """What a reader gets without loading the run, read the first time it is asked for.
-
-        Raises:
-            ValidationError: The row's outcome can't be read.
-        """
-        return RunOutcome.model_validate_json(self.stored.outcome)
 
 
 class RunChanges(TypedDict, total=False):
@@ -420,7 +411,7 @@ class GuardedStore(Generic[M]):
 
     It has the six methods of ``RunStore``. ``get`` and ``expired`` wrap each row in a ``RunRow``. ``create`` inserts
     a ``StoredRun``, and ``write`` applies a ``RunWrite``, as ``HostWrites`` makes them. ``update`` takes the columns
-    it writes as their types and works the write out with ``run_write``. Each gives the row as written. ``change``
+    it writes as their types and works the write out with ``run_write``. Both give the row as written. ``change``
     tries a write again until it lands. Code that holds a ``GuardedStore`` works on a row's metadata, state and
     outcome as their types, and can tell an outage apart from a fault in its own code by the exception's class alone.
 
@@ -449,14 +440,9 @@ class GuardedStore(Generic[M]):
         self._worker_id = worker_id
         self.lease = lease
 
-    async def create(self, stored: StoredRun) -> RunRow[M]:
-        """``RunStore.create``.
-
-        Returns:
-            The row as written.
-        """
+    async def create(self, stored: StoredRun) -> None:
+        """``RunStore.create``."""
         await guarded("create", self._store.create(stored))
-        return RunRow.of(stored, self._metadata)
 
     async def get(self, run_id: str) -> RunRow[M] | None:
         """``RunStore.get``, its row read.

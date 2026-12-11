@@ -12,6 +12,8 @@ call as the router's routes do. Any number of workers can serve runs against one
 worker that died, and a worker that shuts down hands its runs back. ``current_run_id`` gives the id of the run being
 resumed, such as to your ``context``, for tracing, and ``run_id_filter`` puts it on your log handler's records.
 
+A host that reads a run's row from its own table makes the run's view from it with ``RunView.of_row``, with no I/O.
+
 A host that keeps runs in a table of its own makes its writes to them in its own transaction: ``worker.writes``, a
 ``HostWrites``, works each one out with no I/O, as a ``StoredRun`` to insert or a ``RunWrite`` to apply.
 """

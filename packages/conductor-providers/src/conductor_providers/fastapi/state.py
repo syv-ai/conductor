@@ -10,14 +10,15 @@ release; it may read ``outcome``, as a ``RunOutcome``, which is public.
 Every change of a state is a method here that returns a new state, so a test can call it on a ``Run`` with no store
 at all. The two that take a run, ``ended_with`` and ``failed``, also return the row's ``run`` and ``outcome`` to write
 with it.
-``RunView`` is what a reader sees: the run's status and outcome, without the worker's own bookkeeping.
+``RunView`` is what a reader sees: the run's status and outcome, without the worker's own bookkeeping, made from a
+row with no I/O by ``RunView.of_row``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from conductor import (
     PROBLEMS,
@@ -33,6 +34,10 @@ from pydantic_core import from_json
 
 from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import raised_outside_a_node
+
+if TYPE_CHECKING:
+    # the row's module reads this one's types, so the row is named here for the type checker alone
+    from conductor_providers.fastapi.store import StoredRun
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.stream(cancel=)`` gives.
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
@@ -183,6 +188,14 @@ class RunState(BaseModel):
     def is_running(self) -> bool:
         """Whether a worker resumes the run, or is about to."""
         return self.status == "running"
+
+    def is_held(self, lease_until: float | None) -> bool:
+        """Whether a run in this state is held, given its row's ``lease_until``: running, with no lease at all, so no
+        worker takes it until the host admits it.
+
+        In a host's SQL it is ``status = 'running' AND lease_until IS NULL``, since a row's ``status`` is its state's.
+        """
+        return self.is_running and lease_until is None
 
     def running(self) -> RunState:
         """This state with the run running again, for a worker to resume."""
@@ -409,3 +422,35 @@ class RunView(RunOutcome):
     cause: Problem | None
     refused: dict[str, list[Problem]]
     admitted: bool = True
+
+    @classmethod
+    def of_row(cls, stored: StoredRun) -> RunView:
+        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata (provisional).
+
+        It is plain, sync Python and does no I/O. ``Worker.read`` and every action of the worker answer with it, so a
+        host that reads a row from its own table, such as in a sync route, gets the same view, with the run's
+        ``cause`` and ``admitted``, and never reads the worker's own ``state``.
+
+        Args:
+            stored: The run's row as read.
+
+        Returns:
+            The run's view.
+
+        Raises:
+            ValidationError: The row's ``state`` or ``outcome`` can't be read, or its ``metadata`` isn't a JSON
+                object.
+        """
+        state = RunState.model_validate_json(stored.state)
+        outcome = RunOutcome.model_validate_json(stored.outcome)
+        return cls(
+            id=stored.id,
+            metadata=from_json(stored.metadata),
+            status=state.status,
+            cause=state.cause,
+            waiting=outcome.waiting,
+            outputs=outcome.outputs,
+            progress=outcome.progress,
+            refused=state.refused,
+            admitted=not state.is_held(stored.lease_until),
+        )
