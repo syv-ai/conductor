@@ -106,7 +106,7 @@ Each method is one statement, at READ COMMITTED, or your database's default wher
 
 A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits `resume_here`, below, but not `check_run_store`.
 
-A run's `run` column can be megabytes. Once a run is `complete` or `declined`, nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
+A run's `run` column can be megabytes. Once a run is `complete` or `declined` (`RUN_ENDED_FOR_GOOD`), nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
 
 `update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
 
@@ -627,4 +627,46 @@ def admit_tickets(path: str, per_user: int) -> list[str]:
     return admitted  # yours: `await worker.resume(run_id, ...)` each after the commit, or leave them to the sweep
 ```
 
-An admit writes only `owner` and `lease_until`, as `None` and `0` (the lease of a run any worker may take), and moves `rev` on, so one set-based `UPDATE` can admit many runs at once in the same way. A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
+An admit writes the same to every held run: `changes` of `{"owner": None, "lease_until": 0.0}`, the lease of a run any worker may take, and no `event`, and it moves `rev` on. That write, and what makes a run held, a `status` of `running` with a `lease_until` of null, are part of the store's contract. So one `UPDATE` can admit many runs at once:
+
+```python
+def admit_every_held(path: str) -> int:
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        return connection.execute(
+            "UPDATE runs SET owner = NULL, lease_until = 0.0, rev = rev + 1 WHERE status = 'running' AND lease_until IS NULL"
+        ).rowcount
+```
+
+Test it against `worker.writes.admit`, row for row, so your test fails if what an admit writes ever differs from your `UPDATE`:
+
+```python
+def test_admit_every_held(path: str, held_id: str) -> None:
+    with closing(sqlite3.connect(path)) as connection:
+        held = read_run(connection, held_id)
+    assert held is not None
+    write = worker.writes.admit(held)
+    assert write is not None and write.event is None
+    admit_every_held(path)
+    with closing(sqlite3.connect(path)) as connection:
+        assert read_run(connection, held_id) == dataclasses.replace(held, **write.changes, rev=write.rev + 1)
+```
+
+A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
+
+### Reading a run from your table
+
+`RunView.of_row(row)` is the run's view, made from a row you read, with no I/O: what `worker.read` and every route answer with, its `cause` and `admitted` included. So a sync route of yours says why a run failed, or whether it waits to be admitted, from your own table:
+
+```python
+from conductor_providers.fastapi import RunView
+
+
+def read_ticket(path: str, run_id: str) -> RunView:
+    with closing(sqlite3.connect(path)) as connection:
+        row = read_run(connection, run_id)
+    if row is None:
+        raise LookupError(run_id)  # yours: your 404
+    return RunView.of_row(row)
+```
+
+Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which. `RUN_GOING_ON` is a run that hasn't ended; a stored run is never `ready`, so it is `running` or `waiting`, the runs a cancel acts on. `RUN_ENDED_EARLY` is a run a `resume` goes on from: `failed`, `stopped`, `cancelled` or `timed_out`. `RUN_ENDED_FOR_GOOD` is `complete` or `declined`: nothing resumes it, so you may move its `run` to other storage.

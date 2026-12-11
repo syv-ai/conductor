@@ -22,18 +22,21 @@ from functools import partial
 from threading import Event
 from typing import Generic
 
-from conductor import GraphRecord, InvalidCallError, NodeRegistry, RunProgress, check_limits
+from conductor import (
+    RUN_ENDED_EARLY,
+    GraphRecord,
+    InvalidCallError,
+    NodeRegistry,
+    RunProgress,
+    check_limits,
+)
 from pydantic import TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
 from conductor_providers.fastapi.held_run import HeldRun, ResumeSettings
 from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import (
-    RESUMABLE,
-    no_such_run,
-    run_not_resumable,
-)
+from conductor_providers.fastapi.problems import no_such_run, run_not_resumable
 from conductor_providers.fastapi.state import RunState, RunView
 from conductor_providers.fastapi.store import (
     HELD,
@@ -214,7 +217,7 @@ class Worker(Generic[M, X]):
             InvalidCallError: No run has the id (``no_such_run``).
             StoreFailedError: A method of the host's store raised.
         """
-        return self._view(await self._row(run_id, allows))
+        return RunView.of_row((await self._row(run_id, allows)).stored)
 
     async def create(
         self,
@@ -270,7 +273,8 @@ class Worker(Generic[M, X]):
             previous=lends,
             start=start,
         )
-        return self._view(await self._store.create(stored))
+        await self._store.create(stored)
+        return RunView.of_row(stored)
 
     async def estimate(
         self,
@@ -350,7 +354,8 @@ class Worker(Generic[M, X]):
         stored = await asyncio.to_thread(
             self._writes.again, row.stored, inputs, metadata, run_id=new_run_id(), start=start
         )
-        return self._view(await self._store.create(stored))
+        await self._store.create(stored)
+        return RunView.of_row(stored)
 
     async def answer(
         self,
@@ -485,7 +490,7 @@ class Worker(Generic[M, X]):
             state = row.state
             if state.is_running and max_items is None:
                 return await self._taken(row) if start else row
-            if state.status not in RESUMABLE:
+            if state.status not in RUN_ENDED_EARLY:
                 raise InvalidCallError([run_not_resumable(status=state.status)])
             changed = None
             if max_items is not None:
@@ -497,7 +502,7 @@ class Worker(Generic[M, X]):
             return await self._claim(row, state.running(), changed=changed)
 
         row = await self._row(run_id, allows)
-        return self._view(await self._store.change(row, resumed))
+        return RunView.of_row((await self._store.change(row, resumed)).stored)
 
     async def cancel(
         self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
@@ -754,21 +759,6 @@ class Worker(Generic[M, X]):
             raise InvalidCallError([no_such_run(*loc)])
         return row
 
-    def _view(self, row: RunRow[M]) -> RunView:
-        """The run in ``row`` as a reader sees it, from its state, its outcome and its metadata."""
-        state, outcome = row.state, row.outcome
-        return RunView(
-            id=row.stored.id,
-            metadata=from_json(row.stored.metadata),
-            status=state.status,
-            cause=state.cause,
-            waiting=outcome.waiting,
-            outputs=outcome.outputs,
-            progress=outcome.progress,
-            refused=state.refused,
-            admitted=not row.held,
-        )
-
     async def _act(
         self,
         run_id: str,
@@ -806,7 +796,7 @@ class Worker(Generic[M, X]):
         row = await self._store.change(await self._row(run_id, allows), written)
         if resume:
             row = await self._store.change(row, self._taken)
-        return self._view(row)
+        return RunView.of_row(row.stored)
 
     async def _taken(self, row: RunRow[M]) -> RunRow[M] | None:
         """One try at what ``resume`` does with a row that may be running: take the run and resume it here when it is

@@ -101,11 +101,11 @@ class StoredRun:
 class RunRow(Generic[M]):
     """A run's row as the worker reads it: the ``StoredRun`` the host's store gave, with its JSON read into types.
 
-    The worker's store wraps each row in one as it gets it, so nothing else in the worker parses a row's JSON. The
-    ``state`` is read at once: it is small, and every action on a run looks at it first. The ``outcome`` can be
-    megabytes, and only a reader's view and a resume call need it, so it is read the first time it is asked for.
-    So is the ``metadata``, so that a row whose metadata the worker's type refuses can still be taken over, and its
-    resume call then fails it.
+    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is small, and every
+    action on a run looks at it first. The ``metadata`` is read the first time it is asked for, so that a row whose
+    metadata the worker's type refuses can still be taken over, and its resume call then fails it. A reader's view
+    is ``RunView.of_row`` the row, as a host makes it from a row it read itself; it reads the ``outcome``, which nothing
+    else in the worker needs.
 
     Attributes:
         stored: The row as the host's store keeps it.
@@ -119,7 +119,7 @@ class RunRow(Generic[M]):
 
     @classmethod
     def of(cls, stored: StoredRun, metadata_type: TypeAdapter[M]) -> RunRow[M]:
-        """The row ``stored``, with its state read; its metadata and outcome are read when they are first asked for.
+        """The row ``stored``, with its state read; its metadata is read when it is first asked for.
 
         Raises:
             ValidationError: The row's state can't be read.
@@ -129,7 +129,7 @@ class RunRow(Generic[M]):
     @property
     def held(self) -> bool:
         """Whether the run is held: running, with no lease at all, so no worker takes it until the host admits it."""
-        return self.state.is_running and self.stored.lease_until is None
+        return self.state.is_held(self.stored.lease_until)
 
     @property
     def queues(self) -> bool:
@@ -158,15 +158,6 @@ class RunRow(Generic[M]):
             ValidationError: The worker's ``metadata_type`` refuses the row's metadata.
         """
         return self.metadata_type.validate_json(self.stored.metadata)
-
-    @cached_property
-    def outcome(self) -> RunOutcome:
-        """What a reader gets without loading the run, read the first time it is asked for.
-
-        Raises:
-            ValidationError: The row's outcome can't be read.
-        """
-        return RunOutcome.model_validate_json(self.stored.outcome)
 
 
 class RunChanges(TypedDict, total=False):

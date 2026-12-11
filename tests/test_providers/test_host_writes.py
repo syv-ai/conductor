@@ -19,7 +19,14 @@ from typing import Any
 
 import pytest
 from conductor import Ask, GraphRecord, InvalidCallError, NodeRegistry, make_graph
-from conductor_providers.fastapi import RunOutcome, RunWrite, StoredRun, Worker, run_router
+from conductor_providers.fastapi import (
+    RunOutcome,
+    RunView,
+    RunWrite,
+    StoredRun,
+    Worker,
+    run_router,
+)
 from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
@@ -200,6 +207,37 @@ async def test_a_write_that_changes_nothing_is_none() -> None:
     assert worker.writes.cancel(store.rows[run_id]) is None  # declined, so nothing to cancel
 
 
+async def test_a_runs_view_made_from_its_row_with_no_io_is_what_the_worker_reads_why_it_failed_included() -> (
+    None
+):
+    """A host that reads a row from its own table makes the run's view from it, sync: the same view ``worker.read``
+    gives, with the ``cause`` of a run that failed and ``admitted`` of a held one, which only the row's ``state`` and
+    lease say."""
+    registry, graph, _, inputs, _ = asking()
+    breaks_registry: NodeRegistry[Any] = NodeRegistry()
+
+    @breaks_registry.node("breaks", title="Breaks", description="For a test.")
+    def breaks(text: str) -> str:
+        raise RuntimeError("the model's service is down")
+
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    breaking = _worker(store, breaks_registry)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    async with breaking.serving():
+        failed = await breaking.create(make_graph(breaks), {"text": "x"}, ANNA, allows=EVERY_RUN)
+        await breaking.resume(failed.id, allows=EVERY_RUN)
+        await store.ended(failed.id)
+
+    held_view, failed_view = (RunView.of_row(store.rows[run.id]) for run in (held, failed))
+
+    assert held_view == await worker.read(held.id, allows=EVERY_RUN)
+    assert (held_view.status, held_view.admitted, held_view.cause) == ("running", False, None)
+    assert failed_view == await breaking.read(failed.id, allows=EVERY_RUN)
+    assert failed_view.status == "failed" and failed_view.admitted
+    assert failed_view.cause is not None and failed_view.cause.loc == ("breaks",)
+
+
 # -- a cancel -------------------------------------------------------------------------------------
 
 
@@ -337,6 +375,34 @@ async def test_an_admit_without_resume_lets_the_run_go_for_the_next_sweep() -> N
     )
     async with worker.serving():
         assert (await store.ended(held.id)).status == "waiting"
+
+
+async def test_an_admit_writes_the_same_to_every_held_run_its_lease_run_out_and_no_event() -> None:
+    """What an admit writes is the store's contract, so a host may admit many held runs in one ``UPDATE``: a held
+    run stored new, stored again, or written held by an answer is admitted by the same write, and a run that isn't
+    held by none."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    waiting = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    new = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    again = await worker.again(waiting, {"text": "z"}, ANNA, allows=EVERY_RUN, start=False)
+    answered = await worker.again(waiting, {"text": "y"}, ANNA, allows=EVERY_RUN)
+    async with worker.serving():
+        await worker.resume(answered.id, allows=EVERY_RUN)
+        assert (await store.ended(answered.id)).status == "waiting"
+    await worker.answer(
+        answered.id, {waiting_id: True}, allows=EVERY_RUN, resume=False, start=False
+    )
+
+    for run_id in (new.id, again.id, answered.id):
+        row = store.rows[run_id]
+        assert (row.status, row.lease_until) == ("running", None)
+        assert worker.writes.admit(row) == RunWrite(
+            row.rev, {"owner": None, "lease_until": 0.0}, None
+        )
+    assert worker.writes.admit(store.rows[waiting]) is None
 
 
 async def test_an_answer_with_start_false_holds_the_run_and_its_outcome_no_longer_lists_the_answered_call() -> (
@@ -713,3 +779,21 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
                 await asyncio.sleep(0.01)
     assert ended.outputs == {"busy": "x", "after": True}
     assert await store.sql("SELECT requested_by FROM runs WHERE id = ?", second) == [("anna",)]
+
+
+async def test_the_pages_one_update_admits_a_held_run_as_writes_admit_does_and_its_view_is_read_from_the_table(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    registry, graph, _, inputs, _ = asking()
+    path = str(tmp_path / "tickets.db")
+    page = _one_table_section(monkeypatch)
+    worker: Worker[Any, Any] = Worker(page.TicketStore(path), nodes_for=lambda metadata: registry)
+    page.worker = worker
+    held = page.open_ticket(path, graph, inputs, "anna", 1)
+    assert not page.read_ticket(path, held).admitted
+
+    page.test_admit_every_held(path, held)
+
+    assert page.read_ticket(path, held) == await worker.read(held, allows=EVERY_RUN)
+    assert page.read_ticket(path, held).admitted
+    assert page.admit_every_held(path) == 0

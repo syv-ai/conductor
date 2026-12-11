@@ -26,7 +26,7 @@ from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
-from typing import ClassVar, Literal, Self
+from typing import ClassVar, Literal, Self, get_args
 
 from pydantic import ConfigDict, model_validator
 
@@ -38,20 +38,30 @@ from .outcome import Unanswered
 from .outcomes import RunOutcomes
 from .progress import call_count, is_complete
 
+#: The statuses of a run that hasn't ended: it has calls left to make, makes them, or waits for a person.
+_GoingOn = Literal["ready", "running", "waiting"]
+
+#: The ways a ``resume()`` ends a run early. The next ``resume()`` goes on from each.
+_EndedEarly = Literal["failed", "stopped", "cancelled", "timed_out"]
+
+#: The statuses of a run that ended for good: every call has an outcome, or a person declined. Nothing resumes it.
+_EndedForGood = Literal["complete", "declined"]
+
 #: The status of a run, as ``run.status`` gives it. ``ready``, ``waiting`` and ``complete`` come from its outcomes.
 #: ``running`` is a copy made while a ``resume()`` is still going. ``declined`` is a run a person ended with
-#: ``run.with_decline``. The other four say how the last ``resume()`` ended the run early.
-RunStatus = Literal[
-    "ready",
-    "running",
-    "waiting",
-    "complete",
-    "failed",
-    "stopped",
-    "cancelled",
-    "timed_out",
-    "declined",
-]
+#: ``run.with_decline``. The other four say how the last ``resume()`` ended the run early. Each status is in one of
+#: three groups, which partition it: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and ``RUN_ENDED_FOR_GOOD``.
+RunStatus = Literal[_GoingOn, _EndedEarly, _EndedForGood]
+
+#: The statuses of a run that hasn't ended: ``ready``, ``running`` and ``waiting``.
+RUN_GOING_ON: tuple[RunStatus, ...] = get_args(_GoingOn)
+
+#: The statuses of a run a ``resume()`` ended early: ``failed``, ``stopped``, ``cancelled`` and ``timed_out``. The
+#: next ``resume()`` goes on from where it stopped.
+RUN_ENDED_EARLY: tuple[RunStatus, ...] = get_args(_EndedEarly)
+
+#: The statuses of a run that ended for good: ``complete`` and ``declined``. Nothing resumes it.
+RUN_ENDED_FOR_GOOD: tuple[RunStatus, ...] = get_args(_EndedForGood)
 
 
 @dataclass(frozen=True)
@@ -113,7 +123,7 @@ class EndedEarly(ConductorModel):
         declined: For a ``declined`` run, the call declined. ``None`` for any other status.
     """
 
-    status: Literal["failed", "stopped", "cancelled", "timed_out", "declined"]
+    status: Literal[_EndedEarly, "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
 
