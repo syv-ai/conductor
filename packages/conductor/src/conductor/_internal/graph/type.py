@@ -408,8 +408,7 @@ class Graph[C]:
         The code of the nodes' functions isn't part of it. A run checks that per call instead, and reuses an
         earlier call's outcome only when the node's code is the same.
 
-        It isn't promised to stay the same across conductor releases, so a host that stores it stores conductor's
-        version beside it.
+        It stays the same across the releases of one major version: a release that changes it is a major one.
         """
         own = self.record.shape()
         subgraph_fingerprints = {
