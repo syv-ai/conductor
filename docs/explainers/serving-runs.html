@@ -799,8 +799,7 @@ row.state = {
   "cause": null,
   "queued": [],
   "refused": {},
-  "cancel_asked": false,
-  "queued_before_cancel": 0
+  "cancel_asked": false
 }
 row.owner = None  row.lease_until = None
 answer -&gt; running
@@ -1324,7 +1323,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
     </article>
     <article class="choice">
       <h3>The <code>state</code> column stays small, and <code>outcome</code> may be large.</h3>
-      <p>An answer, a decline or a cancel sent to a running run writes only <code>state</code> and <code>status</code>. <code>state</code> stays small however large the run is. <code>outcome</code> can be megabytes, so it is written when the run stops and with each checkpoint.</p>
+      <p>An answer, a decline or a cancel queued on a running run, one a worker holds or one that already holds replies, writes only <code>state</code> and <code>status</code>; one that ends a run at once also clears <code>owner</code> and <code>lease_until</code>, adds its <code>run_end</code>, and for a decline writes the declined <code>run</code> and its <code>outcome</code>. <code>state</code> stays small however large the run is. <code>outcome</code> can be megabytes, so it is written when the run stops and with each checkpoint.</p>
       <p class="cost"><b>Cost:</b> the read before that write still fetches the whole row, <code>run</code> and <code>outcome</code> included.</p>
     </article>
     <article class="choice">

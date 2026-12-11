@@ -131,8 +131,8 @@ class HeldRun:
         # that waits), another worker took the run, or the store failed. The same event goes to the host's
         # ``context``, so a node can stop a slow call too.
         self._stop = Event()
-        # whether the stop event was set for a queued decline alone, which the end of the call is told
-        self._stopped_for_a_decline = False
+        # whether the stop event was set for a queued decline alone; the end of the call checks it ended on it
+        self._stop_set_for_a_decline = False
         # the last outcome a queued decline was checked against, and the ids it lists as waiting: a renewal never
         # changes the outcome, so it is read again only when a checkpoint wrote a new one
         self._listed: tuple[str, frozenset[str]] = ("", frozenset())
@@ -225,7 +225,7 @@ class HeldRun:
             return
         declined = state.declined_first
         if declined and declined & self._waiting_ids(row.stored.outcome):
-            self._stopped_for_a_decline = True
+            self._stop_set_for_a_decline = True
             self._stop.set()
 
     def _waiting_ids(self, outcome: str) -> frozenset[str]:
@@ -345,7 +345,9 @@ class HeldRun:
                     partial(
                         row.state.ended_with,
                         *ended,
-                        stopped_for_a_decline=self._stopped_for_a_decline,
+                        # the stop set for a decline stopped the call only if the call ended on it
+                        stopped_for_a_decline=self._stop_set_for_a_decline
+                        and ended[0].status == "cancelled",
                     )
                 )
             state = stopped.state
@@ -363,7 +365,7 @@ class HeldRun:
                 self._call_rev = written.stored.rev
                 # what stopped this resume call doesn't stop the next; a call of this one still on its thread past
                 # its attempt_timeout goes on seeing the old event set
-                self._stop, self._stopped_for_a_decline = Event(), False
+                self._stop, self._stop_set_for_a_decline = Event(), False
             return written
 
         # read first: this worker's own calls may have queued an answer, and the end is the largest write

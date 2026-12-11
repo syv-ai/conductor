@@ -130,7 +130,8 @@ class HostWrites(Generic[M]):
 
         A run a worker holds, or one that already holds replies, queues the answers (``RunRow.queues``). Any other run
         takes them at once, and is written running with the outcome of the answered run, so no answered question
-        shows as waiting. A run that was already running keeps its lease, so a held run stays held and an admitted one stays admitted.
+        shows as waiting. A run that was already running keeps its lease, so a held run stays held and an admitted
+        one stays admitted.
 
         Args:
             stored: The run's row as read.

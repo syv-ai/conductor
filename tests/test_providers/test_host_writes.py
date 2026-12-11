@@ -16,6 +16,7 @@ import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -35,7 +36,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
+from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking, handed_back
 
 #: The metadata of the runs the tests start.
 ANNA = {"user": "anna"}
@@ -332,14 +333,13 @@ async def test_a_cancel_ends_a_free_run_with_nothing_queued_at_once_and_only_ask
     worker = _worker(store, registry)
     _applied(store, run_id, worker.writes.answer(store.rows[run_id], {waiting_id: True}))
     free = store.rows[run_id]
-    queued = {"kind": "answer", "waiting_id": waiting_id, "answer": True}
     asked = {
         "held by a worker": dataclasses.replace(
             free, owner="worker-a", lease_until=free.lease_until + 1e9
         ),
         "lease run out": dataclasses.replace(free, owner="worker-a", lease_until=free.lease_until),
-        "free with a queue": dataclasses.replace(
-            free, state=json.dumps({**json.loads(free.state), "queued": [queued]})
+        "free with a queue": handed_back(
+            free, partial(worker.writes.answer, answers={waiting_id: True})
         ),
     }
 
