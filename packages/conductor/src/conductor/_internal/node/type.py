@@ -106,7 +106,8 @@ class _Version:
         category: The group an editor lists the node under. The host decides what the groups are.
         tags: The host's labels for finding the node.
         extra: The host's own JSON about the node. Conductor keeps it and shows it in ``describe()``, but never
-            looks at it.
+            looks at it. It is this version's: for a record's node or a ``Waiting``, read
+            ``registry[id].versions[version].extra``.
         docs: Longer markdown help, for when the description isn't enough.
         deprecation: Set when this version is going away: what to tell a person, and what to use instead.
         replaces: The version before this one, with the same id, or ``None`` for a first version. It may be of
@@ -195,8 +196,9 @@ class FunctionDefinition[**P, R](_Version):
         function: The function each call runs.
         inputs: Each input by name, as the signature declares it. The ``Context`` parameter isn't an input, it is
             ``context``. An input a hook adds isn't here either. It exists only on the node in a compiled graph.
+            Each value is conductor's own and not public: a host reads ``describe().inputs`` and ``registry.types``.
         outputs: Each output by name: ``result`` for one value, or one per field of a returned dataclass
-            with no ``@host_type``.
+            with no ``@host_type``. Each value is conductor's own, as in ``inputs``.
         return_shape: How the function returns its outputs: the dataclass of outputs it declares, ``"mapping"`` when
             its ``compute_outputs`` hook gives them, ``"nothing"`` for ``-> None``, and ``"value"`` for one value,
             the output ``result`` (a dataclass declared with ``@host_type`` is one value).
