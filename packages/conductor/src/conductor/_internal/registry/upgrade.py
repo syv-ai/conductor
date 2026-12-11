@@ -100,14 +100,22 @@ def upgraded(
     for step, older in reversed(steps):
         upgrade = step.upgrade
         node = written["nodes"][node_id]
+        # drops name old inputs, so they go before the renames, as dropped outputs do
+        entries = node.get("inputs", {})
+        dropped_entries = {
+            name: entry for name, entry in entries.items() if name in upgrade.dropped_inputs
+        }
         renamed = {
             upgrade.renamed_inputs.get(name, name): entry
-            for name, entry in node.get("inputs", {}).items()
+            for name, entry in entries.items()
+            if name not in dropped_entries
         }
-        gone = gone_inputs(older, step) | set(upgrade.dropped_inputs)
+        gone = gone_inputs(older, step)
         inputs = {name: entry for name, entry in renamed.items() if name not in gone}
         if upgrade.rewrite is not None:
-            inputs = _rewritten(node_id, upgrade.rewrite, older, step, renamed, inputs)
+            inputs = _rewritten(
+                node_id, upgrade.rewrite, older, step, dropped_entries | renamed, inputs
+            )
         node["inputs"], node["version"] = inputs, step.version
         for other in written["nodes"].values():
             other["inputs"] = _edges_moved(other.get("inputs", {}), node_id, upgrade)
@@ -134,7 +142,7 @@ def _rewritten(
     rewrite: Callable[[dict[str, Any]], Mapping[str, Any]],
     older: NodeDefinition,
     step: NodeDefinition,
-    renamed: Mapping[str, dict[str, Any]],
+    seen: Mapping[str, dict[str, Any]],
     inputs: Mapping[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     """Runs the ``rewrite`` of an ``Upgrade`` and returns the node's inputs after it, as JSON.
@@ -154,14 +162,15 @@ def _rewritten(
         rewrite: The ``Upgrade``'s ``rewrite``.
         older: The version the step moves from.
         step: The version the step moves to, whose ``Upgrade`` has the rewrite.
-        renamed: The node's entries after renaming, with the ones the step drops still in.
+        seen: Every entry the rewrite sees the constants of: those of the inputs ``dropped_inputs`` names, by
+            their old names, then the rest after renaming, which win where a rename lands on a dropped name.
         inputs: The node's entries after renaming, without the ones the step drops.
 
     Raises:
         InvalidCallError: ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised``, if the rewrite
             raises. See ``RewriteValidator`` for what it may return.
     """
-    values = {name: entry["constant"] for name, entry in renamed.items() if "constant" in entry}
+    values = {name: entry["constant"] for name, entry in seen.items() if "constant" in entry}
     try:
         returned = rewrite(values)
     except Exception as error:  # noqa: BLE001  the rewrite is the node author's code, and may raise anything

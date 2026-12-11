@@ -1739,8 +1739,10 @@ def upgrade_drops_kept(*, kept: list[str]) -> str:
     """A node's ``Upgrade`` drops a port that the new version keeps, under its own name or a rename.
 
     A drop says a port of the version it replaces is gone, with nothing in its place, so an upgrade removes what it
-    got. A port the new version still declares, or one the ``Upgrade`` also renames, isn't gone, and dropping it
-    would remove its values from a graph for no reason.
+    got. A port the ``Upgrade`` also renames isn't gone, and neither is one the new version still declares under
+    the same name, unless a rename lands on that name. Dropping one of them would remove its values from a graph for
+    no reason. ``Upgrade(renamed_inputs={"a": "b"}, dropped_inputs=("b",))`` is taken: the old ``b`` is gone, and
+    ``a`` takes its name.
 
     To fix it, take each of these names out of ``dropped_inputs`` or ``dropped_outputs``.
 

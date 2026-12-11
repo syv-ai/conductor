@@ -523,8 +523,9 @@ class NodeRegistry[C]:
           input is dropped from the record's ``inputs`` too, so it leaves what a caller gives the graph.
         - Every edge and graph output from a renamed output, or from a field of it, moves to the new name.
         - Every edge and graph output from an output in ``dropped_outputs``, or from a field of it, is removed. An
-          input downstream left with no edge loses its entry, so compiling the record reports it as any input
-          that gets nothing.
+          input downstream left with no edge loses its entry: compiling the record reports ``input_has_no_value``
+          if it has no default, and it runs on its default if it has one. Drops apply before renames, by old
+          names, so a rename may land on a dropped name.
 
         A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
         show the author what the newer version makes of it. Compiling never upgrades on its own.

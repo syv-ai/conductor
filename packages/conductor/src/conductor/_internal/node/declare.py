@@ -453,6 +453,25 @@ def _declared_default(declared: DataclassField[Any]) -> Any:
     return REQUIRED
 
 
+def _kept(
+    dropped: tuple[str, ...], declared: tuple[str, ...], renamed: Mapping[str, str]
+) -> list[str]:
+    """Returns the dropped ports of one kind that the newer version keeps, so can't be dropped.
+
+    A port is kept when the ``Upgrade`` renames it, or when the newer version declares its name and no rename
+    lands there. Renaming ``a`` to ``b`` and dropping ``b`` keeps neither old name: ``a`` lives on as ``b``.
+
+    Args:
+        dropped: The old names the ``Upgrade`` drops.
+        declared: The names of that kind the newer version declares.
+        renamed: The ``Upgrade``'s renames of that kind, old name to new.
+    """
+    landing = set(renamed.values())
+    return [
+        name for name in dropped if name in renamed or (name in declared and name not in landing)
+    ]
+
+
 def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     """Checks a version's ``Upgrade`` against its ports and those of the version it replaces.
 
@@ -464,8 +483,10 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     version with a ``compute_added_inputs`` hook may have inputs it doesn't declare, so a rename or a drop of its
     inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
 
-    A dropped port is one the newer version loses. So a drop of a port the newer version declares, or one the
-    ``Upgrade`` also renames, is refused.
+    A drop and a rename both name ports of the older version. A dropped port is one the newer version loses, so a
+    drop of a port the ``Upgrade`` also renames is refused, and so is one of a port the newer version declares,
+    unless a rename lands on that name. ``Upgrade(renamed_inputs={"a": "b"}, dropped_inputs=("b",))`` says the old
+    ``b`` is gone and ``a`` takes its name.
 
     Each input of the newer version takes what at most one old input got: renaming ``a`` to ``b`` while ``b`` stays
     ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename
@@ -516,16 +537,8 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             version=newer.version,
         )
     kept = [
-        *(
-            name
-            for name in upgrade.dropped_inputs
-            if name in newer.input_names or name in upgrade.renamed_inputs
-        ),
-        *(
-            name
-            for name in upgrade.dropped_outputs
-            if name in newer.output_names or name in upgrade.renamed_outputs
-        ),
+        *_kept(upgrade.dropped_inputs, newer.input_names, upgrade.renamed_inputs),
+        *_kept(upgrade.dropped_outputs, newer.output_names, upgrade.renamed_outputs),
     ]
     if kept:
         raise NodeDeclarationError(
