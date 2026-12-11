@@ -16,6 +16,7 @@ import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -35,7 +36,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
+from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking, handed_back
 
 #: The metadata of the runs the tests start.
 ANNA = {"user": "anna"}
@@ -302,15 +303,29 @@ async def test_a_cancel_and_an_answer_worked_out_from_one_waiting_row_land_one_a
     _applied(store, run_id, again)
 
     row, state = store.rows[run_id], store.state(run_id)
-    # either way the answer is taken, and the run goes on for any worker to take
-    assert (row.status, row.owner, row.lease_until) == ("running", None, 0.0)
+    # either way the answer is taken, so nothing shows as waiting
     assert RunOutcome.model_validate_json(row.outcome).waiting == []
-    # an answer after the cancel resumes the cancelled run; a cancel after the answer asks the run to stop
-    assert (state["cause"], state["cancel_asked"]) == (None, first == "answer")
-    assert again.event is None
+    if first == "cancel":
+        # an answer after the cancel resumes the cancelled run, for any worker to take
+        assert (row.status, row.owner, row.lease_until, state["cause"]) == (
+            "running",
+            None,
+            0.0,
+            None,
+        )
+        assert again.event is None
+    else:
+        # the answer leaves the run free for any worker, with nothing queued, so the cancel ends it at once
+        assert (row.status, row.owner, row.lease_until) == ("cancelled", None, None)
+        assert again.event is not None and json.loads(again.event)["status"] == "cancelled"
 
 
-async def test_a_cancel_of_a_run_a_worker_holds_or_is_to_take_only_asks_it_to_stop() -> None:
+async def test_a_cancel_ends_a_free_run_with_nothing_queued_at_once_and_only_asks_any_other_running_run_to_stop() -> (
+    None
+):
+    """A run that no worker holds, with nothing queued, has no resume call to stop, so a cancel ends it at once. A
+    run a worker holds, its lease running or run out, is asked to stop, and so is a free run that holds a queue, which
+    only a resume call gives it."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
@@ -318,19 +333,31 @@ async def test_a_cancel_of_a_run_a_worker_holds_or_is_to_take_only_asks_it_to_st
     worker = _worker(store, registry)
     _applied(store, run_id, worker.writes.answer(store.rows[run_id], {waiting_id: True}))
     free = store.rows[run_id]
-    taken = dataclasses.replace(free, owner="worker-a", lease_until=free.lease_until + 1e9)
+    asked = {
+        "held by a worker": dataclasses.replace(
+            free, owner="worker-a", lease_until=free.lease_until + 1e9
+        ),
+        "lease run out": dataclasses.replace(free, owner="worker-a", lease_until=free.lease_until),
+        "free with a queue": handed_back(
+            free, partial(worker.writes.answer, answers={waiting_id: True})
+        ),
+    }
 
-    for row in (free, taken):
+    ended = worker.writes.cancel(free)
+    assert ended is not None and ended.changes["status"] == "cancelled"
+    assert (ended.changes["owner"], ended.changes["lease_until"]) == (None, None)
+    assert ended.event is not None and json.loads(ended.event)["cause"]["type"] == "run_cancelled"
+    for name, row in asked.items():
         write = worker.writes.cancel(row)
         # only the state changes: no run_end, and the lease is left to the worker that holds or takes the run
         assert write is not None and (set(write.changes), write.event) == (
             {"status", "state"},
             None,
-        )
+        ), name
         assert (write.changes["status"], json.loads(write.changes["state"])["cancel_asked"]) == (
             "running",
             True,
-        )
+        ), name
 
 
 # -- the start gate -------------------------------------------------------------------------------

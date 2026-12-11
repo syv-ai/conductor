@@ -1,9 +1,8 @@
 """The tests of ``state`` that read names ``conductor_providers.fastapi`` doesn't make public.
 
-Everything else ``RunState`` does is tested through the worker, in ``test_worker.py``. A decline that clears a cancel
-asked is the one thing nothing outside a row's state shows: a declined run is never resumed, so the cancel left asked
-would never act. It is tested here, on ``RunState`` itself, until that line of production code is looked at again.
-So is whether a checkpoint's outcome reuses the last one's ``waiting``, which no reader can tell from building it.
+Everything else ``RunState`` does is tested through the worker, in ``test_worker.py``. Two things are tested here,
+on ``state`` itself: which questions' first queued reply is a decline (``declined_first``), and whether a
+checkpoint's outcome reuses the last one's ``waiting``, which no reader can tell from building it.
 """
 
 from __future__ import annotations
@@ -14,24 +13,6 @@ from conductor import Graph
 from conductor_providers.fastapi.state import RunOutcome, RunState, outcome_at_checkpoint
 
 from tests.test_providers.in_memory import asking
-
-
-def _waiting() -> tuple[Any, str]:
-    """Returns a run of the ``asking`` graph that waits on its question, and the question's waiting id."""
-    registry, graph, gate, inputs, waiting_id = asking()
-    gate.set()
-    return Graph.compile(graph, registry).run(inputs), waiting_id
-
-
-def test_a_decline_the_run_takes_clears_a_cancel_asked_since_the_run_has_ended() -> None:
-    """The run is declined and never resumed, so a cancel left asked would mean nothing."""
-    run, waiting_id = _waiting()
-
-    asked = RunState.new().asked_to_stop().with_queued(declines={waiting_id: None})
-
-    state, _, _ = asked.ended_with(run, run.to_json())
-
-    assert (state.status, state.cancel_asked) == ("declined", False)
 
 
 def _asked_after(items: int) -> Any:
@@ -65,3 +46,13 @@ def test_a_checkpoint_where_a_call_asked_since_the_last_builds_its_outcome_again
     rebuilt = outcome_at_checkpoint(asked, last)
 
     assert rebuilt == RunOutcome.of(asked, "running")
+
+
+def test_declined_first_names_each_question_whose_first_queued_reply_is_a_decline() -> None:
+    state = (
+        RunState.new()
+        .with_queued({"a": True}, declines={"a": None, "b": None})
+        .with_queued({"b": False, "c": True})
+    )
+
+    assert state.declined_first == {"b"}

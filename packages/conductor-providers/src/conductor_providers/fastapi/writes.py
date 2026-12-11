@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import Graph, GraphRecord, Run
+from conductor import RUN_GOING_ON, Graph, GraphRecord, Run
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
@@ -128,9 +128,10 @@ class HostWrites(Generic[M]):
     ) -> RunWrite | None:
         """The write that answers what waits in the run ``stored`` is, as ``Worker.answer`` writes it.
 
-        A run a worker holds queues the answers (``RunRow.queues``). Any other run takes them at once, and is written
-        running with the outcome of the answered run, so no answered question shows as waiting. A run that was
-        already running keeps its lease, so a held run stays held and an admitted one stays admitted.
+        A run a worker holds, or one that already holds replies, queues the answers (``RunRow.queues``). Any other run
+        takes them at once, and is written running with the outcome of the answered run, so no answered question
+        shows as waiting. A run that was already running keeps its lease, so a held run stays held and an admitted
+        one stays admitted.
 
         Args:
             stored: The run's row as read.
@@ -165,8 +166,8 @@ class HostWrites(Generic[M]):
     def decline(self, stored: StoredRun, waiting_id: str, *, reason: str | None = None) -> RunWrite:
         """The write that declines a question that waits in the run ``stored`` is, as ``Worker.decline`` writes it.
 
-        A run a worker holds queues the decline (``RunRow.queues``). Any other run, a held one included, takes it at
-        once, and ends ``declined``, with its ``run_end`` in the same write.
+        A run a worker holds, or one that already holds replies, queues the decline (``RunRow.queues``). Any other
+        run, a held one included, takes it at once, and ends ``declined``, with its ``run_end`` in the same write.
 
         Args:
             stored: The run's row as read.
@@ -183,26 +184,27 @@ class HostWrites(Generic[M]):
         declined = self._settings.loaded(stored, row.metadata).with_decline(
             waiting_id, reason=reason
         )
-        stopped, saved, outcome = row.state.ended_with(declined, saved=declined.to_json())
-        return run_write(stored.rev, state=stopped, run=saved, outcome=outcome)
+        stopped = row.state.ended_at_once(declined)
+        return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
 
     def cancel(self, stored: StoredRun) -> RunWrite | None:
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
-        A run that no worker holds or is to take, a held run or a waiting one, ends ``cancelled`` at once, with its
-        ``run_end`` in the same write. Any other running run is asked to stop. It ends ``cancelled`` when the worker
-        that holds it, or takes it next, hears the cancel.
+        A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
+        write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
+        run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
+        which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
+        hears the cancel.
 
         Returns:
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
         """
         row = RunRow.of(stored, self._metadata)
-        state = row.state
-        if row.held or state.status == "waiting":
-            return run_write(stored.rev, state=state.cancelled_at_once())
-        if not state.is_running:
+        if row.state.status not in RUN_GOING_ON:
             return None
-        return run_write(stored.rev, state=state.asked_to_stop())
+        if row.queues:
+            return run_write(stored.rev, state=row.state.asked_to_stop())
+        return run_write(stored.rev, state=row.state.cancelled_at_once())
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
         """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
