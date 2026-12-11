@@ -71,7 +71,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume(context=HostContext(...))` |
 | To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; `run.resume()` and a direct call drop it. Emit milestones, not tokens |
 | Retries, a timeout, a concurrency limit | `@node("x", title="X", description="...", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
-| A second version | `replaces=node("x", title="X", description="...")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node` |
+| A second version | `replaces=node("x", title="X", description="...")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |
 | A type that follows what arrives | a type variable: `def keep[T](value: T) -> T`, `def split[T](value: Table[T] \| list[T]) -> Series[T]`, or a generic dataclass of outputs. `T` becomes the type on the edge when the graph is compiled |
 | Inputs or outputs named by a constant | `compute_added_inputs=` / `compute_outputs=`: plain functions whose parameters name the inputs they read, and that return `{name: type hint}`. Added inputs arrive in `**values`. A parameter annotated `type` gets the arriving type; `type_fields(t)` gives its fields. A class of your own that only a hook names isn't in `registry.types`: name it with `NodeRegistry(types=[...])` |
 | An email, a web address, a path, an IP address | pydantic's own types and the standard library's need no declaration: `EmailStr`, `HttpUrl`, `AwareDatetime`, `pathlib.Path`, `ipaddress.IPv4Address` |
@@ -109,6 +109,7 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - `context=HostContext(...)` gives the examples the run's context, the same way `graph.run` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
+- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in `docs/writing-nodes.md`.
 
 ## Common mistakes
 

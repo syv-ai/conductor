@@ -4,9 +4,13 @@ Say ``split`` at version 1 takes an input ``sep``. Version 2 calls it ``separato
 ``Upgrade(renamed_inputs={"sep": "separator"})``. Upgrading a record whose ``split`` is at version 1 moves whatever
 ``sep`` got, a constant, a graph input or edges, over to ``separator``, and sets the version to 2.
 
-An input the newer version neither has nor renames is dropped. Its ``rewrite`` still sees its constant first, so it
-can carry the value over to another input. A key the rewrite returns is kept, so a rewrite that returns the dropped
-input's key keeps it in the record, as a constant.
+An input the newer version neither has nor renames is dropped, and so is one its ``Upgrade`` names in
+``dropped_inputs``. Its ``rewrite`` still sees its constant first, so it can carry the value over to another input. A
+key the rewrite returns is kept, so a rewrite that returns the dropped input's key keeps it in the record, as a
+constant.
+
+An output named in ``dropped_outputs`` loses the edges out of it, and the graph outputs that name it. An input that
+had only those edges is left with no entry, so compiling the record says what it lacks, as for any input with none.
 
 A graph input belongs to the whole graph, so an upgrade of one node never changes its default, and a rewrite never
 sees it. A graph input that only the dropped inputs took is dropped with them, and leaves what a caller gives.
@@ -22,7 +26,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any
 
-from conductor._internal.node import NodeDefinition, RewriteValidator, gone_inputs
+from conductor._internal.node import NodeDefinition, RewriteValidator, Upgrade, gone_inputs
 from conductor._internal.problem import (
     InvalidCallError,
     author_code_problem,
@@ -96,25 +100,29 @@ def upgraded(
     for step, older in reversed(steps):
         upgrade = step.upgrade
         node = written["nodes"][node_id]
+        # drops name old inputs, so they go before the renames, as dropped outputs do
+        entries = node.get("inputs", {})
+        dropped_entries = {
+            name: entry for name, entry in entries.items() if name in upgrade.dropped_inputs
+        }
         renamed = {
             upgrade.renamed_inputs.get(name, name): entry
-            for name, entry in node.get("inputs", {}).items()
+            for name, entry in entries.items()
+            if name not in dropped_entries
         }
         gone = gone_inputs(older, step)
         inputs = {name: entry for name, entry in renamed.items() if name not in gone}
         if upgrade.rewrite is not None:
-            inputs = _rewritten(node_id, upgrade.rewrite, older, step, renamed, inputs)
+            inputs = _rewritten(
+                node_id, upgrade.rewrite, older, step, dropped_entries | renamed, inputs
+            )
         node["inputs"], node["version"] = inputs, step.version
         for other in written["nodes"].values():
-            for entry in other.get("inputs", {}).values():
-                if "sources" in entry:
-                    entry["sources"] = [
-                        _renamed_source(source, node_id, upgrade.renamed_outputs)
-                        for source in entry["sources"]
-                    ]
+            other["inputs"] = _edges_moved(other.get("inputs", {}), node_id, upgrade)
         written["outputs"] = {
             name: _renamed_source(source, node_id, upgrade.renamed_outputs)
             for name, source in written["outputs"].items()
+            if not _from_dropped(source, node_id, upgrade.dropped_outputs)
         }
         checked = RecordValidator(
             written_by=f"the Upgrade of '{node_record.node}' to version {step.version}"
@@ -134,7 +142,7 @@ def _rewritten(
     rewrite: Callable[[dict[str, Any]], Mapping[str, Any]],
     older: NodeDefinition,
     step: NodeDefinition,
-    renamed: Mapping[str, dict[str, Any]],
+    seen: Mapping[str, dict[str, Any]],
     inputs: Mapping[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     """Runs the ``rewrite`` of an ``Upgrade`` and returns the node's inputs after it, as JSON.
@@ -154,14 +162,15 @@ def _rewritten(
         rewrite: The ``Upgrade``'s ``rewrite``.
         older: The version the step moves from.
         step: The version the step moves to, whose ``Upgrade`` has the rewrite.
-        renamed: The node's entries after renaming, with the ones the step drops still in.
+        seen: Every entry the rewrite sees the constants of: those of the inputs ``dropped_inputs`` names, by
+            their old names, then the rest after renaming, which win where a rename lands on a dropped name.
         inputs: The node's entries after renaming, without the ones the step drops.
 
     Raises:
         InvalidCallError: ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised``, if the rewrite
             raises. See ``RewriteValidator`` for what it may return.
     """
-    values = {name: entry["constant"] for name, entry in renamed.items() if "constant" in entry}
+    values = {name: entry["constant"] for name, entry in seen.items() if "constant" in entry}
     try:
         returned = rewrite(values)
     except Exception as error:  # noqa: BLE001  the rewrite is the node author's code, and may raise anything
@@ -195,6 +204,34 @@ def _rewritten(
     return kept | {
         name: {**kept.get(name, {}), "constant": value} for name, value in written.items()
     }
+
+
+def _edges_moved(
+    inputs: Mapping[str, dict[str, Any]], node_id: str, upgrade: Upgrade
+) -> dict[str, dict[str, Any]]:
+    """Returns one node's inputs, as JSON, with each edge out of ``node_id`` moved as ``upgrade`` says.
+
+    An edge out of a dropped output, or a field of it, is removed, and one out of a renamed output points at the new
+    name. An input whose every edge is removed is left out, since a record never lists an input with no sources.
+    """
+    moved: dict[str, dict[str, Any]] = {}
+    for name, entry in inputs.items():
+        if "sources" not in entry:
+            moved[name] = entry
+            continue
+        sources = [
+            _renamed_source(source, node_id, upgrade.renamed_outputs)
+            for source in entry["sources"]
+            if not _from_dropped(source, node_id, upgrade.dropped_outputs)
+        ]
+        if sources:
+            moved[name] = {**entry, "sources": sources}
+    return moved
+
+
+def _from_dropped(source: dict[str, Any], node_id: str, dropped: tuple[str, ...]) -> bool:
+    """Returns whether ``source``, as JSON, reads one of the outputs ``dropped`` of ``node_id``, or a field of one."""
+    return source["node"] == node_id and source["output"] in dropped
 
 
 def _renamed_source(
