@@ -94,7 +94,8 @@ class ResumeSettings:
 class HeldRun:
     """One worker's lease on one run, while the worker resumes it.
 
-    The worker starts ``run()`` as a task, and calls ``cancel()`` when it has written a cancel into the run's row.
+    The worker starts ``run()`` as a task, and calls ``stop_if_asked()`` with a row it has read or written, such as
+    one it has just written a cancel into.
     ``Worker._resume_here``, for the testing helper ``resume_here``, calls ``make_resume_calls()`` in its caller's
     task instead of ``run()``.
     Nothing else of it is used from outside.
@@ -120,13 +121,14 @@ class HeldRun:
         self._row = row
         # the rev of the row the current resume call started from: a cancel in an older row was for an earlier call
         self._call_rev = row.stored.rev
-        # set to end the resume call before its next node call: a cancel was asked, another worker took the run, or
-        # the store failed. The same event goes to the host's ``context``, so a node can stop a slow call too.
+        # set to end the resume call before its next node call: the row asks it (a cancel, or a decline of a question
+        # that waits), another worker took the run, or the store failed. The same event goes to the host's
+        # ``context``, so a node can stop a slow call too.
         self._stop = Event()
         # held for each write to the row, so this worker's writes land one at a time
         self._lock = Lock()
         # sets whether the run was let go or taken by another worker (nothing more
-        # is written then), and the stop event when a cancel was asked
+        # is written then), and the stop event when the row asks it
         self._take_in(row)
 
     async def run(self) -> None:
@@ -184,8 +186,8 @@ class HeldRun:
         finally:
             RUN_ID.reset(token)
 
-    def cancel(self, row: RunRow[Any]) -> None:
-        """End the resume call before its next node call, if ``row`` asks a cancel of it.
+    def stop_if_asked(self, row: RunRow[Any]) -> None:
+        """End the resume call before its next node call, if ``row`` asks it to (``RunRow.asks_to_stop``).
 
         The worker calls it with a row it has just read or written. A row older than the one the current resume call
         started from may hold a cancel an earlier call has already ended on, so it is ignored.
@@ -193,7 +195,7 @@ class HeldRun:
         It takes no lock, so a cancel is answered at once, even while the end of a resume call is being written.
         The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
         """
-        if row.state.cancel_asked and row.stored.rev >= self._call_rev:
+        if row.asks_to_stop and row.stored.rev >= self._call_rev:
             self._stop.set()
 
     async def _resume_call(
@@ -364,8 +366,8 @@ class HeldRun:
         """Write to the run's row by ``write``, under the lock, as ``GuardedStore.change`` writes: again on the row
         read again, each time another writer moved its ``rev`` on first.
 
-        Each try first takes in the row it is given, so a cancel asked meanwhile stops the resume call, and a run
-        that was let go or taken by another worker is left as it is.
+        Each try first takes in the row it is given, so a cancel asked meanwhile, or a decline queued of a question
+        that waits, stops the resume call, and a run that was let go or taken by another worker is left as it is.
 
         Args:
             write: One try, as ``GuardedStore.change`` takes it: it writes with ``GuardedStore.update`` and returns
@@ -385,9 +387,9 @@ class HeldRun:
             self._row = await self._store.change(self._row, one_try, read_first=read_first)
 
     def _take_in(self, row: RunRow[Any]) -> None:
-        """Take in the row as read: what another writer changed in its state, a cancel asked of it, and whether
-        another worker took it."""
+        """Take in the row as read: what another writer changed in its state, whether it asks the resume call to
+        stop, and whether another worker took it."""
         self._row = row
         self._released = not self._store.owns(row)
-        if self._released or row.state.cancel_asked:
+        if self._released or row.asks_to_stop:
             self._stop.set()

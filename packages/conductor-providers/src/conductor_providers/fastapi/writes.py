@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import Graph, GraphRecord, Run
+from conductor import RUN_GOING_ON, Graph, GraphRecord, Run
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
@@ -189,19 +189,20 @@ class HostWrites(Generic[M]):
     def cancel(self, stored: StoredRun) -> RunWrite | None:
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
-        A run that no worker holds or is to take, a held run or a waiting one, ends ``cancelled`` at once, with its
-        ``run_end`` in the same write. Any other running run is asked to stop. It ends ``cancelled`` when the worker
-        that holds it, or takes it next, hears the cancel.
+        A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
+        write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
+        run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
+        which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
+        hears the cancel.
 
         Returns:
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
         """
-        row = RunRow.of(stored, self._metadata)
-        state = row.state
-        if row.held or state.status == "waiting":
-            return run_write(stored.rev, state=state.cancelled_at_once())
-        if not state.is_running:
+        state = RunRow.of(stored, self._metadata).state
+        if state.status not in RUN_GOING_ON:
             return None
+        if stored.owner is None and not state.queued:
+            return run_write(stored.rev, state=state.cancelled_at_once())
         return run_write(stored.rev, state=state.asked_to_stop())
 
     def admit(self, stored: StoredRun) -> RunWrite | None:

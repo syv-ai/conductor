@@ -41,6 +41,7 @@ from conductor import (
 from conductor.events import EventOf, NodeEmitted
 from conductor_providers.fastapi import (
     RunChanges,
+    RunOutcome,
     StoredRun,
     StoreFailedError,
     Worker,
@@ -696,6 +697,49 @@ async def test_a_cancel_of_a_waiting_run_ends_it_cancelled_at_once_in_one_write_
         assert (
             await answering.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
         ).status == "running"
+        assert (await store.ended(run_id)).outputs == {"busy": "x", "after": True}
+    assert await _resume_calls(store, run_id) == 2
+
+
+async def test_a_cancel_of_a_run_free_for_any_worker_ends_it_cancelled_at_once_with_no_resume_call() -> (
+    None
+):
+    """An answer with ``resume=False`` leaves the run running, held by no worker, with nothing queued. A cancel then
+    ends it as it ends a waiting run: in one write, with its ``run_end``, and with no resume call, so a worker that
+    never served takes it. The answered run is kept, so a ``resume`` goes on from it."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    async with (serving := _worker(store, registry)).serving():
+        run_id = await _started(serving, graph, inputs)
+        await store.ended(run_id)
+    never_served = _worker(store, registry)
+    await never_served.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
+    before = store.rows[run_id]
+    events_while_free = len(await store.stored_events(run_id))
+
+    cancelled = await never_served.cancel(run_id, allows=EVERY_RUN)
+
+    row = store.rows[run_id]
+    assert cancelled.cause is not None
+    assert (cancelled.status, cancelled.cause.type, cancelled.waiting) == (
+        "cancelled",
+        "run_cancelled",
+        [],
+    )
+    assert (row.rev, row.owner, row.lease_until, row.run) == (
+        before.rev + 1,
+        None,
+        None,
+        before.run,
+    )
+    assert [
+        (event["type"], event["status"], event["cause"]["type"])
+        for event in (await store.stored_events(run_id))[events_while_free:]
+    ] == [("run_end", "cancelled", "run_cancelled")]
+
+    async with serving.serving():
+        await serving.resume(run_id, allows=EVERY_RUN)
         assert (await store.ended(run_id)).outputs == {"busy": "x", "after": True}
     assert await _resume_calls(store, run_id) == 2
 
@@ -1569,6 +1613,71 @@ async def test_a_decline_sent_while_a_resume_call_runs_is_queued_and_ends_the_ru
         {},
     )
     assert await _resume_calls(store, run_id) == 1
+
+
+@pytest.mark.parametrize("heard_at", ["lease renewal", "resume"])
+async def test_a_decline_queued_while_a_run_runs_stops_its_resume_call_and_ends_it_declined(
+    heard_at: str,
+) -> None:
+    """``ask`` asks, and ``stream`` waits for its stop event. A decline of the question that waits stops the call, as
+    a cancel does: the holder hears it at its next lease renewal, or at once on a ``resume``. No node is called after
+    it, and the run takes the decline as the call ends."""
+    graph = stopping()
+    store = MemoryStore()
+    lease = 0.6 if heard_at == "lease renewal" else 60.0
+    worker = _worker(store, graph.registry, context=stoppable, lease=lease, checkpoint_every=0)
+    async with worker.serving():
+        run_id = await _started(
+            worker, graph.graph, {"question": "y", "text": "x", "seconds": 60.0}
+        )
+        await asyncio.to_thread(graph.started.wait, 60)
+        await store.until(
+            run_id, lambda row: RunOutcome.model_validate_json(row.outcome).waiting != []
+        )
+        assert (
+            await worker.decline(run_id, graph.waiting_id, allows=EVERY_RUN)
+        ).status == "running"
+        if heard_at == "resume":
+            assert not await asyncio.to_thread(graph.returned.wait, 0.2)
+            await worker.resume(run_id, allows=EVERY_RUN)
+        ended = await store.ended(run_id)
+
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type, graph.seen) == ("declined", "answer_declined", [True])
+    ends = _event_types(await store.stored_events(run_id))
+    assert [end for end in ends if end.startswith("run_end")] == [
+        "run_end:declined:answer_declined"
+    ]
+
+
+async def test_a_decline_that_stopped_a_resume_call_and_is_refused_lets_the_run_go_on() -> None:
+    """A worker died after its run asked a question. The id the row's outcome lists, and a decline queued meanwhile
+    names, is out of date: the node's code changed since, as after a deploy. The worker that takes the run over stops
+    the call for the decline, the run refuses it as ``answer_stale``, and the run goes on as if no decline had
+    come."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    checkpoint = Graph.compile(graph, registry).run(inputs)
+    (waiting,) = checkpoint.waiting
+    stale = waiting.model_copy(update={"id": waiting_id.partition("~")[0] + "~00000000"})
+    row = left_running("run", graph, checkpoint, owner="a-dead-worker")
+    outcome = RunOutcome(waiting=[stale], outputs=None, progress=checkpoint.progress)
+    state = {**json.loads(row.state), "queued": [_queued_decline(stale.id)]}
+    store = MemoryStore()
+    await store.create(
+        dataclasses.replace(row, state=json.dumps(state), outcome=outcome.model_dump_json())
+    )
+
+    async with _worker(store, registry).serving():
+        ended = await store.ended("run")
+
+    assert (ended.status, [each.id for each in ended.waiting]) == ("waiting", [waiting_id])
+    assert [problem.type for problem in ended.refused[stale.id]] == ["answer_stale"]
+    ends = _event_types(await store.stored_events("run"))
+    assert [end for end in ends if end.startswith("run_end")] == [
+        "run_end:cancelled:run_cancelled",
+        "run_end:waiting:",
+    ]
 
 
 async def test_a_decline_to_a_running_run_needs_no_graph_while_an_answer_is_read_by_the_rows_graph() -> (

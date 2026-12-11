@@ -151,6 +151,26 @@ class RunRow(Generic[M]):
         )
 
     @cached_property
+    def asks_to_stop(self) -> bool:
+        """Whether the row asks the run's resume call to stop before its next node call.
+
+        It does when a cancel was asked, and when the first reply queued to a question that waits in the row's
+        outcome, as of the run's last checkpoint, is a decline under the id that outcome lists. The run takes that
+        decline once the call stops, and ends ``declined``, so no call made meanwhile would count. A decline of a
+        question the run asks later stops nothing until a checkpoint shows the question waiting, and one after an
+        answer to the same question stops nothing, since the run takes the answer and refuses it. The outcome is
+        read only when a decline is queued.
+        """
+        state = self.state
+        if state.cancel_asked:
+            return True
+        declined = state.declined_first
+        if not declined:
+            return False
+        waiting = RunOutcome.model_validate_json(self.stored.outcome).waiting
+        return any(each.id in declined for each in waiting)
+
+    @cached_property
     def metadata(self) -> M:
         """The run's metadata, read by its type the first time it is asked for.
 

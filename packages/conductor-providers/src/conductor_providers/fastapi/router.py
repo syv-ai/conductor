@@ -231,8 +231,9 @@ def run_router(
         body: Decline,
     ) -> RunView:
         """Decline to answer what waits under ``waiting_id``: a run that takes it ends ``declined`` with
-        ``answer_declined``, for good, and one that refuses it is a 422. While the run is running, the decline is
-        queued until it stops, and a refusal then is in its ``refused``."""
+        ``answer_declined``, for good, and one that refuses it is a 422. While a worker resumes the run, the decline is
+        queued until it stops, and a refusal then is in its ``refused``; a decline of a question that waits stops it
+        before its next node call, as a cancel does."""
         return await worker.decline(run_id, body.waiting_id, reason=body.reason, allows=allows)
 
     @router.post(
@@ -272,7 +273,7 @@ def run_router(
         run_id: str, allows: Annotated[Callable[[M], bool], Depends(run_filter)]
     ) -> RunView:
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A waiting run
-        ends ``cancelled`` at once, and so does a held one. A run that answers ``running`` ends ``cancelled``, unless
+        ends ``cancelled`` at once, and so does a held one and a running one no worker holds. A run that answers ``running`` ends ``cancelled``, unless
         it ends early first, even if its calls all finish first. The calls already made are kept, its questions still
         wait, and an answer or a resume goes on. A run that is complete or ended early is answered as it is."""
         return await worker.cancel(run_id, allows=allows)
