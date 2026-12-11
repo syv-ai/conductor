@@ -272,10 +272,11 @@ def run_router(
     async def cancel_run(
         run_id: str, allows: Annotated[Callable[[M], bool], Depends(run_filter)]
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A waiting run
-        ends ``cancelled`` at once, and so does a held one and a running one no worker holds. A run that answers ``running`` ends ``cancelled``, unless
-        it ends early first, even if its calls all finish first. The calls already made are kept, its questions still
-        wait, and an answer or a resume goes on. A run that is complete or ended early is answered as it is."""
+        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A run no worker
+        holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a running one no worker
+        has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first, even if its calls
+        all finish first. The calls already made are kept, its questions still wait, and an answer or a resume goes
+        on. A run that is complete or ended early is answered as it is."""
         return await worker.cancel(run_id, allows=allows)
 
     return router

@@ -285,7 +285,7 @@ class HeldRun:
         What is written is worked out from the row's state on each try of the write, so a cancel or an answer
         written meanwhile is never written over. It is worked out under the lock, so no renewal lands between
         working it out and writing it. It runs on a thread, so other runs on this worker go on meanwhile. The call's
-        ``run_end`` goes to ``GuardedStore.update``, which writes it with the row in one ``update``, so it lands
+        ``run_end``, as ``RunState.ended_with`` keeps it, goes to ``GuardedStore.update``, which writes it with the row in one ``update``, so it lands
         once, with the write that lands. Once the run stops, the store writes the state's own instead: a decline
         queued meanwhile ends the run ``declined``, though the call's own ``run_end`` said ``waiting``. A run another
         worker took is left as it is. A run that is to go on as the worker shuts down is handed back for another
@@ -304,8 +304,10 @@ class HeldRun:
             if failed is not None:
                 state, run, outcome = await asyncio.to_thread(state.failed, *failed)
             elif ended is not None:
-                call_end, saved = ended
-                state, run, outcome = await asyncio.to_thread(state.ended_with, call_end.run, saved)
+                own_end, saved = ended
+                state, run, outcome, call_end = await asyncio.to_thread(
+                    state.ended_with, own_end.run, saved, own_end
+                )
             goes_on = state.is_running and not handing_back.is_set()
             written = await self._store.update(
                 row, holds=goes_on, state=state, run=run, outcome=outcome, call_end=call_end

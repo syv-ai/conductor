@@ -183,7 +183,7 @@ class HostWrites(Generic[M]):
         declined = self._settings.loaded(stored, row.metadata).with_decline(
             waiting_id, reason=reason
         )
-        stopped, saved, outcome = row.state.ended_with(declined, saved=declined.to_json())
+        stopped, saved, outcome, _ = row.state.ended_with(declined, saved=declined.to_json())
         return run_write(stored.rev, state=stopped, run=saved, outcome=outcome)
 
     def cancel(self, stored: StoredRun) -> RunWrite | None:
