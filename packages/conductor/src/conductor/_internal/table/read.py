@@ -701,7 +701,7 @@ def _table_schemas(
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
         # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
-        # a column of no cells, or of only None, is the same in a run, in a frame a host gives and in a saved run
+        # a column of only None is the same in a run, in a frame a host gives and in a saved run
         casts: dict[Any, Any] = {
             name: dtype
             for name in typed
@@ -712,15 +712,20 @@ def _table_schemas(
     def from_frame(
         frame: pl.DataFrame, read_columns: ValidatorFunctionWrapHandler, *, given: bool = True
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
-        # a table with no rows still has every column
+        # a table with no rows still has every column, each of its declared type: a column of no rows has no value
+        # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it
         if not frame.height:
-            return of_declared_types(
-                pl.DataFrame(
-                    [
-                        frame[name] if name in frame.columns else pl.Series(name, [])
-                        for name in columns
-                    ]
-                )
+            return pl.DataFrame(
+                [
+                    frame[name]
+                    if name in frame.columns
+                    and (
+                        name not in typed
+                        or _converts_exactly(frame.schema[name], kept_schema[name])
+                    )
+                    else pl.Series(name, [], dtype=kept_schema[name])
+                    for name in columns
+                ]
             ), {}
         refuse_not_kept()
         for name, column in columns.items():

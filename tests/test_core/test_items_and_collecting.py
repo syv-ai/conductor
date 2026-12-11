@@ -2309,6 +2309,7 @@ def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
     """A ``datetime`` with a time zone beside one without, at any depth, and a ``Decimal`` of more than 38 digits
     have no one polars column type, so a table of them is refused with ``table_cell_not_kept``."""
 
+    @host_type("Stamped", title="Stamped")
     @dataclass(frozen=True)
     class Stamped:
         when: datetime.datetime
@@ -2319,12 +2320,50 @@ def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
         (datetime.datetime, [naive, aware]),
         (list[datetime.datetime], [[naive], [aware]]),
         (Stamped, [Stamped(naive), Stamped(aware)]),
+        (list[Stamped], [[Stamped(naive)], [Stamped(aware)]]),
         (Decimal, [Decimal("1" * 39)]),
     ):
         adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint})])  # type: ignore[misc]
         with pytest.raises(ValidationError) as raised:
             adapter.validate_python([{"c": cell} for cell in cells])
-        assert raised.value.errors()[0]["type"] == "table_cell_not_kept", hint
+        (error,) = raised.value.errors()
+        assert error["type"] == "table_cell_not_kept", hint
+        assert "Give its cells values polars holds in one column type" in error["msg"]
+
+
+@pytest.mark.parametrize(
+    ("given", "hint", "dtype"),
+    [
+        pytest.param(pl.Series("c", [], dtype=pl.String), int, pl.Int64, id="String for int"),
+        pytest.param(pl.Series("c", [], dtype=pl.Int64), str, pl.String, id="Int64 for str"),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.String),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="String for a model",
+        ),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.Struct({"amount": pl.Float64, "x": pl.Int64})),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="a struct with a field the model lacks",
+        ),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.Struct({"y": pl.Int64})),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="a struct without the model's field",
+        ),
+    ],
+)
+def test_a_frame_of_no_rows_with_a_column_of_another_type_gets_it_of_its_declared_type(
+    given, hint, dtype
+):
+    """A column of no rows has no value to lose, so a frame of no rows is taken whatever its columns' types, and
+    each column is of its declared type."""
+    adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint})])  # type: ignore[misc]
+
+    assert adapter.validate_python(pl.DataFrame([given])).schema == {"c": dtype}
 
 
 def test_a_decimal_column_keeps_the_scale_of_its_cells_at_any_depth():
