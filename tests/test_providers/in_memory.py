@@ -153,7 +153,7 @@ def left_running(run_id: str, graph: GraphRecord, run: Run, *, owner: str | None
     )
 
 
-def written(row: StoredRun, *writes: Callable[[StoredRun], RunWrite | None]) -> StoredRun:
+def applied(row: StoredRun, *writes: Callable[[StoredRun], RunWrite | None]) -> StoredRun:
     """Returns ``row`` with the host's writes, such as ``worker.writes.decline``, applied in turn, each to the row the
     one before left, as a store applies a ``RunWrite``.
 
@@ -170,14 +170,14 @@ def written(row: StoredRun, *writes: Callable[[StoredRun], RunWrite | None]) -> 
 
 def handed_back(row: StoredRun, *writes: Callable[[StoredRun], RunWrite | None]) -> StoredRun:
     """Returns ``row`` as a worker leaves it when it hands the run back: the host's writes made while a worker held
-    the run, so each reply is queued (``written``), then no owner and a lease already run out.
+    the run, so each reply is queued (``applied``), then no owner and a lease already run out.
 
     Args:
         row: A running row, as ``left_running`` makes one.
         writes: Each one of ``worker.writes``' methods, given all its arguments but the row.
     """
     held = dataclasses.replace(row, owner="a-worker-that-left", lease_until=time.time() + 60)
-    return dataclasses.replace(written(held, *writes), owner=None, lease_until=0.0)
+    return dataclasses.replace(applied(held, *writes), owner=None, lease_until=0.0)
 
 
 def asking(

@@ -57,13 +57,13 @@ from tests.test_providers.in_memory import (
     EVERY_RUN,
     MemoryStore,
     Stoppable,
+    applied,
     asking,
     gated,
     handed_back,
     left_running,
     stoppable,
     stopping,
-    written,
 )
 
 #: The metadata of the runs the tests start: the user who started each one.
@@ -1627,12 +1627,11 @@ async def test_a_decline_queued_while_a_run_runs_stops_its_resume_call_and_ends_
 async def test_a_decline_queued_before_its_question_is_asked_stops_the_call_at_the_checkpoint_that_lists_it() -> (
     None
 ):
-    """``b_busy`` waits on a gate, then ``c_ask`` asks beside a chain of six steps of 0.4 seconds each. A decline
-    of ``c_ask``'s question is queued while ``b_busy`` waits, so no checkpoint lists the question yet. Checkpoints come
-    a second apart and the lease is long, so the holder's writes are the checkpoints alone. It hears the decline in
-    the first checkpoint that lists the question, about a second into the chain, and the call stops within a step or
-    two: the last step is never called. Heard only at the next write, a second later, all six would be."""
-    registry, gate, calls = NodeRegistry(), ThreadEvent(), []
+    """``b_busy`` waits on a gate, then ``c_ask`` asks beside a chain of steps. A decline of ``c_ask``'s question is
+    queued while ``b_busy`` waits, so no checkpoint lists the question yet. ``d1``, on a thread of its own, waits
+    until the store has written the first checkpoint that lists it. The holder hears the decline in that very write,
+    so once ``d1`` returns, no other step is called."""
+    registry, gate, listed, calls = NodeRegistry(), ThreadEvent(), ThreadEvent(), []
 
     @registry.node("b_busy", title="Busy", description="For a test.")
     def busy(text: str) -> str:
@@ -1643,37 +1642,62 @@ async def test_a_decline_queued_before_its_question_is_asked_stops_the_call_at_t
     def ask(text: str) -> bool:
         raise Ask("Go on?")
 
+    @registry.node("d1", title="d1", description="For a test.", policy=Policy(attempt_timeout=10.0))
+    def first_step(text: str) -> str:
+        assert listed.wait(5)
+        calls.append("d1")
+        return text
+
     def step(name: str) -> Any:
         @registry.node(name, title=name, description="For a test.")
         def one_step(text: str) -> str:
-            time.sleep(0.4)
             calls.append(name)
             return text
 
         return one_step
 
-    steps = [step(f"d{number}") for number in range(1, 7)]
-    chain = [(f"d{number}.result", f"d{number + 1}.text") for number in range(1, 6)]
+    steps = [step(f"d{number}") for number in range(2, 4)]
     graph = make_graph(
         busy,
         ask,
+        first_step,
         *steps,
-        edges=[("b_busy.result", "c_ask.text"), ("b_busy.result", "d1.text"), *chain],
-        outputs={"ok": "c_ask.result", "last": "d6.result"},
+        edges=[
+            ("b_busy.result", "c_ask.text"),
+            ("b_busy.result", "d1.text"),
+            ("d1.result", "d2.text"),
+            ("d2.result", "d3.text"),
+        ],
+        outputs={"ok": "c_ask.result", "last": "d3.result"},
     )
     gate.set()
+    listed.set()
     (waiting,) = Graph.compile(graph, registry).run({"text": "x"}).waiting
     gate.clear()
+    listed.clear()
     calls.clear()
-    store = MemoryStore()
-    worker = _worker(store, registry, lease=30.0, checkpoint_every=1.0)
+
+    class SaysWhenListed(MemoryStore):
+        """Lets ``d1`` go on once a write that lists the question has landed, after the writer has taken it in."""
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            landed = await super().update(run_id, rev, changes, event)
+            if landed and "outcome" in changes and waiting.id in changes["outcome"]:
+                # at the loop's next turn, so the holder has already heard the row it wrote
+                asyncio.get_running_loop().call_soon(listed.set)
+            return landed
+
+    store = SaysWhenListed()
+    worker = _worker(store, registry, lease=30.0, checkpoint_every=0)
     async with worker.serving():
         run_id = await _started(worker, graph, {"text": "x"})
         assert (await worker.decline(run_id, waiting.id, allows=EVERY_RUN)).status == "running"
         gate.set()
         ended = await store.ended(run_id)
 
-    assert ended.status == "declined" and "d6" not in calls
+    assert (ended.status, calls) == ("declined", ["d1"])
 
 
 async def test_a_decline_that_stopped_a_resume_call_and_is_refused_lets_the_run_go_on() -> None:
@@ -1693,7 +1717,7 @@ async def test_a_decline_that_stopped_a_resume_call_and_is_refused_lets_the_run_
         left_running("run", graph, checkpoint, owner="a-dead-worker"),
         outcome=outcome.model_dump_json(),
     )
-    await store.create(written(row, partial(worker.writes.decline, waiting_id=stale.id)))
+    await store.create(applied(row, partial(worker.writes.decline, waiting_id=stale.id)))
 
     async with worker.serving():
         ended = await store.ended("run")
@@ -2034,7 +2058,7 @@ async def test_a_running_run_taken_over_with_a_queued_decline_ends_declined_when
     worker = _worker(store, registry)
     declined = partial(worker.writes.decline, waiting_id=waiting_id)
     row = left_running("run", graph, checkpoint, owner="a-dead-worker")
-    await store.create(written(row, declined) if owner else handed_back(row, declined))
+    await store.create(applied(row, declined) if owner else handed_back(row, declined))
 
     async with worker.serving():
         ended = await store.ended("run")

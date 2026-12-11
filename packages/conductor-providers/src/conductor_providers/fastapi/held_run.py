@@ -136,7 +136,8 @@ class HeldRun:
         # the last outcome a queued decline was checked against, and the ids it lists as waiting: a renewal never
         # changes the outcome, so it is read again only when a checkpoint wrote a new one
         self._listed: tuple[str, frozenset[str]] = ("", frozenset())
-        # the last row the worker gave ``stop_if_asked``, heard again once the end of a call swaps in a new stop event
+        # the last row the worker gave ``stop_if_asked``, newer than any this run wrote since: heard again once the end
+        # of a call swaps in a new stop event, and let go once a write moves past it
         self._asked: RunRow[Any] | None = None
         # held for each write to the row, so this worker's writes land one at a time
         self._lock = Lock()
@@ -372,6 +373,7 @@ class HeldRun:
                 # a cancel or a decline written after this end, while it was being written, set the old event
                 if self._asked is not None and self._asked.stored.rev > written.stored.rev:
                     self._hear(self._asked)
+                self._asked = None
             return written
 
         # read first: this worker's own calls may have queued an answer, and the end is the largest write
@@ -445,6 +447,9 @@ class HeldRun:
             # the row as written, such as a checkpoint that first lists a question a decline is queued for
             if not self._released:
                 self._hear(self._row)
+            # a row asked of before this write is superseded by it, and need not be kept
+            if self._asked is not None and self._asked.stored.rev <= self._row.stored.rev:
+                self._asked = None
 
     def _take_in(self, row: RunRow[Any]) -> None:
         """Take in the row as read: what another writer changed in its state, whether it asks the resume call to
