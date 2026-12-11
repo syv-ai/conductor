@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.8.0]
+
 - **The reference says how a host reads a version's `extra`, `registry.types`, `graph.fingerprint` and a port that has no default (docs).** `registry[id].extra` is the newest version's, so for a record's node or a `Waiting` read `registry[id].versions[version].extra`. A definition's `inputs` and `outputs` hold conductor's own port objects, which aren't public: read `describe()` and `registry.types`, where a class only a `compute_added_inputs` or `compute_outputs` hook names is missing unless given as `NodeRegistry(types=[...])`. `graph.fingerprint` is for telling whether two records do the same; it stays the same across the releases of one major version, which is now promised (no 2.x release has changed it). A port with no default has pydantic's `MISSING` as `default`, and a host copies a port's default into a graph input only when `not port.required`.
 - **`RunView.of_row(row)` makes a run's view from its row, sync, with no I/O (additive, provisional).** In `conductor-providers`, a host that keeps runs in its own table and reads a row itself, such as in a sync route, gets what `worker.read` gives, `cause` and `admitted` included, without reading the worker's own `state`. The worker answers with the same call, so the rule is written once. A row whose `state` or `outcome` can't be read raises pydantic's `ValidationError`.
 - **What an admit writes, and what makes a run held, are part of the store's contract (docs, provisional).** `worker.writes.admit` of a held row is a write at that row's own `rev`: `changes` `{"owner": None, "lease_until": 0.0}` and no `event`; a row is held when its `status` is `running` and its `lease_until` is null. So a host may admit many runs in one `UPDATE`. `docs/serving-runs.md` shows that `UPDATE` and the test that compares it with `writes.admit`, row for row, so a host's test fails if the two ever differ.
@@ -874,7 +876,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/syv-ai/conductor/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/syv-ai/conductor/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/syv-ai/conductor/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/syv-ai/conductor/compare/v2.4.0...v2.5.0
