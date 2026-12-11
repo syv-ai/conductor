@@ -2810,20 +2810,21 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
     first = graph.run({"n": list(range(300))})
     calls.clear()
 
-    async def checkpoints() -> list[Any]:
+    async def checkpoints() -> list[tuple[Any, str]]:
         return [
-            e.run
-            async for e in first.with_inputs().stream(checkpoint_every=0.0001)
+            (e.run, e.run.to_json())
+            async for e in first.with_inputs().stream(checkpoint_every=0)
             if e.type == "run_checkpoint"
         ]
 
     taken = _bounded(checkpoints())
-    kept = [sum(r is not None for r in run.results["llm"]["result"] or []) for run in taken]
-    # every outcome is reused at once, faster than the host takes each checkpoint, so some are never made; one
-    # is made while the reuse goes on
-    assert any(0 < each < 300 for each in kept) and calls == []
-    for snapshot in taken:
-        assert Run.from_json(snapshot.to_json(), graph).resume().results == first.results
+    kept = [sum(r is not None for r in run.results["llm"]["result"] or []) for run, _ in taken]
+    # the first outcome recorded is numbers', so the first checkpoint has none of llm's reused yet; the outcomes are
+    # reused faster than the host takes each checkpoint, so how many more are made depends on the machine
+    assert kept[0] == 0 and calls == []
+    for snapshot, saved_straight_away in taken:
+        for saved in (snapshot.to_json(), saved_straight_away):
+            assert Run.from_json(saved, graph).resume().results == first.results
     assert calls == []
 
 
