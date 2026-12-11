@@ -453,6 +453,25 @@ def _declared_default(declared: DataclassField[Any]) -> Any:
     return REQUIRED
 
 
+def _kept(
+    dropped: tuple[str, ...], declared: tuple[str, ...], renamed: Mapping[str, str]
+) -> list[str]:
+    """Returns the dropped ports of one kind that the newer version keeps, so can't be dropped.
+
+    A port is kept when the ``Upgrade`` renames it, or when the newer version declares its name and no rename
+    lands there. Renaming ``a`` to ``b`` and dropping ``b`` keeps neither old name: ``a`` lives on as ``b``.
+
+    Args:
+        dropped: The old names the ``Upgrade`` drops.
+        declared: The names of that kind the newer version declares.
+        renamed: The ``Upgrade``'s renames of that kind, old name to new.
+    """
+    landing = set(renamed.values())
+    return [
+        name for name in dropped if name in renamed or (name in declared and name not in landing)
+    ]
+
+
 def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     """Checks a version's ``Upgrade`` against its ports and those of the version it replaces.
 
@@ -460,21 +479,28 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
 
     Each rename has to start at a port the older version declares and end at one the newer version declares. Say
     version 1 takes ``name``, and version 2 takes ``first`` with ``Upgrade(renamed_inputs={"nmae": "first"})``. The
-    typo renames nothing, so the rename is refused. A version with a ``compute_added_inputs`` hook may have inputs it
-    doesn't declare, so a rename of its inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
+    typo renames nothing, so the rename is refused. Each drop has to name a port the older version declares, too. A
+    version with a ``compute_added_inputs`` hook may have inputs it doesn't declare, so a rename or a drop of its
+    inputs isn't checked, and the same goes for ``compute_outputs`` and outputs.
+
+    A drop and a rename both name ports of the older version. A dropped port is one the newer version loses, so a
+    drop of a port the ``Upgrade`` also renames is refused, and so is one of a port the newer version declares,
+    unless a rename lands on that name. ``Upgrade(renamed_inputs={"a": "b"}, dropped_inputs=("b",))`` says the old
+    ``b`` is gone and ``a`` takes its name.
 
     Each input of the newer version takes what at most one old input got: renaming ``a`` to ``b`` while ``b`` stays
     ``b``, or two inputs to one name, would give one input two values. Two inputs may swap names. An output rename
     may end at a kept output, or two at one name, since it only moves the edges out of the old one onto it.
 
-    Then each input the older version had and the newer one lacks needs a rename or a ``rewrite``, which rewrites the
-    constants and defaults. A dropped output needs a rename, since what has to move is the edges out of it.
+    Then each input the older version had and the newer one lacks needs a rename, a drop or a ``rewrite``, which
+    rewrites the constants and defaults. A dropped output needs a rename or a drop, since what has to move or go is
+    the edges out of it.
 
     Raises:
-        NodeDeclarationError: ``upgrade_renames_unknown``, naming each rename that starts or ends at no declared
-            port. ``upgrade_renames_collide``, naming an input of the newer version that would get what two
-            old inputs got.
-            ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
+        NodeDeclarationError: ``upgrade_renames_unknown``, naming each rename or drop that starts or ends at no
+            declared port. ``upgrade_drops_kept``, naming each drop of a port the newer version keeps.
+            ``upgrade_renames_collide``, naming an input of the newer version that would get what two old inputs
+            got. ``upgrade_missing``, naming each dropped port nothing explains. Its ``loc`` is the id.
     """
     older = newer.replaces
     if older is None:
@@ -483,12 +509,12 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     unknown_old = [
         *(
             name
-            for name in upgrade.renamed_inputs
+            for name in (*upgrade.renamed_inputs, *upgrade.dropped_inputs)
             if older.compute_added_inputs is None and name not in older.input_names
         ),
         *(
             name
-            for name in upgrade.renamed_outputs
+            for name in (*upgrade.renamed_outputs, *upgrade.dropped_outputs)
             if older.compute_outputs is None and name not in older.output_names
         ),
     ]
@@ -510,8 +536,19 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             newer.id,
             version=newer.version,
         )
+    kept = [
+        *_kept(upgrade.dropped_inputs, newer.input_names, upgrade.renamed_inputs),
+        *_kept(upgrade.dropped_outputs, newer.output_names, upgrade.renamed_outputs),
+    ]
+    if kept:
+        raise NodeDeclarationError(
+            declaration_problems.upgrade_drops_kept(kept=kept), newer.id, version=newer.version
+        )
+    dropped_inputs = set(upgrade.dropped_inputs)
     sources: dict[str, list[str]] = {
-        name: [name] for name in older.input_names if name not in upgrade.renamed_inputs
+        name: [name]
+        for name in older.input_names
+        if name not in upgrade.renamed_inputs and name not in dropped_inputs
     }
     for old, new in upgrade.renamed_inputs.items():
         sources.setdefault(new, []).append(old)
@@ -522,9 +559,9 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
                 newer.id,
                 version=newer.version,
             )
-    unexplained = gone_outputs(older, newer)
-    if newer.upgrade.rewrite is None:
-        unexplained |= gone_inputs(older, newer)
+    unexplained = gone_outputs(older, newer) - set(upgrade.dropped_outputs)
+    if upgrade.rewrite is None:
+        unexplained |= gone_inputs(older, newer) - dropped_inputs
     if unexplained:
         raise NodeDeclarationError(
             declaration_problems.upgrade_missing(gone=sorted(unexplained)),

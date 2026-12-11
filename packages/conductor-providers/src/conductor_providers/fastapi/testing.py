@@ -105,7 +105,7 @@ def _node_complete(node: str) -> str:
     return NodeComplete(loc=(node,), count=count).model_dump_json()
 
 
-#: The state of a run a cancel ended at once, as ``HostWrites.cancel`` writes a held or waiting one.
+#: The state of a run a cancel ended at once, as ``HostWrites.cancel`` writes one no worker holds.
 _CANCELLED = RunState.new().cancelled_at_once()
 
 #: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
@@ -113,7 +113,7 @@ _CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_
 
 
 def _cancel(rev: int) -> RunWrite:
-    """The write, at ``rev``, that ends a held or waiting run cancelled at once, with its ``run_end``."""
+    """The write, at ``rev``, that ends a run no worker holds cancelled at once, with its ``run_end``."""
     return RunWrite(rev, run_write(rev, state=_CANCELLED).changes, _CANCELLED_END)
 
 
@@ -689,7 +689,7 @@ async def _an_event_lands_with_its_write(
     store: RunStore, apply: Callable[[str, RunWrite], bool | Awaitable[bool]], metadata: _Metadata
 ) -> list[str]:
     """A write with an event appends it, numbered after the run's last, exactly when the row is written, as a cancel
-    of a held or waiting run ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
+    of a run no worker holds ends it with its ``run_end``. A write at an older ``rev`` appends nothing."""
     run = _new_run(metadata, owner="worker-a", lease_until=time.time() + 60)
     await guarded("create", store.create(run))
     if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):

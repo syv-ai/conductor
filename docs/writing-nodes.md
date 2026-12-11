@@ -980,6 +980,8 @@ moved = registry.upgrade(saved, "greet")
 print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'version': 2, 'inputs': {'person': {'constant': 'Ida'}}}
 ```
 
+A port can also go with nothing in its place. Name it in `Upgrade(dropped_inputs=("mood",))` or `dropped_outputs=(...)`: the upgrade removes what the input got, or the edges out of the output and the graph outputs that name it. A port gone from the new version and named nowhere in the `Upgrade` is refused where the version is declared (`upgrade_missing`), so one lost by accident is caught. A drop may also free a name for a rename: `Upgrade(renamed_inputs={"a": "b"}, dropped_inputs=("b",))` says the old `b` is gone and `a` takes its name. What an input downstream sees once its only edge is gone is in `python -m conductor.about versions-and-policies`.
+
 Only the newest version goes on the registry. A saved graph keeps running the version it names, because compiling never upgrades. So `registry["greet"].extra` is the newest version's, and a host reads a saved graph's node or a waiting call by the version it names: `registry["greet"].versions[1].extra`. The host calls `registry.upgrade` and shows the graph's author the result. To tell an editor that a version is going away, and which node to use instead, pass `deprecation=Deprecation(...)`. The rules are in `python -m conductor.about versions-and-policies`.
 
 A new version is also how a run made from a previous one stops reusing a node's results after you change something outside its code, such as a library or a data file it opens. Reuse sees the function's source and the source of the definitions of its own package it uses, such as a prompt template or a helper, so changing one of those calls the node again by itself (`python -m conductor.about running-again`).
@@ -1009,3 +1011,65 @@ print(check_registry(signing, examples={"sign": [{"text": "Done"}]}, context=ida
 ```
 
 Put it in your test suite as `assert check_registry(registry, examples=...) == []`. A node's body is called only when you give it an example, since a node might send an email. A node with no example is still checked for everything that needs no call, such as its upgrades and its hooks. A run never checks that a node leaves its inputs as they were, so this is where a body that does `items.append(x)` on a list it was given shows up, as [`changed_its_inputs`](problems.md#changed_its_inputs); make a new value instead, such as `[*items, x]`. `python -m conductor.about conductor-testing` lists every check.
+
+### Keep a released version as it is
+
+A graph record runs the version of a node it names, so once a version is released, its ports change only as a new version with `replaces=` ("A second version"). Its code may still be fixed in place: a run sees the new code and calls the node again. A test can hold you to that. Write down what each version declares, keep it in the repository, and check in CI that no released version has changed:
+
+```python
+import json
+from pathlib import Path
+
+from conductor import NodeDefinition, PortDescription, SubgraphDefinition
+
+PORT_FIELDS = {"type", "is_series", "required", "default", "constant_only"}
+
+
+def without_words(schema: object) -> object:
+    """Returns ``schema`` without its titles and descriptions."""
+    if isinstance(schema, dict):
+        return {key: without_words(value) for key, value in schema.items() if key not in {"title", "description"} or not isinstance(value, str)}
+    if isinstance(schema, list):
+        return [without_words(item) for item in schema]
+    return schema
+
+
+def port(described: PortDescription) -> object:
+    """Returns what a port declares that only a new version may change."""
+    return {**described.model_dump(mode="json", include=PORT_FIELDS), "schema": without_words(described.json_schema)}
+
+
+def declared(version: NodeDefinition, registry: NodeRegistry[Any]) -> object:
+    """Returns what a version declares that only a new version may change: a subgraph's whole graph, by its fingerprint."""
+    if isinstance(version, SubgraphDefinition):
+        return Graph.compile(version.graph, registry).fingerprint
+    described = version.describe()
+    return {"asks": described.asks, "inputs": {p.name: port(p) for p in described.inputs}, "outputs": {p.name: port(p) for p in described.outputs}}
+
+
+def snapshot(registry: NodeRegistry[Any]) -> dict[str, object]:
+    """Returns what each version of each node declares, by ``id@version``."""
+    return {f"{node.id}@{version.version}": declared(version, registry) for node in registry for version in node.versions.values()}
+
+
+def changed_versions(registry: NodeRegistry[Any], released: dict[str, object]) -> list[str]:
+    """Returns each released ``id@version`` that the registry has changed or no longer has."""
+    now = json.loads(json.dumps(snapshot(registry)))
+    return [key for key, was in released.items() if now.get(key) != was]
+
+
+released_file = Path("released_nodes.json")
+released_file.write_text(json.dumps(snapshot(registry), indent=2, sort_keys=True))  # at a release
+print(changed_versions(registry, json.loads(released_file.read_text())))  # []
+
+
+@node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+def greet_changed(person: int, greeting: str = "Hello") -> str:
+    return f"{greeting} {person}"
+
+
+registry.replace(greet_changed)
+print(changed_versions(registry, json.loads(released_file.read_text())))  # ['greet@2']
+```
+
+Run `assert changed_versions(registry, released) == []` in your test suite. A version that is new since the release passes, and one changed or gone fails. After each release, write `{**snapshot(registry), **released}` back to the file, so it adds the new versions and keeps the released ones as they were. The reference's rule is that a version's ports change only as a new version (`python -m conductor.about saving-a-run`). Which fields count is this recipe's choice: each port's name and type, with its limits and choice ids, whether it is a series, whether it is required (an output that isn't, and has no default, is a branch), its default, and whether it takes only a constant; the node's `asks`; and a subgraph's whole graph, by its `fingerprint`. A default is kept because changing it changes what every saved graph that leaves the input out computes. The words a person reads are left out, since they may change in place: titles, descriptions, choices' titles, `display` and the titles of `with_titles`. Ports are kept by name, so reordering a function's parameters changes nothing. Ports a `compute_added_inputs` or `compute_outputs` hook makes aren't in `describe()`, so the recipe doesn't keep them. A node's `extra` is yours: add `described.extra` to `declared` if your host reads it as part of the version.

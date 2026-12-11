@@ -1230,3 +1230,419 @@ def test_two_inputs_renamed_onto_one_new_name_are_refused_where_it_is_declared()
         ("ab",),
         {"onto": "c", "old": ["a", "b"]},
     )
+
+
+# --- an Upgrade that drops ports ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _XY:
+    x: Txt
+    y: Txt
+
+
+@host_type("upgrade-test-boxed", title="Boxed")
+@dataclass(frozen=True)
+class _Boxed:
+    x: Txt
+
+
+@dataclass(frozen=True)
+class _Nested:
+    x: Txt
+    y: _Boxed
+
+
+def _takes_a_b_gives_x_y(a: Txt, b: Txt = Txt("")) -> _XY:
+    return _XY(a, b)
+
+
+def _takes_a_gives_x(a: Txt) -> _X:
+    return _X(a)
+
+
+@pytest.mark.parametrize(
+    ("upgrade", "problem", "ctx"),
+    [
+        (Upgrade(dropped_inputs=("b",)), "upgrade_missing", {"gone": ["y"]}),
+        (Upgrade(dropped_inputs=("b", "z")), "upgrade_renames_unknown", {"old": ["z"], "new": []}),
+        (
+            Upgrade(dropped_inputs=("a", "b"), dropped_outputs=("y",)),
+            "upgrade_drops_kept",
+            {"kept": ["a"]},
+        ),
+        (
+            Upgrade(dropped_inputs=("b",), dropped_outputs=("x", "y")),
+            "upgrade_drops_kept",
+            {"kept": ["x"]},
+        ),
+        (
+            Upgrade(renamed_inputs={"b": "a"}, dropped_inputs=("a", "b"), dropped_outputs=("y",)),
+            "upgrade_drops_kept",
+            {"kept": ["b"]},
+        ),
+    ],
+    ids=[
+        "a-gone-output-not-dropped",
+        "an-unknown-drop",
+        "a-kept-input",
+        "a-kept-output",
+        "a-renamed-input",
+    ],
+)
+def test_a_drop_names_a_port_the_replaced_version_has_and_the_new_version_loses(
+    upgrade: Upgrade, problem: str, ctx: dict
+) -> None:
+    """Version 1 takes ``a`` and ``b`` and gives ``x`` and ``y``; version 2 takes ``a`` and gives ``x``.
+
+    A drop is said by name, so a gone port left out is still ``upgrade_missing``. A drop of a name version 1 lacks
+    is ``upgrade_renames_unknown``, as a rename's is. A drop of a port version 2 keeps is ``upgrade_drops_kept``:
+    one the ``Upgrade`` renames, or one version 2 declares with no rename landing on it. In the last case ``a`` is
+    dropped and ``b`` renamed onto it, so only ``b`` is kept.
+    """
+    with pytest.raises(NodeDeclarationError) as raised:
+        _declared("pair", _takes_a_b_gives_x_y, _takes_a_gives_x, upgrade)
+
+    (refused,) = raised.value.problems
+    assert (refused.type, refused.loc, refused.ctx) == (problem, ("pair",), ctx)
+
+
+def test_an_upgrade_may_drop_an_input_and_an_output_with_nothing_in_their_place():
+    upgrade = Upgrade(dropped_inputs=("b",), dropped_outputs=("y",))
+
+    newer = _declared("pair", _takes_a_b_gives_x_y, _takes_a_gives_x, upgrade)
+
+    assert (newer.version, newer.upgrade.dropped_inputs, newer.upgrade.dropped_outputs) == (
+        2,
+        ("b",),
+        ("y",),
+    )
+
+
+def test_a_drop_given_as_a_list_is_refused_as_every_field_of_an_upgrade_is_held_to_its_type():
+    with pytest.raises(NodeDeclarationError) as raised:
+        _declared(
+            "pair",
+            _takes_a_b_gives_x_y,
+            _takes_a_gives_x,
+            Upgrade(dropped_inputs=["b"], dropped_outputs=("y",)),  # type: ignore[arg-type]
+        )
+
+    (refused,) = raised.value.problems
+    assert refused.type == "invalid_declaration_argument"
+    assert [(e["type"], e["loc"]) for e in refused.ctx["errors"]] == [
+        ("tuple_type", ["upgrade", "dropped_inputs"])
+    ]
+
+
+@_KINDS
+@pytest.mark.parametrize(
+    "gone",
+    [
+        {"constant": 2},
+        {"graph_input": "bee"},
+        {"sources": [{"node": "t", "output": "result"}]},
+    ],
+    ids=["constant", "graph-input", "edge"],
+)
+def test_a_dropped_input_loses_its_constant_its_graph_input_or_its_edges_with_no_rewrite(
+    kind: str, gone: dict
+) -> None:
+    @node("three", title="Three", description="For a test.")
+    def three() -> int:
+        return 3
+
+    summed, used = _versions_of_summed(kind, Upgrade(dropped_inputs=("b",)))
+    registry = registry_of(three, summed, *used)
+    graph = GraphRecord.model_validate(
+        {
+            "inputs": {"bee": {}} if "graph_input" in gone else {},
+            "nodes": {
+                "t": {"node": "three"},
+                "s": {"node": "summed", "version": 1, "inputs": {"a": {"constant": 1}, "b": gone}},
+            },
+        }
+    )
+
+    upgraded = registry.upgrade(graph, "s")
+
+    assert _inputs(upgraded, "s") == {"a": {"constant": 1}}
+    assert upgraded.inputs == {}
+    assert Graph.compile(upgraded, registry).problems == []
+
+
+def test_a_dropped_output_loses_its_edges_and_graph_outputs_and_an_input_left_with_none_is_a_compile_problem():
+    """Edges out of a dropped output, or a field of it, are removed, and so are the graph outputs that name it.
+
+    An input that had only such edges is left with no entry. ``registry.upgrade`` compiles nothing, so the host sees
+    it when it compiles the upgraded record, as the problem any input that gets nothing has: ``input_has_no_value``.
+    Edges and graph outputs from the kept output stay.
+    """
+
+    def pair_v1(a: Txt, b: Txt = Txt("")) -> _Nested:
+        return _Nested(a, _Boxed(b))
+
+    @node(
+        "pair",
+        title="Pair",
+        description="For a test.",
+        replaces=node("pair", title="Pair v1", description="For a test.")(pair_v1),
+        upgrade=Upgrade(dropped_inputs=("b",), dropped_outputs=("y",)),
+    )
+    def pair(a: Txt) -> _X:
+        return _X(a)
+
+    @node("unpack", title="Unpack", description="For a test.")
+    def unpack(value: _Boxed) -> Txt:
+        return value.x
+
+    @node("needs", title="Needs", description="For a test.")
+    def needs(text: str) -> str:
+        return text
+
+    def edge(output: str, field: str | None = None) -> dict:
+        source = {"node": "p", "output": output} | ({"field": field} if field else {})
+        return {"sources": [source]}
+
+    registry = registry_of(pair, unpack, needs)
+    graph = GraphRecord.model_validate(
+        {
+            "nodes": {
+                "p": {"node": "pair", "inputs": {"a": {"constant": "A"}, "b": {"constant": "B"}}},
+                "whole": {"node": "unpack", "inputs": {"value": edge("y")}},
+                "field": {"node": "needs", "inputs": {"text": edge("y", "x")}},
+                "kept": {"node": "needs", "inputs": {"text": edge("x")}},
+            },
+            "outputs": {"why": {"node": "p", "output": "y"}, "ex": {"node": "p", "output": "x"}},
+        }
+    )
+    assert Graph.compile(graph, registry).problems == []
+
+    upgraded = registry.upgrade(graph, "p")
+
+    assert _inputs(upgraded, "p") == {"a": {"constant": "A"}}
+    assert (_inputs(upgraded, "whole"), _inputs(upgraded, "field")) == ({}, {})
+    assert _inputs(upgraded, "kept") == {"text": edge("x")}
+    assert upgraded.model_dump(mode="json")["outputs"] == {"ex": {"node": "p", "output": "x"}}
+    assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
+        ("input_has_no_value", ("field", "text")),
+        ("input_has_no_value", ("whole", "value")),
+    ]
+
+
+def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_chain_of_them():
+    """A subgraph at versions 3, 5 and 6, where 5 adds a graph input and output and 6 drops the first ones.
+
+    A record saved at 3 moves to 6 in one call: the step to 5 keeps everything, and the step to 6 drops ``tekst``
+    and ``svar``, with no port of 6 to rename them onto. The record that comes out compiles clean, and runs.
+    """
+
+    @node("upper", title="Upper", description="For a test.")
+    def upper(text: str) -> str:
+        return text.upper()
+
+    def record(*names: str) -> GraphRecord:
+        ports = {"tekst": ("u", "svar"), "ekstra": ("v", "andet")}
+        return GraphRecord.model_validate(
+            {
+                "inputs": {name: {"default": "x"} for name in names},
+                "nodes": {
+                    ports[name][0]: {"node": "upper", "inputs": {"text": {"graph_input": name}}}
+                    for name in names
+                },
+                "outputs": {
+                    ports[name][1]: {"node": ports[name][0], "output": "result"} for name in names
+                },
+            }
+        )
+
+    v3 = subgraph("flow", title="Flow", description="For a test.", version=3)(record("tekst"))
+    v5 = subgraph("flow", title="Flow", description="For a test.", version=5, replaces=v3)(
+        record("tekst", "ekstra")
+    )
+    v6 = subgraph(
+        "flow",
+        title="Flow",
+        description="For a test.",
+        version=6,
+        replaces=v5,
+        upgrade=Upgrade(dropped_inputs=("tekst",), dropped_outputs=("svar",)),
+    )(record("ekstra"))
+    registry = registry_of(upper, v6)
+    saved = GraphRecord.model_validate(
+        {
+            "inputs": {"words": {}},
+            "nodes": {
+                "f": {"node": "flow", "version": 3, "inputs": {"tekst": {"graph_input": "words"}}},
+                "e": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "f", "output": "svar"}]}},
+                },
+            },
+            "outputs": {"shouted": {"node": "f", "output": "svar"}},
+        }
+    )
+
+    upgraded = registry.upgrade(saved, "f")
+
+    assert upgraded.model_dump(mode="json") == {
+        "inputs": {},
+        "nodes": {"f": {"node": "flow", "version": 6}, "e": {"node": "upper"}},
+        "outputs": {},
+    }
+    assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
+        ("input_has_no_value", ("e", "text"))
+    ]
+    del upgraded.nodes["e"]
+    assert Graph.compile(upgraded, registry).run().outputs == {}
+
+
+def test_a_drop_of_an_input_a_hook_added_is_not_checked_and_the_upgrade_removes_it():
+    """An old version whose hook added inputs may have had the input a drop names, so ``@node`` takes it unchecked."""
+
+    def older(count: int, **added: str) -> str:
+        return ""
+
+    def newer(count: int) -> str:
+        return ""
+
+    @node(
+        "hooked",
+        title="Hooked",
+        description="For a test.",
+        replaces=node(
+            "hooked",
+            title="Hooked v1",
+            description="For a test.",
+            compute_added_inputs=lambda count: {f"value_{i}": str for i in range(count)},
+        )(older),
+        upgrade=Upgrade(dropped_inputs=("value_0", "value_1")),
+    )
+    def hooked(count: int) -> str:
+        return ""
+
+    registry = registry_of(hooked)
+    graph = GraphRecord.model_validate(
+        {
+            "nodes": {
+                "h": {
+                    "node": "hooked",
+                    "inputs": {
+                        "count": {"constant": 2},
+                        "value_0": {"constant": "a"},
+                        "value_1": {"constant": "b"},
+                    },
+                }
+            }
+        }
+    )
+
+    upgraded = registry.upgrade(graph, "h")
+
+    assert _inputs(upgraded, "h") == {"count": {"constant": 2}}
+    assert Graph.compile(upgraded, registry).problems == []
+
+
+def test_a_rename_may_land_on_a_dropped_name_of_an_input_and_of_an_output():
+    """``renamed_inputs={"a": "b"}`` with ``dropped_inputs=("b",)`` says the old ``b`` is gone and ``a`` takes its name.
+
+    Drops and renames both name old ports, and drops go first. So ``b`` gets what ``a`` got, and the old ``b``'s
+    value is gone; the same for the outputs ``x`` and ``y``. A rewrite sees the renamed constant under ``b``.
+    """
+    seen: list[dict] = []
+
+    def w1(a: Txt, b: Txt = Txt("")) -> _XY:
+        return _XY(a, b)
+
+    @dataclass(frozen=True)
+    class _OnlyY:
+        y: Txt
+
+    def keep(before: dict) -> dict:
+        seen.append(before)
+        return before
+
+    @node(
+        "w",
+        title="W",
+        description="For a test.",
+        replaces=node("w", title="W v1", description="For a test.")(w1),
+        upgrade=Upgrade(
+            renamed_inputs={"a": "b"},
+            dropped_inputs=("b",),
+            renamed_outputs={"x": "y"},
+            dropped_outputs=("y",),
+            rewrite=keep,
+        ),
+    )
+    def w(b: Txt) -> _OnlyY:
+        return _OnlyY(b)
+
+    registry = registry_of(w, echo)
+    graph = GraphRecord.model_validate(
+        {
+            "nodes": {
+                "w": {"node": "w", "inputs": {"a": {"constant": "A"}, "b": {"constant": "B"}}},
+                "ex": {
+                    "node": "echo",
+                    "inputs": {"text": {"sources": [{"node": "w", "output": "x"}]}},
+                },
+                "why": {
+                    "node": "echo",
+                    "inputs": {"text": {"sources": [{"node": "w", "output": "y"}]}},
+                },
+            },
+            "outputs": {"ex": {"node": "w", "output": "x"}, "why": {"node": "w", "output": "y"}},
+        }
+    )
+
+    upgraded = registry.upgrade(graph, "w")
+
+    assert seen == [{"b": "A"}]
+    assert _inputs(upgraded, "w") == {"b": {"constant": "A"}}
+    assert _inputs(upgraded, "ex") == {"text": {"sources": [{"node": "w", "output": "y"}]}}
+    assert _inputs(upgraded, "why") == {}
+    assert upgraded.model_dump(mode="json")["outputs"] == {"ex": {"node": "w", "output": "y"}}
+    assert Graph.compile(upgraded, registry).problems == []
+
+
+def test_a_rename_of_a_hook_added_input_onto_a_dropped_name_keeps_the_renamed_value():
+    """Both inputs come from a hook, so ``@node`` checks neither name, and ``registry.upgrade`` drops ``k2`` first."""
+
+    def added(names: list[str]) -> dict[str, type]:
+        return {name: str for name in names}
+
+    def h1(names: list[str], **values: str) -> str:
+        return ""
+
+    @node(
+        "h",
+        title="H",
+        description="For a test.",
+        compute_added_inputs=added,
+        replaces=node("h", title="H v1", description="For a test.", compute_added_inputs=added)(h1),
+        upgrade=Upgrade(renamed_inputs={"k1": "k2"}, dropped_inputs=("k2",)),
+    )
+    def h(names: list[str], **values: str) -> str:
+        return ""
+
+    registry = registry_of(h)
+    graph = GraphRecord.model_validate(
+        {
+            "nodes": {
+                "h": {
+                    "node": "h",
+                    "inputs": {
+                        "names": {"constant": ["k2"]},
+                        "k1": {"constant": "ONE"},
+                        "k2": {"constant": "TWO"},
+                    },
+                }
+            }
+        }
+    )
+
+    upgraded = registry.upgrade(graph, "h")
+
+    assert _inputs(upgraded, "h") == {"names": {"constant": ["k2"]}, "k2": {"constant": "ONE"}}
+    assert Graph.compile(upgraded, registry).problems == []
