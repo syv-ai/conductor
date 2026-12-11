@@ -22,6 +22,8 @@ import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
+from enum import Enum
 from threading import Event, Timer
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Optional, TypedDict
@@ -48,7 +50,7 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import MISSING, BaseModel
+from pydantic import MISSING, BaseModel, TypeAdapter, ValidationError
 from pydantic import Field as PydanticField
 
 from tests.test_core.nodes import input_entry, registry_of
@@ -2188,6 +2190,212 @@ def test_a_table_input_collects_each_documents_records_into_one_table_per_docume
         "amount",
         "check",
     ]  # no invoices: no rows, every column
+
+
+@host_type("Cents", title="Cents")
+class Cents(BaseModel, frozen=True):
+    amount: float
+
+
+@host_type("Shade", title="Shade")
+class Shade(Enum):
+    LIGHT = "light"
+    DARK = "dark"
+
+
+class Point(TypedDict):
+    x: int
+
+
+#: A column type of each kind, with the polars type a table keeps it as, with rows or without.
+COLUMN_KINDS = {
+    "int": (int, pl.Int64),
+    "float": (float, pl.Float64),
+    "str": (str, pl.String),
+    "date": (datetime.date, pl.Date),
+    "Decimal": (Decimal, pl.Decimal(38, 0)),
+    "Literal": (Literal["a", "b"], pl.String),
+    "enum": (Shade, pl.String),
+    "list": (list[int], pl.List(pl.Int64)),
+    "model": (Cents, pl.Struct({"amount": pl.Float64})),
+    "TypedDict": (Point, pl.Struct({"x": pl.Int64})),
+}
+COLUMN_HINTS = [
+    pytest.param(hint, dtype, id=label) for label, (hint, dtype) in COLUMN_KINDS.items()
+] + [
+    pytest.param(hint | None, dtype, id=f"{label} | None")
+    for label, (hint, dtype) in COLUMN_KINDS.items()
+]
+
+
+@pytest.mark.parametrize(("hint", "dtype"), COLUMN_HINTS)
+def test_a_loop_over_no_items_collects_a_table_whose_every_column_is_of_its_declared_type(
+    hint, dtype
+):
+    """A ``Table[R]`` input collecting a loop that has no items gets a table of no rows, each column of the polars
+    type one row would give it, so a node's polars code on it runs as it does on rows."""
+    row = TypedDict("Row", {"c": hint})  # type: ignore[misc]
+
+    @node("words", title="Words", description="For a test.")
+    def words(text: str) -> Series[str]:
+        return text.split()
+
+    @node("one-row", title="One row", description="For a test.")
+    def one_row(word: str) -> row:  # type: ignore[valid-type]
+        return {"c": None}
+
+    @node("column-type", title="Column type", description="For a test.")
+    def column_type(rows: Table[row]) -> str:  # type: ignore[valid-type]
+        return str(rows.schema["c"])
+
+    run = ran(
+        {"id": "w", "node": "words"},
+        {"id": "r", "node": "one-row"},
+        {"id": "t", "node": "column-type"},
+        edges=(("w.result", "r.word"), ("r.result", "t.rows")),
+        registry=registry_of(words, one_row, column_type),
+        text="",
+    )
+    assert run.results["t"]["result"] == str(dtype)
+
+
+@pytest.mark.parametrize(("hint", "dtype"), list(COLUMN_KINDS.values()), ids=list(COLUMN_KINDS))
+def test_a_table_of_no_rows_or_of_only_none_has_each_column_of_its_declared_type(hint, dtype):
+    adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint | None})])  # type: ignore[misc]
+
+    assert adapter.validate_python([]).schema["c"] == dtype
+    assert adapter.validate_python([{"c": None}, {"c": None}]).schema["c"] == dtype
+
+
+class Nested(TypedDict):
+    money: Cents | None
+    tags: list[str] | None
+    monies: list[Cents] | None
+
+
+NESTED_SCHEMA = {
+    "money": pl.Struct({"amount": pl.Float64}),
+    "tags": pl.List(pl.String),
+    "monies": pl.List(pl.Struct({"amount": pl.Float64})),
+}
+
+
+def test_a_column_of_only_none_keeps_its_declared_type_in_a_saved_run_read_back():
+    """A run's table whose nested columns hold only ``None`` is read back from its JSON with the same polars types,
+    so a node's ``rows["tags"].list.len()`` runs on a resumed run as on the live one."""
+
+    @node("blank-rows", title="Blank rows", description="For a test.")
+    def blank_rows(count: int) -> Table[Nested]:
+        return [{"money": None, "tags": None, "monies": None}] * count  # type: ignore[return-value]
+
+    run = ran({"id": "b", "node": "blank-rows"}, registry=registry_of(blank_rows), count=2)
+    read_back = Run.from_json(run.to_json(), run.graph)
+
+    assert run.results["b"]["result"].schema == NESTED_SCHEMA
+    assert read_back.results["b"]["result"].schema == NESTED_SCHEMA
+
+
+def test_a_table_s_json_of_only_null_cells_has_each_column_of_its_declared_type():
+    written = {
+        "columns": [
+            {"name": name, "type": "json", "values": [None, None]} for name in NESTED_SCHEMA
+        ]
+    }
+
+    assert TypeAdapter(Table[Nested]).validate_json(json.dumps(written)).schema == NESTED_SCHEMA
+
+
+def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
+    """A ``datetime`` with a time zone beside one without, at any depth, and a ``Decimal`` of more than 38 digits
+    have no one polars column type, so a table of them is refused with ``table_cell_not_kept``."""
+
+    @host_type("Stamped", title="Stamped")
+    @dataclass(frozen=True)
+    class Stamped:
+        when: datetime.datetime
+
+    naive = datetime.datetime(2026, 1, 1)
+    aware = naive.replace(tzinfo=datetime.UTC)
+    for hint, cells in (
+        (datetime.datetime, [naive, aware]),
+        (list[datetime.datetime], [[naive], [aware]]),
+        (Stamped, [Stamped(naive), Stamped(aware)]),
+        (list[Stamped], [[Stamped(naive)], [Stamped(aware)]]),
+        (Decimal, [Decimal("1" * 39)]),
+    ):
+        adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint})])  # type: ignore[misc]
+        with pytest.raises(ValidationError) as raised:
+            adapter.validate_python([{"c": cell} for cell in cells])
+        (error,) = raised.value.errors()
+        assert error["type"] == "table_cell_not_kept", hint
+        assert "Give its cells values polars holds in one column type" in error["msg"]
+
+
+@pytest.mark.parametrize(
+    ("given", "hint", "dtype"),
+    [
+        pytest.param(pl.Series("c", [], dtype=pl.String), int, pl.Int64, id="String for int"),
+        pytest.param(pl.Series("c", [], dtype=pl.Int64), str, pl.String, id="Int64 for str"),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.String),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="String for a model",
+        ),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.Struct({"amount": pl.Float64, "x": pl.Int64})),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="a struct with a field the model lacks",
+        ),
+        pytest.param(
+            pl.Series("c", [], dtype=pl.Struct({"y": pl.Int64})),
+            Cents,
+            NESTED_SCHEMA["money"],
+            id="a struct without the model's field",
+        ),
+    ],
+)
+def test_a_frame_of_no_rows_with_a_column_of_another_type_gets_it_of_its_declared_type(
+    given, hint, dtype
+):
+    """A column of no rows has no value to lose, so a frame of no rows is taken whatever its columns' types, and
+    each column is of its declared type."""
+    adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint})])  # type: ignore[misc]
+
+    assert adapter.validate_python(pl.DataFrame([given])).schema == {"c": dtype}
+
+
+def test_a_decimal_column_keeps_the_scale_of_its_cells_at_any_depth():
+    @dataclass(frozen=True)
+    class Priced:
+        price: Decimal
+
+    adapter = TypeAdapter(
+        Table[TypedDict("Row", {"one": Decimal, "many": list[Decimal], "priced": Priced | None})]  # type: ignore[misc]
+    )
+    table = adapter.validate_python(
+        [
+            {"one": Decimal("1.25"), "many": [Decimal("0.5")], "priced": None},
+            {"one": Decimal("2"), "many": [], "priced": Priced(Decimal("3.125"))},
+        ]
+    )
+
+    assert table.schema == {
+        "one": pl.Decimal(38, 2),
+        "many": pl.List(pl.Decimal(38, 1)),
+        "priced": pl.Struct({"price": pl.Decimal(38, 3)}),
+    }
+    assert table["one"].to_list() == [Decimal("1.25"), Decimal("2.00")]
+
+
+def test_rows_with_a_whole_number_too_big_for_an_int64_are_refused_as_a_frame_with_one_is():
+    adapter = TypeAdapter(Table[TypedDict("Row", {"n": int | None})])  # type: ignore[misc]
+
+    with pytest.raises(ValidationError) as raised:
+        adapter.validate_python([{"n": 2**63}, {"n": 1}])
+
+    assert raised.value.errors()[0]["type"] == "column_not_saved"
 
 
 def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns():
