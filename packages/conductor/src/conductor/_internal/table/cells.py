@@ -271,17 +271,30 @@ def _one_dtype(values: Any) -> Any:
     return _DTYPES.get(first) if all(type(value) is first for value in values) else None
 
 
-def cell_not_kept(column: str, cell: str, reason: str) -> PydanticCustomError:
-    """The error for a column of a type a table doesn't keep as it is, or of values polars would change.
+#: What to do about a column of a type a table doesn't keep as it is.
+GIVE_A_KEPT_TYPE = "Give the column a type a table keeps"
+
+#: What to do about a column of a type a table keeps, whose cells polars has no one column type for.
+GIVE_ONE_TYPE = "Give its cells values polars holds in one column type"
+
+
+def cell_not_kept(
+    column: str, cell: str, reason: str, fix: str = GIVE_A_KEPT_TYPE
+) -> PydanticCustomError:
+    """The error for a column of a type a table doesn't keep as it is, or of values polars would change or has no
+    one column type for.
 
     Args:
         column: The column's name.
         cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
         reason: Why a table doesn't keep it.
+        fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
     """
     return conductor_error(
         "table_cell_not_kept",
-        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. Give the column a type a table keeps, or pass the rows as a Series, a list that keeps each value as it is",
+        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
+        + fix
+        + ", or pass the rows as a Series, a list that keeps each value as it is",
         {"column": column, "cell": cell, "reason": reason},
     )
 
@@ -294,22 +307,37 @@ def kept_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     no dict is made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into
     the struct column ``[{"amount": 1.0}, None]``. Any other column is written cell by cell (``CellType.write``).
 
+    A column is of the polars type its cells give, and of its type's own (``CellType.dtype``) where they give none.
+    So a ``Money`` column of no cells, or of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell
+    is (``column_dtype``).
+
     A column whose type doesn't say its polars type (``CellType.dtype`` is ``None``), like ``Any``, gets the type
     polars picks for its values. It is kept only if polars has a type for them and gives back each value as it was
     written, of the same class: ``[1, 2]`` is kept, but ``[1, 1.5]`` would come back as ``[1.0, 1.5]``, a model as a
     dict, and two dicts with different keys each with the other's keys added.
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if polars has no type for a value of a column whose type
-            doesn't say its polars type, or would change one.
+        PydanticCustomError: ``table_cell_not_kept`` if polars has no one column type for the cells, such as a
+            ``datetime`` with a time zone beside one without, or a ``Decimal`` of more than 38 digits; or, for a
+            column whose type doesn't say its polars type, if polars would change a cell.
     """
     column, written = _column(name, cells, cell)
-    if cell.dtype is None:
-        written = [cell.write(one) for one in cells] if written is None else written
-        if column.dtype == pl.Object or not _gives_back(written, column):
-            raise cell_not_kept(
-                name, cell.name, "polars has no column type for a value in it, or would change one"
-            )
+    if cell.dtype is not None and column.dtype == pl.Object:
+        raise cell_not_kept(
+            name,
+            cell.name,
+            "its cells have no one polars type, like a datetime with a time zone beside one without, or a decimal of more than 38 digits",
+            GIVE_ONE_TYPE,
+        )
+    if cell.dtype is None and (
+        column.dtype == pl.Object
+        or not _gives_back(
+            [cell.write(one) for one in cells] if written is None else written, column
+        )
+    ):
+        raise cell_not_kept(
+            name, cell.name, "polars has no column type for a value in it, or would change one"
+        )
     return column
 
 
@@ -322,12 +350,44 @@ def _column(name: str, cells: list[Any], cell: CellType) -> tuple[pl.Series, lis
             _column(field, [_field_of(one, field, typed_dict) for one in cells], field_type)[0]
             for field, field_type in cell.fields.items()
         ]
+        # polars has no struct of Python objects, so such a column is one of Python objects, which kept_column refuses
+        if any(part.dtype == pl.Object for part in parts):
+            return pl.Series(name, cells, dtype=pl.Object), None
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
-        present = pl.Series([one is not None for one in cells])
+        present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name), None
     # a value of a type with no items or fields, Any's too, is written as it is
     written = cells if cell.kind == "value" else [cell.write(one) for one in cells]
-    return pl.Series(name, written, strict=False), written
+    column = pl.Series(name, written, strict=False)
+    if cell.dtype is None:
+        return column, written
+    dtype = column_dtype(column.dtype, cell.dtype)
+    return (column if dtype == column.dtype else column.cast(dtype)), written
+
+
+def column_dtype(read: Any, declared: Any) -> Any:
+    """Returns ``read``, a column's polars type as read from its cells, with ``declared`` wherever it is ``Null``.
+
+    ``declared`` is the polars type of the column's type (``CellType.dtype``). Cells say what a type leaves open, a
+    ``Decimal``'s scale and a ``datetime``'s time zone, so ``[Decimal("1.25")]`` is ``Decimal(38, 2)``. But a
+    column with no cells, or with only ``None`` or only empty lists, says nothing, and polars reads it as ``Null``.
+    That column is of its declared type: a ``Literal["a", "b"]`` column with no rows is ``String``, and ``[[], []]``
+    of ``list[int]`` is ``List(Int64)``.
+    """
+    if read == pl.Null:
+        return declared
+    if isinstance(read, pl.List) and isinstance(declared, pl.List):
+        return pl.List(column_dtype(read.inner, declared.inner))
+    if isinstance(read, pl.Struct) and isinstance(declared, pl.Struct):
+        fields = {field.name: field.dtype for field in declared.fields}
+        # a field the declared struct doesn't name, as a host's frame may have, keeps its own type
+        return pl.Struct(
+            {
+                field.name: column_dtype(field.dtype, fields.get(field.name, field.dtype))
+                for field in read.fields
+            }
+        )
+    return read
 
 
 def _gives_back(written: list[Any], column: pl.Series) -> bool:

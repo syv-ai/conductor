@@ -54,7 +54,7 @@ from conductor._internal.types import (
     type_fields,
 )
 
-from .cells import cell_not_kept, cell_type, kept_column
+from .cells import cell_not_kept, cell_type, column_dtype, kept_column
 from .write import CELLS, DTYPES, WRITTEN_TABLE, written_table
 
 
@@ -71,30 +71,15 @@ def column_missing(column: str) -> PydanticCustomError:
     )
 
 
-def _frame_of(
-    columns: Iterable[tuple[str, list[Any] | pl.Series, Any]], *, strict: bool
-) -> pl.DataFrame:
-    """Makes a frame from a list of columns.
-
-    Each column is a name, its cells and a polars dtype. With ``strict``, a cell that doesn't fit its column's dtype
-    is refused. Without it, the cell is converted to the dtype.
-
-    A dtype of ``None`` lets polars pick one type for the whole column, and every cell is converted to it. So ``1``
-    and ``2.5`` become floats, ``True`` and ``2`` become ``1`` and ``2``, and ``"x"`` and ``2`` become text. This
-    is never strict. Strict, polars would guess the shape of a nested column from its first cells, and lose a field
-    that is null at first and ``5`` later.
+def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
+    """Makes a frame from its columns, each built as the frame is made, so polars' refusal of one is caught here.
 
     Raises:
         PydanticCustomError: ``not_a_table`` if polars can't make a frame of the columns. That happens for a name
             used twice, columns of different lengths, or cells with no one type in common.
     """
     try:
-        return pl.DataFrame(
-            [
-                pl.Series(name, cells, dtype=dtype, strict=strict and dtype is not None)
-                for name, cells, dtype in columns
-            ]
-        )
+        return pl.DataFrame(list(columns))
     except (PolarsError, TypeError):  # polars' own message may quote a cell, so it isn't passed on
         raise conductor_error(
             "not_a_table",
@@ -106,14 +91,18 @@ def _frame_written(table: Mapping[str, list[dict[str, Any]]]) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
     Each column gets the polars type its ``type`` word names, strictly. A column written as ``json`` gets the type
-    polars picks for its cells.
+    polars picks for its cells, and every cell is converted to it: so ``1`` and ``2.5`` become floats. That is never
+    strict. Strict, polars would guess the shape of a nested column from its first cells, and lose a field that is
+    null at first and ``5`` later.
     """
     return _frame_of(
-        (
-            (column["name"], column["values"], DTYPES.get(column["type"]))
-            for column in table["columns"]
-        ),
-        strict=True,
+        pl.Series(
+            column["name"],
+            column["values"],
+            dtype=DTYPES.get(column["type"]),
+            strict=column["type"] in DTYPES,
+        )
+        for column in table["columns"]
     )
 
 
@@ -683,15 +672,14 @@ def _table_schemas(
     columns = {name: Type(hint) for name, hint in hints.items()}
     fields = handler.resolve_ref_schema(handler.generate_schema(row))["fields"] if declared else {}
     cells = {name: fields[name]["schema"] for name in columns}
+    cell_types = {name: cell_type(column.hint) for name, column in columns.items()}
     # the polars type of each column a frame of R's own values has, where its type says it
-    kept_schema = {name: cell_type(column.hint).dtype for name, column in columns.items()}
+    kept_schema = {name: cell.dtype for name, cell in cell_types.items()}
     # the columns a saved table is read back by their type, so a date in a list comes back as a date
     typed = frozenset(name for name, dtype in kept_schema.items() if dtype is not None)
     # the columns of a type a table doesn't keep as it is, which a Series of rows may declare, since a list keeps it
     not_kept = {
-        name: refusal
-        for name, column in columns.items()
-        if (refusal := cell_type(column.hint).refusal) is not None
+        name: refusal for name, cell in cell_types.items() if (refusal := cell.refusal) is not None
     }
 
     def refuse_not_kept() -> None:
@@ -699,42 +687,43 @@ def _table_schemas(
             name, (cell, reason) = next(iter(not_kept.items()))
             raise cell_not_kept(name, cell, reason)
 
-    dtypes = {
-        name: CELLS[column.options[0]][0]
-        if column.options[0] in CELLS and len(column.options) == 1
-        else None
-        for name, column in columns.items()
-    }
-
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
         names = columns if declared else dict.fromkeys(key for one in rows for key in one)
+        # a bare table's column gets the type polars picks for its cells, every cell converted to it
         frame = _frame_of(
-            (
-                (
-                    name,
-                    kept_column(
-                        name, [one.get(name) for one in rows], cell_type(columns[name].hint)
-                    )
-                    if declared and dtypes[name] is None
-                    else [one.get(name) for one in rows],
-                    dtypes.get(name),
-                )
-                for name in names
-            ),
-            strict=False,
+            kept_column(name, [one.get(name) for one in rows], cell_types[name])
+            if declared
+            else pl.Series(name, [one.get(name) for one in rows], strict=False)
+            for name in names
         )
         return frame, {}
+
+    def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
+        # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
+        # a column of only None is the same in a run, in a frame a host gives and in a saved run
+        casts: dict[Any, Any] = {
+            name: dtype
+            for name in typed
+            if (dtype := column_dtype(frame.schema[name], kept_schema[name])) != frame.schema[name]
+        }
+        return frame.cast(casts) if casts else frame
 
     def from_frame(
         frame: pl.DataFrame, read_columns: ValidatorFunctionWrapHandler, *, given: bool = True
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
-        # a table with no rows still has every column, empty and of its declared type
+        # a table with no rows still has every column, each of its declared type: a column of no rows has no value
+        # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it
         if not frame.height:
-            kept = {name for name, dtype in frame.schema.items() if dtype != pl.Null}
             return pl.DataFrame(
                 [
-                    frame[name] if name in kept else pl.Series(name, [], dtype=dtypes[name])
+                    frame[name]
+                    if name in frame.columns
+                    and (
+                        name not in typed
+                        or _converts_exactly(frame.schema[name], kept_schema[name])
+                    )
+                    else pl.Series(name, [], dtype=kept_schema[name])
                     for name in columns
                 ]
             ), {}
@@ -772,10 +761,10 @@ def _table_schemas(
         # the same in the table, in a Series of its rows and in a saved run
         if cells:
             frame = frame.with_columns(
-                kept_column(name, values, cell_type(columns[name].hint))
-                for name, values in cells.items()
+                kept_column(name, values, cell_types[name]) for name, values in cells.items()
             )
-        return frame if frame.columns == list(columns) else frame.select(list(columns)), cells
+        frame = frame if frame.columns == list(columns) else frame.select(list(columns))
+        return of_declared_types(frame), cells
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
