@@ -26,11 +26,14 @@ from contextvars import ContextVar
 from decimal import Decimal
 from threading import Barrier, Condition, Thread, Timer
 from threading import Event as ThreadEvent
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, TypedDict, get_args
 
 import polars as pl
 import pytest
 from conductor import (
+    RUN_ENDED_EARLY,
+    RUN_ENDED_FOR_GOOD,
+    RUN_GOING_ON,
     SKIPPED,
     Ask,
     ExternalError,
@@ -42,6 +45,7 @@ from conductor import (
     NoneInputCall,
     Policy,
     Run,
+    RunStatus,
     Series,
     Table,
     check_limits,
@@ -2896,3 +2900,24 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
         NoneInputCall(loc=("sub", 3, "v"), input="text"),
     ]
     assert events[-1].run.results["sub"] == {"result": ["A", None, "B", None]}
+
+
+def test_each_status_is_in_one_of_three_groups_going_on_ended_early_and_ended_for_good():
+    """A host groups runs by status, such as in SQL, by the three groups, so none restates which status is which. A
+    run that isn't started is going on, one whose call failed ended early, and one that completed ended for good."""
+    groups = (RUN_GOING_ON, RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD)
+    assert sorted(status for group in groups for status in group) == sorted(get_args(RunStatus))
+
+    @node("fails", title="Fails", description="For a test.")
+    def fails(text: str) -> str:
+        raise NodeError("The service is down.", code="service_down")
+
+    @node("echo", title="Echo", description="For a test.")
+    def echo(text: str) -> str:
+        return text
+
+    echoes = Graph.compile(make_graph(echo), registry_of(echo))
+    failing = Graph.compile(make_graph(fails), registry_of(fails))
+    assert echoes.with_inputs({"text": "a"}).status in RUN_GOING_ON
+    assert failing.run({"text": "a"}).status in RUN_ENDED_EARLY
+    assert echoes.run({"text": "a"}).status in RUN_ENDED_FOR_GOOD
