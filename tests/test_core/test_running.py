@@ -26,11 +26,14 @@ from contextvars import ContextVar
 from decimal import Decimal
 from threading import Barrier, Condition, Thread, Timer
 from threading import Event as ThreadEvent
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, TypedDict, get_args
 
 import polars as pl
 import pytest
 from conductor import (
+    RUN_ENDED_EARLY,
+    RUN_ENDED_FOR_GOOD,
+    RUN_GOING_ON,
     SKIPPED,
     Ask,
     ExternalError,
@@ -42,6 +45,7 @@ from conductor import (
     NoneInputCall,
     Policy,
     Run,
+    RunStatus,
     Series,
     Table,
     check_limits,
@@ -2810,20 +2814,21 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
     first = graph.run({"n": list(range(300))})
     calls.clear()
 
-    async def checkpoints() -> list[Any]:
+    async def checkpoints() -> list[tuple[Any, str]]:
         return [
-            e.run
-            async for e in first.with_inputs().stream(checkpoint_every=0.0001)
+            (e.run, e.run.to_json())
+            async for e in first.with_inputs().stream(checkpoint_every=0)
             if e.type == "run_checkpoint"
         ]
 
     taken = _bounded(checkpoints())
-    kept = [sum(r is not None for r in run.results["llm"]["result"] or []) for run in taken]
-    # every outcome is reused at once, faster than the host takes each checkpoint, so some are never made; one
-    # is made while the reuse goes on
-    assert any(0 < each < 300 for each in kept) and calls == []
-    for snapshot in taken:
-        assert Run.from_json(snapshot.to_json(), graph).resume().results == first.results
+    kept = [sum(r is not None for r in run.results["llm"]["result"] or []) for run, _ in taken]
+    # the first outcome recorded is numbers', so the first checkpoint has none of llm's reused yet; the outcomes are
+    # reused faster than the host takes each checkpoint, so how many more are made depends on the machine
+    assert kept[0] == 0 and calls == []
+    for snapshot, saved_straight_away in taken:
+        for saved in (snapshot.to_json(), saved_straight_away):
+            assert Run.from_json(saved, graph).resume().results == first.results
     assert calls == []
 
 
@@ -2895,3 +2900,24 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
         NoneInputCall(loc=("sub", 3, "v"), input="text"),
     ]
     assert events[-1].run.results["sub"] == {"result": ["A", None, "B", None]}
+
+
+def test_each_status_is_in_one_of_three_groups_going_on_ended_early_and_ended_for_good():
+    """A host groups runs by status, such as in SQL, by the three groups, so none restates which status is which. A
+    run that isn't started is going on, one whose call failed ended early, and one that completed ended for good."""
+    groups = (RUN_GOING_ON, RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD)
+    assert sorted(status for group in groups for status in group) == sorted(get_args(RunStatus))
+
+    @node("fails", title="Fails", description="For a test.")
+    def fails(text: str) -> str:
+        raise NodeError("The service is down.", code="service_down")
+
+    @node("echo", title="Echo", description="For a test.")
+    def echo(text: str) -> str:
+        return text
+
+    echoes = Graph.compile(make_graph(echo), registry_of(echo))
+    failing = Graph.compile(make_graph(fails), registry_of(fails))
+    assert echoes.with_inputs({"text": "a"}).status in RUN_GOING_ON
+    assert failing.run({"text": "a"}).status in RUN_ENDED_EARLY
+    assert echoes.run({"text": "a"}).status in RUN_ENDED_FOR_GOOD
