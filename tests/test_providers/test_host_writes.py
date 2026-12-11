@@ -11,8 +11,11 @@ import asyncio
 import dataclasses
 import json
 import re
+import shutil
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -781,19 +784,46 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
     assert await store.sql("SELECT requested_by FROM runs WHERE id = ?", second) == [("anna",)]
 
 
-async def test_the_pages_one_update_admits_a_held_run_as_writes_admit_does_and_its_view_is_read_from_the_table(
+async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_does_and_its_test_sees_a_drift(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    registry, graph, _, inputs, _ = asking()
+    """The page's set-based admit, tested as the page says on a held, a waiting and an admitted running run, writes
+    what ``writes.admit`` writes to the held run and leaves the others. An ``UPDATE`` whose ``WHERE`` drifts, here to
+    every running run, fails that test."""
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
     path = str(tmp_path / "tickets.db")
     page = _one_table_section(monkeypatch)
     worker: Worker[Any, Any] = Worker(page.TicketStore(path), nodes_for=lambda metadata: registry)
     page.worker = worker
-    held = page.open_ticket(path, graph, inputs, "anna", 1)
+    waiting = page.open_ticket(path, graph, inputs, "anna", 1)
+    assert page.admit_tickets(path, per_user=1) == [waiting]
+    async with worker.serving():
+        async with asyncio.timeout(10):
+            while (await worker.read(waiting, allows=EVERY_RUN)).status != "waiting":
+                await asyncio.sleep(0.01)
+    held, admitted = (page.open_ticket(path, graph, inputs, "ben", 1) for _ in range(2))
+    await worker.admit(admitted, allows=EVERY_RUN, resume=False)
     assert not page.read_ticket(path, held).admitted
 
-    page.test_admit_every_held(path, held)
+    copy = str(tmp_path / "copy.db")
+    shutil.copy(path, copy)
+    drifted = _one_table_section(monkeypatch, worker)
+    drifted.admit_every_held = _admit_every_running
+    with pytest.raises(AssertionError):
+        drifted.test_admit_every_held(copy, [held, waiting, admitted])
+
+    page.test_admit_every_held(path, [held, waiting, admitted])
 
     assert page.read_ticket(path, held) == await worker.read(held, allows=EVERY_RUN)
     assert page.read_ticket(path, held).admitted
-    assert page.admit_every_held(path) == 0
+    assert sorted(page.open_tickets(path, "ben")) == sorted([held, admitted])
+    assert page.open_tickets(path, "anna") == [waiting]
+
+
+def _admit_every_running(path: str) -> int:
+    """The page's set-based admit with its ``WHERE`` drifted to every running run, admitted ones included."""
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        return connection.execute(
+            "UPDATE runs SET owner = NULL, lease_until = 0.0, rev = rev + 1 WHERE status = 'running'"
+        ).rowcount

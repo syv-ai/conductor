@@ -637,18 +637,22 @@ def admit_every_held(path: str) -> int:
         ).rowcount
 ```
 
-Test it against `worker.writes.admit`, row for row, so your test fails if what an admit writes ever differs from your `UPDATE`:
+Test it against `worker.writes.admit`, row for row, on runs of every kind: held, waiting, and running once admitted. Each row your `UPDATE` admits must be the row `writes.admit` writes, and each row it returns `None` for must be left as it was, so your test fails if your `UPDATE` or what an admit writes ever drifts:
 
 ```python
-def test_admit_every_held(path: str, held_id: str) -> None:
+def test_admit_every_held(path: str, run_ids: list[str]) -> None:
     with closing(sqlite3.connect(path)) as connection:
-        held = read_run(connection, held_id)
-    assert held is not None
-    write = worker.writes.admit(held)
-    assert write is not None and write.event is None
+        rows = [row for row in (read_run(connection, run_id) for run_id in run_ids) if row is not None]
+    assert len(rows) == len(run_ids)
+    writes = [worker.writes.admit(row) for row in rows]
+    assert all(write is None or write.event is None for write in writes)
+    expected = [
+        row if write is None else dataclasses.replace(row, **write.changes, rev=write.rev + 1)
+        for row, write in zip(rows, writes, strict=True)
+    ]
     admit_every_held(path)
     with closing(sqlite3.connect(path)) as connection:
-        assert read_run(connection, held_id) == dataclasses.replace(held, **write.changes, rev=write.rev + 1)
+        assert [read_run(connection, row.id) for row in rows] == expected
 ```
 
 A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
@@ -669,4 +673,18 @@ def read_ticket(path: str, run_id: str) -> RunView:
     return RunView.of_row(row)
 ```
 
-Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which. `RUN_GOING_ON` is a run that hasn't ended; a stored run is never `ready`, so it is `running` or `waiting`, the runs a cancel acts on. `RUN_ENDED_EARLY` is a run a `resume` goes on from: `failed`, `stopped`, `cancelled` or `timed_out`. `RUN_ENDED_FOR_GOOD` is `complete` or `declined`: nothing resumes it, so you may move its `run` to other storage.
+Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which: `RUN_GOING_ON`, a run that hasn't ended; `RUN_ENDED_EARLY`, a run a `resume` goes on from; and `RUN_ENDED_FOR_GOOD`, a run nothing resumes, whose `run` you may move to other storage. `python -m conductor.about serving-runs` says which statuses a stored run can have. Each group is a tuple of statuses, so it binds as the parameters of an `IN`:
+
+```python
+from conductor import RUN_GOING_ON
+
+
+def open_tickets(path: str, user: str) -> list[str]:
+    """The ids of the user's runs that haven't ended."""
+    marks = ", ".join("?" for _ in RUN_GOING_ON)
+    with closing(sqlite3.connect(path)) as connection:
+        found = connection.execute(
+            f"SELECT id FROM runs WHERE requested_by = ? AND status IN ({marks})", (user, *RUN_GOING_ON)
+        ).fetchall()
+    return [run_id for (run_id,) in found]
+```

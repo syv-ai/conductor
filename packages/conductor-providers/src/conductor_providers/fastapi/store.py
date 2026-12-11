@@ -103,9 +103,9 @@ class RunRow(Generic[M]):
 
     The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is small, and every
     action on a run looks at it first. The ``metadata`` is read the first time it is asked for, so that a row whose
-    metadata the worker's type refuses can still be taken over, and its resume call then fails it. A reader's view
-    is ``RunView.of_row`` the row, as a host makes it from a row it read itself; it reads the ``outcome``, which nothing
-    else in the worker needs.
+    metadata the worker's type refuses can still be taken over, and its resume call then fails it. The ``outcome``
+    isn't read here: only a reader's view needs it, and ``RunView.of_row`` reads it from the row, as it does for a
+    host that read the row itself.
 
     Attributes:
         stored: The row as the host's store keeps it.
@@ -128,7 +128,7 @@ class RunRow(Generic[M]):
 
     @property
     def held(self) -> bool:
-        """Whether the run is held: running, with no lease at all, so no worker takes it until the host admits it."""
+        """Whether the run is held, as ``RunState.is_held`` says, from the row's state and ``lease_until``."""
         return self.state.is_held(self.stored.lease_until)
 
     @property
@@ -411,7 +411,7 @@ class GuardedStore(Generic[M]):
 
     It has the six methods of ``RunStore``. ``get`` and ``expired`` wrap each row in a ``RunRow``. ``create`` inserts
     a ``StoredRun``, and ``write`` applies a ``RunWrite``, as ``HostWrites`` makes them. ``update`` takes the columns
-    it writes as their types and works the write out with ``run_write``. Each gives the row as written. ``change``
+    it writes as their types and works the write out with ``run_write``. Both give the row as written. ``change``
     tries a write again until it lands. Code that holds a ``GuardedStore`` works on a row's metadata, state and
     outcome as their types, and can tell an outage apart from a fault in its own code by the exception's class alone.
 
@@ -440,14 +440,9 @@ class GuardedStore(Generic[M]):
         self._worker_id = worker_id
         self.lease = lease
 
-    async def create(self, stored: StoredRun) -> RunRow[M]:
-        """``RunStore.create``.
-
-        Returns:
-            The row as written.
-        """
+    async def create(self, stored: StoredRun) -> None:
+        """``RunStore.create``."""
         await guarded("create", self._store.create(stored))
-        return RunRow.of(stored, self._metadata)
 
     async def get(self, run_id: str) -> RunRow[M] | None:
         """``RunStore.get``, its row read.

@@ -51,7 +51,9 @@ _EndedForGood = Literal["complete", "declined"]
 #: ``running`` is a copy made while a ``resume()`` is still going. ``declined`` is a run a person ended with
 #: ``run.with_decline``. The other four say how the last ``resume()`` ended the run early. Each status is in one of
 #: three groups, which partition it: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and ``RUN_ENDED_FOR_GOOD``.
-RunStatus = Literal[_GoingOn, _EndedEarly, _EndedForGood]
+#: It names ``complete`` and ``declined`` in place, so its statuses keep the order a host's JSON schema lists them in; a
+#: test checks that the three groups partition it.
+RunStatus = Literal[_GoingOn, "complete", _EndedEarly, "declined"]
 
 #: The statuses of a run that hasn't ended: ``ready``, ``running`` and ``waiting``.
 RUN_GOING_ON: tuple[RunStatus, ...] = get_args(_GoingOn)

@@ -389,11 +389,8 @@ class RunState(BaseModel):
 class RunView(RunOutcome):
     """A run as a reader sees it, as of the last write of its outcome, read without loading the run.
 
-    ``RunView.of_row`` makes it from a run's row, with no I/O, so a host that reads its own table, such as in a sync
-    route, says what ``Worker.read`` says: the run's ``cause`` among the rest. ``Worker.read`` gives it, and every
-    route under ``/runs`` but the events route answers with it, so an action answers with the run as it wrote it. It
-    shows only what a reader needs: the replies a running run has queued, and a cancel asked of it, are the worker's
-    own business and aren't shown.
+    ``Worker.read`` gives it, and every route under ``/runs`` but the events route answers with it, so an action
+    answers with the run as it wrote it. It shows only what a reader needs: the replies a running run has queued, and a cancel asked of it, are the worker's own business and aren't shown.
 
     Attributes:
         id: The run's id.
@@ -431,7 +428,8 @@ class RunView(RunOutcome):
         """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata (provisional).
 
         It is plain, sync Python and does no I/O. ``Worker.read`` and every action of the worker answer with it, so a
-        host that reads a row itself, from its own table, gets the same view.
+        host that reads a row from its own table, such as in a sync route, gets the same view, with the run's
+        ``cause`` and ``admitted``, and never reads the worker's own ``state``.
 
         Args:
             stored: The run's row as read.
