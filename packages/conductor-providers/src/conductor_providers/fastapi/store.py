@@ -133,13 +133,15 @@ class RunRow(Generic[M]):
 
     @property
     def queues(self) -> bool:
-        """Whether a reply to the run waits in its state's queue: the run is running and a worker holds it, so that
-        worker gives it the queue when its resume call ends.
+        """Whether a reply to the run joins its state's queue, rather than being taken at once: the one rule for who
+        takes an answer, a decline or a cancel.
 
-        A run no worker holds takes an answer or a decline at once instead: one that isn't running, a held one, and
-        one that is free for any worker to take.
+        It does while a resume call is to give the run its queue: the run is running and a worker holds it, or it
+        already holds replies, as a run handed back with replies queued does. So the first reply to a question wins
+        wherever the run is, and a cancel only asks such a run to stop. Any other run takes a reply at once, and a
+        cancel ends it at once: one that isn't running, a held one, and one free for any worker with nothing queued.
         """
-        return self.state.is_running and self.stored.owner is not None
+        return self.state.is_running and (self.stored.owner is not None or bool(self.state.queued))
 
     @property
     def free(self) -> bool:
@@ -149,26 +151,6 @@ class RunRow(Generic[M]):
             and self.stored.owner is None
             and self.stored.lease_until is not None
         )
-
-    @cached_property
-    def asks_to_stop(self) -> bool:
-        """Whether the row asks the run's resume call to stop before its next node call.
-
-        It does when a cancel was asked, and when the first reply queued to a question that waits in the row's
-        outcome, as of the run's last checkpoint, is a decline under the id that outcome lists. The run takes that
-        decline once the call stops, and ends ``declined``, so no call made meanwhile would count. A decline of a
-        question the run asks later stops nothing until a checkpoint shows the question waiting, and one after an
-        answer to the same question stops nothing, since the run takes the answer and refuses it. The outcome is
-        read only when a decline is queued.
-        """
-        state = self.state
-        if state.cancel_asked:
-            return True
-        declined = state.declined_first
-        if not declined:
-            return False
-        waiting = RunOutcome.model_validate_json(self.stored.outcome).waiting
-        return any(each.id in declined for each in waiting)
 
     @cached_property
     def metadata(self) -> M:

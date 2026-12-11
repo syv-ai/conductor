@@ -8,8 +8,9 @@ each checkpoint. A store keeps both as text. It never reads ``state``, which is 
 release; it may read ``outcome``, as a ``RunOutcome``, which is public.
 
 Every change of a state is a method here that returns a new state, so a test can call it on a ``Run`` with no store
-at all. The two that take a run, ``ended_with`` and ``failed``, also return the row's ``run`` and ``outcome`` to write
-with it.
+at all. Those that stop a run, ``ended_with``, ``ended_at_once`` and ``failed``, return a ``Stopped``: the state with
+the row's ``run`` and ``outcome`` to write with it, and the ``run_end`` a resume call keeps. ``listed_waiting_ids``
+reads only the waiting ids of a row's outcome, which a worker checks a queued decline against.
 ``RunView`` is what a reader sees: the run's status and outcome, without the worker's own bookkeeping, made from a
 row with no I/O by ``RunView.of_row``.
 """
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 from conductor import (
     PROBLEMS,
@@ -111,6 +112,27 @@ def outcome_at_checkpoint(checkpoint: Run[Any], last: RunOutcome | None) -> RunO
     return RunOutcome.of(checkpoint, "running")
 
 
+class _WaitingId(BaseModel):
+    """One entry of an outcome's ``waiting``, of which only the id is read."""
+
+    id: str
+
+
+class _ListedWaiting(BaseModel):
+    """An outcome's ``waiting``, read for its ids alone, so a large outcome is read without checking each call."""
+
+    waiting: list[_WaitingId]
+
+
+def listed_waiting_ids(outcome: str) -> frozenset[str]:
+    """The ids of the questions a row's outcome lists as waiting, read without the rest of the outcome.
+
+    Args:
+        outcome: A row's ``outcome``, as JSON.
+    """
+    return frozenset(each.id for each in _ListedWaiting.model_validate_json(outcome).waiting)
+
+
 class QueuedAnswer(BaseModel):
     """An answer to one question of a running run, kept in the run's state until the run stops.
 
@@ -171,9 +193,10 @@ class RunState(BaseModel):
             it.
         cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds, with
             nothing queued, asks nothing: it ends the run at once (``cancelled_at_once``).
-        queued_before_cancel: How many of ``queued`` came before the cancel asked, so an answer queued before a
-            cancel doesn't undo it, while one queued after it resumes the cancelled run (see ``_stopped``). ``0`` with no cancel asked,
-            and in a row an earlier release wrote.
+        queued_before_cancel: How many of ``queued`` came before the cancel asked, so the run tells an answer sent
+            before the cancel from one sent after it (see ``_stopped``). It means something only while
+            ``cancel_asked`` is true; it is a field of its own so a row an earlier release wrote, which lacks it,
+            reads as ``0``: every answer after the cancel, as that release took them.
     """
 
     status: RunStatus
@@ -181,7 +204,7 @@ class RunState(BaseModel):
     queued: list[Annotated[QueuedAnswer | QueuedDecline, Field(discriminator="kind")]]
     refused: dict[str, list[Problem]]
     cancel_asked: bool
-    queued_before_cancel: int = 0
+    queued_before_cancel: int = Field(default=0, ge=0)
 
     @classmethod
     def new(cls) -> RunState:
@@ -274,29 +297,31 @@ class RunState(BaseModel):
         refused = {key: value for key, value in self.refused.items() if key not in waiting_ids}
         return self.model_copy(update={"refused": refused})
 
-    def ended_with(
-        self, run: Run[Any], saved: str, call_end: RunEnd | None = None
-    ) -> tuple[RunState, str | None, RunOutcome, RunEnd | None]:
-        """This state once a resume call ends, or a run that isn't running takes a person's decline.
-
-        The run is given what was queued meanwhile, as ``_stopped`` says. A call a queued decline stopped, which the
-        run then refused, keeps no ``run_end``: the run goes on, as after a hand-back, and nobody cancelled it.
+    def ended_with(self, end: RunEnd, saved: str, *, stopped_for_a_decline: bool) -> Stopped:
+        """This state once a resume call ends, given what was queued meanwhile, as ``_stopped`` says.
 
         Args:
-            run: The run the resume call returned, or the run that took the decline.
-            saved: ``run``, as JSON.
-            call_end: The resume call's own ``run_end``; ``None`` for a decline taken outside a resume call.
+            end: The resume call's own ``run_end``, which carries the run it returned.
+            saved: That run, as JSON.
+            stopped_for_a_decline: Whether the worker stopped the call for a queued decline (``HeldRun``).
 
         Returns:
-            The new state, the row's ``run`` (as JSON) and ``outcome`` to write with it, and the ``run_end`` the
-            call keeps, which the write appends if the run goes on.
+            What the row takes, with the ``run_end`` the call keeps.
         """
-        state, written, outcome = self._stopped(run, saved, None)
-        return state, written, outcome, None if self._stopped_with_no_cancel(run) else call_end
+        return self._stopped(end.run, saved, None, end, stopped_for_a_decline=stopped_for_a_decline)
 
-    def failed(
-        self, cause: Problem, run: Run[Any] | None
-    ) -> tuple[RunState, str | None, RunOutcome]:
+    def ended_at_once(self, run: Run[Any]) -> Stopped:
+        """This state once a run that no worker holds stops outside any resume call, as a decline ends it.
+
+        Args:
+            run: The run as the call left it, such as one that took a decline.
+
+        Returns:
+            What the row takes; there is no call, so no call's ``run_end``.
+        """
+        return self._stopped(run, run.to_json(), None, None, stopped_for_a_decline=False)
+
+    def failed(self, cause: Problem, run: Run[Any] | None) -> Stopped:
         """This state once a resume call raised, or conductor refused it, so it returned no run.
 
         The run as the row has it, its last checkpoint, is given what was queued meanwhile, as ``_stopped`` says.
@@ -308,43 +333,50 @@ class RunState(BaseModel):
             run: The run as the row has it, or ``None`` when it couldn't be loaded.
 
         Returns:
-            The new state, the row's ``run`` (as JSON) to write with it, ``None`` to keep the row's, and its
-            ``outcome``, with nothing waiting when the run couldn't be loaded.
+            What the row takes: ``run`` is ``None`` to keep the row's, and the outcome has nothing waiting when the
+            run couldn't be loaded.
         """
         if run is None:
             refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
             return self.model_copy(update={"queued": [], "refused": refused})._stopped(
-                None, None, cause
+                None, None, cause, None, stopped_for_a_decline=False
             )
-        return self._stopped(run, None, cause)
+        return self._stopped(run, None, cause, None, stopped_for_a_decline=False)
 
     def _stopped(
-        self, run: Run[Any] | None, saved: str | None, cause: Problem | None
-    ) -> tuple[RunState, str | None, RunOutcome]:
+        self,
+        run: Run[Any] | None,
+        saved: str | None,
+        cause: Problem | None,
+        call_end: RunEnd | None,
+        *,
+        stopped_for_a_decline: bool,
+    ) -> Stopped:
         """This state once the run has stopped, given what was queued meanwhile, in the order it came.
 
         ``python -m conductor.about answers-and-declines`` has the queue's rules. A reply whose check raises
         something other than a refusal (a fault in a host's type) is logged and refused as ``raised_outside_a_node``.
-        So a row that stops never holds a queue.
+        So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is
         refused, as the run refuses it. Else a call that raised leaves the run ``failed`` with ``cause``. An answer
         to a question the run asked after its last checkpoint is then refused as ``not_waiting``, and that question
         waits again on the next resume.
 
-        Else a run that takes any answer is running again, for the worker to resume at once. So is a run whose call a
-        queued decline stopped, when the run then refuses the decline, such as one whose id is out of date: no cancel
-        was asked, so it goes on as if the decline had never come. A cancel the run ended on is cleared when every
-        answer it took was queued after the cancel, so those answers resume the cancelled run; one queued after an
-        answer the run took wins, and the run ends ``cancelled`` here, with that answer kept. A cancel the run didn't
-        end on stays asked, and ends the next resume call before any node call. A run that ends ``waiting`` or
-        completes with a cancel asked ends ``cancelled`` here, as a cancel of a waiting run that no worker holds
-        does, so no resume call is made only to end it. The cancel came before the run's end was
-        written, so the run ends as the cancel's answer said it would, even though its last calls were made: another
-        worker hears a cancel only at its next checkpoint or lease renewal. Its questions still wait, and every
-        call's outcome is kept, so a resume makes no call and completes a run that completed. Like any row that isn't
-        complete, it shows no outputs until then. A run that ended early keeps how it ended, and any other cancel is
-        cleared.
+        Else, with a cancel asked, the latest of the cancel and the answers the run took decides. A run that took an
+        answer queued before the cancel, and none after it, ends ``cancelled`` here, with those answers kept. A run
+        that took an answer queued after the cancel is running again, for the worker to resume at once, as is a run
+        that took any answer with no cancel asked. So is a run whose call a queued decline stopped, when the run then
+        refuses the decline, such as one whose id is out of date: it goes on as if the decline had never come, and
+        the call keeps no ``run_end``, as a hand-back keeps none, since nobody cancelled the run.
+
+        A run that took no answer and ends ``waiting`` or completes with a cancel asked ends ``cancelled`` here, as
+        a cancel of a waiting run that no worker holds does, so no resume call is made only to end it. The cancel
+        came before the run's end was written, so the run ends as the cancel's answer said it would, even though its
+        last calls were made: another worker hears a cancel only at its next checkpoint or lease renewal. Its
+        questions still wait, and every call's outcome is kept, so a resume makes no call and completes a run that
+        completed. Like any row that isn't complete, it shows no outputs until then. A run that ended early keeps
+        how it ended.
 
         The row shows the outcome of the run it keeps, the one given the queue, so a question the run took an answer
         to never shows as waiting, also while the run is running again.
@@ -353,54 +385,77 @@ class RunState(BaseModel):
             run: The run that stopped; ``None`` when the row's run couldn't be loaded, for ``failed``.
             saved: ``run`` as JSON when the row doesn't keep it yet; ``None`` when it does.
             cause: Why the resume call raised; ``None`` for one that didn't.
+            call_end: The resume call's own ``run_end``; ``None`` for no call, or one that failed.
+            stopped_for_a_decline: Whether the worker stopped the call for a queued decline.
 
         Returns:
-            The new state, the row's ``run`` (as JSON) to write with it, ``None`` to keep the row's, and its
-            ``outcome``.
+            What the row takes.
         """
         before_cancel = self.queued_before_cancel if self.cancel_asked else 0
-        given, taken_before_cancel, refused = run, False, dict(self.refused)
-        taken = False
+        given, taken_before_cancel, taken_after_cancel, refused = run, False, False, self.refused
         if given is not None:
             given, taken_before_cancel, refused = _given_to(
                 given, self.queued[:before_cancel], refused
             )
-            given, taken, refused = _given_to(given, self.queued[before_cancel:], refused)
-            taken = taken or taken_before_cancel
-        # a cancel asked that the run didn't end on: this resume call heard it too late, or not at all
-        unheard = self.cancel_asked and run is not None and run.status != "cancelled"
+            given, taken_after_cancel, refused = _given_to(
+                given, self.queued[before_cancel:], refused
+            )
+        # the call stopped for a decline alone: no cancel was asked of it
+        for_a_decline = (
+            stopped_for_a_decline
+            and not self.cancel_asked
+            and run is not None
+            and run.status == "cancelled"
+        )
         status: RunStatus
         if given is not None and given.status == "declined":
-            status, why, cancel_asked = given.status, given.cause, False
+            status, why = given.status, given.cause
         elif cause is not None or given is None:
-            status, why, cancel_asked = "failed", cause, False
-        elif taken_before_cancel and not unheard:
-            # the call ended on a cancel sent after an answer the run took, so the cancel wins
-            status, why, cancel_asked = "cancelled", _RUN_CANCELLED(), False
-        elif taken or self._stopped_with_no_cancel(run):
-            status, why, cancel_asked = "running", None, unheard
-        elif unheard and given.status in ("waiting", "complete"):
-            status, why, cancel_asked = "cancelled", _RUN_CANCELLED(), False
+            status, why = "failed", cause
+        elif taken_before_cancel and not taken_after_cancel:
+            status, why = "cancelled", _RUN_CANCELLED()
+        elif taken_after_cancel or for_a_decline:
+            status, why = "running", None
+        elif self.cancel_asked and given.status in ("waiting", "complete"):
+            status, why = "cancelled", _RUN_CANCELLED()
         else:
-            status, why, cancel_asked = given.status, given.cause, False
+            status, why = given.status, given.cause
         state = self.model_copy(
             update={
                 "status": status,
                 "cause": why,
                 "queued": [],
                 "refused": refused,
-                "cancel_asked": cancel_asked,
+                "cancel_asked": False,
                 "queued_before_cancel": 0,
             }
         )
+        kept_end = None if for_a_decline else call_end
         if run is None or given is None:
-            return state, None, RunOutcome(waiting=[], outputs=None, progress=None)
-        return state, given.to_json() if taken else saved, RunOutcome.of(given, status)
+            return Stopped(
+                state, None, RunOutcome(waiting=[], outputs=None, progress=None), kept_end
+            )
+        taken = taken_before_cancel or taken_after_cancel
+        written = given.to_json() if taken else saved
+        return Stopped(state, written, RunOutcome.of(given, status), kept_end)
 
-    def _stopped_with_no_cancel(self, run: Run[Any] | None) -> bool:
-        """Whether a resume call ended ``cancelled`` with no cancel asked: a queued decline stopped it. When the run
-        goes on after it, it refused that decline."""
-        return run is not None and run.status == "cancelled" and not self.cancel_asked
+
+class Stopped(NamedTuple):
+    """What a run's row takes once its run stops, or a resume call ends with the run going on.
+
+    Attributes:
+        state: The row's new state.
+        run: The row's new ``run``, as JSON; ``None`` to keep the row's.
+        outcome: The row's new outcome; ``None`` to keep the row's, as for a run handed back.
+        call_end: The ``run_end`` of the resume call that ended, which the write appends when the run goes on; a
+            run that stops gets its state's own. ``None`` for no call, a call that failed, and a call a queued decline
+            stopped.
+    """
+
+    state: RunState
+    run: str | None
+    outcome: RunOutcome | None
+    call_end: RunEnd | None
 
 
 def _given_to(

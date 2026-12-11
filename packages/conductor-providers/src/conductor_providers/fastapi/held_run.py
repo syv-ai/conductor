@@ -20,6 +20,7 @@ from asyncio import Event as AsyncioEvent
 from asyncio import Lock
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from threading import Event
 from typing import Any
 
@@ -28,7 +29,12 @@ from conductor.events import RunCheckpoint, RunEnd
 
 from conductor_providers.fastapi.log import RUN_ID, log
 from conductor_providers.fastapi.problems import raised_outside_a_node
-from conductor_providers.fastapi.state import RunOutcome, outcome_at_checkpoint
+from conductor_providers.fastapi.state import (
+    RunOutcome,
+    Stopped,
+    listed_waiting_ids,
+    outcome_at_checkpoint,
+)
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
 
 
@@ -125,6 +131,11 @@ class HeldRun:
         # that waits), another worker took the run, or the store failed. The same event goes to the host's
         # ``context``, so a node can stop a slow call too.
         self._stop = Event()
+        # whether the stop event was set for a queued decline alone, which the end of the call is told
+        self._stopped_for_a_decline = False
+        # the last outcome a queued decline was checked against, and the ids it lists as waiting: a renewal never
+        # changes the outcome, so it is read again only when a checkpoint wrote a new one
+        self._listed: tuple[str, frozenset[str]] = ("", frozenset())
         # held for each write to the row, so this worker's writes land one at a time
         self._lock = Lock()
         # sets whether the run was let go or taken by another worker (nothing more
@@ -187,16 +198,41 @@ class HeldRun:
             RUN_ID.reset(token)
 
     def stop_if_asked(self, row: RunRow[Any]) -> None:
-        """End the resume call before its next node call, if ``row`` asks it to (``RunRow.asks_to_stop``).
+        """End the resume call before its next node call, if ``row`` asks it to, as ``_hear`` says.
 
         The worker calls it with a row it has just read or written. A row older than the one the current resume call
         started from may hold a cancel an earlier call has already ended on, so it is ignored.
 
-        It takes no lock, so a cancel is answered at once, even while the end of a resume call is being written.
-        The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
+        It takes no lock, so a cancel or a decline is answered at once, even while the end of a resume call is being
+        written. The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
         """
-        if row.asks_to_stop and row.stored.rev >= self._call_rev:
+        if row.stored.rev >= self._call_rev:
+            self._hear(row)
+
+    def _hear(self, row: RunRow[Any]) -> None:
+        """Set the stop event if ``row`` asks the resume call to stop before its next node call.
+
+        It does when a cancel was asked, and when the first reply queued to a question that waits in the row's
+        outcome, as of the run's last checkpoint, is a decline under the id that outcome lists. The run takes that
+        decline once the call stops, and ends ``declined``, so no call made meanwhile would count. A decline of a
+        question the run asks later stops nothing until a checkpoint shows the question waiting, and one after an
+        answer to the same question stops nothing, since the run takes the answer and refuses it. A stop for a
+        decline alone is noted, so the end of the call knows why it stopped.
+        """
+        state = row.state
+        if state.cancel_asked:
             self._stop.set()
+            return
+        declined = state.declined_first
+        if declined and declined & self._waiting_ids(row.stored.outcome):
+            self._stopped_for_a_decline = True
+            self._stop.set()
+
+    def _waiting_ids(self, outcome: str) -> frozenset[str]:
+        """The ids ``outcome`` lists as waiting, read again only when it differs from the last one read."""
+        if outcome != self._listed[0]:
+            self._listed = (outcome, listed_waiting_ids(outcome))
+        return self._listed[1]
 
     async def _resume_call(
         self,
@@ -285,11 +321,11 @@ class HeldRun:
         What is written is worked out from the row's state on each try of the write, so a cancel or an answer
         written meanwhile is never written over. It is worked out under the lock, so no renewal lands between
         working it out and writing it. It runs on a thread, so other runs on this worker go on meanwhile. The call's
-        ``run_end``, as ``RunState.ended_with`` keeps it, goes to ``GuardedStore.update``, which writes it with the row in one ``update``, so it lands
-        once, with the write that lands. Once the run stops, the store writes the state's own instead: a decline
-        queued meanwhile ends the run ``declined``, though the call's own ``run_end`` said ``waiting``. A run another
-        worker took is left as it is. A run that is to go on as the worker shuts down is handed back for another
-        worker.
+        ``run_end``, as ``RunState.ended_with`` keeps it, goes to ``GuardedStore.update``, which writes it with the
+        row in one ``update``, so it lands once, with the write that lands. Once the run stops, the store writes the
+        state's own instead: a decline queued meanwhile ends the run ``declined``, though the call's own ``run_end``
+        said ``waiting``. A run another worker took is left as it is. A run that is to go on as the worker shuts
+        down is handed back for another worker, and its call keeps no ``run_end``.
 
         Args:
             ended: For a call that ended, its own ``run_end`` and the run it returned as JSON, which
@@ -300,25 +336,34 @@ class HeldRun:
         handing_back = self._settings.handing_back
 
         async def end(row: RunRow[Any]) -> RunRow[Any] | None:
-            state, run, outcome, call_end = row.state, None, None, None
+            # a run handed back keeps its row as it is, and its call keeps no run_end
+            stopped = Stopped(row.state, None, None, None)
             if failed is not None:
-                state, run, outcome = await asyncio.to_thread(state.failed, *failed)
+                stopped = await asyncio.to_thread(row.state.failed, *failed)
             elif ended is not None:
-                own_end, saved = ended
-                state, run, outcome, call_end = await asyncio.to_thread(
-                    state.ended_with, own_end.run, saved, own_end
+                stopped = await asyncio.to_thread(
+                    partial(
+                        row.state.ended_with,
+                        *ended,
+                        stopped_for_a_decline=self._stopped_for_a_decline,
+                    )
                 )
+            state = stopped.state
             goes_on = state.is_running and not handing_back.is_set()
             written = await self._store.update(
-                row, holds=goes_on, state=state, run=run, outcome=outcome, call_end=call_end
+                row,
+                holds=goes_on,
+                state=state,
+                run=stopped.run,
+                outcome=stopped.outcome,
+                call_end=stopped.call_end,
             )
             if written is not None:
                 self._released = not goes_on
                 self._call_rev = written.stored.rev
-                if not state.cancel_asked:
-                    # the cancel that stopped this resume call doesn't stop the next; a call of this one still on
-                    # its thread past its attempt_timeout goes on seeing it set
-                    self._stop = Event()
+                # what stopped this resume call doesn't stop the next; a call of this one still on its thread past
+                # its attempt_timeout goes on seeing the old event set
+                self._stop, self._stopped_for_a_decline = Event(), False
             return written
 
         # read first: this worker's own calls may have queued an answer, and the end is the largest write
@@ -393,5 +438,6 @@ class HeldRun:
         stop, and whether another worker took it."""
         self._row = row
         self._released = not self._store.owns(row)
-        if self._released or row.asks_to_stop:
+        if self._released:
             self._stop.set()
+        self._hear(row)

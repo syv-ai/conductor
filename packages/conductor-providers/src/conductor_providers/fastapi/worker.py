@@ -369,10 +369,10 @@ class Worker(Generic[M, X]):
     ) -> RunView:
         """Answer what waits in a run, by waiting id.
 
-        A running run queues the answers until its resume call ends. A run no worker holds, because it isn't running
-        or is held, takes them as ``run.with_answers`` does, whatever its status, and is resumed; its outcome is
-        written from the answered run, so an answered question no longer shows as waiting. A ``declined`` run waits on nothing, so it
-        refuses every answer as ``not_waiting``. No answers at all change nothing. The queue's rules are in
+        A running run a worker holds, or one handed back with replies queued, queues the answers until its resume
+        call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
+        outcome is written from the answered run, so an answered question no longer shows as waiting. A ``declined``
+        run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change nothing. The queue's rules are in
         ``python -m conductor.about answers-and-declines``.
 
         Args:
@@ -399,7 +399,7 @@ class Worker(Generic[M, X]):
         if not answers:
             return await self.read(run_id, allows=allows)
         answered = partial(self._writes.answer, answers=answers, start=start)
-        return await self._act(run_id, allows, answered, resume=resume)
+        return RunView.of_row((await self._act(run_id, allows, answered, resume=resume)).stored)
 
     async def decline(
         self,
@@ -412,11 +412,11 @@ class Worker(Generic[M, X]):
         """Decline to answer a question that waits in a run, so the run ends for good, as ``run.with_decline`` ends it.
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
-        answer, decline or resume is refused. A running run a worker holds queues the decline as it queues an answer,
-        and takes it when its resume call ends. When the question waits, the decline also stops that call before its
-        next node call, as a cancel does: the worker hears it at its next checkpoint or lease renewal, or at once on a
-        ``resume``. So a host sends no ``cancel`` beside it. A run no worker holds, because it isn't running, is held
-        or is free, takes it here, with no resume call, so this needs no serving worker. Either way it only writes to
+        answer, decline or resume is refused. A running run a worker holds, or one handed back with replies queued,
+        queues the decline as it queues an answer, and takes it when its resume call ends. When the question waits,
+        the decline also stops that call before its next node call, as a cancel does: at once when this worker
+        resumes it, at its next checkpoint or lease renewal when another does. So a host sends no ``cancel`` beside
+        it. Any other run takes it here, with no resume call, so this needs no serving worker. Either way it only writes to
         the store, so it fits in a host's transaction as it is. The queue's rules are in
         ``python -m conductor.about answers-and-declines``.
 
@@ -437,7 +437,10 @@ class Worker(Generic[M, X]):
             StoreFailedError: A method of the host's store raised.
         """
         declined = partial(self._writes.decline, waiting_id=waiting_id, reason=reason)
-        return await self._act(run_id, allows, declined, resume=False)
+        row = await self._act(run_id, allows, declined, resume=False)
+        # the write is the decline alone, so this stays write-only, but a resume call of this worker hears it now
+        self._stop_if_asked(row)
+        return RunView.of_row(row.stored)
 
     async def resume(
         self,
@@ -545,7 +548,9 @@ class Worker(Generic[M, X]):
                 it, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
-        return await self._act(run_id, allows, self._writes.cancel, resume=resume)
+        return RunView.of_row(
+            (await self._act(run_id, allows, self._writes.cancel, resume=resume)).stored
+        )
 
     async def admit(
         self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
@@ -570,7 +575,9 @@ class Worker(Generic[M, X]):
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
-        return await self._act(run_id, allows, self._writes.admit, resume=resume)
+        return RunView.of_row(
+            (await self._act(run_id, allows, self._writes.admit, resume=resume)).stored
+        )
 
     async def events(
         self, run_id: str, after: int = -1, *, allows: Callable[[M], bool]
@@ -772,9 +779,12 @@ class Worker(Generic[M, X]):
         write: Callable[[StoredRun], RunWrite | None],
         *,
         resume: bool,
-    ) -> RunView:
+    ) -> RunRow[M]:
         """Make one of ``writes``' writes to a run's row, then, with ``resume``, go on with the run as ``resume``
         would: ``answer``, ``decline``, ``cancel`` and ``admit`` each come here.
+
+        Returns:
+            The row as the call leaves it.
 
         The write is worked out from the row as read, and worked out again from the row read again each time another
         writer moved its ``rev`` on first.
@@ -802,7 +812,7 @@ class Worker(Generic[M, X]):
         row = await self._store.change(await self._row(run_id, allows), written)
         if resume:
             row = await self._store.change(row, self._taken)
-        return RunView.of_row(row.stored)
+        return row
 
     async def _taken(self, row: RunRow[M]) -> RunRow[M] | None:
         """One try at what ``resume`` does with a row that may be running: take the run and resume it here when it is
@@ -876,10 +886,10 @@ class Worker(Generic[M, X]):
 
     def _stop_if_asked(self, row: RunRow[M]) -> None:
         """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to
-        (``RunRow.asks_to_stop``): a cancel, or a decline of a question that waits.
+        (``HeldRun.stop_if_asked``): a cancel, or a decline of a question that waits.
 
-        It is how a cancel, or a decline followed by a ``resume``, is heard at once by the worker that holds the run.
-        Another worker hears it at its next checkpoint or lease renewal.
+        It is how a cancel or a decline is heard at once by the worker that holds the run. Another worker hears it at
+        its next checkpoint or lease renewal. It does no I/O, so a write-only call such as ``decline`` makes it too.
         """
         if row.stored.id in self._held:
             held, _ = self._held[row.stored.id]
