@@ -1573,7 +1573,7 @@ How the worker gives a run the answers and declines sent to it, through the rout
 - A row's `waiting` lists the ids as the run last wrote them. After a deploy that changed a waiting node's code, a node that no longer asks included, an answer or a decline to such an id is conductor's `answer_stale` (a 422), with the id the question waits under now in `ctx.current`, and an id without its `~` part is taken as it is.
 - An answer to a complete or a declined run is conductor's `not_waiting` (a 422). No answers at all change nothing, as `run.with_answers({})` doesn't, so nothing is written.
 
-**Two calls at once.** A reply whose write loses to another call's goes by the run as it is then: it is queued if a worker now holds the run, and refused as `not_waiting` if the other call answered the question and the run finished.
+**Two calls at once.** A reply whose write loses to another call's goes by the run as it is then: it is queued if a worker now holds the run. If no worker holds it, the reply acts on the run at once, so it is refused as `not_waiting` when the other call answered the question, whether the run is still running or has finished.
 
 ## Project Structure
 
