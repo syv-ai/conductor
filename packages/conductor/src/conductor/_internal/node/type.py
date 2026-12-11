@@ -78,7 +78,8 @@ class Upgrade:
             Every key it returns becomes a constant, and a constant it leaves out is dropped. An input that takes a
             graph input or edges isn't in the dict, and a key returned for one is refused.
         dropped_inputs: Old input names that are gone, with no input taking their place. Each loses its constant,
-            its graph input or the edges into it. A ``rewrite`` still sees its constant first.
+            its graph input or the edges into it. Drops apply before renames, by old names. A ``rewrite`` still
+            sees a dropped input's constant first, under its old name, unless a rename lands on that name.
         dropped_outputs: Old output names that are gone, with no output taking their place. Every edge that reads
             one, or a field of it, is removed, and so is every graph output that names it.
     """
