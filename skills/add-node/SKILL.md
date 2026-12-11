@@ -109,6 +109,7 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - `context=HostContext(...)` gives the examples the run's context, the same way `graph.run` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
+- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in `docs/writing-nodes.md`.
 
 ## Common mistakes
 

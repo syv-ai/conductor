@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`docs/writing-nodes.md` shows a test that keeps each released node version as it was (docs).** A host or node package that treats a released `(id, version)` as frozen writes down, from `describe()` and `versions`, what makes a version of its own: each port's name, type, limits, choice ids, `is_series`, `loops` and `required`, the node's `asks`, and a subgraph's `graph.fingerprint`, without the words a person reads. It keeps that in the repository and fails CI when a released version changes or goes; a new version passes. Code may still be fixed in place. The reference's `conductor.testing` section points to it.
+
 ## [2.8.0]
 
 - **The reference says how a host reads a version's `extra`, `registry.types`, `graph.fingerprint` and a port that has no default (docs).** `registry[id].extra` is the newest version's, so for a record's node or a `Waiting` read `registry[id].versions[version].extra`. A definition's `inputs` and `outputs` hold conductor's own port objects, which aren't public: read `describe()` and `registry.types`, where a class only a `compute_added_inputs` or `compute_outputs` hook names is missing unless given as `NodeRegistry(types=[...])`. `graph.fingerprint` is for telling whether two records do the same; it stays the same across the releases of one major version, which is now promised (no 2.x release has changed it). A port with no default has pydantic's `MISSING` as `default`, and a host copies a port's default into a graph input only when `not port.required`.

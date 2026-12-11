@@ -1009,3 +1009,61 @@ print(check_registry(signing, examples={"sign": [{"text": "Done"}]}, context=ida
 ```
 
 Put it in your test suite as `assert check_registry(registry, examples=...) == []`. A node's body is called only when you give it an example, since a node might send an email. A node with no example is still checked for everything that needs no call, such as its upgrades and its hooks. A run never checks that a node leaves its inputs as they were, so this is where a body that does `items.append(x)` on a list it was given shows up, as [`changed_its_inputs`](problems.md#changed_its_inputs); make a new value instead, such as `[*items, x]`. `python -m conductor.about conductor-testing` lists every check.
+
+### Keep a released version as it is
+
+A graph record runs the version of a node it names, so once a version is released, its ports change only as a new version with `replaces=` ("A second version"). Its code may still be fixed in place: a run sees the new code and calls the node again. A test can hold you to that. Write down what each version declares, keep it in the repository, and check in CI that no released version has changed:
+
+```python
+import json
+from pathlib import Path
+
+from conductor import NodeDefinition, PortDescription, SubgraphDefinition
+
+PORT_FIELDS = {"name", "type", "is_series", "loops", "required"}
+
+
+def without_words(schema: object) -> object:
+    """``schema`` without its titles and descriptions."""
+    if isinstance(schema, dict):
+        return {key: without_words(value) for key, value in schema.items() if key not in {"title", "description"} or not isinstance(value, str)}
+    if isinstance(schema, list):
+        return [without_words(item) for item in schema]
+    return schema
+
+
+def port(described: PortDescription) -> object:
+    return {**described.model_dump(mode="json", include=PORT_FIELDS), "schema": without_words(described.json_schema)}
+
+
+def declared(version: NodeDefinition, registry: NodeRegistry[None]) -> object:
+    if isinstance(version, SubgraphDefinition):
+        return Graph.compile(version.graph, registry).fingerprint
+    described = version.describe()
+    return {"asks": described.asks, "inputs": [port(p) for p in described.inputs], "outputs": [port(p) for p in described.outputs]}
+
+
+def snapshot(registry: NodeRegistry[None]) -> dict[str, object]:
+    return {f"{node.id}@{version.version}": declared(version, registry) for node in registry for version in node.versions.values()}
+
+
+def changed_versions(registry: NodeRegistry[None], released: dict[str, object]) -> list[str]:
+    now = json.loads(json.dumps(snapshot(registry)))
+    return [key for key, was in released.items() if now.get(key) != was]
+
+
+released_file = Path("released_nodes.json")
+released_file.write_text(json.dumps(snapshot(registry), indent=2, sort_keys=True))  # at a release
+print(changed_versions(registry, json.loads(released_file.read_text())))  # []
+
+
+@node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+def greet_changed(person: int, greeting: str = "Hello") -> str:
+    return f"{greeting} {person}"
+
+
+registry.replace(greet_changed)
+print(changed_versions(registry, json.loads(released_file.read_text())))  # ['greet@2']
+```
+
+Run `assert changed_versions(registry, released) == []` in your test suite. A version that is new since the release passes, and one changed or gone fails. After each release, write `{**snapshot(registry), **released}` back to the file, so it adds the new versions and keeps the released ones as they were. What it keeps is what makes a version of its own (`python -m conductor.about versions-and-policies`): each port's name and type, with its limits and choice ids, whether it is a series and inside which loops, whether it is required (so which outputs are branches), and `asks`; and a subgraph's whole graph, by its `fingerprint`. The words a person reads are left out, since they may change in place: titles, descriptions, choices' titles, `display` and the titles of `with_titles`. A node's `extra` is yours: add `described.extra` to `declared` if your host reads it as part of the version.
