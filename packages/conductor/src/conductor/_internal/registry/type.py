@@ -517,11 +517,14 @@ class NodeRegistry[C]:
           takes a graph input or edges isn't in the dict: for a node whose inputs all take graph inputs, the rewrite
           gets ``{}``. A key it returns for such an input gives the input two kinds of entry, and the record is
           refused (``invalid_record``, whose ``ctx.written_by`` names the step).
-        - An input the newer version neither has nor renames is dropped, with whatever it got. The rewrite still
-          sees its constant first. If the rewrite returns its key, it stays in the record as a constant. When a
-          dropped input took a graph input that no other input takes, that graph input is dropped from the
-          record's ``inputs`` too, so it leaves what a caller gives the graph.
+        - An input the newer version neither has nor renames, or one in ``dropped_inputs``, is dropped, with
+          whatever it got. The rewrite still sees its constant first. If the rewrite returns its key, it stays in
+          the record as a constant. When a dropped input took a graph input that no other input takes, that graph
+          input is dropped from the record's ``inputs`` too, so it leaves what a caller gives the graph.
         - Every edge and graph output from a renamed output, or from a field of it, moves to the new name.
+        - Every edge and graph output from an output in ``dropped_outputs``, or from a field of it, is removed. An
+          input downstream left with no edge loses its entry, so compiling the record reports it as any input
+          that gets nothing.
 
         A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
         show the author what the newer version makes of it. Compiling never upgrades on its own.

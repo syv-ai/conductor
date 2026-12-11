@@ -58,8 +58,9 @@ class Upgrade:
     """How a graph that uses an older version of a node moves to the newer one.
 
     It goes on the newer version's ``@node``, beside ``replaces``. It is needed only when the newer version drops
-    an input or an output the older one had. A dropped input needs a rename or a ``rewrite``, and a dropped output
-    needs a rename.
+    an input or an output the older one had. A dropped input needs a rename, a ``rewrite`` or a place in
+    ``dropped_inputs``, and a dropped output a rename or a place in ``dropped_outputs``. A drop is said by name, so
+    a port left out by accident is still refused where the version is declared.
 
     Only ``registry.upgrade`` uses it. Compiling never upgrades, so a graph saved at an old version runs that
     version.
@@ -76,6 +77,10 @@ class Upgrade:
         rewrite: A function that takes the node's constants as one dict, and returns them for the newer version.
             Every key it returns becomes a constant, and a constant it leaves out is dropped. An input that takes a
             graph input or edges isn't in the dict, and a key returned for one is refused.
+        dropped_inputs: Old input names that are gone, with no input taking their place. Each loses its constant,
+            its graph input or the edges into it. A ``rewrite`` still sees its constant first.
+        dropped_outputs: Old output names that are gone, with no output taking their place. Every edge that reads
+            one, or a field of it, is removed, and so is every graph output that names it.
     """
 
     # @node checks its fields by these annotations, strictly, and not only that it is an Upgrade
@@ -86,6 +91,8 @@ class Upgrade:
     renamed_inputs: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
     renamed_outputs: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
     rewrite: Callable[[dict[str, JsonValue]], Mapping[str, object]] | None = None
+    dropped_inputs: tuple[str, ...] = ()
+    dropped_outputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)

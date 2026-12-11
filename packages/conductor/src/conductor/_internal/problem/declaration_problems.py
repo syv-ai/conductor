@@ -1637,9 +1637,12 @@ def upgrade_missing(*, gone: list[str]) -> str:
     """A node's new version drops an input or output of the version it replaces, and its ``Upgrade`` doesn't say where it
     went.
 
+    A port that is gone on purpose is named in ``dropped_inputs`` or ``dropped_outputs``, so a port left out by
+    accident is still caught here.
+
     To fix it, say where each one went. For an input, use ``upgrade=Upgrade(renamed_inputs={"name": "first"})`` or a
     ``rewrite=``. For an output, use ``renamed_outputs=``, since a rewrite only reads the node's constants and
-    defaults.
+    defaults. For a port that goes with nothing in its place, use ``dropped_inputs=`` or ``dropped_outputs=``.
 
     Args:
         gone: The inputs and outputs that are gone.
@@ -1661,20 +1664,21 @@ def upgrade_missing(*, gone: list[str]) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def upgrade_renames_unknown(*, old: list[str], new: list[str]) -> str:
-    """A node's ``Upgrade`` renames a port that the version it replaces doesn't declare, or renames one to a port
-    that the new version doesn't declare.
+    """A node's ``Upgrade`` renames or drops a port that the version it replaces doesn't declare, or renames one to a
+    port that the new version doesn't declare.
 
-    A rename names an old input or output and its new name. A name that isn't a port, such as a typo, moves nothing,
-    so a graph upgraded by it would lose what that port got.
+    A rename names an old input or output and its new name, and a drop names an old one. A name that isn't a port,
+    such as a typo, moves nothing, so a graph upgraded by it would lose what that port got.
 
     Only declared ports are checked. A ``compute_added_inputs`` hook adds inputs when a graph is compiled, and a
-    ``compute_outputs`` hook gives the outputs then. So a version with one of those hooks has its renames of that kind
-    of port left unchecked.
+    ``compute_outputs`` hook gives the outputs then. So a version with one of those hooks has its renames and drops
+    of that kind of port left unchecked.
 
     To fix it, spell each old name as the version it replaces declares it, and each new name as the new version does.
 
     Args:
-        old: The old names in ``renamed_inputs`` and ``renamed_outputs`` that the version it replaces doesn't declare.
+        old: The old names in ``renamed_inputs``, ``renamed_outputs``, ``dropped_inputs`` and ``dropped_outputs``
+            that the version it replaces doesn't declare.
         new: The new names that the new version doesn't declare.
 
     Example:
@@ -1690,7 +1694,7 @@ def upgrade_renames_unknown(*, old: list[str], new: list[str]) -> str:
         declaration_refused(lambda: node("salute", title="Salute", description="Salutes a person.", replaces=salute_v1, upgrade=Upgrade(renamed_inputs={"nmae": "first"}))(salute))
     """
     return (
-        f"the Upgrade renames ports that aren't declared: {comma_separated(old)} in the version it replaces, "
+        f"the Upgrade names ports that aren't declared: {comma_separated(old)} in the version it replaces, "
         f"{comma_separated(new)} in the new version. Spell each name as its version declares it."
     )
 
@@ -1728,6 +1732,34 @@ def upgrade_renames_collide(*, onto: str, old: list[str]) -> str:
         f"the Upgrade gives the input {onto!r} what each of the old inputs {comma_separated(old)} got, so a graph "
         "upgraded by it would lose all but one. Rename one of them elsewhere, or join them in a rewrite."
     )
+
+
+@DECLARATION_PROBLEMS.problem
+def upgrade_drops_kept(*, kept: list[str]) -> str:
+    """A node's ``Upgrade`` drops a port that the new version keeps, under its own name or a rename.
+
+    A drop says a port of the version it replaces is gone, with nothing in its place, so an upgrade removes what it
+    got. A port the new version still declares, or one the ``Upgrade`` also renames, isn't gone, and dropping it
+    would remove its values from a graph for no reason.
+
+    To fix it, take each of these names out of ``dropped_inputs`` or ``dropped_outputs``.
+
+    Args:
+        kept: The dropped names that the new version declares or the ``Upgrade`` renames.
+
+    Example:
+        @node("wave", title="Wave v1", description="Waves at a person.")
+        def wave_v1(name: str, hand: str = "left") -> str:
+            return name
+
+
+        def wave(name: str) -> str:
+            return name
+
+
+        declaration_refused(lambda: node("wave", title="Wave", description="Waves at a person.", replaces=wave_v1, upgrade=Upgrade(dropped_inputs=("name", "hand")))(wave))
+    """
+    return f"the Upgrade drops {comma_separated(kept)}, which the new version keeps. Take them out of dropped_inputs and dropped_outputs."
 
 
 @DECLARATION_PROBLEMS.problem
