@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import re
 import threading
 import time
 from asyncio import Event as AsyncioEvent
@@ -1394,7 +1395,7 @@ async def test_a_decline_queued_during_a_resume_call_that_raised_ends_the_run_th
     assert sorted(waiting.loc[0] for waiting in checkpoint.waiting) == ["a_first", "c_second"]
     store, calls = MemoryStore(), []
 
-    def raises(metadata: object, stop: ThreadEvent) -> None:
+    def raises(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         calls.append(metadata)
         raise ConnectionError("the secrets service is down")
 
@@ -2130,7 +2131,7 @@ async def test_an_answer_queued_for_a_question_the_checkpoint_hasnt_asked_is_ref
     gate.set()
     resume_calls = []
 
-    def fails_on_the_first_resume_call(metadata: object, stop: ThreadEvent) -> None:
+    def fails_on_the_first_resume_call(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         resume_calls.append(metadata)
         if len(resume_calls) == 1:
             raise ConnectionError("the secrets service is down")
@@ -2627,7 +2628,7 @@ def _shout() -> tuple[NodeRegistry, GraphRecord]:
     return registry, make_graph(shout)
 
 
-def _context_raises(metadata: object, stop: ThreadEvent) -> None:
+def _context_raises(run_id: str, metadata: object, stop: ThreadEvent) -> None:
     raise ConnectionError("the secrets service is down")
 
 
@@ -2753,7 +2754,7 @@ async def test_a_run_whose_resume_call_raised_lists_the_calls_waiting_as_stored_
     def approve(x: int) -> bool:
         raise Ask(f"approve {x}?")
 
-    def fails_on_the_second_resume_call(metadata: object, stop: ThreadEvent) -> None:
+    def fails_on_the_second_resume_call(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         resume_calls.append(metadata)
         if len(resume_calls) == 2:
             raise ConnectionError("the secrets service is down")
@@ -2832,7 +2833,7 @@ async def test_a_queued_answer_that_completes_a_run_whose_resume_call_failed_sho
     (waiting,) = checkpoint.waiting
     contexts: list[object] = []
 
-    def fails_once(metadata: object, stop: ThreadEvent) -> None:
+    def fails_once(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         contexts.append(metadata)
         if len(contexts) == 1:
             raise ConnectionError("the secrets service is down")
@@ -2866,7 +2867,7 @@ async def test_a_run_cancelled_after_it_completed_whose_resume_call_fails_before
         gate.wait(10)
         return piece
 
-    def fails_after_the_first(metadata: object, stop: ThreadEvent) -> None:
+    def fails_after_the_first(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         contexts.append(metadata)
         if len(contexts) > 1:
             raise ConnectionError("the secrets service is down")
@@ -4082,7 +4083,10 @@ async def test_a_checkpoint_the_store_fails_to_write_stops_a_slow_node_at_once()
 
     store = CheckpointsFail()
     worker = _worker(
-        store, registry, checkpoint_every=0, context=lambda metadata, stop: stops.append(stop)
+        store,
+        registry,
+        checkpoint_every=0,
+        context=lambda run_id, metadata, stop: stops.append(stop),
     )
     async with worker.serving():
         await _started(worker, make_graph(many, slow, edges=[("many.result", "slow.i")]), {"n": 2})
@@ -4298,7 +4302,7 @@ async def test_nodes_for_and_context_are_called_on_threads_never_on_the_event_lo
         threads.append(("nodes_for", threading.get_ident()))
         return registry
 
-    def context(metadata: object, stop: ThreadEvent) -> None:
+    def context(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         threads.append(("context", threading.get_ident()))
 
     store = MemoryStore()
@@ -4321,21 +4325,22 @@ async def test_nodes_for_and_context_are_called_on_threads_never_on_the_event_lo
 class _Traced:
     """A run's context that carries the id of the run, as a host's tracing would."""
 
-    run_id: str | None
+    run_id: str
 
 
-async def test_the_context_and_every_node_call_of_a_resumed_run_see_its_id_and_an_estimate_sees_none() -> (
+async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_an_estimate_is_given_a_new_one() -> (
     None
 ):
-    """``current_run_id`` gives the run's id in the host's ``context`` and in every node call, whether the node is
-    called on the run's own thread or on a pool thread. An estimate is no run, so it sees ``None``, and so does the
-    code that calls the worker."""
+    """The host's ``context`` is given the run's id, and ``current_run_id`` gives it there and in every node call,
+    whether the node is called on the run's own thread or on a pool thread. An estimate is no stored run: its context
+    is given a new id, which no stored run has, and ``current_run_id`` is ``None`` there, as it is in the code that
+    calls the worker."""
     registry: NodeRegistry[_Traced] = NodeRegistry(context_type=_Traced)
     seen: list[tuple[str, str | None]] = []
 
-    def traced(metadata: object, stop: ThreadEvent) -> _Traced:
-        seen.append(("context", current_run_id()))
-        return _Traced(current_run_id())
+    def traced(run_id: str, metadata: object, stop: ThreadEvent) -> _Traced:
+        seen.extend([("context", run_id), ("in context", current_run_id())])
+        return _Traced(run_id)
 
     @registry.node("with_context", title="With context", description="For a test.")
     def with_context(ctx: Context[_Traced], text: str) -> str:
@@ -4362,13 +4367,16 @@ async def test_the_context_and_every_node_call_of_a_resumed_run_see_its_id_and_a
     worker = _worker(store, registry, context=traced)
     async with worker.serving():
         await worker.estimate(graph, {"text": "x", "word": "y"}, ANNA, allows=EVERY_RUN)
-        estimated, seen[:] = sorted(seen), []
+        estimated, seen[:] = dict(seen), []
         run_id = await _started(worker, graph, {"text": "x", "word": "y"})
         assert (await store.ended(run_id)).status == "complete"
 
-    assert estimated == [("context", None), ("on threads", None)]
+    assert (estimated["in context"], estimated["on threads"]) == (None, None)
+    assert re.fullmatch("[0-9a-f]{32}", str(estimated["context"]))
+    assert estimated["context"] not in store.rows
     assert sorted(seen) == [
         ("context", run_id),
+        ("in context", run_id),
         ("in order", run_id),
         ("its context", run_id),
         ("on threads", run_id),

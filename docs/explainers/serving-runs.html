@@ -512,7 +512,7 @@ body { margin: 0; }
       <pre data-lang="py" data-run="no">worker = Worker(
     store,
     nodes_for=lambda metadata: registry,
-    context=lambda metadata, stop: ...,
+    context=lambda run_id, metadata, stop: ...,
 )</pre>
     </div>
     <div>
@@ -825,11 +825,11 @@ events:
     <p class="eyebrow">worker.py, held_run.py</p>
     <h2 id="load-h">Every load compiles the graph again</h2>
     <p class="muted">No worker keeps a compiled graph or a <code>Run</code> in memory between calls. Each time it needs the run, it builds it from the row with <code>Run.from_json(row.run, Graph.compile(row.graph, nodes))</code>. So any worker can pick up any run. <a href="saved-runs-and-reuse.html#saved">Saved runs and reuse</a> explains <code>to_json</code> and <code>from_json</code>.</p>
-    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run sets the run's id before it starts, and <code>current_run_id()</code> gives it to both, and to every node call on any thread. <code>run_id_filter</code>, added to your log handler, puts it on each record as <code>record.run_id</code>. Calling them on a thread is a change from 2.0: one that needs the running loop now fails.</p>
+    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run passes the run's id to <code>context</code>, as <code>context(run_id, metadata, stop)</code>, and sets it before it starts, so <code>current_run_id()</code> gives it in both, and in every node call on any thread. <code>run_id_filter</code>, added to your log handler, puts it on each record as <code>record.run_id</code>. Calling them on a thread is a change from 2.0: one that needs the running loop now fails.</p>
   </div>
   <figure>
     <div class="fig">
-      <svg viewBox="0 0 900 126" role="img" aria-label="At the start of each resume call the held run reads the row's metadata by the metadata type, calls nodes_for, compiles the graph record, loads the saved run, calls context with the metadata and a stop event, and calls run.stream.">
+      <svg viewBox="0 0 900 126" role="img" aria-label="At the start of each resume call the held run reads the row's metadata by the metadata type, calls nodes_for, compiles the graph record, loads the saved run, calls context with the run's id, the metadata and a stop event, and calls run.stream.">
         <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="s-arrowhead"/></marker></defs>
         <text class="s-title" x="20" y="24">the start of each resume call</text><text class="s-int-t" x="300" y="24">made by HeldRun (internal), with your functions and public calls</text>
         <g>
@@ -846,7 +846,7 @@ events:
           <text class="s-label" x="527" y="72" text-anchor="middle">Run.from_json</text>
           <text class="s-sub" x="527" y="90" text-anchor="middle">of row.run</text>
           <rect class="s-host" x="610" y="48" width="148" height="58" rx="9"/>
-          <text class="s-label" x="684" y="72" text-anchor="middle">context(m, stop)</text>
+          <text class="s-label" x="684" y="72" text-anchor="middle">context(id, m, stop)</text>
           <text class="s-sub" x="684" y="90" text-anchor="middle">if you gave one</text>
           <rect class="s-core" x="778" y="48" width="108" height="58" rx="9"/>
           <text class="s-label" x="832" y="72" text-anchor="middle">run.stream</text>

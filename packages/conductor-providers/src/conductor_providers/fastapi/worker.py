@@ -103,7 +103,7 @@ class Worker(Generic[M, X]):
         store: RunStore,
         *,
         nodes_for: Callable[[M], NodeRegistry[X]],
-        context: Callable[[M, Event], X] | None = None,
+        context: Callable[[str, M, Event], X] | None = None,
         # mypy can't tie a parameter's default to the TypeVar's default, so it asks for this one ignore
         metadata_type: type[M] = dict[str, str],  # type: ignore[assignment]
         max_items: int | None = None,
@@ -121,12 +121,12 @@ class Worker(Generic[M, X]):
                 registry`` for one registry, or one per team. It is called on every call and every resume, so let it
                 cache what it builds. It is called on a thread, so it may read a database; several calls can run at
                 once, so a cache it keeps must be safe to use from several threads.
-            context: The run's context, an instance of the registry's ``context_type``, from the run's metadata and
-                a stop event. It is called on a thread on every resume, so it may read a database, and
-                ``current_run_id()`` gives it the run's id there. The worker sets the stop event when that resume
-                call stops early: the run was cancelled, another worker took it over, or the store failed. A slow
-                node reads it and raises; it is not set when the worker shuts down, since the calls going on then
-                are kept. Leave it out for a registry with no ``context_type``.
+            context: The run's context, an instance of the registry's ``context_type``, as ``context(run_id,
+                metadata, stop)``: the run's id, as ``RunView.id`` has it, its metadata and a stop event. It is called
+                on a thread on every resume, so it may read a database. The worker sets the stop event when that
+                resume call stops early: the run was cancelled, another worker took it over, or the store failed. A
+                slow node reads it and raises; it is not set when the worker shuts down, since the calls going on
+                then are kept. Leave it out for a registry with no ``context_type``.
             metadata_type: The type of a run's metadata: a pydantic model of yours, or ``dict[str, str]``.
             max_items: The item limit a run starts with, for any one Series; ``None`` for none. A resume may raise
                 it for one run.
@@ -289,7 +289,8 @@ class Worker(Generic[M, X]):
         which calls only the nodes that cost nothing; nothing is stored.
 
         The call is made as a stored run's is: with the metadata's context and this worker's ``resume_timeout`` and
-        ``max_items``. The context is given a stop event that is never set, since nothing cancels an estimate.
+        ``max_items``. The context is given a new run id, as ``create`` would give the run, which no stored run has,
+        and a stop event that is never set, since nothing cancels an estimate.
 
         Args:
             graph: The graph record, as a ``GraphRecord``, as its JSON text or as the plain data a caller sent.
@@ -311,7 +312,7 @@ class Worker(Generic[M, X]):
             checked, run = new_run(
                 self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
             )
-            context = self._settings.context_for(checked, Event())
+            context = self._settings.context_for(new_run_id(), checked, Event())
             return run.resume(
                 context=context, timeout=self._settings.resume_timeout, only_costs_nothing=True
             ).progress

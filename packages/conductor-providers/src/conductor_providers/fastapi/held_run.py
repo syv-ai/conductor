@@ -41,14 +41,15 @@ class ResumeSettings:
 
     Attributes:
         nodes_for: The registry for a run's metadata.
-        context: The run's context, from its metadata and the resume call's stop event; ``None`` for no context.
+        context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
+            context.
         checkpoint_every: The seconds between saves of a running run.
         resume_timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """
 
     nodes_for: Callable[[Any], NodeRegistry[Any]]
-    context: Callable[[Any, Event], Any] | None
+    context: Callable[[str, Any, Event], Any] | None
     checkpoint_every: float
     resume_timeout: float | None
     handing_back: AsyncioEvent
@@ -83,12 +84,12 @@ class ResumeSettings:
         """``loaded``, on a thread."""
         return await asyncio.to_thread(self.loaded, row.stored, metadata)
 
-    def context_for(self, metadata: Any, stop: Event) -> Any:
-        """The context of a resume call: ``context(metadata, stop)``, or ``None`` when the worker has none.
+    def context_for(self, run_id: str, metadata: Any, stop: Event) -> Any:
+        """The context of a resume call: ``context(run_id, metadata, stop)``, or ``None`` when the worker has none.
 
         Call it on a thread: the host's ``context`` may read a database.
         """
-        return None if self.context is None else self.context(metadata, stop)
+        return None if self.context is None else self.context(run_id, metadata, stop)
 
 
 class HeldRun:
@@ -219,7 +220,9 @@ class HeldRun:
         try:
             run = await settings.load(row, row.metadata)
             last = run
-            context = await asyncio.to_thread(settings.context_for, row.metadata, self._stop)
+            context = await asyncio.to_thread(
+                settings.context_for, row.stored.id, row.metadata, self._stop
+            )
             stream = run.stream(
                 context=context,
                 timeout=settings.resume_timeout,

@@ -9,8 +9,9 @@ as who started it, and ``run_filter`` says which runs a request may see::
 
 Or call the ``Worker`` from routes of your own, on ``APIRouter(route_class=RefusalRoute)``, so that they refuse a
 call as the router's routes do. Any number of workers can serve runs against one store: each takes over the runs of a
-worker that died, and a worker that shuts down hands its runs back. ``current_run_id`` gives the id of the run being
-resumed, such as to your ``context``, for tracing, and ``run_id_filter`` puts it on your log handler's records.
+worker that died, and a worker that shuts down hands its runs back. Your ``context`` is given the id of the run being
+resumed, ``current_run_id`` gives it anywhere in the resume call, and ``run_id_filter`` puts it on your log handler's
+records.
 
 A host that reads a run's row from its own table makes the run's view from it with ``RunView.of_row``, with no I/O.
 

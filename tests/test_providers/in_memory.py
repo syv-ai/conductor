@@ -295,8 +295,9 @@ class StopEventGraph:
     seen: list[bool]
 
 
-def stoppable(metadata: object, stop: ThreadEvent) -> Stoppable:
-    """A ``context`` function for a worker. It ignores the run's metadata and wraps the resume call's stop event."""
+def stoppable(run_id: str, metadata: object, stop: ThreadEvent) -> Stoppable:
+    """A ``context`` function for a worker. It ignores the run's id and metadata and wraps the resume call's stop
+    event."""
     return Stoppable(stop)
 
 
