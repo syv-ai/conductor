@@ -683,28 +683,20 @@ def _table_schemas(
     columns = {name: Type(hint) for name, hint in hints.items()}
     fields = handler.resolve_ref_schema(handler.generate_schema(row))["fields"] if declared else {}
     cells = {name: fields[name]["schema"] for name in columns}
+    cell_types = {name: cell_type(column.hint) for name, column in columns.items()}
     # the polars type of each column a frame of R's own values has, where its type says it
-    kept_schema = {name: cell_type(column.hint).dtype for name, column in columns.items()}
+    kept_schema = {name: cell.dtype for name, cell in cell_types.items()}
     # the columns a saved table is read back by their type, so a date in a list comes back as a date
     typed = frozenset(name for name, dtype in kept_schema.items() if dtype is not None)
     # the columns of a type a table doesn't keep as it is, which a Series of rows may declare, since a list keeps it
     not_kept = {
-        name: refusal
-        for name, column in columns.items()
-        if (refusal := cell_type(column.hint).refusal) is not None
+        name: refusal for name, cell in cell_types.items() if (refusal := cell.refusal) is not None
     }
 
     def refuse_not_kept() -> None:
         if not_kept:
             name, (cell, reason) = next(iter(not_kept.items()))
             raise cell_not_kept(name, cell, reason)
-
-    dtypes = {
-        name: CELLS[column.options[0]][0]
-        if column.options[0] in CELLS and len(column.options) == 1
-        else None
-        for name, column in columns.items()
-    }
 
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
@@ -713,12 +705,10 @@ def _table_schemas(
             (
                 (
                     name,
-                    kept_column(
-                        name, [one.get(name) for one in rows], cell_type(columns[name].hint)
-                    )
-                    if declared and dtypes[name] is None
+                    kept_column(name, [one.get(name) for one in rows], cell_types[name])
+                    if declared
                     else [one.get(name) for one in rows],
-                    dtypes.get(name),
+                    None,
                 )
                 for name in names
             ),
@@ -734,7 +724,7 @@ def _table_schemas(
             kept = {name for name, dtype in frame.schema.items() if dtype != pl.Null}
             return pl.DataFrame(
                 [
-                    frame[name] if name in kept else pl.Series(name, [], dtype=dtypes[name])
+                    frame[name] if name in kept else kept_column(name, [], cell_types[name])
                     for name in columns
                 ]
             ), {}
@@ -772,8 +762,7 @@ def _table_schemas(
         # the same in the table, in a Series of its rows and in a saved run
         if cells:
             frame = frame.with_columns(
-                kept_column(name, values, cell_type(columns[name].hint))
-                for name, values in cells.items()
+                kept_column(name, values, cell_types[name]) for name, values in cells.items()
             )
         return frame if frame.columns == list(columns) else frame.select(list(columns)), cells
 

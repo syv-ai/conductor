@@ -294,6 +294,10 @@ def kept_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     no dict is made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into
     the struct column ``[{"amount": 1.0}, None]``. Any other column is written cell by cell (``CellType.write``).
 
+    A column is of the polars type its cells give, and of its type's own (``CellType.dtype``) where they give none.
+    So a ``Money`` column of no cells, or of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell
+    is (``_filled``).
+
     A column whose type doesn't say its polars type (``CellType.dtype`` is ``None``), like ``Any``, gets the type
     polars picks for its values. It is kept only if polars has a type for them and gives back each value as it was
     written, of the same class: ``[1, 2]`` is kept, but ``[1, 1.5]`` would come back as ``[1.0, 1.5]``, a model as a
@@ -323,11 +327,40 @@ def _column(name: str, cells: list[Any], cell: CellType) -> tuple[pl.Series, lis
             for field, field_type in cell.fields.items()
         ]
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
-        present = pl.Series([one is not None for one in cells])
+        present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name), None
     # a value of a type with no items or fields, Any's too, is written as it is
     written = cells if cell.kind == "value" else [cell.write(one) for one in cells]
-    return pl.Series(name, written, strict=False), written
+    column = pl.Series(name, written, strict=False)
+    if cell.dtype is None:
+        return column, written
+    dtype = _filled(column.dtype, cell.dtype)
+    return (column if dtype == column.dtype else column.cast(dtype)), written
+
+
+def _filled(read: Any, declared: Any) -> Any:
+    """Returns the polars type of a column whose cells polars read as ``read``, and whose type says ``declared``
+    (``CellType.dtype``): ``read``, with ``declared``'s type wherever the cells left it ``Null``.
+
+    Polars reads a column's type from its cells. Cells say a ``Decimal``'s scale and a ``datetime``'s time zone,
+    which a type leaves open, so ``[Decimal("1.25")]`` is ``Decimal(38, 2)``. But a column with no cells, or with
+    only ``None`` or only empty lists, says nothing, and polars reads it as ``Null``. That column is of its declared
+    type: a ``Literal["a", "b"]`` column with no rows is ``String``, and ``[[], []]`` of ``list[int]`` is
+    ``List(Int64)``.
+    """
+    if read == pl.Null:
+        return declared
+    if isinstance(read, pl.List) and isinstance(declared, pl.List):
+        return pl.List(_filled(read.inner, declared.inner))
+    if isinstance(read, pl.Struct) and isinstance(declared, pl.Struct):
+        fields = {field.name: field.dtype for field in declared.fields}
+        return pl.Struct(
+            {
+                field.name: _filled(field.dtype, fields.get(field.name, field.dtype))
+                for field in read.fields
+            }
+        )
+    return read
 
 
 def _gives_back(written: list[Any], column: pl.Series) -> bool:
