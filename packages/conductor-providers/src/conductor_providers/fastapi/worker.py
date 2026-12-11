@@ -399,7 +399,7 @@ class Worker(Generic[M, X]):
         if not answers:
             return await self.read(run_id, allows=allows)
         answered = partial(self._writes.answer, answers=answers, start=start)
-        return RunView.of_row((await self._act(run_id, allows, answered, resume=resume)).stored)
+        return await self._act(run_id, allows, answered, resume=resume)
 
     async def decline(
         self,
@@ -437,7 +437,7 @@ class Worker(Generic[M, X]):
             StoreFailedError: A method of the host's store raised.
         """
         declined = partial(self._writes.decline, waiting_id=waiting_id, reason=reason)
-        return RunView.of_row((await self._act(run_id, allows, declined, resume=False)).stored)
+        return await self._act(run_id, allows, declined, resume=False)
 
     async def resume(
         self,
@@ -546,9 +546,7 @@ class Worker(Generic[M, X]):
                 it, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
-        return RunView.of_row(
-            (await self._act(run_id, allows, self._writes.cancel, resume=resume)).stored
-        )
+        return await self._act(run_id, allows, self._writes.cancel, resume=resume)
 
     async def admit(
         self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
@@ -573,9 +571,7 @@ class Worker(Generic[M, X]):
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
-        return RunView.of_row(
-            (await self._act(run_id, allows, self._writes.admit, resume=resume)).stored
-        )
+        return await self._act(run_id, allows, self._writes.admit, resume=resume)
 
     async def events(
         self, run_id: str, after: int = -1, *, allows: Callable[[M], bool]
@@ -777,15 +773,12 @@ class Worker(Generic[M, X]):
         write: Callable[[StoredRun], RunWrite | None],
         *,
         resume: bool,
-    ) -> RunRow[M]:
+    ) -> RunView:
         """Make one of ``writes``' writes to a run's row, then, with ``resume``, go on with the run as ``resume``
         would: ``answer``, ``decline``, ``cancel`` and ``admit`` each come here.
 
         A resume call of this worker hears what the write asks of it at once (``_stop_if_asked``), with or without
         ``resume``: that does no I/O, so a write-only call stays write-only.
-
-        Returns:
-            The row as the call leaves it.
 
         The write is worked out from the row as read, and worked out again from the row read again each time another
         writer moved its ``rev`` on first.
@@ -795,6 +788,9 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
             write: One of ``writes``' methods, given all its arguments but the row.
             resume: Whether to go on with the run as ``resume`` would, once the write lands.
+
+        Returns:
+            The run as the call leaves it.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or the write refuses the call.
@@ -815,7 +811,7 @@ class Worker(Generic[M, X]):
         self._stop_if_asked(row)
         if resume:
             row = await self._store.change(row, self._taken)
-        return row
+        return RunView.of_row(row.stored)
 
     async def _taken(self, row: RunRow[M]) -> RunRow[M] | None:
         """One try at what ``resume`` does with a row that may be running: take the run and resume it here when it is

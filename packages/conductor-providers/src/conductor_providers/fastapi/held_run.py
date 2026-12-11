@@ -136,6 +136,8 @@ class HeldRun:
         # the last outcome a queued decline was checked against, and the ids it lists as waiting: a renewal never
         # changes the outcome, so it is read again only when a checkpoint wrote a new one
         self._listed: tuple[str, frozenset[str]] = ("", frozenset())
+        # the last row the worker gave ``stop_if_asked``, heard again once the end of a call swaps in a new stop event
+        self._asked: RunRow[Any] | None = None
         # held for each write to the row, so this worker's writes land one at a time
         self._lock = Lock()
         # sets whether the run was let go or taken by another worker (nothing more
@@ -206,6 +208,7 @@ class HeldRun:
         It takes no lock, so a cancel or a decline is answered at once, even while the end of a resume call is being
         written. The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
         """
+        self._asked = row
         if row.stored.rev >= self._call_rev:
             self._hear(row)
 
@@ -366,6 +369,9 @@ class HeldRun:
                 # what stopped this resume call doesn't stop the next; a call of this one still on its thread past
                 # its attempt_timeout goes on seeing the old event set
                 self._stop, self._stop_set_for_a_decline = Event(), False
+                # a cancel or a decline written after this end, while it was being written, set the old event
+                if self._asked is not None and self._asked.stored.rev > written.stored.rev:
+                    self._hear(self._asked)
             return written
 
         # read first: this worker's own calls may have queued an answer, and the end is the largest write
@@ -416,7 +422,9 @@ class HeldRun:
         read again, each time another writer moved its ``rev`` on first.
 
         Each try first takes in the row it is given, so a cancel asked meanwhile, or a decline queued of a question
-        that waits, stops the resume call, and a run that was let go or taken by another worker is left as it is.
+        that waits, stops the resume call, and a run that was let go or taken by another worker is left as it is. The
+        row as written is heard too, so a checkpoint that first lists a question stops the call for a decline of it
+        queued before.
 
         Args:
             write: One try, as ``GuardedStore.change`` takes it: it writes with ``GuardedStore.update`` and returns
@@ -434,6 +442,9 @@ class HeldRun:
 
         async with self._lock:
             self._row = await self._store.change(self._row, one_try, read_first=read_first)
+            # the row as written, such as a checkpoint that first lists a question a decline is queued for
+            if not self._released:
+                self._hear(self._row)
 
     def _take_in(self, row: RunRow[Any]) -> None:
         """Take in the row as read: what another writer changed in its state, whether it asks the resume call to
