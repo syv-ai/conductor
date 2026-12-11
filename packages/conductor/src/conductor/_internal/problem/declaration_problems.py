@@ -1748,16 +1748,16 @@ def upgrade_drops_kept(*, kept: list[str]) -> str:
         kept: The dropped names that the new version declares or the ``Upgrade`` renames.
 
     Example:
-        @node("wave", title="Wave v1", description="Waves at a person.")
-        def wave_v1(name: str, hand: str = "left") -> str:
+        @node("beckon", title="Beckon v1", description="Beckons a person.")
+        def beckon_v1(name: str, hand: str = "left") -> str:
             return name
 
 
-        def wave(name: str) -> str:
+        def beckon(name: str) -> str:
             return name
 
 
-        declaration_refused(lambda: node("wave", title="Wave", description="Waves at a person.", replaces=wave_v1, upgrade=Upgrade(dropped_inputs=("name", "hand")))(wave))
+        declaration_refused(lambda: node("beckon", title="Beckon", description="Beckons a person.", replaces=beckon_v1, upgrade=Upgrade(dropped_inputs=("name", "hand")))(beckon))
     """
     return f"the Upgrade drops {comma_separated(kept)}, which the new version keeps. Take them out of dropped_inputs and dropped_outputs."
 
