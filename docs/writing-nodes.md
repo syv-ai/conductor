@@ -1020,11 +1020,11 @@ from pathlib import Path
 
 from conductor import NodeDefinition, PortDescription, SubgraphDefinition
 
-PORT_FIELDS = {"name", "type", "is_series", "loops", "required"}
+PORT_FIELDS = {"type", "is_series", "required", "default", "constant_only"}
 
 
 def without_words(schema: object) -> object:
-    """``schema`` without its titles and descriptions."""
+    """Returns ``schema`` without its titles and descriptions."""
     if isinstance(schema, dict):
         return {key: without_words(value) for key, value in schema.items() if key not in {"title", "description"} or not isinstance(value, str)}
     if isinstance(schema, list):
@@ -1033,21 +1033,25 @@ def without_words(schema: object) -> object:
 
 
 def port(described: PortDescription) -> object:
+    """Returns what a port declares that only a new version may change."""
     return {**described.model_dump(mode="json", include=PORT_FIELDS), "schema": without_words(described.json_schema)}
 
 
-def declared(version: NodeDefinition, registry: NodeRegistry[None]) -> object:
+def declared(version: NodeDefinition, registry: NodeRegistry[Any]) -> object:
+    """Returns what a version declares that only a new version may change: a subgraph's whole graph, by its fingerprint."""
     if isinstance(version, SubgraphDefinition):
         return Graph.compile(version.graph, registry).fingerprint
     described = version.describe()
-    return {"asks": described.asks, "inputs": [port(p) for p in described.inputs], "outputs": [port(p) for p in described.outputs]}
+    return {"asks": described.asks, "inputs": {p.name: port(p) for p in described.inputs}, "outputs": {p.name: port(p) for p in described.outputs}}
 
 
-def snapshot(registry: NodeRegistry[None]) -> dict[str, object]:
+def snapshot(registry: NodeRegistry[Any]) -> dict[str, object]:
+    """Returns what each version of each node declares, by ``id@version``."""
     return {f"{node.id}@{version.version}": declared(version, registry) for node in registry for version in node.versions.values()}
 
 
-def changed_versions(registry: NodeRegistry[None], released: dict[str, object]) -> list[str]:
+def changed_versions(registry: NodeRegistry[Any], released: dict[str, object]) -> list[str]:
+    """Returns each released ``id@version`` that the registry has changed or no longer has."""
     now = json.loads(json.dumps(snapshot(registry)))
     return [key for key, was in released.items() if now.get(key) != was]
 
@@ -1066,4 +1070,4 @@ registry.replace(greet_changed)
 print(changed_versions(registry, json.loads(released_file.read_text())))  # ['greet@2']
 ```
 
-Run `assert changed_versions(registry, released) == []` in your test suite. A version that is new since the release passes, and one changed or gone fails. After each release, write `{**snapshot(registry), **released}` back to the file, so it adds the new versions and keeps the released ones as they were. What it keeps is what makes a version of its own (`python -m conductor.about versions-and-policies`): each port's name and type, with its limits and choice ids, whether it is a series and inside which loops, whether it is required (so which outputs are branches), and `asks`; and a subgraph's whole graph, by its `fingerprint`. The words a person reads are left out, since they may change in place: titles, descriptions, choices' titles, `display` and the titles of `with_titles`. A node's `extra` is yours: add `described.extra` to `declared` if your host reads it as part of the version.
+Run `assert changed_versions(registry, released) == []` in your test suite. A version that is new since the release passes, and one changed or gone fails. After each release, write `{**snapshot(registry), **released}` back to the file, so it adds the new versions and keeps the released ones as they were. The reference's rule is that a version's ports change only as a new version (`python -m conductor.about saving-a-run`). Which fields count is this recipe's choice: each port's name and type, with its limits and choice ids, whether it is a series, whether it is required (an output that isn't is a branch), its default, and whether it takes only a constant; the node's `asks`; and a subgraph's whole graph, by its `fingerprint`. A default is kept because changing it changes what every saved graph that leaves the input out computes. The words a person reads are left out, since they may change in place: titles, descriptions, choices' titles, `display` and the titles of `with_titles`. Ports are kept by name, so reordering a function's parameters changes nothing. Ports a `compute_added_inputs` or `compute_outputs` hook makes aren't in `describe()`, so the recipe doesn't keep them. A node's `extra` is yours: add `described.extra` to `declared` if your host reads it as part of the version.

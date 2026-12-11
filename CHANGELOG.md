@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-- **`docs/writing-nodes.md` shows a test that keeps each released node version as it was (docs).** A host or node package that treats a released `(id, version)` as frozen writes down, from `describe()` and `versions`, what makes a version of its own: each port's name, type, limits, choice ids, `is_series`, `loops` and `required`, the node's `asks`, and a subgraph's `graph.fingerprint`, without the words a person reads. It keeps that in the repository and fails CI when a released version changes or goes; a new version passes. Code may still be fixed in place. The reference's `conductor.testing` section points to it.
+- **`docs/writing-nodes.md` shows a test that keeps each released node version as it was (docs).** A host or node package that treats a released `(id, version)` as frozen writes down, from `describe()` and `versions`, what makes a version of its own: each port, by name, with its type, limits, choice ids, `is_series`, `required`, `default` and `constant_only`, the node's `asks`, and a subgraph's `graph.fingerprint`, without the words a person reads. It keeps that in the repository and fails CI when a released version changes or goes; a new version passes. Code may still be fixed in place. The reference's `conductor.testing` section points to it.
 
 ## [2.8.0]
 
