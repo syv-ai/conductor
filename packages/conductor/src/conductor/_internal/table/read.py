@@ -54,7 +54,7 @@ from conductor._internal.types import (
     type_fields,
 )
 
-from .cells import cell_not_kept, cell_type, kept_column
+from .cells import cell_not_kept, cell_type, column_dtype, kept_column
 from .write import CELLS, DTYPES, WRITTEN_TABLE, written_table
 
 
@@ -71,30 +71,15 @@ def column_missing(column: str) -> PydanticCustomError:
     )
 
 
-def _frame_of(
-    columns: Iterable[tuple[str, list[Any] | pl.Series, Any]], *, strict: bool
-) -> pl.DataFrame:
-    """Makes a frame from a list of columns.
-
-    Each column is a name, its cells and a polars dtype. With ``strict``, a cell that doesn't fit its column's dtype
-    is refused. Without it, the cell is converted to the dtype.
-
-    A dtype of ``None`` lets polars pick one type for the whole column, and every cell is converted to it. So ``1``
-    and ``2.5`` become floats, ``True`` and ``2`` become ``1`` and ``2``, and ``"x"`` and ``2`` become text. This
-    is never strict. Strict, polars would guess the shape of a nested column from its first cells, and lose a field
-    that is null at first and ``5`` later.
+def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
+    """Makes a frame from its columns, each built as the frame is made, so polars' refusal of one is caught here.
 
     Raises:
         PydanticCustomError: ``not_a_table`` if polars can't make a frame of the columns. That happens for a name
             used twice, columns of different lengths, or cells with no one type in common.
     """
     try:
-        return pl.DataFrame(
-            [
-                pl.Series(name, cells, dtype=dtype, strict=strict and dtype is not None)
-                for name, cells, dtype in columns
-            ]
-        )
+        return pl.DataFrame(list(columns))
     except (PolarsError, TypeError):  # polars' own message may quote a cell, so it isn't passed on
         raise conductor_error(
             "not_a_table",
@@ -106,14 +91,18 @@ def _frame_written(table: Mapping[str, list[dict[str, Any]]]) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
     Each column gets the polars type its ``type`` word names, strictly. A column written as ``json`` gets the type
-    polars picks for its cells.
+    polars picks for its cells, and every cell is converted to it: so ``1`` and ``2.5`` become floats. That is never
+    strict. Strict, polars would guess the shape of a nested column from its first cells, and lose a field that is
+    null at first and ``5`` later.
     """
     return _frame_of(
-        (
-            (column["name"], column["values"], DTYPES.get(column["type"]))
-            for column in table["columns"]
-        ),
-        strict=True,
+        pl.Series(
+            column["name"],
+            column["values"],
+            dtype=DTYPES.get(column["type"]),
+            strict=column["type"] in DTYPES,
+        )
+        for column in table["columns"]
     )
 
 
@@ -701,32 +690,37 @@ def _table_schemas(
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
         names = columns if declared else dict.fromkeys(key for one in rows for key in one)
+        # a bare table's column gets the type polars picks for its cells, every cell converted to it
         frame = _frame_of(
-            (
-                (
-                    name,
-                    kept_column(name, [one.get(name) for one in rows], cell_types[name])
-                    if declared
-                    else [one.get(name) for one in rows],
-                    None,
-                )
-                for name in names
-            ),
-            strict=False,
+            kept_column(name, [one.get(name) for one in rows], cell_types[name])
+            if declared
+            else pl.Series(name, [one.get(name) for one in rows], strict=False)
+            for name in names
         )
         return frame, {}
+
+    def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
+        # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
+        # a column of no cells, or of only None, is the same in a run, in a frame a host gives and in a saved run
+        casts: dict[Any, Any] = {
+            name: dtype
+            for name in typed
+            if (dtype := column_dtype(frame.schema[name], kept_schema[name])) != frame.schema[name]
+        }
+        return frame.cast(casts) if casts else frame
 
     def from_frame(
         frame: pl.DataFrame, read_columns: ValidatorFunctionWrapHandler, *, given: bool = True
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
-        # a table with no rows still has every column, empty and of its declared type
+        # a table with no rows still has every column
         if not frame.height:
-            kept = {name for name, dtype in frame.schema.items() if dtype != pl.Null}
-            return pl.DataFrame(
-                [
-                    frame[name] if name in kept else kept_column(name, [], cell_types[name])
-                    for name in columns
-                ]
+            return of_declared_types(
+                pl.DataFrame(
+                    [
+                        frame[name] if name in frame.columns else pl.Series(name, [])
+                        for name in columns
+                    ]
+                )
             ), {}
         refuse_not_kept()
         for name, column in columns.items():
@@ -764,7 +758,8 @@ def _table_schemas(
             frame = frame.with_columns(
                 kept_column(name, values, cell_types[name]) for name, values in cells.items()
             )
-        return frame if frame.columns == list(columns) else frame.select(list(columns)), cells
+        frame = frame if frame.columns == list(columns) else frame.select(list(columns))
+        return of_declared_types(frame), cells
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum

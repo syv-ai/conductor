@@ -2259,12 +2259,72 @@ def test_a_loop_over_no_items_collects_a_table_whose_every_column_is_of_its_decl
     assert run.results["t"]["result"] == str(dtype)
 
 
-@pytest.mark.parametrize(("hint", "dtype"), COLUMN_HINTS)
+@pytest.mark.parametrize(("hint", "dtype"), list(COLUMN_KINDS.values()), ids=list(COLUMN_KINDS))
 def test_a_table_of_no_rows_or_of_only_none_has_each_column_of_its_declared_type(hint, dtype):
     adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint | None})])  # type: ignore[misc]
 
     assert adapter.validate_python([]).schema["c"] == dtype
     assert adapter.validate_python([{"c": None}, {"c": None}]).schema["c"] == dtype
+
+
+class Nested(TypedDict):
+    money: Cents | None
+    tags: list[str] | None
+    monies: list[Cents] | None
+
+
+NESTED_SCHEMA = {
+    "money": pl.Struct({"amount": pl.Float64}),
+    "tags": pl.List(pl.String),
+    "monies": pl.List(pl.Struct({"amount": pl.Float64})),
+}
+
+
+def test_a_column_of_only_none_keeps_its_declared_type_in_a_saved_run_read_back():
+    """A run's table whose nested columns hold only ``None`` is read back from its JSON with the same polars types,
+    so a node's ``rows["tags"].list.len()`` runs on a resumed run as on the live one."""
+
+    @node("blank-rows", title="Blank rows", description="For a test.")
+    def blank_rows(count: int) -> Table[Nested]:
+        return [{"money": None, "tags": None, "monies": None}] * count  # type: ignore[return-value]
+
+    run = ran({"id": "b", "node": "blank-rows"}, registry=registry_of(blank_rows), count=2)
+    read_back = Run.from_json(run.to_json(), run.graph)
+
+    assert run.results["b"]["result"].schema == NESTED_SCHEMA
+    assert read_back.results["b"]["result"].schema == NESTED_SCHEMA
+
+
+def test_a_table_s_json_of_only_null_cells_has_each_column_of_its_declared_type():
+    written = {
+        "columns": [
+            {"name": name, "type": "json", "values": [None, None]} for name in NESTED_SCHEMA
+        ]
+    }
+
+    assert TypeAdapter(Table[Nested]).validate_json(json.dumps(written)).schema == NESTED_SCHEMA
+
+
+def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
+    """A ``datetime`` with a time zone beside one without, at any depth, and a ``Decimal`` of more than 38 digits
+    have no one polars column type, so a table of them is refused with ``table_cell_not_kept``."""
+
+    @dataclass(frozen=True)
+    class Stamped:
+        when: datetime.datetime
+
+    naive = datetime.datetime(2026, 1, 1)
+    aware = naive.replace(tzinfo=datetime.UTC)
+    for hint, cells in (
+        (datetime.datetime, [naive, aware]),
+        (list[datetime.datetime], [[naive], [aware]]),
+        (Stamped, [Stamped(naive), Stamped(aware)]),
+        (Decimal, [Decimal("1" * 39)]),
+    ):
+        adapter = TypeAdapter(Table[TypedDict("Row", {"c": hint})])  # type: ignore[misc]
+        with pytest.raises(ValidationError) as raised:
+            adapter.validate_python([{"c": cell} for cell in cells])
+        assert raised.value.errors()[0]["type"] == "table_cell_not_kept", hint
 
 
 def test_a_decimal_column_keeps_the_scale_of_its_cells_at_any_depth():
