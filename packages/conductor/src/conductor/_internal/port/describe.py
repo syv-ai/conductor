@@ -72,7 +72,8 @@ class PortDescription(ConductorModel):
         required: Whether the port can't be left out. An input with no default is required. So is an output an
             answer must give: ``-> str`` is required, while ``-> str | None`` may be left out and is then ``None``.
         default: The value an editor starts the port with, as JSON, which the port also gets when it is left out
-            and isn't ``required``. ``MISSING``, with no key in the JSON, when there is none.
+            and isn't ``required``. Pydantic's ``MISSING``, with no key in the JSON, when there is none. A host
+            copies it into a graph input only when the port isn't ``required``.
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
             gave it, and the registry's own title for it, if ``registry.with_titles`` gives one.
