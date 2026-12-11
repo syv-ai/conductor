@@ -70,6 +70,9 @@ from conductor._internal.record import (
 )
 from conductor._internal.registry import NodeRegistry, RegistryDescription, TypeDescription
 from conductor._internal.run import (
+    RUN_ENDED_EARLY,
+    RUN_ENDED_FOR_GOOD,
+    RUN_GOING_ON,
     Asked,
     CallCount,
     NoneInputCall,
@@ -136,6 +139,9 @@ __all__ = [
     "RunProgress",
     "CallCount",
     "RunStatus",
+    "RUN_GOING_ON",
+    "RUN_ENDED_EARLY",
+    "RUN_ENDED_FOR_GOOD",
     "check_limits",
     # What an editor reads
     "PortDescription",
