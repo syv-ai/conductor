@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import RUN_GOING_ON, Graph, GraphRecord, Run
+from conductor import PROBLEMS, RUN_GOING_ON, Graph, GraphRecord, InvalidCallError, Run
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
@@ -32,6 +32,9 @@ from conductor_providers.fastapi.store import (
     StoredRun,
     run_write,
 )
+
+#: conductor's refusal of an argument of the wrong type, which names the function the caller called.
+_INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
 
 
 class HostWrites(Generic[M]):
@@ -187,24 +190,35 @@ class HostWrites(Generic[M]):
         stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
 
-    def cancel(self, stored: StoredRun) -> RunWrite | None:
+    def cancel(self, stored: StoredRun, *, reason: str | None = None) -> RunWrite | None:
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
         run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
         which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
-        hears the cancel.
+        hears the cancel. Its ``run_cancelled`` keeps ``reason`` in ``ctx.reason``: the first cancel's, when a second
+        comes while the first is pending.
+
+        Args:
+            stored: The run's row as read.
+            reason: Why the run is cancelled, such as ``"The run's time ran out"``; ``None`` for none.
 
         Returns:
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
+
+        Raises:
+            InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
+                ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
+                ``Run.reason_as_json``.
         """
+        reason = cancel_reason(reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
         if row.queues:
-            return run_write(stored.rev, state=row.state.asked_to_stop())
-        return run_write(stored.rev, state=row.state.cancelled_at_once())
+            return run_write(stored.rev, state=row.state.asked_to_stop(reason))
+        return run_write(stored.rev, state=row.state.cancelled_at_once(reason))
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
         """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
@@ -236,6 +250,31 @@ class HostWrites(Generic[M]):
             rev=0,
             **written.changes,
         )
+
+
+def cancel_reason(reason: object) -> str | None:
+    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of ``cancel``, the method the host called.
+
+    ``HostWrites.cancel`` checks its ``reason`` with it, and so does the cancel route, on the ``reason`` a body gives,
+    so the worker is given a ``str`` or ``None``. Checking a reason twice gives it back as it was.
+
+    Raises:
+        InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel``.
+    """
+    try:
+        return Run.reason_as_json(reason)
+    except InvalidCallError as refused:
+        (problem,) = refused.problems
+        raise InvalidCallError(
+            [
+                _INVALID_ARGUMENT(
+                    "reason",
+                    function="cancel",
+                    reason=problem.ctx["reason"],
+                    errors=problem.ctx["errors"],
+                )
+            ]
+        ) from None
 
 
 def new_run[T](

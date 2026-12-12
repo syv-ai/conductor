@@ -725,7 +725,9 @@ def invalid_argument(
     them. A sequence is any but text or bytes. A set is never taken, since it has no order.
 
     A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline``,
-    ``graph.answers_as_json`` and ``Run.declines_as_json``. A type checker finds these faults too.
+    ``graph.answers_as_json`` and ``Run.declines_as_json``. A reason given alone, to ``Run.reason_as_json`` or a
+    cancel of the server that runs the graph, is text JSON can write, or ``None``. A type checker finds most of these
+    faults too.
 
     To fix it, give the argument the type the function's signature says. ``ctx.errors`` has every fault in it, each
     with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
@@ -734,9 +736,10 @@ def invalid_argument(
 
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
-            ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, or the waiting call or the mapping keyed by
-            waiting ids.
-        function: The function, such as ``make_graph`` or ``run.with_decline``.
+            ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
+            waiting ids, or a ``reason`` given alone.
+        function: The function the caller called, such as ``make_graph``, ``run.with_decline`` or
+            ``Run.reason_as_json``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
