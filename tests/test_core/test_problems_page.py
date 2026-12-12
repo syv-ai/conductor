@@ -20,6 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
+from tests.test_core.sentences import wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -30,6 +31,9 @@ _TEMPLATE = (_PACKAGE / "about" / "problems.md").read_text()
 _NO_FIX = {"node_error", "compute_hook_failed", "external_failed", "invalid_answer"}
 #: The kinds whose message is the one the node gave its ``NodeError``. So an example's message isn't the kind's own.
 _MESSAGE_IS_THE_NODES = {"node_error"}
+#: The kinds with more than one wording, picked by a key that may be left out or by a value. Their sentence is one of
+#: them, and their docstring gives each.
+_SEVERAL_WORDINGS = {"type_not_named", "invalid_answer", "invalid_record", "run_not_complete"}
 
 
 def test_every_message_says_what_to_do() -> None:
@@ -85,6 +89,23 @@ def test_a_kinds_example_makes_its_problem_and_no_other(
     monkeypatch.chdir(tmp_path)
     made = run_problem_example(kind.code).made
     assert made and [problem for problem in made if not _is_of_kind(kind, problem)] == []
+
+
+@pytest.mark.parametrize("kind", _KINDS, ids=[kind.code for kind in _KINDS])
+def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
+    kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A host fills a kind's sentence from ``ctx`` as the reference says, and gets conductor's message.
+
+    A kind with several wordings says so in its docstring instead, which the problems page prints.
+    """
+    if kind.code in _SEVERAL_WORDINGS | _MESSAGE_IS_THE_NODES:
+        assert "wording" in (kind.__doc__ or "") or kind.code in _MESSAGE_IS_THE_NODES
+        return
+    monkeypatch.chdir(tmp_path)
+    made = run_problem_example(kind.code).made
+
+    assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

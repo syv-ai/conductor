@@ -1,15 +1,20 @@
 """Tests of the kinds of problem the router reports.
 
-Each kind's sentence must fill in from its ``ctx`` keys, and the docs page on serving runs must list every kind.
+Each kind's sentence must fill in from its ``ctx`` keys and give its message, and the docs page on serving runs must list every kind.
 """
 
 import re
 from pathlib import Path
 
+from conductor import Problem
 from conductor.about import fill_placeholders
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
+from tests.test_core.sentences import wrong_fills
+
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
+#: Each kind of the catalogue, by its code.
+KINDS = {kind.code: kind for kind in SERVING_PROBLEMS}
 
 
 def test_every_serving_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> None:
@@ -17,6 +22,20 @@ def test_every_serving_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brac
         filled = kind.sentence.format(**{key: "x" for key in kind.ctx_type.__annotations__})
 
         assert "{" not in filled and "}" not in filled, kind.code
+
+
+def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
+    """``run_not_resumable`` has a second wording, for a run that is running, which its docstring gives."""
+    made: list[Problem] = [
+        KINDS["no_such_run"](),
+        KINDS["no_such_run"]("previous"),
+        KINDS["run_not_resumable"](status="waiting"),
+        KINDS["raised_outside_a_node"](error="ValueError"),
+    ]
+
+    assert {problem.type for problem in made} == KINDS.keys()
+    assert [wrong for problem in made for wrong in wrong_fills(KINDS[problem.type], problem)] == []
+    assert "wording" in (KINDS["run_not_resumable"].__doc__ or "")
 
 
 def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:

@@ -70,6 +70,9 @@ def columns_not_aligned(*, column: str, rows: int, values: int) -> str:
     To fix it, wire the column from a node that runs once for each of the same rows, or put a column with one value
     for every row in ``constant_columns``.
 
+    Its wording turns on the counts: "1 value" and "1 row" where the kind's ``sentence`` says "{values} values" and
+    "{rows} rows".
+
     Args:
         column: The column.
         rows: How many rows there are.
