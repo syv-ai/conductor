@@ -672,6 +672,13 @@ except NodeDeclarationError as error:
       <pre class="out">True
 NodeDeclarationError ['duplicate_node_id']</pre>
     </div>
+    <div class="sample">
+      <p class="cap">A category shows as its id until a host titles it, as in another language. The package titles none, so the palette below shows the ids. A host's editor shows <code>describe().categories</code>, which maps each category to its title.</p>
+      <pre data-lang="py">danish = conductor_nodes.registry.with_titles(categories={"logic": "Logik", "control": "Styring"})
+categories = danish.describe().categories
+print(categories["logic"], categories["control"], categories["math"])</pre>
+      <pre class="out">Logik Styring math</pre>
+    </div>
   </div>
 </section>
 
