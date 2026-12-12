@@ -199,8 +199,10 @@ class RunState(BaseModel):
         cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds, with
             nothing queued, asks nothing: it ends the run at once (``cancelled_at_once``).
         cancel_reason: Why the first cancel asked of the running run was asked, which the run's ``run_cancelled``
-            keeps in ``ctx.reason`` once it ends; ``None`` for no reason given, and with no cancel asked. A row
-            whose state has no such key reads as ``None``.
+            keeps in ``ctx.reason`` once it ends; ``None`` for no reason given, and with no cancel asked. It is a
+            field beside ``cancel_asked``, not one field for both, because a worker of 2.9.0 or earlier reads
+            ``cancel_asked`` as a required ``bool`` and ignores this key, so a row of either release reads on the
+            other. A row whose state has no such key reads as ``None``.
     """
 
     status: RunStatus
@@ -284,6 +286,8 @@ class RunState(BaseModel):
         checkpoint or the answer that left it free wrote it, so a ``resume`` goes on from it. Its questions still
         wait, and take an answer or a decline as a cancelled run's do.
         """
+        # a row that takes a cancel at once queues nothing, so no cancel is pending here; the first reason is read
+        # all the same, so the rule holds wherever a cancel ends a run
         return self.model_copy(
             update={
                 "status": "cancelled",
@@ -380,13 +384,14 @@ class RunState(BaseModel):
         to a question the run asked after its last checkpoint is then refused as ``not_waiting``, and that question
         waits again on the next resume.
 
-        Else a cancel asked wins: the run ends ``cancelled`` here, its ``run_cancelled`` keeping the cancel's reason, with every answer it took kept, whether those
-        answers came before the cancel or after it, and whether the call heard the cancel or ended ``waiting`` or
-        complete first. No resume call is made only to end it. The cancel came before the run's end was written, so
-        the run ends as the cancel's answer said it would, even though its last calls were made: another worker hears
-        a cancel only at its next checkpoint or lease renewal. Its questions still wait, and every call's outcome is
-        kept, so a resume makes no call and completes a run that completed. Like any row that isn't complete, it
-        shows no outputs until then. A run that ended early on its own, and took no answer, keeps how it ended.
+        Else a cancel asked wins: the run ends ``cancelled`` here, its ``run_cancelled`` keeping the cancel's
+        reason, with every answer it took kept, whether those answers came before the cancel or after it, and
+        whether the call heard the cancel or ended ``waiting`` or complete first. No resume call is made only to end
+        it. The cancel came before the run's end was written, so the run ends as the cancel's answer said it would,
+        even though its last calls were made: another worker hears a cancel only at its next checkpoint or lease
+        renewal. Its questions still wait, and every call's outcome is kept, so a resume makes no call and completes
+        a run that completed. Like any row that isn't complete, it shows no outputs until then. A run that ended
+        early on its own, and took no answer, keeps how it ended.
 
         Else a run that takes any answer is running again, for the worker to resume at once. So is a run whose call
         a queued decline stopped, when the run then refuses the decline, such as one whose id is out of date: the

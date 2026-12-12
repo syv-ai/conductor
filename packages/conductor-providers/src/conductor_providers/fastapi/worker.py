@@ -552,8 +552,8 @@ class Worker(Generic[M, X]):
             asked, else the run as it is.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't text JSON can write
-                (``invalid_argument``, as ``Run.reason_as_json`` refuses it).
+            InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
+                write (``invalid_argument`` at ``("reason",)``, naming ``cancel``, as ``writes.cancel`` refuses it).
             RuntimeError: The run is running, free for any worker, with replies queued, so the cancel would resume
                 it, and the worker has never served.
             StoreFailedError: A method of the host's store raised.

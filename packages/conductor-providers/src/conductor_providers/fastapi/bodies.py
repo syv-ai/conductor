@@ -8,6 +8,7 @@ route's ``openapi_extra``, with ``declared``.
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any
 
 from conductor import GraphRecord, read_json
@@ -121,14 +122,34 @@ class Decline(BaseModel):
 
 
 class Cancel(BaseModel):
-    """The body of ``POST /runs/{run_id}/cancel``, which may be left out."""
+    """The body of ``POST /runs/{run_id}/cancel``, which may be left out, and is only declared.
 
-    model_config = ConfigDict(extra="forbid")
+    The route reads the body itself, with ``Cancel.reason_of``, as leniently as a route that read no body: anything
+    that isn't a JSON object with a ``reason`` key cancels with no reason, and only a ``reason`` that is there is
+    checked, by the worker's ``cancel``.
+    """
 
     reason: StrictStr | None = Field(
         default=None,
         description="Why the run is cancelled, which its cause keeps in `ctx.reason`; text, or left out.",
     )
+
+    @staticmethod
+    def reason_of(text: bytes) -> object:
+        """The ``reason`` a cancel's body gives, unchecked: ``None`` for a body that gives none.
+
+        No body, one that isn't JSON (whatever its content type), JSON ``null``, a value that isn't an object, and an
+        object with no ``reason`` key all give ``None``, and other keys are ignored. Python's own JSON reader reads
+        it, which takes a lone surrogate escape, so such a reason reaches the worker's check, which refuses it.
+
+        Args:
+            text: The request's body.
+        """
+        try:
+            sent = json.loads(text) if text else None
+        except ValueError:
+            return None
+        return sent.get("reason") if isinstance(sent, dict) else None
 
 
 class Resume(BaseModel):

@@ -26,7 +26,7 @@ from threading import Event as ThreadEvent
 from types import MappingProxyType
 from typing import Any, assert_never, overload
 
-from conductor._internal.ask import AnswerValidator, DeclineValidator, ReasonValidator
+from conductor._internal.ask import AnswerValidator, ReasonValidator, decline_reason_validator
 from conductor._internal.base import (
     ConductorModel,
     ItemIndexes,
@@ -508,7 +508,7 @@ class Run[C]:
         node, item_indexes, loc, declined = self._waiting_call(
             waiting_id, parts[waiting_id], cache(lambda: self.status)
         )
-        reason = DeclineValidator(loc=loc, waiting_id=waiting_id)(reason)
+        reason = decline_reason_validator(loc=loc, waiting_id=waiting_id)(reason)
         # Nothing waits on a run that has ended: the declined question and every other one lose their outcome. The
         # declined one is kept where the run says how it ended, for run.asked; with no outcome, nothing reads it as
         # waiting, and again() calls its node afresh.
@@ -555,7 +555,7 @@ class Run[C]:
         reasons: dict[str, str | None] = {}
         for waiting_id, reason in declines.items():
             try:
-                reasons[waiting_id] = DeclineValidator(
+                reasons[waiting_id] = decline_reason_validator(
                     loc=parts[waiting_id][0], waiting_id=waiting_id
                 )(reason)
             except InvalidCallError as refused:
@@ -566,12 +566,12 @@ class Run[C]:
 
     @staticmethod
     def reason_as_json(reason: object) -> str | None:
-        """Checks a reason a host gives with a decline or a cancel, and returns it as the text a run keeps.
+        """Checks a reason a host keeps to give a run later, such as a cancel's, and returns it as text.
 
-        A reason is text JSON can write, or ``None`` for none, checked as its JSON text would be, as
-        ``run.with_decline`` checks its ``reason``. So ``bytes`` are taken as their base64 text and a ``str`` enum
-        member as its text, and ``1.5``, ``3`` and a ``str`` with a lone surrogate are refused. A host that keeps a
-        reason to write later, such as a server that cancels a run with one, checks it here first.
+        It checks by the rule ``run.with_decline`` checks its ``reason`` by: text JSON can write, or ``None`` for
+        none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe base64 text and a ``str`` enum
+        member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone surrogate are refused. Only the
+        refusal differs from a decline's: it names this function's own argument, not a waiting call.
 
         It is provisional.
 
@@ -582,10 +582,15 @@ class Run[C]:
             The reason as text, or ``None``.
 
         Raises:
-            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.errors`` saying why without
-                the reason (``string_type``, ``no_json_form``).
+            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``Run.reason_as_json``
+                and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
+                ``no_json_form`` for text JSON can't write.
         """
-        return ReasonValidator()(reason)
+        return ReasonValidator(
+            refused=lambda errors: call_problems.invalid_argument(
+                "reason", function="Run.reason_as_json", reason=errors[0]["msg"], errors=errors
+            )
+        )(reason)
 
     def _waiting_call(
         self,

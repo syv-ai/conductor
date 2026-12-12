@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import RUN_GOING_ON, Graph, GraphRecord, Run
+from conductor import PROBLEMS, RUN_GOING_ON, Graph, GraphRecord, InvalidCallError, Run
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
@@ -32,6 +32,9 @@ from conductor_providers.fastapi.store import (
     StoredRun,
     run_write,
 )
+
+#: conductor's refusal of an argument of the wrong type, which names the function the caller called.
+_INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
 
 
 class HostWrites(Generic[M]):
@@ -205,10 +208,11 @@ class HostWrites(Generic[M]):
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
 
         Raises:
-            InvalidCallError: ``reason`` isn't text JSON can write, or ``None`` (``invalid_argument``, as
-                ``Run.reason_as_json`` refuses it), whatever the row.
+            InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
+                ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
+                ``Run.reason_as_json``.
         """
-        reason = Run.reason_as_json(reason)
+        reason = _cancel_reason(reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
@@ -246,6 +250,28 @@ class HostWrites(Generic[M]):
             rev=0,
             **written.changes,
         )
+
+
+def _cancel_reason(reason: object) -> str | None:
+    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of ``cancel``, the method the host called.
+
+    Raises:
+        InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel``.
+    """
+    try:
+        return Run.reason_as_json(reason)
+    except InvalidCallError as refused:
+        (problem,) = refused.problems
+        raise InvalidCallError(
+            [
+                _INVALID_ARGUMENT(
+                    "reason",
+                    function="cancel",
+                    reason=problem.ctx["reason"],
+                    errors=problem.ctx["errors"],
+                )
+            ]
+        ) from None
 
 
 def new_run[T](

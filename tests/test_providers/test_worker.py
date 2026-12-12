@@ -691,7 +691,8 @@ async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_
 async def test_a_cancel_whose_reason_is_not_text_json_can_write_is_refused_and_leaves_the_run_as_it_was() -> (
     None
 ):
-    """A cancel's reason is checked as a decline's is, by ``Run.reason_as_json``, before anything is written."""
+    """A cancel's reason is checked by ``Run.reason_as_json`` before anything is written, and refused in the name of
+    ``cancel``, the method the host called."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
@@ -703,9 +704,10 @@ async def test_a_cancel_whose_reason_is_not_text_json_can_write_is_refused_and_l
     for reason in (3, "\ud800"):
         with pytest.raises(InvalidCallError) as refused:
             await _worker(store, registry).cancel(run_id, allows=EVERY_RUN, reason=reason)  # type: ignore[arg-type]
-        assert [(problem.type, problem.loc) for problem in refused.value.problems] == [
-            ("invalid_argument", ("reason",))
-        ]
+        assert [
+            (problem.type, problem.loc, problem.ctx["function"])
+            for problem in refused.value.problems
+        ] == [("invalid_argument", ("reason",), "cancel")]
     assert store.rows[run_id] == before
 
 

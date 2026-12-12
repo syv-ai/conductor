@@ -282,7 +282,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is. `{"max_items": n}` raises the item limit of a run that ended early. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
-| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, with its questions still waiting, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say), with no answer taken. A pending cancel wins: answers queued beside it, before or after it, are kept on the run, and it ends `cancelled` all the same. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. `{"reason": ...}`, which may be left out, says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. While a cancel is pending, a second one keeps the first one's reason. |
+| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, with its questions still waiting, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say), with no answer taken. A pending cancel wins: answers queued beside it, before or after it, are kept on the run, and it ends `cancelled` all the same. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. Any other body, or none, cancels with no reason, as before; a `reason` that isn't text is a 422, `invalid_argument`. While a cancel is pending, a second one keeps the first one's reason. |
 
 The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
 
@@ -552,13 +552,15 @@ def open_ticket(path: str, graph: GraphRecord, inputs: dict[str, object], user: 
         connection.execute("BEGIN IMMEDIATE")
         # conductor's ten columns by name, from the dataclass, beside yours
         values = {**dataclasses.asdict(stored), "requested_by": user, "priority": priority}
-        connection.execute(f"INSERT INTO runs ({', '.join(values)}) VALUES (:{', :'.join(values)})", values)
+        names = ", ".join(values)
+        placeholders = ", ".join(f":{name}" for name in values)
+        connection.execute(f"INSERT INTO runs ({names}) VALUES ({placeholders})", values)
         # yours: the other rows of the same request
         connection.execute("COMMIT")
     return stored.id
 ```
 
-`StoredRun` is a plain dataclass, so you never list its ten columns yourself: `dataclasses.fields(StoredRun)` names them, as `COLUMNS` above does, and `dataclasses.asdict(stored)` gives them by name, as `open_ticket` inserts them. A model of your own, such as an ORM class with the ten as attributes beside yours, is filled with `Ticket(**dataclasses.asdict(stored), requested_by=user)`, and read back into the row the worker takes like this:
+`StoredRun` is a plain dataclass, so your statements never list its ten columns; only your `CREATE TABLE` does. `dataclasses.fields(StoredRun)` names them, as `COLUMNS` above does, and `dataclasses.asdict(stored)` gives them by name, as `open_ticket` inserts them. A model of your own, such as an ORM class with the ten as attributes beside yours, is filled with `Ticket(**dataclasses.asdict(stored), requested_by=user)`, and read back into the row the worker takes like this:
 
 ```python
 def stored_run(ticket: object) -> StoredRun:

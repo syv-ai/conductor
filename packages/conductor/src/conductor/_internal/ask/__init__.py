@@ -28,8 +28,8 @@ from .validator import (
     AnswerAsJsonValidator,
     AnswerValidator,
     AskValidator,
-    DeclineValidator,
     ReasonValidator,
+    decline_reason_validator,
 )
 
 __all__ = [
@@ -37,7 +37,7 @@ __all__ = [
     "AnswerValidator",
     "Ask",
     "AskValidator",
-    "DeclineValidator",
     "ReasonValidator",
     "as_asked",
+    "decline_reason_validator",
 ]

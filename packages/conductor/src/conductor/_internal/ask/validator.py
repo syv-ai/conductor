@@ -12,9 +12,9 @@ one could ever pick ``1`` or ``2``. The ``Ask`` is refused with ``invalid_ask``.
 ``AnswerAsJsonValidator`` turns an answer into the JSON data it is read from. A host that keeps an answer to give a
 run later keeps that data.
 
-``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none.
-``DeclineValidator`` runs it when a person declines with ``run.with_decline``, so ``reason=123`` is refused with
-``invalid_decline_reason``.
+``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. The one
+``decline_reason_validator`` builds runs when a person declines with ``run.with_decline``, so ``reason=123`` is
+refused with ``invalid_decline_reason``.
 
 The answer and the ``Ask``'s choices and default are each checked by one pydantic schema, built from conductor's
 own readers, so every fault is found in one pass. An answer is read strictly, the way its JSON text would be read.
@@ -25,7 +25,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -522,14 +522,25 @@ class ReasonValidator(Validator[Any, str | None]):
     """A validator for the reason a host gives with a decline or a cancel: text JSON can write, or ``None``.
 
     A reason goes in the ``ctx`` of the problem that ends the run (``answer_declined`` or ``run_cancelled``), which
-    is written as JSON, so it is checked as its JSON text would be, as an answer is. ``"Over budget"`` is taken, and
-    ``bytes`` are taken as their base64 text. ``123`` is refused, and so is a ``str`` JSON can't write, such as one
-    with a lone surrogate. ``Run.reason_as_json`` calls it.
+    is written as JSON, so it is checked as its JSON text would be, as an answer is. ``"Over budget"`` is taken,
+    ``bytes`` are taken as their URL-safe base64 text, and a ``str`` enum member as its text. ``123`` is refused, and
+    so is a ``str`` JSON can't write, such as one with a lone surrogate.
+
+    Each caller says how a refused reason is reported, as ``WaitingIdValidator`` takes the names it reports: a
+    decline at the call it declines, ``Run.reason_as_json`` as its own argument.
 
     Raises (when called):
-        InvalidCallError: One ``invalid_argument`` problem for the argument ``reason`` of ``Run.reason_as_json``,
-            with pydantic's errors. It doesn't quote the reason.
+        InvalidCallError: The one problem ``refused`` makes from pydantic's errors, which don't quote the reason.
     """
+
+    def __init__(self, *, refused: Callable[[list[dict[str, Any]]], Problem]) -> None:
+        """Builds the validator for the reasons one function is given.
+
+        Args:
+            refused: Makes the problem of a refused reason from its errors, each with its ``type``, ``loc`` and
+                ``msg``.
+        """
+        self._refused = refused
 
     def __call__(self, reason: Any) -> str | None:
         """Checks ``reason`` and returns it.
@@ -542,35 +553,18 @@ class ReasonValidator(Validator[Any, str | None]):
         except ValidationError as error:
             raise InvalidCallError([self._refused(_REASON.refusal(error)["errors"])]) from None
 
-    def _refused(self, errors: list[dict[str, Any]]) -> Problem:
-        """The problem of a reason refused with ``errors``."""
-        return call_problems.invalid_argument(
-            "reason", function="Run.reason_as_json", reason=errors[0]["msg"], errors=errors
-        )
 
+def decline_reason_validator(*, loc: Loc, waiting_id: str) -> ReasonValidator:
+    """The validator for the reason a person gives when they decline to answer one waiting call.
 
-class DeclineValidator(ReasonValidator):
-    """A validator for the reason a person gives when they decline to answer a node that raised ``Ask``.
+    It refuses a reason as ``invalid_decline_reason``, at the call, naming the id the decline was given for.
 
-    It checks the reason as ``ReasonValidator`` does, and refuses it at the waiting call it declines.
-
-    Raises (when called):
-        InvalidCallError: One ``invalid_decline_reason`` problem, with pydantic's errors. It doesn't quote the
-            reason.
+    Args:
+        loc: Where the waiting call is in the run.
+        waiting_id: The id the decline was given for.
     """
-
-    def __init__(self, *, loc: Loc, waiting_id: str) -> None:
-        """Builds the validator for a decline of one waiting call.
-
-        Args:
-            loc: Where the waiting call is in the run. The problem names it.
-            waiting_id: The id the decline was given for. The problem names it too.
-        """
-        self._loc = loc
-        self._waiting_id = waiting_id
-
-    def _refused(self, errors: list[dict[str, Any]]) -> Problem:
-        """The ``invalid_decline_reason`` of a reason refused with ``errors``, at the declined call."""
-        return call_problems.invalid_decline_reason(
-            *self._loc, waiting_id=self._waiting_id, errors=errors
+    return ReasonValidator(
+        refused=lambda errors: call_problems.invalid_decline_reason(
+            *loc, waiting_id=waiting_id, errors=errors
         )
+    )
