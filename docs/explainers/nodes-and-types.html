@@ -568,8 +568,8 @@ from typing import Annotated, Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from conductor import (
-    SKIPPED, Choice, Context, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy, Series,
-    Upgrade, host_type, make_graph, node,
+    SKIPPED, Choice, Context, Deprecation, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy,
+    Series, Upgrade, host_type, make_graph, node,
 )
 from conductor.widgets import Dropdown, Textarea, TextInput
 </script>
@@ -1104,14 +1104,15 @@ for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2
   <div class="section-head s3-head">
     <p class="eyebrow">Versions and <code>Upgrade</code></p>
     <h2 id="ver-h">A new version replaces the one before it <span class="lvl pub">Public</span></h2>
-    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves one node of a record forward, a step at a time. The next section steps through it.</p>
+    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves one node of a record forward, a step at a time. The next section steps through it. A version going away says so with <code>deprecation=</code>, and a compiled graph's <code>describe()</code> gives each node the deprecation of the version its record names, so an editor can tell a saved graph's author to move on.</p>
     <p class="muted">An <code>Upgrade</code> is needed only when a version drops an input or output of the one it replaces. A dropped input needs a rename, a <code>rewrite</code> or a place in <code>dropped_inputs</code>. A dropped output needs a rename, since what has to move is the edges out of it, or a place in <code>dropped_outputs</code>, which removes them. Without one, the declaration raises <code>upgrade_missing</code>. <code>version=</code> is one past the version replaced, or 1, unless the node gives its own number, which must be above the one it replaces.</p>
   </div>
     <div class="s3-code">
       <pre data-lang="py">registry = NodeRegistry()
 
 
-@node("greet", title="Greet", description="Greets a person by name.")
+@node("greet", title="Greet", description="Greets a person by name.",
+      deprecation=Deprecation(header="A newer greet takes first and last name."))
 def greet_v1(name: str) -> str:
     return f"Hello {name}"
 
@@ -1131,11 +1132,14 @@ def greet(first: str, last: str) -> str:
 
 print(list(greet.versions), greet.versions[1] is greet_v1, "greet" in registry, len(registry))
 saved = make_graph(greet_v1, constants={"greet.name": "Ida Berg"})
-print(Graph.compile(saved, registry).run().outputs)</pre>
+graph = Graph.compile(saved, registry)
+print(graph.run().outputs)
+print(graph.describe().nodes["greet"].deprecation.header)</pre>
     </div>
     <div class="s3-out">
       <pre class="out">[3, 2, 1] True True 1
-{'result': 'Hello Ida Berg'}</pre>
+{'result': 'Hello Ida Berg'}
+A newer greet takes first and last name.</pre>
     </div>
   </div>
 </section>

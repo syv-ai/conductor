@@ -1662,6 +1662,7 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
         "per_item_of",
         "inputs",
         "outputs",
+        "deprecation",
     }
     assert {node_id: node["per_item_of"] for node_id, node in nodes.items()} == {
         "s": None,
