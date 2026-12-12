@@ -18,9 +18,12 @@ back a list. ``series-stack`` ends a loop whose nodes return a table for each it
 import typing
 
 import polars as pl
-from conductor import NodeRegistry, Policy, Series, Table
+from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table
 
 registry = NodeRegistry(category="series")
+
+#: The kinds of problem the nodes that start and end a loop fail with: none.
+PROBLEMS = ProblemCatalogue()
 
 
 @registry.node(

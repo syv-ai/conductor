@@ -21,11 +21,40 @@ whatever is wired to it. Wire in an ``int`` from ``text-length`` and the outputs
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from conductor import SKIPPED, NodeError, NodeRegistry, Param, Policy
+from conductor import SKIPPED, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
 
 registry = NodeRegistry(category="control")
 
+#: The kinds of problem the nodes that send a value one way or another fail with.
+PROBLEMS = ProblemCatalogue()
+
 _OTHER = "other"
+
+
+@PROBLEMS.problem
+def case_named_other() -> str:
+    """A case of ``control-switch`` is called ``other``, the name of the branch for a case that has no branch.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error``.
+
+    To fix it, give the case another name.
+    """
+    return "'other' is the branch for a case that has no branch of its own. Give the case another name."
+
+
+@PROBLEMS.problem
+def case_given_twice(*, case: str) -> str:
+    """A name is in the ``cases`` of ``control-switch`` twice, and each case is one output.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, give each case once.
+
+    Args:
+        case: The first name, in alphabetical order, that is given twice.
+    """
+    return f"The case '{case}' is given twice. Give each case once."
 
 
 @dataclass(frozen=True)
@@ -63,17 +92,10 @@ def _branches(cases: list[str], value: type) -> dict[str, Any]:
             ``cases`` twice.
     """
     if _OTHER in cases:
-        raise NodeError(
-            "'other' is the branch for a case that has no branch of its own. Give the case another name.",
-            code="case_named_other",
-        )
+        raise NodeError.from_problem(case_named_other())
     twice = sorted({name for name in cases if cases.count(name) > 1})
     if twice:
-        raise NodeError(
-            f"The case '{twice[0]}' is given twice. Give each case once.",
-            code="case_given_twice",
-            ctx={"case": twice[0]},
-        )
+        raise NodeError.from_problem(case_given_twice(case=twice[0]))
     return {name: (value, SKIPPED) for name in [*cases, _OTHER]}
 
 
