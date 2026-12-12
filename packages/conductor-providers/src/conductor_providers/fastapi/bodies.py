@@ -120,6 +120,17 @@ class Decline(BaseModel):
     )
 
 
+class Cancel(BaseModel):
+    """The body of ``POST /runs/{run_id}/cancel``, which may be left out."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: StrictStr | None = Field(
+        default=None,
+        description="Why the run is cancelled, which its cause keeps in `ctx.reason`; text, or left out.",
+    )
+
+
 class Resume(BaseModel):
     """The body of ``POST /runs/{run_id}/resume``, which may be left out."""
 

@@ -24,7 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from conductor_providers.fastapi.bodies import Decline, Resume, StartRun, declared
+from conductor_providers.fastapi.bodies import Cancel, Decline, Resume, StartRun, declared
 from conductor_providers.fastapi.problems import STATUS, no_such_run, run_not_resumable
 from conductor_providers.fastapi.state import RunView
 from conductor_providers.fastapi.store import M
@@ -270,13 +270,16 @@ def run_router(
 
     @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
     async def cancel_run(
-        run_id: str, allows: Annotated[Callable[[M], bool], Depends(run_filter)]
+        run_id: str,
+        allows: Annotated[Callable[[M], bool], Depends(run_filter)],
+        body: Cancel = Cancel(),
     ) -> RunView:
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A run no worker
         holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a running one no worker
         has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first, even if its calls
         all finish first. The calls already made are kept, its questions still wait, and an answer or a resume goes
-        on. A run that is complete or ended early is answered as it is."""
-        return await worker.cancel(run_id, allows=allows)
+        on. A run that is complete or ended early is answered as it is. ``{"reason": ...}`` says why, which the run's
+        ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is pending, the first one's reason is kept."""
+        return await worker.cancel(run_id, allows=allows, reason=body.reason)
 
     return router

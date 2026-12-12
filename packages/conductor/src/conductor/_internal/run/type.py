@@ -26,7 +26,7 @@ from threading import Event as ThreadEvent
 from types import MappingProxyType
 from typing import Any, assert_never, overload
 
-from conductor._internal.ask import AnswerValidator, DeclineValidator
+from conductor._internal.ask import AnswerValidator, DeclineValidator, ReasonValidator
 from conductor._internal.base import (
     ConductorModel,
     ItemIndexes,
@@ -563,6 +563,29 @@ class Run[C]:
         if problems:
             raise InvalidCallError(problems)
         return reasons
+
+    @staticmethod
+    def reason_as_json(reason: object) -> str | None:
+        """Checks a reason a host gives with a decline or a cancel, and returns it as the text a run keeps.
+
+        A reason is text JSON can write, or ``None`` for none, checked as its JSON text would be, as
+        ``run.with_decline`` checks its ``reason``. So ``bytes`` are taken as their base64 text and a ``str`` enum
+        member as its text, and ``1.5``, ``3`` and a ``str`` with a lone surrogate are refused. A host that keeps a
+        reason to write later, such as a server that cancels a run with one, checks it here first.
+
+        It is provisional.
+
+        Args:
+            reason: The reason.
+
+        Returns:
+            The reason as text, or ``None``.
+
+        Raises:
+            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.errors`` saying why without
+                the reason (``string_type``, ``no_json_form``).
+        """
+        return ReasonValidator()(reason)
 
     def _waiting_call(
         self,

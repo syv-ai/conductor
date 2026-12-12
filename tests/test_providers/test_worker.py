@@ -658,6 +658,57 @@ async def test_a_cancel_sent_while_a_dead_worker_held_the_run_is_kept_when_anoth
         assert (await store.ended("taken")).status == "complete" and calls == ["a", "b"]
 
 
+async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_second_cancel_keeps_the_first_reason() -> (
+    None
+):
+    """The worker that takes over a run hears the pending cancel, and its ``run_cancelled`` keeps the cancel's reason
+    in ``ctx.reason``. A second cancel while the first is pending keeps the first one's reason, as the first reply to a
+    question wins."""
+    registry, graph, gates, calls = gated()
+    for gate in gates.values():
+        gate.set()
+    run = Graph.compile(graph, registry).run({"csv": "a,b", "text": "x", "question": "y"})
+    answered = run.with_answers({run.waiting[0].id: True})
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    await store.create(left_running("taken", graph, answered, owner="a-dead-worker"))
+
+    await worker.cancel("taken", allows=EVERY_RUN, reason="The run's time ran out")
+    await worker.cancel("taken", allows=EVERY_RUN, reason="The flow was withdrawn")
+    async with worker.serving():
+        cancelled = await store.ended("taken")
+
+    timed_out = {"reason": "The run's time ran out"}
+    assert cancelled.cause is not None
+    assert (cancelled.status, cancelled.cause.type, cancelled.cause.ctx) == (
+        "cancelled",
+        "run_cancelled",
+        timed_out,
+    )
+    assert (await store.stored_events("taken"))[-1]["cause"]["ctx"] == timed_out
+
+
+async def test_a_cancel_whose_reason_is_not_text_json_can_write_is_refused_and_leaves_the_run_as_it_was() -> (
+    None
+):
+    """A cancel's reason is checked as a decline's is, by ``Run.reason_as_json``, before anything is written."""
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    async with (serving := _worker(store, registry)).serving():
+        run_id = await _started(serving, graph, inputs)
+        await store.ended(run_id)
+    before = store.rows[run_id]
+
+    for reason in (3, "\ud800"):
+        with pytest.raises(InvalidCallError) as refused:
+            await _worker(store, registry).cancel(run_id, allows=EVERY_RUN, reason=reason)  # type: ignore[arg-type]
+        assert [(problem.type, problem.loc) for problem in refused.value.problems] == [
+            ("invalid_argument", ("reason",))
+        ]
+    assert store.rows[run_id] == before
+
+
 async def test_a_cancel_of_a_waiting_run_ends_it_cancelled_at_once_in_one_write_with_no_resume_call() -> (
     None
 ):

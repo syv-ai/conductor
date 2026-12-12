@@ -455,12 +455,26 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
 
         waiting = await store.ended(run_id)
         assert (await client.get(f"/runs/{run_id}")).json() == waiting.model_dump(mode="json")
-        # a waiting run ends at once: the cancel answers with it cancelled
-        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "cancelled")
+        # a reason that isn't text is refused as any body is, and the run is left as it was
+        not_text = await client.post(f"/runs/{run_id}/cancel", json={"reason": 3})
+        assert (
+            not_text.status_code,
+            [problem["type"] for problem in not_text.json()["detail"]],
+        ) == (
+            422,
+            ["string_type"],
+        )
+        # a waiting run ends at once: the cancel answers with it cancelled, its cause keeping the reason
+        timed_out = {"reason": "The run's time ran out"}
+        assert _status(await client.post(f"/runs/{run_id}/cancel", json=timed_out)) == (
+            200,
+            "cancelled",
+        )
         view = (await client.get(f"/runs/{run_id}")).json()
-        assert (view["status"], view["cause"]["type"], view["waiting"]) == (
+        assert (view["status"], view["cause"]["type"], view["cause"]["ctx"], view["waiting"]) == (
             "cancelled",
             "run_cancelled",
+            timed_out,
             waiting.model_dump(mode="json")["waiting"],
         )
         answered = await client.post(f"/runs/{run_id}/answers", json={waiting_id: True})

@@ -106,7 +106,7 @@ def _node_complete(node: str) -> str:
 
 
 #: The state of a run a cancel ended at once, as ``HostWrites.cancel`` writes one no worker holds.
-_CANCELLED = RunState.new().cancelled_at_once()
+_CANCELLED = RunState.new().cancelled_at_once(None)
 
 #: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
 _CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_dump_json()

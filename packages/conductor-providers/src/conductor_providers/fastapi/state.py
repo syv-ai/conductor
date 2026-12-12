@@ -1,11 +1,11 @@
 """The two JSON columns the worker keeps in a run's row, and what a reader is shown.
 
-A row's ``state`` is ``RunState``: where the run is, the replies queued while it runs, and a cancel asked of it. It is
-small however large the run is. So queuing an answer or asking a cancel writes only it and the row's ``status``,
-though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
-person, the outputs, and how far the run is. It can be megabytes, so it is written only when the run stops and with
-each checkpoint. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any
-release; it may read ``outcome``, as a ``RunOutcome``, which is public.
+A row's ``state`` is ``RunState``: where the run is, the replies queued while it runs, and a cancel asked of it,
+with its reason. It is small however large the run is. So queuing an answer or asking a cancel writes only it and
+the row's ``status``, though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``:
+what waits for a person, the outputs, and how far the run is. It can be megabytes, so it is written only when the
+run stops and with each checkpoint. A store keeps both as text. It never reads ``state``, which is the worker's own
+and may change in any release; it may read ``outcome``, as a ``RunOutcome``, which is public.
 
 Every change of a state is a method here that returns a new state, so a test can call it on a ``Run`` with no store
 at all. Those that stop a run, ``ended_with``, ``ended_at_once`` and ``failed``, return a ``Stopped``: the state with
@@ -181,7 +181,7 @@ class RunState(BaseModel):
 
     For a running run that one answer was sent to, it reads ``{"status": "running", "cause": null,
     "queued": [{"kind": "answer", "waiting_id": "approve~3fa2c0d1", "answer": true}], "refused": {},
-    "cancel_asked": false}``.
+    "cancel_asked": false, "cancel_reason": null}``.
 
     ``status`` and ``cause`` repeat the run's own, so a route reads them without loading a run that can be
     megabytes. Three values are the worker's own, which no saved run can hold: ``running``, while a worker resumes the
@@ -198,6 +198,9 @@ class RunState(BaseModel):
             it.
         cancel_asked: Whether someone asked the running run to stop. A cancel of a run that no worker holds, with
             nothing queued, asks nothing: it ends the run at once (``cancelled_at_once``).
+        cancel_reason: Why the first cancel asked of the running run was asked, which the run's ``run_cancelled``
+            keeps in ``ctx.reason`` once it ends; ``None`` for no reason given, and with no cancel asked. A row
+            whose state has no such key reads as ``None``.
     """
 
     status: RunStatus
@@ -205,6 +208,7 @@ class RunState(BaseModel):
     queued: list[Annotated[QueuedAnswer | QueuedDecline, Field(discriminator="kind")]]
     refused: dict[str, list[Problem]]
     cancel_asked: bool
+    cancel_reason: str | None = None
 
     @classmethod
     def new(cls) -> RunState:
@@ -261,13 +265,19 @@ class RunState(BaseModel):
             first.setdefault(reply.waiting_id, reply)
         return {key for key, reply in first.items() if isinstance(reply, QueuedDecline)}
 
-    def asked_to_stop(self) -> RunState:
-        """This state with a cancel asked."""
-        return self.model_copy(update={"cancel_asked": True})
+    def asked_to_stop(self, reason: str | None) -> RunState:
+        """This state with a cancel asked, for ``reason``.
 
-    def cancelled_at_once(self) -> RunState:
+        Args:
+            reason: Why the cancel is asked, as ``Run.reason_as_json`` returns it; ``None`` for none.
+        """
+        return self.model_copy(
+            update={"cancel_asked": True, "cancel_reason": self._first_reason(reason)}
+        )
+
+    def cancelled_at_once(self, reason: str | None) -> RunState:
         """This state once a run that no worker holds, with nothing queued, is cancelled: ``cancelled`` at once,
-        with conductor's ``run_cancelled``.
+        with conductor's ``run_cancelled``, which keeps ``reason`` in ``ctx.reason``.
 
         That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
         to take. There is no resume call to stop, and none is made. Its run is left as it is: as it stopped, or as the
@@ -275,8 +285,21 @@ class RunState(BaseModel):
         wait, and take an answer or a decline as a cancelled run's do.
         """
         return self.model_copy(
-            update={"status": "cancelled", "cause": _RUN_CANCELLED(), "cancel_asked": False}
+            update={
+                "status": "cancelled",
+                "cause": _RUN_CANCELLED(reason=self._first_reason(reason)),
+                "cancel_asked": False,
+                "cancel_reason": None,
+            }
         )
+
+    def _first_reason(self, reason: str | None) -> str | None:
+        """The reason a cancel for ``reason`` is kept with: the pending cancel's, when one is pending.
+
+        The first cancel wins, as the first reply to a question does (``declined_first``): a host that asks again,
+        with another reason or none, doesn't change why the run was cancelled.
+        """
+        return self.cancel_reason if self.cancel_asked else reason
 
     def answered(self, waiting_ids: Collection[str]) -> RunState:
         """This state once the run took answers to some questions: nothing is refused for them any more.
@@ -357,7 +380,7 @@ class RunState(BaseModel):
         to a question the run asked after its last checkpoint is then refused as ``not_waiting``, and that question
         waits again on the next resume.
 
-        Else a cancel asked wins: the run ends ``cancelled`` here, with every answer it took kept, whether those
+        Else a cancel asked wins: the run ends ``cancelled`` here, its ``run_cancelled`` keeping the cancel's reason, with every answer it took kept, whether those
         answers came before the cancel or after it, and whether the call heard the cancel or ended ``waiting`` or
         complete first. No resume call is made only to end it. The cancel came before the run's end was written, so
         the run ends as the cancel's answer said it would, even though its last calls were made: another worker hears
@@ -392,7 +415,7 @@ class RunState(BaseModel):
         elif cause is not None or given is None:
             status, why = "failed", cause
         elif self.cancel_asked and (taken or given.status not in _ENDED_ON_ITS_OWN):
-            status, why = "cancelled", _RUN_CANCELLED()
+            status, why = "cancelled", _RUN_CANCELLED(reason=self.cancel_reason)
         elif taken or stopped_for_a_decline:
             status, why = "running", None
         else:
@@ -404,6 +427,7 @@ class RunState(BaseModel):
                 "queued": [],
                 "refused": refused,
                 "cancel_asked": False,
+                "cancel_reason": None,
             }
         )
         kept_end = None if stopped_for_a_decline else call_end

@@ -187,24 +187,34 @@ class HostWrites(Generic[M]):
         stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
 
-    def cancel(self, stored: StoredRun) -> RunWrite | None:
+    def cancel(self, stored: StoredRun, *, reason: str | None = None) -> RunWrite | None:
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
         run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
         which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
-        hears the cancel.
+        hears the cancel. Its ``run_cancelled`` keeps ``reason`` in ``ctx.reason``: the first cancel's, when a second
+        comes while the first is pending.
+
+        Args:
+            stored: The run's row as read.
+            reason: Why the run is cancelled, such as ``"The run's time ran out"``; ``None`` for none.
 
         Returns:
             The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
+
+        Raises:
+            InvalidCallError: ``reason`` isn't text JSON can write, or ``None`` (``invalid_argument``, as
+                ``Run.reason_as_json`` refuses it), whatever the row.
         """
+        reason = Run.reason_as_json(reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
         if row.queues:
-            return run_write(stored.rev, state=row.state.asked_to_stop())
-        return run_write(stored.rev, state=row.state.cancelled_at_once())
+            return run_write(stored.rev, state=row.state.asked_to_stop(reason))
+        return run_write(stored.rev, state=row.state.cancelled_at_once(reason))
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
         """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
