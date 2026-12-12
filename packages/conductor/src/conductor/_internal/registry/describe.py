@@ -1,7 +1,7 @@
 """``RegistryDescription`` and ``TypeDescription``, a registry as an editor's palette is shown it.
 
-``registry.describe()`` gives a ``RegistryDescription``: every node, every category and every type. Each type says which types a value
-of it can be wired into, so an editor knows which edges to allow.
+``registry.describe()`` gives a ``RegistryDescription``: every node, every category and every type. Each type says
+which types a value of it can be wired into, so an editor knows which edges to allow.
 """
 
 from __future__ import annotations

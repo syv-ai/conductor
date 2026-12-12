@@ -1,22 +1,23 @@
-"""Checking the titles a host gives a registry's nodes and categories, for ``registry.with_titles``.
+"""Checking the titles a host gives a registry, for ``registry.with_titles``.
 
-``TitlesValidator`` checks them in two steps. First their shape, as every argument of a declaration is checked
-(``DeclarationValidator``): a ``NodeTitles`` per node id, a title per category, no blank title, no key the shape
-doesn't name. Then each key against the registry: ``{"text-uppr": {...}}`` names no node there, and
-``categories={"lgic": "Logik"}`` no category of its nodes, and both are refused.
+``TitlesValidator`` checks the titles of the nodes and of their categories in two steps. First their shape, as
+every argument of a declaration is checked (``DeclarationValidator``): a ``NodeTitles`` per node id, a title per
+category, no blank title, no key the shape doesn't name. Then each key against the registry:
+``{"text-uppr": {...}}`` names no node there, and ``categories={"lgic": "Logik"}`` no category of its nodes, so
+both are refused.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from conductor._internal.base import Validator, canonical_json
 from conductor._internal.node import (
-    DeclarationArguments,
     DeclarationValidator,
     FunctionDefinition,
     NodeDefinition,
+    NodeTitles,
     SubgraphDefinition,
 )
 from conductor._internal.problem import (
@@ -32,14 +33,26 @@ from conductor._internal.types import choice_key
 _DECLARED_WITH = "registry.with_titles"
 
 
-class TitlesValidator(Validator[Mapping[str, Any], DeclarationArguments]):
-    """A validator for the titles a host gives a registry: ``titles`` for its nodes, ``categories`` for their categories.
+class GivenTitles(NamedTuple):
+    """The titles ``registry.with_titles`` was given, once checked.
 
-    It is called with both arguments by name, ``{"titles": ..., "categories": ...}``, and returns them checked. Each
-    key must name something the registry has. Under ``titles`` that is a node by its id, under it a port some function
-    version of the node declares, and under that a choice of the port by its key (``choice_key``). A subgraph declares
-    no ports of its own, since its ports are its graph's inputs and outputs. Under ``categories`` it is a category
-    one of the nodes has, such as ``"logic"``.
+    Attributes:
+        nodes: A ``NodeTitles`` for each node, by its id.
+        categories: A title for each category, by its id.
+    """
+
+    nodes: dict[str, NodeTitles]
+    categories: dict[str, str]
+
+
+class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
+    """A validator for the titles a host gives a registry's nodes and their categories.
+
+    It is called with both arguments of ``with_titles`` by name, ``{"titles": ..., "categories": ...}``, always
+    both, and returns them checked as ``GivenTitles``. Each key must name something the registry has. Under
+    ``titles`` that is a node by its id, under it a port some function version of the node declares, and under that a
+    choice of the port by its key (``choice_key``). A subgraph declares no ports of its own, since its ports are its
+    graph's inputs and outputs. Under ``categories`` it is a category one of the nodes has, such as ``"logic"``.
 
     Raises (when called):
         NodeDeclarationError: One ``invalid_declaration_argument``. A fault in the shape is refused as
@@ -51,25 +64,30 @@ class TitlesValidator(Validator[Mapping[str, Any], DeclarationArguments]):
     """
 
     def __init__(self, nodes: Mapping[str, NodeDefinition], categories: Collection[str]) -> None:
-        """Builds the validator for the titles of ``nodes``, the registry's nodes by id, and of ``categories``,
-        the categories those nodes have."""
+        """Builds the validator for the titles of a registry's nodes and categories.
+
+        Args:
+            nodes: The registry's nodes, by id.
+            categories: The categories those nodes have.
+        """
         self._nodes = nodes
         self._categories = categories
 
-    def __call__(self, arguments: Mapping[str, Any]) -> DeclarationArguments:
+    def __call__(self, arguments: Mapping[str, Any]) -> GivenTitles:
         """Checks ``arguments``, the ``titles`` and ``categories`` given to ``with_titles``, and returns them.
 
         Raises:
             NodeDeclarationError: See the class.
         """
         read = DeclarationValidator(_DECLARED_WITH)(arguments)
+        given = GivenTitles(nodes=dict(read["titles"]), categories=dict(read["categories"]))
         faults: list[dict[str, Any]] = []
 
         def refuse(loc: tuple[str, ...], message: str, **ctx: str) -> None:
             fault = conductor_error("not_in_registry", message, ctx)
             faults.append(shape_error(fault, [*loc, "[key]"]))
 
-        for node_id, node_titles in read.get("titles", {}).items():
+        for node_id, node_titles in given.nodes.items():
             definition = self._nodes.get(node_id)
             if definition is None:
                 refuse(
@@ -106,7 +124,7 @@ class TitlesValidator(Validator[Mapping[str, Any], DeclarationArguments]):
                                 port=name,
                                 node=node_id,
                             )
-        for category in read.get("categories", {}):
+        for category in given.categories:
             if category not in self._categories:
                 refuse(
                     ("categories", category),
@@ -119,7 +137,7 @@ class TitlesValidator(Validator[Mapping[str, Any], DeclarationArguments]):
                     declared_with=_DECLARED_WITH, reason=arguments_reason(faults), errors=faults
                 )
             )
-        return read
+        return given
 
 
 def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str, set[str]]]]:

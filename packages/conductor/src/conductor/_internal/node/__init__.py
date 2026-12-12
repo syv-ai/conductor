@@ -42,7 +42,6 @@ from .type import (
     with_defaults,
 )
 from .validator import (
-    DeclarationArguments,
     DeclarationValidator,
     EventValidator,
     HookValidator,
@@ -52,7 +51,6 @@ from .validator import (
 
 __all__ = [
     "LONGEST_WAIT",
-    "DeclarationArguments",
     "DeclarationValidator",
     "EventValidator",
     "Deprecation",

@@ -808,9 +808,9 @@ def invalid_declaration_argument(
     ``type_titles`` is the other way round: it is the id of one of conductor's own types, since a host's own type takes
     its title from its ``@host_type`` (``not_conductors_own_type_id``). A key of the ``titles`` given to
     ``registry.with_titles`` names a node of the registry, a port that node declares, or one choice of that port, and
-    a key of its ``categories`` names the category of a node of the registry (``not_in_registry``). A title or description is what a
-    person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class
-    conductor names itself, such as ``HttpUrl``, is refused too (``conductors_own_type``, at ``loc`` ``["cls"]``, the
+    a key of its ``categories`` names the category of a node of the registry (``not_in_registry``). A title or
+    description is what a person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so
+    is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too (``conductors_own_type``, at ``loc`` ``["cls"]``, the
     class): declare a subclass of it to give it an id of your own. So is ``@host_type`` put above a dataclass that
     isn't ``frozen=True``, or a pydantic model whose config isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
     is in ``python -m conductor.about types``.

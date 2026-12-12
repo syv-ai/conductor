@@ -126,7 +126,7 @@ class Graph[C]:
     _event_validator: EventValidator | None
     #: The definition each node of the record names, at the version it names, by node id. A node that didn't
     #: compile is here too, if its definition was found, so ``describe()`` can show its version's deprecation.
-    _definitions: dict[str, NodeDefinition]
+    _resolved: dict[str, NodeDefinition]
 
     @staticmethod
     def compile[R](
@@ -233,6 +233,10 @@ class Graph[C]:
         Only a node that couldn't be compiled at all has ``found`` false, and no inputs or outputs. Its problems say
         why. The reasons are listed in ``python -m conductor.about compiling``.
 
+        Each node's ``deprecation`` is that of the version its record names, which need not be the newest. A node
+        that didn't compile has it too, when its definition was found at that version, as an old release of a
+        subgraph whose graph no longer compiles.
+
         A subgraph node is one node, with its subgraph's inputs and outputs. A problem inside the subgraph is a
         problem of this graph too. Its ``loc`` starts with the subgraph node's id, followed by the place inside.
         """
@@ -245,7 +249,7 @@ class Graph[C]:
         for node_id, node_record in sorted(self.record.nodes.items()):
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            definition = self._definitions.get(node_id)
+            definition = self._resolved.get(node_id)
             deprecation = None if definition is None else definition.deprecation
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(

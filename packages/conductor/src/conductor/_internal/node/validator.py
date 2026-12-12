@@ -424,8 +424,8 @@ class DeclarationArguments(TypedDict, total=False):
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
     ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.with_titles`` only ``titles`` and
-    ``categories``. Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and the title and
-    description are text a person reads, so they aren't blank.
+    ``categories``. Each argument's default is in its caller's signature. The id is a name, as a node's id in a
+    graph record is, and the title and description are text a person reads, so they aren't blank.
     """
 
     id: Name
