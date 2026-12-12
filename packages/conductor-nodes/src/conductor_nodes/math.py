@@ -7,9 +7,7 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
-from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, Series
-
-from ._node_error import node_error
+from conductor import NodeError, NodeRegistry, Param, Policy, ProblemCatalogue, Series
 
 registry = NodeRegistry(category="math")
 
@@ -82,7 +80,7 @@ def divide(a: float, b: float) -> Annotated[float, Param(title="Quotient")]:
         NodeError: ``division_by_zero`` if ``b`` is 0.
     """
     if b == 0:
-        raise node_error(division_by_zero())
+        raise NodeError.from_problem(division_by_zero())
     return a / b
 
 
@@ -99,7 +97,7 @@ def modulo(a: float, b: float) -> Annotated[float, Param(title="Remainder")]:
         NodeError: ``division_by_zero`` if ``b`` is 0.
     """
     if b == 0:
-        raise node_error(division_by_zero())
+        raise NodeError.from_problem(division_by_zero())
     return a % b
 
 
@@ -139,7 +137,7 @@ def smallest(values: Series[float]) -> Annotated[float, Param(title="Min")]:
         NodeError: ``no_numbers`` if there are none.
     """
     if not values:
-        raise node_error(no_numbers())
+        raise NodeError.from_problem(no_numbers())
     return min(values)
 
 
@@ -156,7 +154,7 @@ def largest(values: Series[float]) -> Annotated[float, Param(title="Max")]:
         NodeError: ``no_numbers`` if there are none.
     """
     if not values:
-        raise node_error(no_numbers())
+        raise NodeError.from_problem(no_numbers())
     return max(values)
 
 

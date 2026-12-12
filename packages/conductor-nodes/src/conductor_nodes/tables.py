@@ -22,9 +22,7 @@ import typing
 from typing import Any, TypedDict
 
 import polars as pl
-from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table, type_fields
-
-from ._node_error import node_error
+from conductor import NodeError, NodeRegistry, Policy, ProblemCatalogue, Series, Table, type_fields
 
 registry = NodeRegistry(category="table")
 
@@ -100,7 +98,7 @@ def _column_inputs(columns: list[str], constant_columns: list[str]) -> dict[str,
     names = [*columns, *constant_columns]
     twice = [name for name in names if names.count(name) > 1]
     if twice:
-        raise node_error(column_named_twice(column=twice[0]))
+        raise NodeError.from_problem(column_named_twice(column=twice[0]))
     return {**{name: Series[Any] for name in columns}, **{name: Any for name in constant_columns}}
 
 
@@ -115,7 +113,7 @@ def _refuse_taken(new_columns: list[str], columns_of_rows: list[str]) -> None:
     """
     taken = [name for name in new_columns if name in columns_of_rows]
     if taken:
-        raise node_error(column_taken(column=taken[0]))
+        raise NodeError.from_problem(column_taken(column=taken[0]))
 
 
 def _table(rows: type, columns: list[str], **added: type) -> dict[str, Any]:
@@ -172,7 +170,9 @@ def collect(
     for name in columns:
         count = len(values[name])
         if count != rows.height:
-            raise node_error(columns_not_aligned(column=name, rows=rows.height, values=count))
+            raise NodeError.from_problem(
+                columns_not_aligned(column=name, rows=rows.height, values=count)
+            )
     per_row = [pl.Series(name, values[name], strict=False) for name in columns]
     constant = [
         pl.Series(name, [values[name]] * rows.height, strict=False) for name in constant_columns

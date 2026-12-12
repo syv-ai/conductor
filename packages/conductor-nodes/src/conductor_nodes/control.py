@@ -21,9 +21,7 @@ whatever is wired to it. Wire in an ``int`` from ``text-length`` and the outputs
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from conductor import SKIPPED, NodeRegistry, Param, Policy, ProblemCatalogue
-
-from ._node_error import node_error
+from conductor import SKIPPED, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
 
 registry = NodeRegistry(category="control")
 
@@ -94,10 +92,10 @@ def _branches(cases: list[str], value: type) -> dict[str, Any]:
             ``cases`` twice.
     """
     if _OTHER in cases:
-        raise node_error(case_named_other())
+        raise NodeError.from_problem(case_named_other())
     twice = sorted({name for name in cases if cases.count(name) > 1})
     if twice:
-        raise node_error(case_given_twice(case=twice[0]))
+        raise NodeError.from_problem(case_given_twice(case=twice[0]))
     return {name: (value, SKIPPED) for name in [*cases, _OTHER]}
 
 

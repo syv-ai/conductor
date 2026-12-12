@@ -16,15 +16,13 @@ A node fails with one of three kinds of problem, declared on ``PROBLEMS``:
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Protocol
 
 import regex
-from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, ProblemKind, Series
+from conductor import NodeError, NodeRegistry, Param, Policy, Problem, ProblemCatalogue, Series
 from conductor.widgets import Textarea
 from regex import Pattern
 from regex import error as RegexError
-
-from ._node_error import node_error
 
 registry = NodeRegistry(category="regex")
 
@@ -66,6 +64,8 @@ def invalid_pattern(*, reason: str) -> str:
 def invalid_replacement(*, reason: str) -> str:
     """A replacement of ``regex-replace`` isn't valid, such as one that refers to a group the pattern doesn't have.
 
+    A group may be named by its number, such as ``\\1``, or by its name, such as ``\\g<year>``.
+
     To fix it, refer only to the pattern's groups, such as ``\\1`` for the first.
 
     Args:
@@ -75,8 +75,16 @@ def invalid_replacement(*, reason: str) -> str:
     return f"The replacement is not valid: {reason}."
 
 
+class _ReasonKind(Protocol):
+    """A kind of problem whose one ``ctx`` key is ``reason``: ``invalid_pattern`` or ``invalid_replacement``."""
+
+    def __call__(self, *, reason: str) -> Problem:
+        """Makes the problem, with ``reason`` in its ``ctx``."""
+        ...
+
+
 @contextmanager
-def _as_node_error(invalid: ProblemKind[...] = invalid_pattern) -> Iterator[None]:
+def _as_node_error(invalid: _ReasonKind = invalid_pattern) -> Iterator[None]:
     """Turns a timeout or a ``regex.error`` inside the ``with`` block into a ``NodeError``.
 
     A timeout becomes ``pattern_timeout``. A ``regex.error`` becomes ``invalid``, with the error as its reason.
@@ -87,9 +95,9 @@ def _as_node_error(invalid: ProblemKind[...] = invalid_pattern) -> Iterator[None
     try:
         yield
     except TimeoutError:
-        raise node_error(pattern_timeout()) from None
+        raise NodeError.from_problem(pattern_timeout()) from None
     except RegexError as error:
-        raise node_error(invalid(reason=str(error))) from None
+        raise NodeError.from_problem(invalid(reason=str(error))) from None
 
 
 def _compiled(pattern: str, ignore_case: bool) -> Pattern[str]:
@@ -135,7 +143,11 @@ def replace_all(
     """
     compiled = _compiled(pattern, ignore_case)
     with _as_node_error(invalid_replacement):
-        return compiled.sub(replacement, text, timeout=TIMEOUT)
+        try:
+            return compiled.sub(replacement, text, timeout=TIMEOUT)
+        # the regex package raises an IndexError, not a regex.error, for a group name the pattern doesn't have
+        except IndexError as error:
+            raise NodeError.from_problem(invalid_replacement(reason=str(error))) from None
 
 
 @registry.node(

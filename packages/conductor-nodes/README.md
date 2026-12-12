@@ -190,6 +190,8 @@ kinds = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
 print(kinds["case_given_twice"].sentence)  # The case '{case}' is given twice. Give each case once.
 ```
 
+A kind's `sentence` is its wording with no key that may be left out. `not_json` has five wordings, picked by which keys its `ctx` has. Its docstring lists them, and so does the problem codes page of the docs. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` and its title as `title`, so you can show your own title for it.
+
 A test then keeps your words complete when a code is added: `assert conductor_nodes.PROBLEMS.codes <= translations.keys()`. Each module declares the codes of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`.
 
 The documentation, the examples and the changelog are in the repository: https://github.com/syv-ai/conductor

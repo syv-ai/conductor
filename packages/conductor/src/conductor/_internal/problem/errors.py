@@ -593,6 +593,32 @@ class NodeError(ConductorError):
             message,
         )
 
+    @classmethod
+    def from_problem(cls, problem: Problem) -> Self:
+        """Makes the error from a problem of a kind a package declares, with its code, its message and its ``ctx``.
+
+        A node package that declares the codes its nodes fail with on a ``ProblemCatalogue`` raises each from its
+        kind, so the code, the message and the ``ctx`` are written once::
+
+            raise NodeError.from_problem(not_a_whole_number(text=text))
+
+        ``ExternalError.from_problem`` makes an ``ExternalError`` the same way, for a failure that is retried.
+
+        Args:
+            problem: The problem, made by calling a kind of problem.
+
+        Raises:
+            TypeError: The problem has a ``loc``. Conductor fills in the call's, so a kind a node raises has no
+                positional-only parameter and no ``*loc``.
+            pydantic.ValidationError: Its ``ctx`` has a value that isn't JSON, as for ``NodeError(ctx=...)``.
+        """
+        if problem.loc:
+            raise TypeError(
+                f"{problem.type}: a node's problem has no loc, since conductor fills in the call's; declare the kind "
+                "with keyword-only parameters alone"
+            )
+        return cls(problem.msg, code=problem.type, ctx=problem.ctx)
+
 
 class ExternalError(NodeError):
     """Raised by a node when the outside world failed, such as a network error, a rate limit or a server error.

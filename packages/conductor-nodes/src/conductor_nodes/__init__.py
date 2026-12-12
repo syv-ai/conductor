@@ -17,8 +17,9 @@ Each module is one ``category``: ``control``, ``json``, ``logic``, ``math``, ``r
 ``conductor_nodes.math.registry``.
 
 ``PROBLEMS`` is the catalogue of every kind of problem the nodes fail with, such as ``division_by_zero``. Each
-module whose nodes fail with a code of their own declares its kinds on a ``PROBLEMS`` of its own, beside the nodes. A
-host that words problems in its own language finds each code there, with its sentence and its ``ctx`` keys::
+module declares the kinds its nodes fail with on a ``PROBLEMS`` of its own, beside the nodes. Those of ``text`` and
+``series`` are empty. A host that words problems in its own language finds each code there, with its sentence and its
+``ctx`` keys::
 
     for kind in conductor_nodes.PROBLEMS:
         print(kind.code, kind.sentence)
@@ -28,19 +29,15 @@ from conductor import NodeRegistry, ProblemCatalogue
 
 from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables, text
 
+#: The modules, one per category. Each has its nodes in ``registry`` and their kinds of problem in ``PROBLEMS``.
+_MODULES = (text, math, logic, json_ops, regex_ops, series, tables, control)
+
 registry = NodeRegistry()
-for _module in (text, math, logic, json_ops, regex_ops, series, tables, control):
+for _module in _MODULES:
     registry.add_subregistry(_module.registry)
 
 #: Every kind of problem the nodes fail with, in the order of the modules that declare them.
-PROBLEMS = ProblemCatalogue.joined(
-    math.PROBLEMS,
-    logic.PROBLEMS,
-    json_ops.PROBLEMS,
-    regex_ops.PROBLEMS,
-    tables.PROBLEMS,
-    control.PROBLEMS,
-)
+PROBLEMS = ProblemCatalogue.joined(*(module.PROBLEMS for module in _MODULES))
 
 __all__ = [
     "PROBLEMS",

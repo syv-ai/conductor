@@ -732,8 +732,7 @@ def not_a_whole_number(*, text: str) -> str:
 @registry.node("parse-strictly", title="Parse strictly", description="Reads a text as a whole number.")
 def parse_strictly(text: str) -> int:
     if not text.isdigit():
-        problem = not_a_whole_number(text=text)
-        raise NodeError(problem.msg, code=problem.type, ctx=problem.ctx)
+        raise NodeError.from_problem(not_a_whole_number(text=text))
     return int(text)
 
 
@@ -743,7 +742,7 @@ print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
 print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
 ```
 
-A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
 
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 

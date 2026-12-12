@@ -5,18 +5,27 @@ declared there, and each failure's message must be the one its kind writes from 
 """
 
 import ast
-from ast import Attribute, Call
+import importlib
+from ast import Attribute, Call, Module, Name, arguments, expr, walk
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeError, make_graph
+from conductor import Graph, NodeError, Problem, ProblemKind, make_graph
 from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
 from pytest import MonkeyPatch
+
+#: What a name that isn't in a module's namespace stands for.
+_UNKNOWN = object()
+
+#: The kinds whose message picks a word by a number in ``ctx``, such as "1 value" or "2 values". Their ``sentence``
+#: has the plural, so it writes the message only when the number isn't 1.
+_WORDED_BY_COUNT = {"columns_not_aligned"}
 
 #: Each kind of the catalogue, by its code.
 KINDS = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
@@ -41,6 +50,7 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
     "an invalid pattern to match": lambda: logic.compare("a", "matches", "("),
     "an invalid pattern": lambda: regex_ops.extract("a", "["),
     "an invalid replacement": lambda: regex_ops.replace_all("a", "a", r"\9"),
+    "a group name the pattern doesn't have": lambda: regex_ops.replace_all("a", "(a)", r"\g<x>"),
     "a pattern that takes too long": lambda: regex_ops.match("a" * 50_000 + "b", r"(a|aa)+$"),
     "a column taken": lambda: tables.collect(ONE_ROW, constant_columns=["a"], a=1),
     "a column not aligned": lambda: tables.collect(ONE_ROW, columns=["g"], g=[1, 2]),
@@ -100,12 +110,18 @@ def _short_timeout(monkeypatch: MonkeyPatch) -> None:
 def test_a_failure_has_a_declared_code_and_the_message_its_kind_writes_from_its_ctx(
     failure: Callable[[str], tuple[str, str, dict[str, Any]]], name: str
 ) -> None:
-    """A host that writes its own sentence from ``ctx`` has every value the message was made from."""
+    """A host that writes its own sentence from ``ctx`` has every value the message was made from.
+
+    Where every key is always given, the kind's ``sentence`` filled from ``ctx`` is the message itself, but for a
+    kind in ``_WORDED_BY_COUNT``.
+    """
     code, message, ctx = failure(name)
 
     kind = KINDS[code]
     assert set(ctx) <= set(kind.ctx_type.__annotations__)
     assert kind(**ctx).msg == message
+    if kind.ctx_type.__required_keys__ == set(ctx) and code not in _WORDED_BY_COUNT:
+        assert kind.sentence.format(**ctx) == message
 
 
 def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:
@@ -116,25 +132,87 @@ def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:
     assert raised == conductor_nodes.PROBLEMS.codes
 
 
-def test_every_node_error_the_package_makes_takes_its_code_from_a_kind_of_its_catalogue() -> None:
-    """A ``NodeError`` is made only from a problem a kind made, so a code can't be raised without a declaration.
+def _resolved(expression: expr, module: ModuleType) -> object:
+    """What a name, or a dotted name, in a module's source stands for in the module, or ``_UNKNOWN``.
 
-    So it is made with ``code=problem.type``. A ``NodeError(..., code="new_code")`` added to a node fails here.
+    A local name, such as a function's parameter, isn't in the module's namespace, so it is ``_UNKNOWN``.
+    """
+    if isinstance(expression, Name):
+        return getattr(module, expression.id, _UNKNOWN)
+    if isinstance(expression, Attribute):
+        owner = _resolved(expression.value, module)
+        return _UNKNOWN if owner is _UNKNOWN else getattr(owner, expression.attr, _UNKNOWN)
+    return _UNKNOWN
+
+
+def _declared(found: object) -> bool:
+    """Whether ``found`` is one of the kinds of ``conductor_nodes.PROBLEMS``."""
+    return any(found is kind for kind in conductor_nodes.PROBLEMS)
+
+
+def _faults(module: ModuleType, tree: Module) -> list[str]:
+    """Every place in a module's source that could fail a node with a code ``conductor_nodes.PROBLEMS`` doesn't have.
+
+    Names are resolved in the module's namespace, so an alias such as ``Fail`` for ``NodeError``, or a subclass of it,
+    is found as what it is.
+    """
+    parameters = {
+        argument.arg
+        for found in walk(tree)
+        if isinstance(found, arguments)
+        for argument in found.kwonlyargs + found.args
+    }
+    faults = []
+    for found in walk(tree):
+        where = f"{module.__name__}:{getattr(found, 'lineno', '?')}"
+        if isinstance(found, Name | Attribute):
+            meant = _resolved(found, module)
+            if isinstance(meant, ProblemKind) and not _declared(meant):
+                faults.append(
+                    f"{where} uses the kind {meant.code}, which conductor_nodes.PROBLEMS doesn't have"
+                )
+        if not isinstance(found, Call):
+            continue
+        callee = _resolved(found.func, module)
+        if callee is Problem or (
+            isinstance(found.func, Attribute) and _resolved(found.func.value, module) is Problem
+        ):
+            faults.append(f"{where} builds a Problem by hand")
+        if isinstance(callee, type) and issubclass(callee, NodeError):
+            faults.append(f"{where} makes a {callee.__name__} with a code of its own")
+        if isinstance(found.func, Attribute) and found.func.attr == "from_problem":
+            (problem,) = [*found.args, *(keyword.value for keyword in found.keywords)]
+            made_by_a_kind = isinstance(problem, Call) and (
+                _declared(_resolved(problem.func, module))
+                or (isinstance(problem.func, Name) and problem.func.id in parameters)
+            )
+            if not made_by_a_kind:
+                faults.append(f"{where} raises a problem no kind of conductor_nodes.PROBLEMS made")
+    return faults
+
+
+def test_every_node_error_the_package_raises_is_made_from_a_kind_of_its_catalogue() -> None:
+    """Each module fails a node only with ``NodeError.from_problem(kind(...))``, for a kind of the catalogue.
+
+    In each module of ``conductor_nodes``, the test finds a ``NodeError`` or ``ExternalError`` made directly, under any
+    name or as a subclass; a ``Problem`` built by hand; a kind that isn't in ``conductor_nodes.PROBLEMS``; and a
+    ``from_problem`` given anything but a call of a kind, or of a parameter whose value is one, which the check on
+    kinds covers where it is passed. Names are looked up in the module's namespace. So it misses a class or a kind
+    declared inside a function, and one reached through ``getattr`` or ``exec``.
     """
     package = Path(conductor_nodes.__file__).parent
-    made_elsewhere = []
-    for path in sorted(package.rglob("*.py")):
-        for call in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(call, Call) or ast.unparse(call.func).split(".")[-1] not in {
-                "NodeError",
-                "ExternalError",
-            }:
-                continue
-            code = next((k.value for k in call.keywords if k.arg == "code"), None)
-            if not (isinstance(code, Attribute) and code.attr == "type"):
-                made_elsewhere.append(f"{path.name}:{call.lineno}")
+    faults = [
+        fault
+        for path in sorted(package.glob("*.py"))
+        for fault in _faults(
+            importlib.import_module(
+                "conductor_nodes" if path.stem == "__init__" else f"conductor_nodes.{path.stem}"
+            ),
+            ast.parse(path.read_text()),
+        )
+    ]
 
-    assert made_elsewhere == []
+    assert faults == []
 
 
 def test_each_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> None:
