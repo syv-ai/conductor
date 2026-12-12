@@ -120,6 +120,8 @@ class Compiler:
             inside. Every compiler in one ``Graph.compile`` call shares it, so a subgraph used twice is compiled
             once.
         problems: The problems found so far.
+        resolved: The definition each node of the record names, at its version, by node id, for each node
+            resolved so far. A node whose definition is found is here even if it then fails to compile.
         nodes: Each node compiled so far, by id.
         taken_by: Each graph input found so far, by name, in the order found, with each input that takes it and
             agrees with the first: its node's id and its port. The first port gives the graph input its type.
@@ -138,6 +140,7 @@ class Compiler:
         self.record, self.definitions = record, definitions
         self.inside_subgraphs, self.compiled_subgraphs = inside_subgraphs, compiled_subgraphs
         self.problems: list[Problem] = []
+        self.resolved: dict[str, NodeDefinition] = {}
         self.nodes: dict[str, CompiledNode] = {}
         self.taken_by: dict[str, list[tuple[str, Port]]] = {}
         self.used_two_ways: set[str] = set()
@@ -172,6 +175,7 @@ class Compiler:
             self._graph_outputs(),
             self.definitions.context_type,
             self.definitions._event_validator,
+            self.resolved,
         )
 
     def _graph_inputs(self) -> dict[str, Port]:
@@ -276,7 +280,9 @@ class Compiler:
                 )
             )
             return None
-        return newest.versions[node_record.version]
+        found = newest.versions[node_record.version]
+        self.resolved[node_id] = found
+        return found
 
     # -- compiling a node -------------------------------------------------------
 
