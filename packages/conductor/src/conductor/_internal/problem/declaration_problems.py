@@ -812,7 +812,8 @@ def invalid_declaration_argument(
     description is what a person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so
     is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
     (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your
-    own. So is ``@host_type`` put above a dataclass that isn't ``frozen=True``, or a pydantic model whose config isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
+    own. So is ``@host_type`` put above a dataclass that isn't ``frozen=True``, or a pydantic model whose config
+    isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
     is in ``python -m conductor.about types``.
 
     ``ctx.errors`` has every fault of the arguments, and ``ctx.reason``, which the message quotes, names each after
