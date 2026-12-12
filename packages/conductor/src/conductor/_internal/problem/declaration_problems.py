@@ -810,8 +810,8 @@ def invalid_declaration_argument(
     ``registry.with_titles`` names a node of the registry, a port that node declares, or one choice of that port, and
     a key of its ``categories`` names the category of a node of the registry (``not_in_registry``). A title or
     description is what a person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so
-    is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too (``conductors_own_type``, at ``loc`` ``["cls"]``, the
-    class): declare a subclass of it to give it an id of your own. So is ``@host_type`` put above a dataclass that
+    is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
+    (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your own. So is ``@host_type`` put above a dataclass that
     isn't ``frozen=True``, or a pydantic model whose config isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
     is in ``python -m conductor.about types``.
 

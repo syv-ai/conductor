@@ -442,12 +442,14 @@ class NodeRegistry[C]:
         self._types = _by_id((*_types_declared_by(nodes.values()), *named_types))
         self._nodes, self._named_types = nodes, named_types
         self._subgraph_graphs = {}
-        present = self._categories()
-        self._category_titles = {
-            category: self._category_titles[category]
-            for category in present
-            if category in self._category_titles
-        }
+        # only a registry with category titles has any to drop, so adding a node to one without stays as cheap
+        if self._category_titles:
+            present = set(self._categories())
+            self._category_titles = {
+                category: title
+                for category, title in self._category_titles.items()
+                if category in present
+            }
 
     def _not_here(self, node_id: str) -> KeyError:
         return KeyError(
