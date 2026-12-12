@@ -479,8 +479,8 @@ async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason
     None
 ):
     """``POST /cancel`` reads no more of its body than a ``reason`` key of a JSON object, so every request a route
-    with no body took still cancels: no body, JSON ``null``, a list, other keys, text that isn't JSON, another
-    content type. A ``reason`` that is there is checked by the worker, so one of the wrong type and one JSON can't
+    with no body took still cancels: no body, JSON ``null``, a list, other keys, text that isn't JSON, JSON nested
+    too deep to read, another content type. A ``reason`` that is there is checked by the worker, so one of the wrong type and one JSON can't
     write are refused alike, in the name of ``cancel``, and the run is left as it was."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()
@@ -505,6 +505,8 @@ async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason
         {"json": {"other": 1}},
         {"content": b"{not json", "headers": as_json},
         {"content": b"stop", "headers": {"content-type": "text/plain"}},
+        # nested deeper than Python's JSON reader goes
+        {"content": b"[" * 200_000 + b"]" * 200_000, "headers": as_json},
     ]
     async with _serving(app) as client:
         for request in no_reason:

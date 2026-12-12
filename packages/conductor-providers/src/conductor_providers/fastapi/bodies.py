@@ -121,13 +121,11 @@ class Decline(BaseModel):
     )
 
 
+# The route reads this body itself, with ``Cancel.reason_of``, as leniently as a route that read no body: anything that
+# isn't a JSON object with a ``reason`` key cancels with no reason, and only a ``reason`` that is there is checked, by
+# ``cancel_reason``. So the model is only declared, and its docstring is what an API client reads.
 class Cancel(BaseModel):
-    """The body of ``POST /runs/{run_id}/cancel``, which may be left out, and is only declared.
-
-    The route reads the body itself, with ``Cancel.reason_of``, as leniently as a route that read no body: anything
-    that isn't a JSON object with a ``reason`` key cancels with no reason, and only a ``reason`` that is there is
-    checked, by the worker's ``cancel``.
-    """
+    """Why the run is cancelled. The body may be left out."""
 
     reason: StrictStr | None = Field(
         default=None,
@@ -138,16 +136,17 @@ class Cancel(BaseModel):
     def reason_of(text: bytes) -> object:
         """The ``reason`` a cancel's body gives, unchecked: ``None`` for a body that gives none.
 
-        No body, one that isn't JSON (whatever its content type), JSON ``null``, a value that isn't an object, and an
-        object with no ``reason`` key all give ``None``, and other keys are ignored. Python's own JSON reader reads
-        it, which takes a lone surrogate escape, so such a reason reaches the worker's check, which refuses it.
+        No body, one that isn't JSON (whatever its content type), JSON nested too deep for Python to read, JSON
+        ``null``, a value that isn't an object, and an object with no ``reason`` key all give ``None``, and other
+        keys are ignored. Python's own JSON reader reads it, which takes a lone surrogate escape, so such a reason
+        reaches ``cancel_reason``, which refuses it.
 
         Args:
             text: The request's body.
         """
         try:
             sent = json.loads(text) if text else None
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         return sent.get("reason") if isinstance(sent, dict) else None
 

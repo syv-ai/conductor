@@ -29,6 +29,7 @@ from conductor_providers.fastapi.problems import STATUS, no_such_run, run_not_re
 from conductor_providers.fastapi.state import RunView
 from conductor_providers.fastapi.store import M
 from conductor_providers.fastapi.worker import Worker, X
+from conductor_providers.fastapi.writes import cancel_reason
 
 #: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
 #: a client reads every refusal one way.
@@ -287,8 +288,7 @@ def run_router(
         ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is pending, the first one's reason is kept. A body
         that gives no ``reason`` cancels with none, whatever else it is, and a ``reason`` that isn't text JSON can
         write is a 422, ``invalid_argument``."""
-        reason = Cancel.reason_of(await request.body())
-        # unchecked JSON: the worker's cancel checks it, and refuses what isn't text in its own name
-        return await worker.cancel(run_id, allows=allows, reason=reason)  # type: ignore[arg-type]
+        reason = cancel_reason(Cancel.reason_of(await request.body()))
+        return await worker.cancel(run_id, allows=allows, reason=reason)
 
     return router
