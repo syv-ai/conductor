@@ -20,15 +20,17 @@ from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
 from pytest import MonkeyPatch
 
+from tests.test_core.sentences import wrong_fills
+
 #: The function behind ``NodeError.from_problem`` and ``ExternalError.from_problem``.
 _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 
 #: What a name that isn't in a module's namespace stands for.
 _UNKNOWN = object()
 
-#: The kinds whose message picks a word by a number in ``ctx``, such as "1 value" or "2 values". Their ``sentence``
-#: has the plural, so it writes the message only when the number isn't 1.
-_WORDED_BY_COUNT = {"columns_not_aligned"}
+#: The kinds with more than one wording, picked by a key that may be left out or by a value, such as "1 value" or
+#: "2 values". Their sentence is one of them, and their docstring gives each.
+_SEVERAL_WORDINGS = {"columns_not_aligned", "not_json"}
 
 #: Each kind of the catalogue, by its code.
 KINDS = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
@@ -117,16 +119,18 @@ def test_a_failure_has_a_declared_code_and_the_message_its_kind_writes_from_its_
 ) -> None:
     """A host that writes its own sentence from ``ctx`` has every value the message was made from.
 
-    Where every key is always given, the kind's ``sentence`` filled from ``ctx`` is the message itself, but for a
-    kind in ``_WORDED_BY_COUNT``.
+    The kind's ``sentence``, filled from ``ctx`` as the reference says, is the message itself, but for a kind in
+    ``_SEVERAL_WORDINGS``, whose docstring gives each wording.
     """
     code, message, ctx = failure(name)
 
     kind = KINDS[code]
     assert set(ctx) <= set(kind.ctx_type.__annotations__)
     assert kind(**ctx).msg == message
-    if kind.ctx_type.__required_keys__ == set(ctx) and code not in _WORDED_BY_COUNT:
-        assert kind.sentence.format(**ctx) == message
+    if code in _SEVERAL_WORDINGS:
+        assert "wording" in (kind.__doc__ or "")
+    else:
+        assert wrong_fills(kind, Problem(type=code, msg=message, ctx=ctx)) == []
 
 
 def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:

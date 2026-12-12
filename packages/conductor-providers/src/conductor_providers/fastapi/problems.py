@@ -40,6 +40,10 @@ def run_not_resumable(*, status: RunStatus) -> str:
     A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. A ``running`` run is taken or
     left as it is, but it is refused a new item limit, since it hasn't stopped.
 
+    It has two wordings. For a ``running`` run, the message reads "The run is running, and a new item limit is taken
+    only by a run that has stopped; give it again once the run stops at its limit." The kind's ``sentence`` is the
+    wording for any other status.
+
     Args:
         status: The run's status.
     """

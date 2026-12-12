@@ -235,7 +235,7 @@ def changed_its_inputs(*loc: str | int, input: str) -> str:
         check_registry(checked, examples={"add_tag": [{"items": ["old"]}]})
     """
     return (
-        f"The node changed the value of its input {input!r} in place, which every other node that reads it sees. "
+        f"The node changed the value of its input '{input}' in place, which every other node that reads it sees. "
         "Make a new value instead, such as [*items, item], dataclasses.replace(...), model_copy(update=...) or "
         "frame.with_columns(...)."
     )
