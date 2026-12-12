@@ -1324,7 +1324,7 @@ A `Problem`'s `type` is a stable code. A host translates by it, filling its sent
 - `DECLARATION_PROBLEMS` holds the kinds a `NodeDeclarationError` carries, which only a node's developer meets, when the module that declares the node is imported.
 - `conductor.testing.REGISTRY_CHECK_PROBLEMS` holds the kinds `check_registry` returns, which a developer meets when a test fails (see "conductor.testing").
 - Neither of the last two is in `PROBLEMS.codes`.
-- Any other code is a node's own, from a `NodeError`, or one a package declares on its own catalogue.
+- Any other code is a node's own, from a `NodeError`, or one a package declares on its own catalogue. `conductor_nodes.PROBLEMS` is the catalogue of every code the ready-made nodes of `syv-conductor-nodes` fail with, such as `not_json` and `division_by_zero` (provisional), and `conductor_providers.fastapi.SERVING_PROBLEMS` is the worker's.
 - `python -m conductor.about problems` prints every code, the declaration codes and `check_registry`'s among them. Each comes with its message, an example, what its `ctx` keys mean and how to fix it.
 
 A host's text for a code can't be worked out from conductor. So this test is how its catalogue stays complete when conductor adds a code:
@@ -1340,7 +1340,7 @@ def test_translations_match_the_codes(translations: dict[str, str], own_codes: s
     assert translations.keys() - own_codes <= known  # every other translation names a real code
 ```
 
-`own_codes` lists the host's own `NodeError` codes.
+`own_codes` lists the host's own `NodeError` codes. A package's catalogue goes in the same test: a host that uses the ready-made nodes asserts `PROBLEMS.codes | conductor_nodes.PROBLEMS.codes <= translations.keys()`, and adds `conductor_nodes.PROBLEMS.codes` to `known`.
 
 **How a kind of problem is declared.** A kind of problem is declared once, by a function of a `ProblemCatalogue`. `PROBLEMS` is the catalogue of conductor's core. Each kind has:
 
@@ -1383,6 +1383,8 @@ A key that may be left out is absent when it doesn't apply, never `null`. A prob
 A `Problem` read from JSON is read as it is, whatever its code. A host that wants `ctx` typed validates it itself with pydantic, against the kind's `ctx_type`.
 
 A node may raise `NodeError(code=...)` under a code that is also in the catalogue. Conductor leaves it, so that problem carries the node's `ctx` under the catalogue's code.
+
+A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `problem = kind(...)`, then `raise NodeError(problem.msg, code=problem.type, ctx=problem.ctx)`. Such a kind has no part of `loc`, since conductor fills in the call's. `syv-conductor-nodes` does this, with a catalogue per module joined into `conductor_nodes.PROBLEMS`, as its `registry` joins the modules' registries.
 
 `python -m conductor.about <code>` prints one kind, with the code written with hyphens: `python -m conductor.about context-missing`.
 

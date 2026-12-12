@@ -157,4 +157,4 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 
 ## Debugging
 
-Read `graph.problems` first, then print every event of `run.stream()`. A failure is a `Problem` with a `type`, `msg` and `ctx`, and its `loc` starts with the node. `graph.describe()` says how often each node runs.
+Read `graph.problems` first, then print every event of `run.stream()`. A failure is a `Problem` with a `type`, `msg` and `ctx`, and its `loc` starts with the node. A code of a `syv-conductor-nodes` node, such as `not_json`, is in `conductor_nodes.PROBLEMS`, with what each `ctx` key means. `graph.describe()` says how often each node runs.

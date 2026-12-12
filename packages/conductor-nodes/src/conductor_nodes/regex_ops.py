@@ -7,7 +7,7 @@ still takes about a second.
 So every search also has a timeout. It has to be inside the call: a search that holds the GIL can't be stopped
 from outside.
 
-A node fails with one of three codes:
+A node fails with one of three kinds of problem, declared on ``PROBLEMS``:
 
 - ``pattern_timeout`` if the search takes longer than ``TIMEOUT``.
 - ``invalid_pattern`` if the pattern isn't a valid regular expression.
@@ -19,35 +19,77 @@ from contextlib import contextmanager
 from typing import Annotated
 
 import regex
-from conductor import NodeError, NodeRegistry, Param, Policy, Series
+from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, ProblemKind, Series
 from conductor.widgets import Textarea
 from regex import Pattern
 from regex import error as RegexError
 
+from ._node_error import node_error
+
 registry = NodeRegistry(category="regex")
+
+#: The kinds of problem the regular-expression nodes fail with.
+PROBLEMS = ProblemCatalogue()
 
 #: How many seconds one search or replace may take before the node fails.
 TIMEOUT = 2.0
 
 
-@contextmanager
-def _as_node_error(invalid: str = "invalid_pattern", what: str = "pattern") -> Iterator[None]:
-    """Turns a timeout or a ``regex.error`` inside the ``with`` block into a ``NodeError``.
+@PROBLEMS.problem
+def pattern_timeout() -> str:
+    """A search for a pattern took longer than ``conductor_nodes.regex_ops.TIMEOUT`` seconds.
 
-    A timeout becomes ``pattern_timeout``. A ``regex.error`` becomes ``invalid``.
+    Some patterns take practically forever on some texts, such as ``(a+)+$`` on a long run of a's, so every search
+    has a timeout. ``regex-match``, ``regex-replace``, ``regex-extract`` and ``logic-compare``'s ``matches`` fail
+    with it.
+
+    To fix it, write a simpler pattern, without a repeat inside a repeat.
+    """
+    return "The pattern took too long on this text. Try a simpler pattern."
+
+
+@PROBLEMS.problem
+def invalid_pattern(*, reason: str) -> str:
+    """A pattern isn't a valid regular expression.
+
+    ``regex-match``, ``regex-replace``, ``regex-extract`` and ``logic-compare``'s ``matches`` fail with it.
+
+    To fix it, correct the pattern where the reason says.
 
     Args:
-        invalid: The code to fail with for a ``regex.error``.
-        what: What wasn't valid, ``"pattern"`` or ``"replacement"``, for the message.
+        reason: What is wrong with the pattern, as the ``regex`` package says it, such as ``missing ) at position 1``.
+    """
+    return f"The pattern is not valid: {reason}."
+
+
+@PROBLEMS.problem
+def invalid_replacement(*, reason: str) -> str:
+    """A replacement of ``regex-replace`` isn't valid, such as one that refers to a group the pattern doesn't have.
+
+    To fix it, refer only to the pattern's groups, such as ``\\1`` for the first.
+
+    Args:
+        reason: What is wrong with the replacement, as the ``regex`` package says it, such as ``invalid group
+            reference``.
+    """
+    return f"The replacement is not valid: {reason}."
+
+
+@contextmanager
+def _as_node_error(invalid: ProblemKind[...] = invalid_pattern) -> Iterator[None]:
+    """Turns a timeout or a ``regex.error`` inside the ``with`` block into a ``NodeError``.
+
+    A timeout becomes ``pattern_timeout``. A ``regex.error`` becomes ``invalid``, with the error as its reason.
+
+    Args:
+        invalid: The kind to fail with for a ``regex.error``: ``invalid_pattern`` or ``invalid_replacement``.
     """
     try:
         yield
     except TimeoutError:
-        raise NodeError(
-            "The pattern took too long on this text. Try a simpler pattern.", code="pattern_timeout"
-        ) from None
+        raise node_error(pattern_timeout()) from None
     except RegexError as error:
-        raise NodeError(f"The {what} is not valid: {error}.", code=invalid) from None
+        raise node_error(invalid(reason=str(error))) from None
 
 
 def _compiled(pattern: str, ignore_case: bool) -> Pattern[str]:
@@ -92,7 +134,7 @@ def replace_all(
     ``replacement`` may refer to the pattern's groups, such as ``\\1``.
     """
     compiled = _compiled(pattern, ignore_case)
-    with _as_node_error("invalid_replacement", "replacement"):
+    with _as_node_error(invalid_replacement):
         return compiled.sub(replacement, text, timeout=TIMEOUT)
 
 

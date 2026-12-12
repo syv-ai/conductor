@@ -22,9 +22,66 @@ import typing
 from typing import Any, TypedDict
 
 import polars as pl
-from conductor import NodeError, NodeRegistry, Policy, Series, Table, type_fields
+from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table, type_fields
+
+from ._node_error import node_error
 
 registry = NodeRegistry(category="table")
+
+#: The kinds of problem ``table-collect`` fails with.
+PROBLEMS = ProblemCatalogue()
+
+
+@PROBLEMS.problem
+def column_named_twice(*, column: str) -> str:
+    """A new column of ``table-collect`` is named twice, in ``columns``, in ``constant_columns`` or across the two.
+
+    Each name is one input and one column. It is found when the graph is compiled, as a ``compute_hook_failed`` with
+    this code as its ``ctx.error`` and its ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, name each new column once.
+
+    Args:
+        column: The first name given twice.
+    """
+    return f"The column '{column}' is named twice. Name each new column once, in 'columns' or in 'constant_columns'."
+
+
+@PROBLEMS.problem
+def column_taken(*, column: str) -> str:
+    """A new column of ``table-collect`` has the name of a column the rows already have.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed``, if the rows' type names their columns.
+    Otherwise the call fails with it, once the rows show their columns.
+
+    To fix it, give the new column another name.
+
+    Args:
+        column: The first new column whose name is taken.
+    """
+    return f"The rows already have a column '{column}'. Give the new column another name."
+
+
+@PROBLEMS.problem
+def columns_not_aligned(*, column: str, rows: int, values: int) -> str:
+    """A column in the ``columns`` of ``table-collect`` doesn't have one value for each row.
+
+    Such a column is wired from a node that runs once for each row. Here it ran for other rows, or for another
+    number of items.
+
+    To fix it, wire the column from a node that runs once for each of the same rows, or put a column with one value
+    for every row in ``constant_columns``.
+
+    Args:
+        column: The column.
+        rows: How many rows there are.
+        values: How many values the column has.
+    """
+    return (
+        f"The column '{column}' has {values} value{'s' if values != 1 else ''} for {rows} row{'s' if rows != 1 else ''}. "
+        "Wire it from a node that runs once for each of the same rows."
+    )
+
 
 #: ``Table``, typed as ``Any``. ``_table`` builds a row type when the graph is compiled and writes ``Table[...]`` of
 #: it, which a type checker can't follow.
@@ -43,11 +100,7 @@ def _column_inputs(columns: list[str], constant_columns: list[str]) -> dict[str,
     names = [*columns, *constant_columns]
     twice = [name for name in names if names.count(name) > 1]
     if twice:
-        raise NodeError(
-            f"The column '{twice[0]}' is named twice. Name each new column once, in 'columns' or in 'constant_columns'.",
-            code="column_named_twice",
-            ctx={"column": twice[0]},
-        )
+        raise node_error(column_named_twice(column=twice[0]))
     return {**{name: Series[Any] for name in columns}, **{name: Any for name in constant_columns}}
 
 
@@ -62,11 +115,7 @@ def _refuse_taken(new_columns: list[str], columns_of_rows: list[str]) -> None:
     """
     taken = [name for name in new_columns if name in columns_of_rows]
     if taken:
-        raise NodeError(
-            f"The rows already have a column '{taken[0]}'. Give the new column another name.",
-            code="column_taken",
-            ctx={"column": taken[0]},
-        )
+        raise node_error(column_taken(column=taken[0]))
 
 
 def _table(rows: type, columns: list[str], **added: type) -> dict[str, Any]:
@@ -123,12 +172,7 @@ def collect(
     for name in columns:
         count = len(values[name])
         if count != rows.height:
-            raise NodeError(
-                f"The column '{name}' has {count} value{'s' if count != 1 else ''} for {rows.height} row{'s' if rows.height != 1 else ''}. "
-                "Wire it from a node that runs once for each of the same rows.",
-                code="columns_not_aligned",
-                ctx={"column": name, "rows": rows.height, "values": count},
-            )
+            raise node_error(columns_not_aligned(column=name, rows=rows.height, values=count))
     per_row = [pl.Series(name, values[name], strict=False) for name in columns]
     constant = [
         pl.Series(name, [values[name]] * rows.height, strict=False) for name in constant_columns

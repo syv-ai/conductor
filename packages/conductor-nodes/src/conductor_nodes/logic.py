@@ -14,9 +14,10 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 import polars as pl
-from conductor import Choice, Deprecation, NodeError, NodeRegistry, Param, Policy
+from conductor import Choice, Deprecation, NodeRegistry, Param, Policy, ProblemCatalogue
 
 from . import regex_ops
+from ._node_error import node_error
 
 registry = NodeRegistry(category="logic")
 
@@ -111,6 +112,79 @@ _RELATIONS = {
 }
 
 
+#: The kinds of problem the nodes that answer yes or no fail with. ``logic-compare``'s ``matches`` also fails with
+#: ``invalid_pattern`` and ``pattern_timeout``, as ``regex-match`` does, and those are ``regex_ops.PROBLEMS``'.
+PROBLEMS = ProblemCatalogue()
+
+
+def _title(relation: str) -> str:
+    """The title of ``relation``, such as "Is greater than" for ``greater``.
+
+    An id that isn't a relation is its own title. A kind's sentence is written with the placeholder ``{relation}``
+    in place of an id, and so keeps it.
+    """
+    return _RELATIONS[relation].title if relation in _RELATIONS else relation
+
+
+@PROBLEMS.problem
+def not_a_single_value(*, relation: str, value_type: str, other_type: str) -> str:
+    """``logic-compare`` got a table or a polars ``Series`` for a relation that compares two single values.
+
+    Only ``is_empty`` and ``is_not_empty`` take a table or a ``Series``. It is found when the node runs.
+
+    To fix it, compare one value per row, after a ``series-split``, or pick ``is_empty``.
+
+    Args:
+        relation: The relation's id, such as ``greater``. The message gives its title.
+        value_type: The class name of ``value``, such as ``DataFrame``.
+        other_type: The class name of ``other``.
+    """
+    return (
+        f"'{_title(relation)}' compares two single values, and got {value_type} and {other_type}. "
+        "Compare one value per row, or pick 'Is empty'."
+    )
+
+
+@PROBLEMS.problem
+def not_text(*, relation: str, value_type: str, other_type: str) -> str:
+    """``logic-compare`` got a value that isn't text for ``contains``, ``starts_with``, ``ends_with`` or ``matches``.
+
+    It is found when the node runs.
+
+    To fix it, wire two texts in, or pick a relation for the values you have.
+
+    Args:
+        relation: The relation's id, such as ``contains``. The message gives its title.
+        value_type: The class name of ``value``, such as ``int``.
+        other_type: The class name of ``other``.
+    """
+    return (
+        f"'{_title(relation)}' compares two texts, and got {value_type} and {other_type}. "
+        "Wire two texts in, or pick a relation for these values."
+    )
+
+
+@PROBLEMS.problem
+def not_ordered(*, relation: str, value_type: str, other_type: str) -> str:
+    """``logic-compare`` got two values that can't be put in order for ``greater``, ``less``, ``at_least`` or
+    ``at_most``.
+
+    Two numbers, two texts, two dates or two dates with a time can be put in order. A yes or no and a NaN can't, nor
+    can two values of different kinds, such as a number and a text. It is found when the node runs.
+
+    To fix it, wire two values of one of those kinds in, or pick ``equals``.
+
+    Args:
+        relation: The relation's id, such as ``greater``. The message gives its title.
+        value_type: The class name of ``value``, such as ``int``.
+        other_type: The class name of ``other``.
+    """
+    return (
+        f"'{_title(relation)}' puts two numbers, texts or dates in order, and got {value_type} and {other_type}. "
+        "Wire two values of one of those kinds in, or pick 'Equals'."
+    )
+
+
 def _check_operands(relation: str, value: object, other: object) -> None:
     """Checks that ``relation`` can compare ``value`` and ``other``, neither of them ``None``.
 
@@ -119,35 +193,20 @@ def _check_operands(relation: str, value: object, other: object) -> None:
             relation gets a value that isn't text. ``not_ordered`` if a relation that puts values in order gets two
             values that can't be: of no ordered kind, or of two kinds.
     """
-    chosen = _RELATIONS[relation]
+    takes = _RELATIONS[relation].takes
     given = {
         "relation": relation,
         "value_type": type(value).__name__,
         "other_type": type(other).__name__,
     }
     if isinstance(value, pl.DataFrame | pl.Series) or isinstance(other, pl.DataFrame | pl.Series):
-        raise NodeError(
-            f"'{chosen.title}' compares two single values, and got {given['value_type']} and "
-            f"{given['other_type']}. Compare one value per row, or pick 'Is empty'.",
-            code="not_a_single_value",
-            ctx=given,
-        )
-    if chosen.takes == "text" and not (isinstance(value, str) and isinstance(other, str)):
-        raise NodeError(
-            f"'{chosen.title}' compares two texts, and got {given['value_type']} and {given['other_type']}. "
-            "Wire two texts in, or pick a relation for these values.",
-            code="not_text",
-            ctx=given,
-        )
-    if chosen.takes == "order" and (
+        raise node_error(not_a_single_value(**given))
+    if takes == "text" and not (isinstance(value, str) and isinstance(other, str)):
+        raise node_error(not_text(**given))
+    if takes == "order" and (
         _order_kind(value) is None or _order_kind(value) != _order_kind(other)
     ):
-        raise NodeError(
-            f"'{chosen.title}' puts two numbers, texts or dates in order, and got {given['value_type']} and "
-            f"{given['other_type']}. Wire two values of one of those kinds in, or pick 'Equals'.",
-            code="not_ordered",
-            ctx=given,
-        )
+        raise node_error(not_ordered(**given))
 
 
 @registry.node(

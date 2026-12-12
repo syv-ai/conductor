@@ -116,6 +116,7 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
+| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue` and raise from the kind: `problem = kind(...)`, then `raise NodeError(problem.msg, code=problem.type, ctx=problem.ctx)`, so a host can list every code ("When something fails" in `docs/writing-nodes.md`) |
 | "flow" in a docstring or message | conductor's word is graph |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |

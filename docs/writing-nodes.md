@@ -711,6 +711,40 @@ if run.cause is not None:  # a run that failed, stopped or timed out says why
 
 `run.cause` is the problem that ended the run, and `None` when nothing went wrong. For anything the host needs beyond the message, pass `ctx=`, a dict of plain JSON values: text, numbers, `True` and `False`, `None`, and lists and dicts of them. The host reads it as `run.cause.ctx`.
 
+A host that shows people its own words translates by the code and fills its sentence from `ctx`. So it needs a list of your codes. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The code, the message and the `ctx` are then written once, in the function that declares the kind:
+
+```python
+from conductor import ProblemCatalogue
+
+PARSE_PROBLEMS = ProblemCatalogue()
+
+
+@PARSE_PROBLEMS.problem
+def not_a_whole_number(*, text: str) -> str:
+    """A text that should be a whole number isn't one.
+
+    Args:
+        text: The text.
+    """
+    return f"'{text}' is not a whole number."
+
+
+@registry.node("parse-strictly", title="Parse strictly", description="Reads a text as a whole number.")
+def parse_strictly(text: str) -> int:
+    if not text.isdigit():
+        problem = not_a_whole_number(text=text)
+        raise NodeError(problem.msg, code=problem.type, ctx=problem.ctx)
+    return int(text)
+
+
+cause = Graph.compile(make_graph(parse_strictly), registry).run({"text": "twelve"}).cause
+assert cause is not None
+print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
+print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
+```
+
+A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 
 ### Retries
