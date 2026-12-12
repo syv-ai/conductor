@@ -1403,7 +1403,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
   }
   const NOTES = {
     base: "This is the record as it is. It compiles with no problems, and shout is called [once per item](series-and-tables.html#loop) of lines.result.",
-    unknown_node: "shout isn't compiled, so describe() gives it found false and no inputs. join.texts reads it and has no value, but join gets no [problem](problems.html) of its own.",
+    unknown_node: "shout isn't compiled, so describe() gives it found false and no inputs, and no deprecation, since no definition was found. A node whose definition is found keeps its version's deprecation even when it doesn't compile. join.texts reads it and has no value, but join gets no [problem](problems.html) of its own.",
     unknown_version: "The registry has shout at version 1 only. Compiling doesn't fall back to another version, so shout isn't compiled, as for an unknown node.",
     edge_names_missing_node: "The [problem](problems.html) is on the input the edge leads into, shout.line. shout still compiles, with that one input missing. With no edge into shout.line, shout is in no [loop](series-and-tables.html#loop), so join.texts gets one value where it takes a Series. That is the second problem.",
     unknown_output: "The message lists the outputs lines does have, so an editor can offer them. shout.line is missing, so shout is in no loop and join.texts gets one value, as when the edge names a missing node.",

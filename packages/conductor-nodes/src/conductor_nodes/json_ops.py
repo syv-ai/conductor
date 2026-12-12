@@ -13,11 +13,60 @@ import re
 from json import JSONDecodeError
 from typing import Annotated, NoReturn
 
-from conductor import NodeError, NodeRegistry, Param, Policy
+from conductor import NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
 from conductor.widgets import Textarea
 from pydantic import JsonValue
 
 registry = NodeRegistry(category="json")
+
+#: The kinds of problem the JSON nodes fail with.
+PROBLEMS = ProblemCatalogue()
+
+#: The numbers Python's ``json`` reads that JSON doesn't have.
+_CONSTANTS = ("NaN", "Infinity", "-Infinity")
+
+
+@PROBLEMS.problem
+def not_json(
+    *, reason: str | None = None, position: int | None = None, number: str | None = None
+) -> str:
+    """``json-parse`` got a text that isn't JSON, or ``json-stringify`` a value JSON can't write.
+
+    JSON has no number that isn't finite. So ``json-parse`` refuses ``NaN``, ``Infinity`` and ``-Infinity``, and a
+    number too large for a float, such as ``1e999``, which Python would read as ``inf``. ``json-stringify`` refuses a
+    value that holds ``inf`` or ``nan``, such as a ``math-multiply`` result too large for a float.
+
+    It has five wordings, and the keys in ``ctx`` say which:
+
+    - ``reason`` and ``position``: "The text is not JSON: {reason}, at character {position}.", for text Python's
+      ``json`` can't read, such as ``{``.
+    - ``reason`` alone: "The text is not JSON: {reason}.", for a number of more than 4,300 digits.
+    - ``number``, one of ``NaN``, ``Infinity`` and ``-Infinity``: "The text is not JSON: {number} is not a number
+      JSON has. Write it as a text instead: "{number}"."
+    - ``number``, any other: "The text has the number {number}, which is too large for a float. Write it as a text
+      instead: "{number}"."
+    - no key: "The value is not JSON: it holds NaN or Infinity, a number JSON can't write. Change the node that made
+      it.", from ``json-stringify``. This is the kind's ``sentence``, which is its wording with no key that may be
+      left out.
+
+    To fix it, give ``json-parse`` JSON text, with such a number written as a text, or change the node that made the
+    value ``json-stringify`` got.
+
+    Args:
+        reason: Why the text isn't JSON, as Python's ``json`` says it.
+        position: The character the text stops being JSON at, counted from 0.
+        number: The number JSON doesn't have, as the text writes it: ``NaN``, ``Infinity``, ``-Infinity``, or one
+            too large for a float.
+    """
+    if number in _CONSTANTS:
+        return f'The text is not JSON: {number} is not a number JSON has. Write it as a text instead: "{number}".'
+    if number is not None:
+        return f'The text has the number {number}, which is too large for a float. Write it as a text instead: "{number}".'
+    if reason is None:
+        return "The value is not JSON: it holds NaN or Infinity, a number JSON can't write. Change the node that made it."
+    if position is None:
+        return f"The text is not JSON: {reason}."
+    return f"The text is not JSON: {reason}, at character {position}."
 
 
 @registry.node(
@@ -38,12 +87,10 @@ def parse(
     try:
         parsed: JsonValue = json.loads(text, parse_constant=_refuse_constant, parse_float=_finite)
     except JSONDecodeError as error:
-        raise NodeError(
-            f"The text is not JSON: {error.msg}, at character {error.pos}.", code="not_json"
-        ) from None
+        raise NodeError.from_problem(not_json(reason=error.msg, position=error.pos)) from None
     # json.loads raises a plain ValueError, not a JSONDecodeError, for a number of more than 4,300 digits
     except ValueError as error:
-        raise NodeError(f"The text is not JSON: {error}.", code="not_json") from None
+        raise NodeError.from_problem(not_json(reason=str(error))) from None
     return parsed
 
 
@@ -53,10 +100,7 @@ def _refuse_constant(constant: str) -> NoReturn:
     Raises:
         NodeError: ``not_json``, always.
     """
-    raise NodeError(
-        f'The text is not JSON: {constant} is not a number JSON has. Write it as a text instead: "{constant}".',
-        code="not_json",
-    )
+    raise NodeError.from_problem(not_json(number=constant))
 
 
 def _finite(number: str) -> float:
@@ -67,10 +111,7 @@ def _finite(number: str) -> float:
     """
     read = float(number)
     if not math.isfinite(read):
-        raise NodeError(
-            f'The text has the number {number}, which is too large for a float. Write it as a text instead: "{number}".',
-            code="not_json",
-        )
+        raise NodeError.from_problem(not_json(number=number))
     return read
 
 
@@ -92,10 +133,7 @@ def stringify(
     try:
         return json.dumps(value, indent=indent or None, sort_keys=sort_keys, allow_nan=False)
     except ValueError:
-        raise NodeError(
-            "The value is not JSON: it holds NaN or Infinity, a number JSON can't write. Change the node that made it.",
-            code="not_json",
-        ) from None
+        raise NodeError.from_problem(not_json()) from None
 
 
 @registry.node(

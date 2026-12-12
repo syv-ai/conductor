@@ -76,7 +76,7 @@ A port's title is what its `Param(title=)` says, and `None` without one. Nothing
 
 `extra` is the host's own JSON about the node. Conductor keeps it and describes it, but never reads it. It is read by the rule for a value that enters: a mapping keyed by text whose values are JSON values, so a tuple, a date or another object in it is refused (`invalid-json-value`), and so is `inf` or `nan` (`finite_number`), when the node or the registry is declared (provisional). `registry[id]` is the newest version, so `registry[id].extra` is the newest version's. A node of a graph record and a waiting call run the version they name, so read theirs as `registry[id].versions[version].extra`, with `NodeRecord.version` or `Waiting.version`. Each version there has the registry's defaults too.
 
-`category` is the group a palette lists the node under, and `""` when it has none. The host decides what the groups are. A definition has it as `definition.category`, and a registry can give its nodes one (see "conductor").
+`category` is the group a palette lists the node under, and `""` when it has none. The host decides what the groups are. A definition has it as `definition.category`, and a registry can give its nodes one (see "conductor"). `registry.describe().categories` titles each, by id, and `registry.with_titles(categories=)` gives those titles (provisional).
 
 **Inputs.** An input is a parameter, such as `text: str`. To say more about it, wrap its type in `Annotated` with a `Param`: `Annotated[str, Param(title=, description=, widget=, constant_only=, ge=, le=, max_length=, ...)]`. Every argument of `Param` but `choices` is held to the type its signature says, strictly, where the `Param` is written: a `widget` is a `Widget`, `constant_only` a `bool`, a length a whole number and never `True`, a bound a number, a date, a time or a duration, `multiple_of` a number or a duration, and `pattern` text or a compiled `re.Pattern`. A fault raises `invalid_declaration_argument`, with every fault in `ctx.errors` (pydantic's code, `not_a_limit` for a limit of none of its kinds, or `blank_text` for a `title` or `description` that is empty or only whitespace, as a node's is) (provisional). The choices are read by the type the `Param` is on (`choices_invalid`).
 
@@ -218,6 +218,7 @@ The values are checked. `concurrency` is at least 1, or `None`. `retries` is at 
 - `registry.upgrade(record, node_id, *, to=None)` moves one node of a record to a version, and returns a `GraphRecord`. What it can't do raises `InvalidCallError`.
 - Compiling never upgrades. A graph record that names an old version runs that version.
 - `Deprecation(header=, description=, alternative=, migration=)`, given as `deprecation=` on its `@node`, marks a version that is going away. Its `alternative` is a node id, for a person to read.
+- `graph.describe().nodes[id].deprecation` is the `Deprecation` of the version the graph's node names, or `None`, so an editor can say a saved graph uses a version going away. That version need not be the newest. A node whose definition was found has it even when it didn't compile, as a subgraph's old release whose graph no longer compiles; a node whose definition or version wasn't found has `None`. A subgraph node shows its own release's; a node inside it shows when its record is compiled and described. It is provisional.
 
 **A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", title="Enrich", description="...")(record)`.
 
@@ -352,6 +353,7 @@ class Attachment(BaseModel):
 - `registry.describe().types` is a list with an entry per type. Each entry's `accepted_as` is the ids a value of that type may land on.
 - `NodeRegistry(type_titles={"str": "Tekst", "int": "Heltal"})` titles conductor's own types, by id, in `describe().types`. A type it leaves out keeps conductor's title. A host's own type keeps its `@host_type` title. A key that isn't the id of one of conductor's own types a registry lists, `"Series"`, `"Table"`, `"Any"` and `"None"` among them, is `invalid_declaration_argument`, with `not_conductors_own_type_id` in `ctx.errors`, and a blank title is `blank_text`. `add_subregistry` adds the subregistry's titles, and where both title one type the registry's own wins. `filter` keeps them. A problem's message stays in English: a host translates it by its code. It is provisional.
 - `danish = registry.with_titles({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}, "case": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}})` returns a new registry whose nodes have titles of the host's own, by id: each node's `title` and `description`, and under `inputs` and `outputs` each port's `title`, `description` and `choices`, a title per choice id (`NodeTitles`, `PortTitles`). The registry it is called on is left as it was, so one registry serves several languages. Unlike `type_titles`, it is a method, not a `NodeRegistry` argument, since it checks each key against the registry's nodes. A choice whose id isn't text is keyed by its JSON text, `"1"` for `1`. What it leaves out keeps the node's words. Every version of the node gets them, each port where that version declares it. It titles the nodes present when it is called: a node added to the new registry later has its own titles, so add the nodes first. `describe()` and every graph compiled against the new registry show them: `graph.describe()`, `graph.inputs`, `graph.outputs`, a subgraph node's ports, and a waiting call's questions. A graph input or output takes the title, the description and each choice's title the ports behind it agree on, and otherwise the record's or the type's own. An `Ask`'s own title for a choice wins over the registry's. A port a `compute_added_inputs` or `compute_outputs` hook makes can't be titled, and a `Deprecation`'s message isn't titled. Titles change no fingerprint, no code fingerprint, no run's results and no saved run, and two inputs that share a graph input agree whatever titles the registry gives their choices. A subregistry's nodes keep their titles, and a registry made by `with_titles` from the one that takes them puts its titles on top; `filter` keeps them. A key that names no node of the registry, no port the node declares, or no one choice of that port (`"1"` against both `1` and `"1"`) is `invalid_declaration_argument`, with `not_in_registry` in `ctx.errors`, and a blank title is `blank_text`. A subgraph's ports are its graph's, so they are titled in its record or by the nodes behind them, and a port key on a subgraph is `not_in_registry`. A node in the new registry is a copy: `titled["x"] is x` doesn't hold. It is provisional.
+- `registry.with_titles(categories={"logic": "Logik"})` titles the nodes' categories, by id, beside or without `titles`. `describe().categories` maps the category of each node `describe().nodes` lists, in the order the nodes were added, to its title, and a category left out shows its id; a node with no category adds none, and nor does a subgraph `describe()` leaves out. It titles the categories the registry's nodes have when it is called, as it titles the nodes present. A title lasts as long as what it titles is in the registry: a node's goes with the node, and a category's goes once no node has the category, by `filter`, `remove` or `replace`, so a category that comes back is untitled. A category given again replaces its earlier title. `add_subregistry` adds the subregistry's, and where both title one category the registry's own wins. A key that is no category of a node of the registry, `""` included, is `invalid_declaration_argument`, with `not_in_registry` in `ctx.errors` at `["categories", key, "[key]"]`, and a blank title is `blank_text`. It is provisional.
 
 **`Series[X]`** is many values of one type. To the node and to a type checker it is a plain list. A `polars.Series` returned for one is read as its values, though a type checker wants `series.to_list()`. A `list[X]` stays one value that is a list.
 
@@ -1044,7 +1046,7 @@ The classes are exported from `conductor`. What is wrong is always one model, `P
 ```
 NodeDeclarationError    a node or registry declared wrong, at import; a TypeError; problems: its one problem (DECLARATION_PROBLEMS)
 InvalidCallError        a call was given what it cannot act on, every fault listed; also pydantic's ValidationError, and so a ValueError
-NodeError               a node's own failure, NodeError(message, code=, ctx=); problems: its one problem, loc () until the run adds the call's (ctx JSON values only; anything else is pydantic's ValidationError where it is raised)
+NodeError               a node's own failure, NodeError(message, code=, ctx=), or NodeError.from_problem(problem) for a declared kind (provisional); problems: its one problem, loc () until the run adds the call's (ctx JSON values only; anything else is pydantic's ValidationError where it is raised)
 └── ExternalError         retried
 ```
 
@@ -1211,11 +1213,11 @@ A description whose parts contradict each other is refused: `loops` without `is_
 
 **A registry and a graph.**
 
-- `registry.describe()` is a `RegistryDescription`, with `nodes`, and `types` (each with `id`, `title` and `accepted_as`).
+- `registry.describe()` is a `RegistryDescription`, with `nodes`, `types` (each with `id`, `title` and `accepted_as`) and `categories` (each category's title by its id, provisional).
 - A subgraph's palette entry lists the ports it offers only in `registry.describe()`, which has the nodes its graph uses. A subgraph's definition has no `describe()`.
 - Its inputs, outputs and `asks` are those of its own graph, compiled on the registry's nodes: `graph.inputs`, `graph.outputs` and `graph.asks`.
 - A subgraph whose graph has problems on the registry's nodes, such as a node the registry doesn't have yet, has no ports to offer, and `registry.describe()` leaves it out, with one warning on the `conductor` logger naming the subgraph and its problems' codes. `check_registry` reports it as one `subgraph_broken` for each of its graph's problems, and a graph that uses it gets them too.
-- `graph.describe()` is a `GraphDescription`. Each node is a `GraphNodeDescription`, and each input of a node a `NodeInputDescription`: its `PortDescription`, as `port`, beside its `source`. Each graph input is its `PortDescription`.
+- `graph.describe()` is a `GraphDescription`. Each node is a `GraphNodeDescription`, with `node`, `version`, `found`, `problems`, `per_item_of`, `inputs`, `outputs` and `deprecation` (provisional), and each input of a node a `NodeInputDescription`: its `PortDescription`, as `port`, beside its `source`. Each graph input is its `PortDescription`.
 - Each of these is a host's response model as it is, and `model_dump(mode="json")` writes it.
 
 ## API Reference
@@ -1324,7 +1326,7 @@ A `Problem`'s `type` is a stable code. A host translates by it, filling its sent
 - `DECLARATION_PROBLEMS` holds the kinds a `NodeDeclarationError` carries, which only a node's developer meets, when the module that declares the node is imported.
 - `conductor.testing.REGISTRY_CHECK_PROBLEMS` holds the kinds `check_registry` returns, which a developer meets when a test fails (see "conductor.testing").
 - Neither of the last two is in `PROBLEMS.codes`.
-- Any other code is a node's own, from a `NodeError`, or one a package declares on its own catalogue.
+- Any other code is a node's own, from a `NodeError`, or one a package declares on its own catalogue. `conductor_nodes.PROBLEMS` is the catalogue of every code the ready-made nodes of `syv-conductor-nodes` fail with, such as `not_json` and `division_by_zero` (provisional), and `conductor_providers.fastapi.SERVING_PROBLEMS` is the worker's.
 - `python -m conductor.about problems` prints every code, the declaration codes and `check_registry`'s among them. Each comes with its message, an example, what its `ctx` keys mean and how to fix it.
 
 A host's text for a code can't be worked out from conductor. So this test is how its catalogue stays complete when conductor adds a code:
@@ -1340,7 +1342,7 @@ def test_translations_match_the_codes(translations: dict[str, str], own_codes: s
     assert translations.keys() - own_codes <= known  # every other translation names a real code
 ```
 
-`own_codes` lists the host's own `NodeError` codes.
+`own_codes` lists the host's own `NodeError` codes. A package's catalogue goes in the same test: a host that uses the ready-made nodes asserts `PROBLEMS.codes | conductor_nodes.PROBLEMS.codes <= translations.keys()`, and adds `conductor_nodes.PROBLEMS.codes` to `known`.
 
 **How a kind of problem is declared.** A kind of problem is declared once, by a function of a `ProblemCatalogue`. `PROBLEMS` is the catalogue of conductor's core. Each kind has:
 
@@ -1383,6 +1385,8 @@ A key that may be left out is absent when it doesn't apply, never `null`. A prob
 A `Problem` read from JSON is read as it is, whatever its code. A host that wants `ctx` typed validates it itself with pydantic, against the kind's `ctx_type`.
 
 A node may raise `NodeError(code=...)` under a code that is also in the catalogue. Conductor leaves it, so that problem carries the node's `ctx` under the catalogue's code.
+
+A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))` (provisional), or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module joined into `conductor_nodes.PROBLEMS`, as its `registry` joins the modules' registries.
 
 `python -m conductor.about <code>` prints one kind, with the code written with hyphens: `python -m conductor.about context-missing`.
 
