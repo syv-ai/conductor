@@ -12,8 +12,9 @@ one could ever pick ``1`` or ``2``. The ``Ask`` is refused with ``invalid_ask``.
 ``AnswerAsJsonValidator`` turns an answer into the JSON data it is read from. A host that keeps an answer to give a
 run later keeps that data.
 
-``DeclineValidator`` runs when a person declines with ``run.with_decline``. Its reason is text, or ``None`` for none, so
-``reason=123`` is refused with ``invalid_decline_reason``.
+``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. The one
+``decline_reason_validator`` builds runs when a person declines with ``run.with_decline``, so ``reason=123`` is
+refused with ``invalid_decline_reason``.
 
 The answer and the ``Ask``'s choices and default are each checked by one pydantic schema, built from conductor's
 own readers, so every fault is found in one pass. An answer is read strictly, the way its JSON text would be read.
@@ -24,7 +25,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -46,6 +47,7 @@ from conductor._internal.base import (
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
 from conductor._internal.problem import (
     InvalidCallError,
+    Problem,
     call_problems,
     conductor_error,
     run_problems,
@@ -512,32 +514,33 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
         return answer if len(outputs) < 2 else kept
 
 
-#: The type of a decline's reason: a ``str``, or ``None``.
+#: The type of a host's reason, for a decline or a cancel: a ``str``, or ``None``.
 _REASON = Type(str | None)
 
 
-class DeclineValidator(Validator[Any, str | None]):
-    """A validator for the reason a person gives when they decline to answer a node that raised ``Ask``.
+class ReasonValidator(Validator[Any, str | None]):
+    """A validator for the reason a host gives with a decline or a cancel: text JSON can write, or ``None``.
 
-    The reason is text, or ``None`` for none. ``run.with_decline`` puts it in the ``ctx`` of the run's
-    ``answer_declined`` problem, which a saved run writes as JSON, so it is checked as its JSON text would be, as an
-    answer is.
-    ``"Over budget"`` is taken. ``123`` is refused, and so is a ``str`` JSON can't write, such as a lone surrogate.
+    A reason goes in the ``ctx`` of the problem that ends the run (``answer_declined`` or ``run_cancelled``), which
+    is written as JSON, so it is checked as its JSON text would be, as an answer is. ``"Over budget"`` is taken,
+    ``bytes`` are taken as their URL-safe base64 text, and a ``str`` enum member as its text. ``123`` is refused, and
+    so is a ``str`` JSON can't write, such as one with a lone surrogate.
+
+    Each caller says how a refused reason is reported, as ``WaitingIdValidator`` takes the names it reports: a
+    decline at the call it declines, ``Run.reason_as_json`` as its own argument.
 
     Raises (when called):
-        InvalidCallError: One ``invalid_decline_reason`` problem, with pydantic's errors. It doesn't quote the
-            reason.
+        InvalidCallError: The one problem ``refused`` makes from pydantic's errors, which don't quote the reason.
     """
 
-    def __init__(self, *, loc: Loc, waiting_id: str) -> None:
-        """Builds the validator for a decline of one waiting call.
+    def __init__(self, *, refused: Callable[[list[dict[str, Any]]], Problem]) -> None:
+        """Builds the validator for the reasons one function is given.
 
         Args:
-            loc: Where the waiting call is in the run. The problem names it.
-            waiting_id: The id the decline was given for. The problem names it too.
+            refused: Makes the problem of a refused reason from its errors, each with its ``type``, ``loc`` and
+                ``msg``.
         """
-        self._loc = loc
-        self._waiting_id = waiting_id
+        self._refused = refused
 
     def __call__(self, reason: Any) -> str | None:
         """Checks ``reason`` and returns it.
@@ -548,12 +551,20 @@ class DeclineValidator(Validator[Any, str | None]):
         try:
             return cast(str | None, read_as_argument(_REASON, reason))
         except ValidationError as error:
-            raise InvalidCallError(
-                [
-                    call_problems.invalid_decline_reason(
-                        *self._loc,
-                        waiting_id=self._waiting_id,
-                        errors=_REASON.refusal(error)["errors"],
-                    )
-                ]
-            ) from None
+            raise InvalidCallError([self._refused(_REASON.refusal(error)["errors"])]) from None
+
+
+def decline_reason_validator(*, loc: Loc, waiting_id: str) -> ReasonValidator:
+    """The validator for the reason a person gives when they decline to answer one waiting call.
+
+    It refuses a reason as ``invalid_decline_reason``, at the call, naming the id the decline was given for.
+
+    Args:
+        loc: Where the waiting call is in the run.
+        waiting_id: The id the decline was given for.
+    """
+    return ReasonValidator(
+        refused=lambda errors: call_problems.invalid_decline_reason(
+            *loc, waiting_id=waiting_id, errors=errors
+        )
+    )

@@ -564,7 +564,8 @@ class NodeError(ConductorError):
 
     The error carries one problem, made when it is raised: ``Problem(type="unreadable", loc=(), msg="The document
     could not be read.", ctx={"pages": 0})``. The call fails with that problem, and conductor fills in its ``loc``
-    with the node and the item indexes. Without a ``code``, the code is ``node_error``.
+    with the node and the item indexes. Without a ``code``, the code is ``node_error``. For a kind of problem a package
+    declares on a ``ProblemCatalogue``, ``NodeError.from_problem(kind(...))`` makes the error from the problem.
 
     A ``NodeError`` is never retried. For a failure of the outside world, raise ``ExternalError``.
 
@@ -592,6 +593,34 @@ class NodeError(ConductorError):
             ],
             message,
         )
+
+    @classmethod
+    def from_problem(cls, problem: Problem) -> Self:
+        """Makes the error from a problem of a kind a package declares, with its code, its message and its ``ctx``.
+
+        A node package that declares the codes its nodes fail with on a ``ProblemCatalogue`` raises each from its
+        kind, so the code, the message and the ``ctx`` are written once::
+
+            raise NodeError.from_problem(not_a_whole_number(text=text))
+
+        ``ExternalError.from_problem`` makes an ``ExternalError`` the same way, for a failure that is retried. A
+        subclass whose ``__init__`` takes other parameters overrides it, since it calls the class with
+        ``NodeError``'s.
+
+        Args:
+            problem: The problem, made by calling a kind of problem.
+
+        Raises:
+            TypeError: The problem has a ``loc``: its kind was called with a part of ``loc``, which conductor fills in
+                from the call.
+            pydantic.ValidationError: Its ``ctx`` has a value that isn't JSON, as for ``NodeError(ctx=...)``.
+        """
+        if problem.loc:
+            raise TypeError(
+                f"{problem.type}: a node's problem has no loc, since conductor fills in the call's; declare the kind "
+                "with keyword-only parameters alone"
+            )
+        return cls(problem.msg, code=problem.type, ctx=problem.ctx)
 
 
 class ExternalError(NodeError):

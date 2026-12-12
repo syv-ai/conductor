@@ -799,7 +799,8 @@ row.state = {
   "cause": null,
   "queued": [],
   "refused": {},
-  "cancel_asked": false
+  "cancel_asked": false,
+  "cancel_reason": null
 }
 row.owner = None  row.lease_until = None
 answer -&gt; running
@@ -1415,7 +1416,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
     { id: "metadata", g: "query", what: "What you keep on the run, such as who started it, as JSON written by alias. Written once by `create`.", writes: "`create` only.", reads: "The run filter, `nodes_for` and `context` on every resume, and your own queries." },
     { id: "graph", g: "json", what: "The [`GraphRecord`](graph-record-and-compiling.html#record) the run is of, as JSON. Written once by `create`.", writes: "`create` only.", reads: "Every load, as `Graph.compile(row.graph, nodes)`, [compiling](graph-record-and-compiling.html#compiling) it again." },
     { id: "run", g: "json", what: "[`run.to_json()`](saved-runs-and-reuse.html#saved), the last [checkpoint](running-and-streaming.html#checkpoint) while the run is running and the whole run once it stops.", writes: "`create`, each checkpoint, the end of a resume call that returned a run, a decline given with no resume call, an answer given to a run that wasn't running, and a claim that raised the run's ceiling.", reads: "Every load, as `Run.from_json(row.run, graph)`." },
-    { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked. It is small however large the run is.", writes: "`create`, claims, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
+    { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked, with its reason. It is small however large the run is.", writes: "`create`, claims, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
     { id: "outcome", g: "json", what: "A `RunOutcome` with what waits for a person, the outputs once complete, and the [progress](running-and-streaming.html#start). It can be megabytes.", writes: "`create`, then each time the run stops running, and with each checkpoint while it runs.", reads: "`read` and every action's answer, as part of the `RunView`. Your store may read it too, as `RunOutcome.model_validate_json(...)`." },
   ];
   const panel = $("#col-panel");
@@ -1475,13 +1476,13 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
         row: { owner: "None", lease: "None", rev: "+n", status: "complete", run: "the whole run", state: "complete" },
         a: ["serving", ""], b: ["serving", "resume call 2 ended"], A: "", B: "", lA: "", lB: "row with run_end", ch: ["owner", "lease", "status"] }] },
     cancel: { name: "B is asked to cancel", steps: [BEGIN, WORK,
-      { t: "A request to cancel reaches B", cap: "B reads the row, sees it running, and writes a cancel into its `state` at the rev it read. That moves the rev on. B answers 200 with the run `running`.",
+      { t: "A request to cancel reaches B", cap: "B reads the row, sees it running, and writes a cancel, with its `reason` if the request gave one, into its `state` at the rev it read. That moves the rev on. B answers 200 with the run `running`.",
         row: { owner: "A", lease: "now + lease", rev: "+1", status: "running", run: "last checkpoint", state: "cancel asked" },
         a: ["holds the run", "doesn't know yet"], b: ["serving", "POST /cancel"], A: "holds", B: "", lA: "", lB: "update state at rev", ch: ["state", "rev"] },
       { t: "A hears it at its next write", cap: "A's next write (a checkpoint, or a renewal, which comes within a third of a lease) is at the rev it knew, so the store refuses it. A reads the row again, sees the cancel, and sets the stop event. The resume call ends before its next node call, and a node can stop the call it is in if the host's [`context`](nodes-and-types.html#context) hands it the stop event (`ctx.stop` in docs/serving-runs.md).",
         row: { owner: "A", lease: "renewed", rev: "+1", status: "running", run: "last checkpoint", state: "cancel asked" },
         a: ["holds the run", "stop event set"], b: ["serving", ""], A: "holds", B: "", lA: "refused · read again", lB: "" },
-      { t: "The run ends cancelled", cap: "A writes the row `cancelled`, with no owner and no lease, and the `run_end` in the same update, and clears the cancel. Its questions still wait, and an answer or a resume goes on with it.",
+      { t: "The run ends cancelled", cap: "A writes the row `cancelled`, with no owner and no lease, and the `run_end` in the same update, and clears the cancel. Its cause, `run_cancelled`, keeps the cancel's reason in `ctx.reason`. Its questions still wait, and an answer or a resume goes on with it.",
         row: { owner: "None", lease: "None", rev: "+1", status: "cancelled", run: "the run as stopped", state: "cancelled" },
         a: ["serving", "resume call ended"], b: ["serving", ""], A: "", B: "", lA: "row with run_end", lB: "", ch: ["owner", "lease", "status", "state"] }] },
   };

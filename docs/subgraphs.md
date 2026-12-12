@@ -42,7 +42,7 @@ registry.add(shout)
 
 `shout` is a `SubgraphDefinition`. It's a `NodeDefinition` like any other, except it has no function to call.
 
-A subgraph has versions, just as a function node does. You pass `version=` and `replaces=` as you would to `@node`, and each version is its own graph record. A graph that uses version 1 keeps using it until [`registry.upgrade`](writing-nodes.md#a-second-version) moves it to version 2. A newer record that has lost a graph input or output, with none to rename it onto, names it in `Upgrade(dropped_inputs=(...), dropped_outputs=(...))`.
+A subgraph has versions, just as a function node does. You pass `version=` and `replaces=` as you would to `@node`, and each version is its own graph record. A graph that uses version 1 keeps using it until [`registry.upgrade`](writing-nodes.md#a-second-version) moves it to version 2. A newer record that has lost a graph input or output, with none to rename it onto, names it in `Upgrade(dropped_inputs=(...), dropped_outputs=(...))`. To say a version is going away, such as an older release once a newer one exists, give it `deprecation=Deprecation(...)`. A compiled graph's `describe()` gives the subgraph node the deprecation of the version its record names, `None` if there is none, even when that old release no longer compiles: `graph.describe().nodes["shout"].deprecation`.
 
 ## Use one
 

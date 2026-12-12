@@ -18,19 +18,26 @@ yes or no::
 Conductor checks both ends. It checks the ``Ask`` when the node raises it, and the answer when the person gives it.
 
 The files: ``type.py`` has ``Ask``, ``question.py`` the questions a call asks, one per output, and ``validator.py``
-the checks of an ``Ask``, of an answer and of the reason a person declines with. The full rules are in the
+the checks of an ``Ask``, of an answer and of the reason a host declines or cancels with. The full rules are in the
 reference: ``python -m conductor.about asking-a-person``.
 """
 
 from .question import as_asked
 from .type import Ask
-from .validator import AnswerAsJsonValidator, AnswerValidator, AskValidator, DeclineValidator
+from .validator import (
+    AnswerAsJsonValidator,
+    AnswerValidator,
+    AskValidator,
+    ReasonValidator,
+    decline_reason_validator,
+)
 
 __all__ = [
     "AnswerAsJsonValidator",
     "AnswerValidator",
     "Ask",
     "AskValidator",
-    "DeclineValidator",
+    "ReasonValidator",
     "as_asked",
+    "decline_reason_validator",
 ]

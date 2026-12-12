@@ -89,7 +89,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 - `@registry.node` takes the same arguments as `@node`, and adds the node to the registry.
 - Plain `@node` registers nothing. Add such nodes later with `registry.add(node_a, node_b)`.
-- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`. `danish = registry.with_titles({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices, instead of declaring them again; the original is left as it was.
+- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `NodeRegistry(type_titles={"str": "Tekst"})` titles conductor's own types in your own words in `describe().types`. `danish = registry.with_titles({"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices, instead of declaring them again; the original is left as it was. `with_titles(categories={"logic": "Logik"})` titles the nodes' categories, which `describe().categories` shows.
 - Two definitions under one id raise. `replace` and `remove` change one. `registry.filter(predicate)` gives a narrower registry.
 - `extra=` is your own JSON about a node: JSON values only, no tuple, date or `inf`. Conductor keeps it and never reads it. `registry[id].extra` is the newest version's; for a record's node or a waiting call, read `registry[id].versions[version].extra`. Every argument of `@node` is held to its signature's type where the node is declared (`invalid_declaration_argument`), so `tags=["text"]`, never `tags="text"`.
 
@@ -116,6 +116,7 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
+| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in `docs/writing-nodes.md`) |
 | "flow" in a docstring or message | conductor's word is graph |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |
