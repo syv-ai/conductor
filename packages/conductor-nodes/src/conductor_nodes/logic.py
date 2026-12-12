@@ -126,7 +126,8 @@ def not_a_single_value(*, relation: str, title: str, value_type: str, other_type
 
     Args:
         relation: The relation's id, such as ``greater``.
-        title: The relation's title, in the words the node declares, such as "Is greater than". A host that titles the relation in its own words looks it up by ``relation``.
+        title: The relation's title, in the words the node declares, such as "Is greater than". A host that titles the
+            relation in its own words looks it up by ``relation``.
         value_type: The class name of ``value``, such as ``DataFrame``.
         other_type: The class name of ``other``.
     """
@@ -146,7 +147,8 @@ def not_text(*, relation: str, title: str, value_type: str, other_type: str) -> 
 
     Args:
         relation: The relation's id, such as ``contains``.
-        title: The relation's title, in the words the node declares, such as "Contains". A host that titles the relation in its own words looks it up by ``relation``.
+        title: The relation's title, in the words the node declares, such as "Contains". A host that titles the
+            relation in its own words looks it up by ``relation``.
         value_type: The class name of ``value``, such as ``int``.
         other_type: The class name of ``other``.
     """
@@ -168,7 +170,8 @@ def not_ordered(*, relation: str, title: str, value_type: str, other_type: str) 
 
     Args:
         relation: The relation's id, such as ``greater``.
-        title: The relation's title, in the words the node declares, such as "Is greater than". A host that titles the relation in its own words looks it up by ``relation``.
+        title: The relation's title, in the words the node declares, such as "Is greater than". A host that titles the
+            relation in its own words looks it up by ``relation``.
         value_type: The class name of ``value``, such as ``int``.
         other_type: The class name of ``other``.
     """
@@ -186,18 +189,18 @@ def _check_operands(relation: str, value: object, other: object) -> None:
             relation gets a value that isn't text. ``not_ordered`` if a relation that puts values in order gets two
             values that can't be: of no ordered kind, or of two kinds.
     """
-    takes = _RELATIONS[relation].takes
+    chosen = _RELATIONS[relation]
     given = {
         "relation": relation,
-        "title": _RELATIONS[relation].title,
+        "title": chosen.title,
         "value_type": type(value).__name__,
         "other_type": type(other).__name__,
     }
     if isinstance(value, pl.DataFrame | pl.Series) or isinstance(other, pl.DataFrame | pl.Series):
         raise NodeError.from_problem(not_a_single_value(**given))
-    if takes == "text" and not (isinstance(value, str) and isinstance(other, str)):
+    if chosen.takes == "text" and not (isinstance(value, str) and isinstance(other, str)):
         raise NodeError.from_problem(not_text(**given))
-    if takes == "order" and (
+    if chosen.takes == "order" and (
         _order_kind(value) is None or _order_kind(value) != _order_kind(other)
     ):
         raise NodeError.from_problem(not_ordered(**given))

@@ -1044,7 +1044,7 @@ The classes are exported from `conductor`. What is wrong is always one model, `P
 ```
 NodeDeclarationError    a node or registry declared wrong, at import; a TypeError; problems: its one problem (DECLARATION_PROBLEMS)
 InvalidCallError        a call was given what it cannot act on, every fault listed; also pydantic's ValidationError, and so a ValueError
-NodeError               a node's own failure, NodeError(message, code=, ctx=), or NodeError.from_problem(problem) for a declared kind; problems: its one problem, loc () until the run adds the call's (ctx JSON values only; anything else is pydantic's ValidationError where it is raised)
+NodeError               a node's own failure, NodeError(message, code=, ctx=), or NodeError.from_problem(problem) for a declared kind (provisional); problems: its one problem, loc () until the run adds the call's (ctx JSON values only; anything else is pydantic's ValidationError where it is raised)
 └── ExternalError         retried
 ```
 
@@ -1384,7 +1384,7 @@ A `Problem` read from JSON is read as it is, whatever its code. A host that want
 
 A node may raise `NodeError(code=...)` under a code that is also in the catalogue. Conductor leaves it, so that problem carries the node's `ctx` under the catalogue's code.
 
-A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))`, or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module joined into `conductor_nodes.PROBLEMS`, as its `registry` joins the modules' registries.
+A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))` (provisional), or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module joined into `conductor_nodes.PROBLEMS`, as its `registry` joins the modules' registries.
 
 `python -m conductor.about <code>` prints one kind, with the code written with hyphens: `python -m conductor.about context-missing`.
 

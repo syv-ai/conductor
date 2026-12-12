@@ -6,7 +6,7 @@ declared there, and each failure's message must be the one its kind writes from 
 
 import ast
 import importlib
-from ast import Attribute, Call, Module, Name, arguments, expr, walk
+from ast import Attribute, Call, Module, Name, expr, walk
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -15,10 +15,13 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeError, Problem, ProblemKind, make_graph
+from conductor import Graph, GraphRecord, NodeError, Problem, ProblemKind, make_graph
 from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
 from pytest import MonkeyPatch
+
+#: The function behind ``NodeError.from_problem`` and ``ExternalError.from_problem``.
+_FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 
 #: What a name that isn't in a module's namespace stands for.
 _UNKNOWN = object()
@@ -57,7 +60,7 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
 }
 
 #: Each way a node is a problem when its graph is compiled, as the graph record.
-COMPILE_FAILURES: dict[str, dict[str, Any]] = {
+COMPILE_FAILURES: dict[str, GraphRecord] = {
     "a case named other": make_graph(
         control.switch,
         constants={"control-switch.cases": ["invoice", "other"]},
@@ -91,7 +94,9 @@ def _compile_failure(name: str) -> tuple[str, str, dict[str, Any]]:
     """
     (problem,) = Graph.compile(COMPILE_FAILURES[name], conductor_nodes.registry).problems
     assert problem.type == "compute_hook_failed"
-    return problem.ctx["error"], problem.ctx["reason"], problem.ctx.get("error_ctx", {})
+    error_ctx = problem.ctx.get("error_ctx", {})
+    assert isinstance(error_ctx, dict)
+    return str(problem.ctx["error"]), str(problem.ctx["reason"]), error_ctx
 
 
 @pytest.fixture(autouse=True)
@@ -154,14 +159,8 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
     """Every place in a module's source that could fail a node with a code ``conductor_nodes.PROBLEMS`` doesn't have.
 
     Names are resolved in the module's namespace, so an alias such as ``Fail`` for ``NodeError``, or a subclass of it,
-    is found as what it is.
+    is found as what it is. So is ``from_problem`` under another name.
     """
-    parameters = {
-        argument.arg
-        for found in walk(tree)
-        if isinstance(found, arguments)
-        for argument in found.kwonlyargs + found.args
-    }
     faults = []
     for found in walk(tree):
         where = f"{module.__name__}:{getattr(found, 'lineno', '?')}"
@@ -180,13 +179,11 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
             faults.append(f"{where} builds a Problem by hand")
         if isinstance(callee, type) and issubclass(callee, NodeError):
             faults.append(f"{where} makes a {callee.__name__} with a code of its own")
-        if isinstance(found.func, Attribute) and found.func.attr == "from_problem":
+        if getattr(callee, "__func__", None) is _FROM_PROBLEM or (
+            isinstance(found.func, Attribute) and found.func.attr == "from_problem"
+        ):
             (problem,) = [*found.args, *(keyword.value for keyword in found.keywords)]
-            made_by_a_kind = isinstance(problem, Call) and (
-                _declared(_resolved(problem.func, module))
-                or (isinstance(problem.func, Name) and problem.func.id in parameters)
-            )
-            if not made_by_a_kind:
+            if not (isinstance(problem, Call) and _declared(_resolved(problem.func, module))):
                 faults.append(f"{where} raises a problem no kind of conductor_nodes.PROBLEMS made")
     return faults
 
@@ -196,9 +193,11 @@ def test_every_node_error_the_package_raises_is_made_from_a_kind_of_its_catalogu
 
     In each module of ``conductor_nodes``, the test finds a ``NodeError`` or ``ExternalError`` made directly, under any
     name or as a subclass; a ``Problem`` built by hand; a kind that isn't in ``conductor_nodes.PROBLEMS``; and a
-    ``from_problem`` given anything but a call of a kind, or of a parameter whose value is one, which the check on
-    kinds covers where it is passed. Names are looked up in the module's namespace. So it misses a class or a kind
-    declared inside a function, and one reached through ``getattr`` or ``exec``.
+    ``from_problem`` given anything but a call of a declared kind the module names. ``from_problem`` is found by
+    what it resolves to in the module's namespace, or by its name where it doesn't resolve, as on a local variable.
+    So the test misses a class or a kind declared inside a function, a
+    ``from_problem`` kept in a local variable under another name, and anything reached through ``getattr`` or
+    ``exec``.
     """
     package = Path(conductor_nodes.__file__).parent
     faults = [
