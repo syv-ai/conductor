@@ -124,6 +124,9 @@ class Graph[C]:
     _context_type: type[C] | None
     #: Checks what a node emits in a stream against the registry's ``event_type``. ``None`` when it names none.
     _event_validator: EventValidator | None
+    #: The definition each node of the record names, at the version it names, by node id. A node that didn't
+    #: compile is here too, if its definition was found, so ``describe()`` can show its version's deprecation.
+    _definitions: dict[str, NodeDefinition]
 
     @staticmethod
     def compile[R](
@@ -242,14 +245,21 @@ class Graph[C]:
         for node_id, node_record in sorted(self.record.nodes.items()):
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
+            definition = self._definitions.get(node_id)
+            deprecation = None if definition is None else definition.deprecation
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(
-                    node=node_record.node, version=node_record.version, found=False, problems=own
+                    node=node_record.node,
+                    version=node_record.version,
+                    deprecation=deprecation,
+                    found=False,
+                    problems=own,
                 )
                 continue
             nodes[node_id] = GraphNodeDescription(
                 node=node_record.node,
                 version=node_record.version,
+                deprecation=deprecation,
                 found=True,
                 problems=own,
                 per_item_of=innermost_series(compiled_node.loops),

@@ -1,6 +1,6 @@
-"""Tests for ``registry.with_titles``, a host's own words for the nodes of a registry.
+"""Tests for ``registry.with_titles``, a host's own words for the nodes of a registry and their categories.
 
-A host that shows nodes in another language gives each node, port and choice a title of its own, by id, instead of
+A host that shows nodes in another language gives each node, port, choice and category a title of its own, by id, instead of
 declaring the node again. Every place a host reads the node shows those titles, and nothing a run computes or saves
 changes.
 """
@@ -359,3 +359,64 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
 
     (question,) = run.waiting[0].questions
     assert [c.title for c in question.choices] == ["Yes, keep it", "Nej"]
+
+
+def _categorized() -> NodeRegistry[None]:
+    logic = NodeRegistry(category="logic")
+
+    @logic.node("negate", title="Negate", description="For a test.")
+    def negate(value: bool) -> bool:
+        return not value
+
+    registry = _registry()
+    registry.add_subregistry(logic)
+
+    @registry.node("loop", title="Loop", description="For a test.", category="control")
+    def loop(value: str) -> str:
+        return value
+
+    return registry
+
+
+def test_a_category_shows_the_title_with_titles_gives_it_and_else_its_id():
+    """A node with no category adds none, so ``case`` and ``strip`` add nothing."""
+    registry = _categorized()
+    assert registry.describe().categories == {"logic": "logic", "control": "control"}
+
+    danish = registry.with_titles(categories={"logic": "Logik"})
+    assert danish.describe().categories == {"logic": "Logik", "control": "control"}
+    assert registry.describe().categories["logic"] == "logic"
+    assert [n.category for n in danish.describe().nodes] == ["", "", "logic", "control"]
+
+
+def test_a_categorys_title_is_kept_by_filter_and_a_subregistry_and_given_again_goes_on_top():
+    sub = _categorized().with_titles(categories={"logic": "Logik", "control": "Styring"})
+    registry = NodeRegistry()
+    registry.add_subregistry(sub)
+    assert registry.describe().categories == {"logic": "Logik", "control": "Styring"}
+
+    retitled = registry.with_titles(
+        {"case": {"title": "Store og små"}}, categories={"logic": "Logisk"}
+    )
+    assert retitled.describe().categories == {"logic": "Logisk", "control": "Styring"}
+    assert retitled.filter(lambda n: n.id == "negate").describe().categories == {"logic": "Logisk"}
+
+
+@pytest.mark.parametrize(
+    ("categories", "fault"),
+    [
+        ({"lgic": "Logik"}, ("not_in_registry", ["categories", "lgic", "[key]"])),
+        ({"": "Andet"}, ("not_in_registry", ["categories", "", "[key]"])),
+        ({"logic": " "}, ("blank_text", ["categories", "logic"])),
+        ({"logic": 1}, ("string_type", ["categories", "logic"])),
+    ],
+    ids=["no-such-category", "no-category", "a-blank-title", "not-text"],
+)
+def test_a_title_for_a_category_no_node_has_or_a_blank_one_is_refused(categories, fault):
+    registry = _categorized()
+    with pytest.raises(NodeDeclarationError) as refused:
+        registry.with_titles(categories=categories)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "invalid_declaration_argument"
+    assert [(error["type"], error["loc"]) for error in problem.ctx["errors"]] == [fault]

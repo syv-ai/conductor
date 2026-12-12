@@ -423,8 +423,8 @@ class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
-    ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.with_titles`` only ``titles``. Each argument's
-    default is in its caller's signature. The id is a name, as a node's id in a graph record is, and the title and
+    ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.with_titles`` only ``titles`` and
+    ``categories``. Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and the title and
     description are text a person reads, so they aren't blank.
     """
 
@@ -445,6 +445,7 @@ class DeclarationArguments(TypedDict, total=False):
     asks: bool
     type_titles: Mapping[TitledTypeId, NotBlank]
     titles: Mapping[StrictStr, NodeTitles]
+    categories: Mapping[StrictStr, NotBlank]
 
 
 _DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)
