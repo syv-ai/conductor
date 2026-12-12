@@ -508,7 +508,12 @@ class Worker(Generic[M, X]):
         return RunView.of_row((await self._store.change(row, resumed)).stored)
 
     async def cancel(
-        self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True
+        self,
+        run_id: str,
+        *,
+        allows: Callable[[M], bool],
+        resume: bool = True,
+        reason: str | None = None,
     ) -> RunView:
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call.
 
@@ -526,6 +531,10 @@ class Worker(Generic[M, X]):
         row again as it writes the run's end. Every call's outcome is kept, so a ``resume`` then makes no call and
         completes it.
 
+        The run's ``run_cancelled`` keeps ``reason`` in ``ctx.reason``, so its cause, its ``run_end`` and its events
+        say why. A cancel sent again while one is pending keeps the first one's reason, as the first reply to a
+        question wins.
+
         A run that is complete or already ended early has nothing to cancel, and is left as it is.
 
         Args:
@@ -535,18 +544,22 @@ class Worker(Generic[M, X]):
                 ``False``, the cancel is only written, and the sweep takes such a run; a running run this worker
                 resumes hears it at once either way, and another worker at its next checkpoint or lease renewal.
                 Call no ``resume`` after it: one after a cancel that ended the run goes on with the run.
+            reason: Why the run is cancelled, such as ``"The run's time ran out"``: text, or ``None`` for none
+                (provisional).
 
         Returns:
             The run as written: ``cancelled`` for a run the cancel ended at once, ``running`` when the cancel was
             asked, else the run as it is.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``).
+            InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
+                write (``invalid_argument`` at ``("reason",)``, naming ``cancel``, as ``writes.cancel`` refuses it).
             RuntimeError: The run is running, free for any worker, with replies queued, so the cancel would resume
                 it, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
-        return await self._act(run_id, allows, self._writes.cancel, resume=resume)
+        cancelled = partial(self._writes.cancel, reason=reason)
+        return await self._act(run_id, allows, cancelled, resume=resume)
 
     async def admit(
         self, run_id: str, *, allows: Callable[[M], bool], resume: bool = True

@@ -282,7 +282,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is. `{"max_items": n}` raises the item limit of a run that ended early. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
-| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, with its questions still waiting, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say), with no answer taken. A pending cancel wins: answers queued beside it, before or after it, are kept on the run, and it ends `cancelled` all the same. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. |
+| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, with its questions still waiting, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say), with no answer taken. A pending cancel wins: answers queued beside it, before or after it, are kept on the run, and it ends `cancelled` all the same. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. Any other body, or none, cancels with no reason, as before; a `reason` that isn't text is a 422, `invalid_argument`. While a cancel is pending, a second one keeps the first one's reason. |
 
 The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
 
@@ -400,7 +400,7 @@ async def move_run(
 ) -> str:
     moved = await worker.create(edited, inputs, metadata, previous=old_id, allows=allows)
     await worker.resume(moved.id, allows=allows)
-    await worker.cancel(old_id, allows=allows)
+    await worker.cancel(old_id, allows=allows, reason="Moved to the edited graph")
     return moved.id  # yours: point the old run's links here
 ```
 
@@ -509,7 +509,7 @@ The store names the ten columns in every statement, so it reads and writes them 
 Each method of `worker.writes` takes the action's arguments and, all but `create`, the row you read, as a `StoredRun`:
 
 - `create(graph, inputs, metadata, run_id=..., previous=None, start=True)` and `again(row, inputs, metadata, run_id=..., start=True)` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
-- `answer(row, answers, start=True)`, `decline(row, waiting_id, reason=None)`, `cancel(row)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
+- `answer(row, answers, start=True)`, `decline(row, waiting_id, reason=None)`, `cancel(row, reason=None)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
 
 A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, then write through your store. Its `answer`, `cancel` and `admit` then resume the run, unless you pass `resume=False`.
 
@@ -550,13 +550,22 @@ def open_ticket(path: str, graph: GraphRecord, inputs: dict[str, object], user: 
     stored = worker.writes.create(graph, inputs, {"user": user}, run_id=uuid.uuid4().hex, start=False)
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         connection.execute("BEGIN IMMEDIATE")
-        connection.execute(
-            f"INSERT INTO runs (requested_by, priority, {COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (user, priority, *dataclasses.astuple(stored)),
-        )
+        # conductor's ten columns by name, from the dataclass, beside yours
+        values = {**dataclasses.asdict(stored), "requested_by": user, "priority": priority}
+        names = ", ".join(values)
+        placeholders = ", ".join(f":{name}" for name in values)
+        connection.execute(f"INSERT INTO runs ({names}) VALUES ({placeholders})", values)
         # yours: the other rows of the same request
         connection.execute("COMMIT")
     return stored.id
+```
+
+`StoredRun` is a plain dataclass, so your statements never list its ten columns; only your `CREATE TABLE` does. `dataclasses.fields(StoredRun)` names them, as `COLUMNS` above does, and `dataclasses.asdict(stored)` gives them by name, as `open_ticket` inserts them. A model of your own, such as an ORM class with the ten as attributes beside yours, is filled with `Ticket(**dataclasses.asdict(stored), requested_by=user)`, and read back into the row the worker takes like this:
+
+```python
+def stored_run(ticket: object) -> StoredRun:
+    """The StoredRun of any object of yours that has the ten columns as attributes, such as an ORM row."""
+    return StoredRun(**{field.name: getattr(ticket, field.name) for field in dataclasses.fields(StoredRun)})
 ```
 
 ### When a write misses

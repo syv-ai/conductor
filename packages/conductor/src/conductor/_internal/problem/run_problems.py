@@ -394,10 +394,14 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
 
 
 @RUN_PROBLEMS.problem
-def run_cancelled() -> str:
+def run_cancelled(*, reason: str | None = None) -> str:
     """The run's ``cancel`` event, given to ``resume``, ``graph.run`` or ``stream``, was set.
 
     Calls that returned before the cancel are kept. To go on, save the run and call ``resume()`` on it.
+
+    Args:
+        reason: Why the run was cancelled, as a host that serves runs keeps it. It is left out when none was given,
+            and always by ``stream`` itself. The message doesn't quote it.
 
     Example:
         async def cancelled() -> Run:

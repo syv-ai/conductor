@@ -19,7 +19,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, dataclass, fields
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Annotated, Any, Literal, TypedDict
 
 import polars as pl
@@ -3169,6 +3169,46 @@ def test_a_decline_whose_reason_isnt_text_is_refused_and_the_run_is_left_as_it_w
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])]
         assert "got" not in problem.ctx
     assert (run.status, [w.id for w in run.waiting]) == ("waiting", [waiting.id])
+
+
+class _Reason(StrEnum):
+    LATE = "Too late"
+
+
+def test_a_reason_checked_alone_is_text_as_json_reads_it_and_a_refusal_names_its_own_argument():
+    """``Run.reason_as_json`` takes what a decline's reason takes, as the text JSON reads it back as: bytes as their
+    URL-safe base64 text and a ``str`` enum member as its plain text. What isn't text, or is text JSON can't write, is
+    refused as its own argument, since there is no waiting call to name."""
+    taken = [
+        (reason, Run.reason_as_json(reason))
+        for reason in ("Over budget", "", None, b"\xff", bytearray(b"x"), _Reason.LATE)
+    ]
+    assert taken == [
+        ("Over budget", "Over budget"),
+        ("", ""),
+        (None, None),
+        (b"\xff", "_w=="),
+        (bytearray(b"x"), "eA=="),
+        (_Reason.LATE, "Too late"),
+    ]
+    assert type(Run.reason_as_json(_Reason.LATE)) is str
+    for reason, error in (
+        (3, "string_type"),
+        (1.5, "string_type"),
+        (True, "string_type"),
+        (["x"], "string_type"),
+        ({}, "string_type"),
+        (object(), "no_json_form"),
+        ("\ud800", "no_json_form"),
+    ):
+        (problem,) = _refused(lambda reason=reason: Run.reason_as_json(reason))
+        assert (problem.type, problem.loc, problem.ctx["argument"], problem.ctx["function"]) == (
+            "invalid_argument",
+            ("reason",),
+            "reason",
+            "Run.reason_as_json",
+        ), reason
+        assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])], reason
 
 
 # -- answers queued to give a run later ----------------------------------------------------------------

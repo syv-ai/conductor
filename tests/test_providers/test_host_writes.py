@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import closing
 from functools import partial
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -809,6 +809,11 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
                 await asyncio.sleep(0.01)
     assert ended.outputs == {"busy": "x", "after": True}
     assert await store.sql("SELECT requested_by FROM runs WHERE id = ?", second) == [("anna",)]
+    # the page's stored_run reads the ten columns back from an object of the host's with its own beside them
+    row = await store.get(second)
+    assert row is not None
+    ticket = SimpleNamespace(**dataclasses.asdict(row), requested_by="anna")
+    assert page.stored_run(ticket) == row
 
 
 async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_does_and_its_test_sees_a_drift(
