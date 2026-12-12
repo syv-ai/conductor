@@ -923,7 +923,7 @@ print(DANISH[problem.type].format(**problem.ctx))</pre>
   </figure>
   <div class="stack">
     <h3>A test keeps a host's translations complete <span class="lvl pub">Public</span></h3>
-    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a>. <a href="overview.html#choices">The reference</a> suggests a test that keeps a host's translations complete when conductor adds a code. It asks for a translation of every code in <code>PROBLEMS</code>, and lets a host also translate the declaration and <code>check_registry</code> codes.</p>
+    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a> or the ready-made nodes' <code>not_json</code>, each declared on the companion's own catalogue: <code>SERVING_PROBLEMS</code>, <code>conductor_nodes.PROBLEMS</code>. <a href="overview.html#choices">The reference</a> suggests a test that keeps a host's translations complete when conductor adds a code. It asks for a translation of every code in <code>PROBLEMS</code>, and lets a host also translate the declaration and <code>check_registry</code> codes.</p>
   </div>
   <div class="stack">
     <pre data-lang="py">def test_translations_match_the_codes(translations: dict[str, str], own_codes: set[str]) -> None:

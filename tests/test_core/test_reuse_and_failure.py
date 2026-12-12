@@ -38,6 +38,7 @@ from conductor import (
     NodeError,
     Param,
     Policy,
+    ProblemCatalogue,
     Run,
     Series,
     Table,
@@ -338,6 +339,66 @@ def test_a_node_error_runs_once_and_keeps_its_message_code_and_ctx():
         "msg": "Dokumentet kunne ikke læses.",
         "ctx": {"pages": 0},
     }
+
+
+_FAILURES = ProblemCatalogue()
+
+
+@_FAILURES.problem
+def unreadable(*, pages: int) -> str:
+    """A document has no page that can be read.
+
+    Args:
+        pages: How many pages could be read.
+    """
+    return f"The document could not be read: {pages} pages."
+
+
+@_FAILURES.problem
+def unreadable_page(page: int, /) -> str:
+    """A page of a document can't be read, with the page as its ``loc``.
+
+    Args:
+        page: The page.
+    """
+    return f"Page {page} could not be read."
+
+
+@pytest.mark.parametrize("error_class", [NodeError, ExternalError])
+def test_a_node_error_made_from_a_declared_problem_fails_the_call_with_that_problem(
+    error_class: type[NodeError],
+) -> None:
+    """A node package raises its declared kinds as they are, so a call's cause is the kind's code, message and ctx.
+
+    ``ExternalError.from_problem`` makes an ``ExternalError``, which is retried.
+    """
+    calls: list[int] = []
+
+    @node(
+        "read", title="Read", description="For a test.", policy=Policy(retries=1, retry_delay=0.01)
+    )
+    def read(path: str = "") -> str:
+        calls.append(1)
+        raise error_class.from_problem(unreadable(pages=0))
+
+    run = _alone(read).run()
+
+    assert type(error_class.from_problem(unreadable(pages=0))) is error_class
+    assert len(calls) == (2 if error_class is ExternalError else 1)
+    assert run.cause is not None
+    assert run.cause.model_dump(mode="json") == {
+        "type": "unreadable",
+        "loc": ["n"],
+        "msg": "The document could not be read: 0 pages.",
+        "ctx": {"pages": 0},
+    }
+
+
+def test_a_problem_with_a_loc_is_refused_as_a_node_error_since_conductor_fills_in_the_calls() -> (
+    None
+):
+    with pytest.raises(TypeError, match="unreadable_page: a node's problem has no loc"):
+        NodeError.from_problem(unreadable_page(3))
 
 
 @pytest.mark.parametrize("ctx", [{"handle": object()}, {"pages": {1, 2}}, {"pages": (1, 2)}])

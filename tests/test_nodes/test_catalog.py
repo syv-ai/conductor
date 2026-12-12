@@ -1,11 +1,17 @@
 """Checks that every node in ``conductor_nodes`` must pass, run over the whole registry at once."""
 
+from types import ModuleType
+
 import conductor_nodes
 from conductor import Graph, NodeRegistry, make_graph
 from conductor.testing import check_registry
 
 #: The package's modules, one per category, as its ``__all__`` lists them.
-MODULES = [getattr(conductor_nodes, name) for name in conductor_nodes.__all__ if name != "registry"]
+MODULES = [
+    module
+    for name in conductor_nodes.__all__
+    if isinstance(module := getattr(conductor_nodes, name), ModuleType)
+]
 #: ``conductor_nodes.registry``, which has every node, and each module's own.
 REGISTRIES = [conductor_nodes.registry, *(module.registry for module in MODULES)]
 

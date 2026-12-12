@@ -7,9 +7,31 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
-from conductor import NodeError, NodeRegistry, Param, Policy, Series
+from conductor import NodeError, NodeRegistry, Param, Policy, ProblemCatalogue, Series
 
 registry = NodeRegistry(category="math")
+
+#: The kinds of problem the arithmetic nodes fail with.
+PROBLEMS = ProblemCatalogue()
+
+
+@PROBLEMS.problem
+def division_by_zero() -> str:
+    """``math-divide`` or ``math-modulo`` was given 0 as the number to divide by.
+
+    To fix it, give a second number other than 0, or send a 0 another way first with ``logic-compare`` and
+    ``control-decide``.
+    """
+    return "Cannot divide by 0. Give a second number other than 0."
+
+
+@PROBLEMS.problem
+def no_numbers() -> str:
+    """``math-min`` or ``math-max`` was given no numbers, and the smallest or largest of none doesn't exist.
+
+    To fix it, give at least one number, or check for an empty list first with ``logic-compare``'s ``is_empty``.
+    """
+    return "There are no numbers. Give at least one number."
 
 
 @registry.node(
@@ -58,9 +80,7 @@ def divide(a: float, b: float) -> Annotated[float, Param(title="Quotient")]:
         NodeError: ``division_by_zero`` if ``b`` is 0.
     """
     if b == 0:
-        raise NodeError(
-            "Cannot divide by 0. Give a second number other than 0.", code="division_by_zero"
-        )
+        raise NodeError.from_problem(division_by_zero())
     return a / b
 
 
@@ -77,9 +97,7 @@ def modulo(a: float, b: float) -> Annotated[float, Param(title="Remainder")]:
         NodeError: ``division_by_zero`` if ``b`` is 0.
     """
     if b == 0:
-        raise NodeError(
-            "Cannot divide by 0. Give a second number other than 0.", code="division_by_zero"
-        )
+        raise NodeError.from_problem(division_by_zero())
     return a % b
 
 
@@ -119,7 +137,7 @@ def smallest(values: Series[float]) -> Annotated[float, Param(title="Min")]:
         NodeError: ``no_numbers`` if there are none.
     """
     if not values:
-        raise NodeError("There are no numbers. Give at least one number.", code="no_numbers")
+        raise NodeError.from_problem(no_numbers())
     return min(values)
 
 
@@ -136,7 +154,7 @@ def largest(values: Series[float]) -> Annotated[float, Param(title="Max")]:
         NodeError: ``no_numbers`` if there are none.
     """
     if not values:
-        raise NodeError("There are no numbers. Give at least one number.", code="no_numbers")
+        raise NodeError.from_problem(no_numbers())
     return max(values)
 
 

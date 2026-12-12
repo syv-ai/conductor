@@ -2,10 +2,13 @@
 
 from typing import Annotated, Any
 
-from conductor import Deprecation, NodeRegistry, Param, Policy, Series
+from conductor import Deprecation, NodeRegistry, Param, Policy, ProblemCatalogue, Series
 from conductor.widgets import Textarea
 
 registry = NodeRegistry(category="text")
+
+#: The kinds of problem the text nodes fail with: none, since each takes any text.
+PROBLEMS = ProblemCatalogue()
 
 
 @registry.node(

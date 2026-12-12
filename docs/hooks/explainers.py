@@ -169,7 +169,7 @@ def _palette() -> list[dict[str, Any]]:
     defined = {
         value.id: (name, attribute)
         for name in conductor_nodes.__all__
-        if name != "registry"
+        if isinstance(getattr(conductor_nodes, name), ModuleType)
         for attribute, value in vars(getattr(conductor_nodes, name)).items()
         if not attribute.startswith("_")
         and getattr(value, "id", None) in {d.id for d in getattr(conductor_nodes, name).registry}
