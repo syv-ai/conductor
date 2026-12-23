@@ -34,6 +34,9 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
 
     To fix it, collect the inner loop first, in a node with a ``Series`` input. Or wire the input from one branch only.
 
+    It has two wordings. A ``None`` in ``series`` is written "none (not in a loop)" in the message, where the kind's
+    ``sentence`` filled from ``ctx`` writes it ``None``.
+
     Args:
         node_id: The node.
         input: The input.

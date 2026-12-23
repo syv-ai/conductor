@@ -65,8 +65,8 @@ def not_json(
     if reason is None:
         return "The value is not JSON: it holds NaN or Infinity, a number JSON can't write. Change the node that made it."
     if position is None:
-        return f"The text is not JSON: {reason}."
-    return f"The text is not JSON: {reason}, at character {position}."
+        return f"The text is not JSON: {reason.rstrip('.')}."
+    return f"The text is not JSON: {reason.rstrip('.')}, at character {position}."
 
 
 @registry.node(
