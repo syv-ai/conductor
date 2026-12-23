@@ -57,7 +57,7 @@ def invalid_pattern(*, reason: str) -> str:
     Args:
         reason: What is wrong with the pattern, as the ``regex`` package says it, such as ``missing ) at position 1``.
     """
-    return f"The pattern is not valid: {reason}."
+    return f"The pattern is not valid: {reason.rstrip('.')}."
 
 
 @PROBLEMS.problem
@@ -72,7 +72,7 @@ def invalid_replacement(*, reason: str) -> str:
         reason: What is wrong with the replacement, as the ``regex`` package says it, such as ``invalid group
             reference``.
     """
-    return f"The replacement is not valid: {reason}."
+    return f"The replacement is not valid: {reason.rstrip('.')}."
 
 
 @contextmanager
