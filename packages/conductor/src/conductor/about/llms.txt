@@ -1347,7 +1347,7 @@ def test_translations_match_the_codes(translations: dict[str, str], own_codes: s
 **How a kind of problem is declared.** A kind of problem is declared once, by a function of a `ProblemCatalogue`. `PROBLEMS` is the catalogue of conductor's core. Each kind has:
 
 - its `code`: the function's name;
-- its `sentence`: the message, with a replacement field `{key}` for each `ctx` value;
+- its `sentence`: the message, with a replacement field `{key}` for each `ctx` value it reads;
 - its `section`: where a host meets it;
 - its `ctx_type`: a `TypedDict` of the keys its `ctx` has.
 
@@ -1379,6 +1379,13 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 - A keyword-only parameter is a key of `ctx`. Its value has the parameter's type. Its only allowed default is `None`. A call may then leave it out or pass `None`, and the key is absent from `ctx`.
 - The return type is `str`.
 - Anything else raises a `TypeError` when the function is declared. That covers a parameter that can be given by name, a `**kwargs`, a type or default the rules above don't allow, a return type other than `str`, and a function name the catalogue already has.
+
+**How a sentence is filled.** Filled from a problem's `ctx`, a kind's `sentence` is the problem's `msg`. Each `{key}` takes its value as Python's `str` writes it. So a whole float keeps its `.0`: `timeout`'s `{seconds}` is `30.0` for `30.0`, where a JavaScript host writes `30` (`timeout.seconds`, `run_timed_out.timeout`). There are two other cases:
+
+- a list is its items joined by `, `, or `none` when it is empty: `unknown_input`'s `{inputs}` is `value, factor` for `["value", "factor"]`;
+- a text whose field has a full stop or a comma right after it drops the full stops it ends with, so they don't double: `invalid_input`'s `{reason}.` is `too small.` for `"too small."`.
+
+A key that may be left out has no field, so the sentence is the wording without it. A few kinds have more than one wording, picked by such a key or by a value, such as `invalid_answer` with a `question`, `columns_not_aligned` with a count of 1, `branches_from_different_loops` with a `None` (`null` in JSON) in `series`, and `not_json`. Each says so in its docstring, which its catalogue's page prints, with every wording. `node_error`'s message is the node's own, and its sentence is a fallback. A host's own sentence is filled the same way, in its own words for `, ` and `none`.
 
 A key that may be left out is absent when it doesn't apply, never `null`. A problem whose sentence names its node or a node's input or output has them in `ctx`, as `node_id`, `input` and `output`, so a sentence is filled from `ctx` alone. A graph input a call names is `ctx.name` (`invalid_input`, `missing_input`, `unknown_graph_input`).
 

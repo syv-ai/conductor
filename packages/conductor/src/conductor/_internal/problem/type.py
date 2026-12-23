@@ -87,7 +87,8 @@ class ProblemKind[**Params]:
     Attributes:
         code: The problem's ``type``: the function's name.
         sentence: The message with a placeholder such as ``{node_id}`` where each ``ctx`` value goes. A host can use
-            it as a template.
+            it as a template. Filled from a problem's ``ctx`` as the reference says ("Problem and error codes"), it
+            is the problem's message, but for a kind whose docstring gives it more than one wording.
         ctx_type: The keys of ``ctx`` and their types, as a ``TypedDict``. A key that may be left out is not
             required.
         section: The title of the catalogue the kind was declared on, or empty if it has none.

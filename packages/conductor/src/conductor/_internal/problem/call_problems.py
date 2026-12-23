@@ -45,7 +45,7 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
         waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
         refused(lambda: waiting.with_answers({waiting.waiting[0].id: True, "approve": False}))
     """
-    return f"The call {waiting_id!r} names is answered twice in one run.with_answers. Give it one answer."
+    return f"The call '{waiting_id}' names is answered twice in one run.with_answers. Give it one answer."
 
 
 @CALL_PROBLEMS.problem
@@ -74,7 +74,7 @@ def answer_stale(
         refused(lambda: asked_again.with_answers(asked.waiting[0].id, True))
     """
     return (
-        f"The call {waiting_id!r} names now waits under {current!r}, since its inputs or its node's code changed "
+        f"The call '{waiting_id}' names now waits under '{current}', since its inputs or its node's code changed "
         "after that id was written. Use that id instead."
     )
 
@@ -301,6 +301,9 @@ def invalid_answer(
 
     To fix it, answer with a value of the question's type.
 
+    It has two wordings. With ``question``, the message reads "That isn't a valid answer to '{question}': {reason}."
+    The kind's ``sentence`` is its wording without ``question``.
+
     Args:
         loc: The node and the item indexes of the call the answer is for.
         waiting_id: The waiting id the answer was given for.
@@ -494,6 +497,9 @@ def invalid_record(
     To fix it, fix the JSON. ``ctx.where`` says where it stops being a graph record. There is one problem per fault,
     and its ``ctx.errors`` has the fault's error, with ``loc`` ``[]``: pydantic's, such as ``extra_forbidden``, or
     conductor's own, such as ``json_invalid`` for text that isn't JSON or ``repeated_key`` for a key written twice.
+
+    It has two wordings. With ``written_by``, the message ends "Fix {written_by}." in place of "Fix the record's
+    JSON." The kind's ``sentence`` is its wording without ``written_by``.
 
     Args:
         loc: ``"record"`` and the steps to the fault inside the graph record.
@@ -746,7 +752,7 @@ def invalid_argument(
     Example:
         refused(lambda: make_graph(upper, inputs={"text": {"upper.text"}}))  # type: ignore[dict-item]
     """
-    return f"{function}'s {argument} isn't of the type it takes: {reason}. Give it the type {function}'s signature says."
+    return f"{function}'s {argument} isn't of the type it takes: {reason.rstrip('.')}. Give it the type {function}'s signature says."
 
 
 @CALL_PROBLEMS.problem
@@ -768,7 +774,7 @@ def invalid_place(*loc: str | int, text: str) -> str:
     """
     separators = comma_separated(f"'{separator}'" for separator in SEPARATORS)
     return (
-        f"{text!r} isn't a place in the graph. Write it as 'node.name', where neither part is empty or contains "
+        f"'{text}' isn't a place in the graph. Write it as 'node.name', where neither part is empty or contains "
         f"any of {separators}."
     )
 
@@ -808,7 +814,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
         waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
         refused(lambda: waiting.with_answers("upper", True))
     """
-    return f"The id {waiting_id!r} waits on nothing. The run is {status}. run.waiting lists the questions that are waiting."
+    return f"The id '{waiting_id}' waits on nothing. The run is {status}. run.waiting lists the questions that are waiting."
 
 
 @CALL_PROBLEMS.problem
@@ -817,6 +823,8 @@ def run_not_complete(*loc: str | int, status: str, reason: str) -> str:
 
     To fix it, answer what is waiting and call ``resume()``. Or read ``run.results``, which has every node's outputs so
     far.
+
+    It has two wordings. When ``reason`` is empty, the message ends at "so far.", with no space after it.
 
     Args:
         loc: ``"outputs"``.
