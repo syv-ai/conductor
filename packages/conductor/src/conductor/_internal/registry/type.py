@@ -417,9 +417,10 @@ class NodeRegistry[C]:
             NodeDeclarationError: ``duplicate_node_id`` if an id is already here, or comes twice in ``definitions``.
         """
         added: dict[str, NodeDefinition] = {}
-        nodes = ChainMap(added, self._nodes)
         for definition in definitions:
-            held = nodes.get(definition.id)
+            held = self._nodes.get(definition.id)
+            if held is None:
+                held = added.get(definition.id)
             if held is not None:
                 raise NodeDeclarationError(
                     declaration_problems.duplicate_node_id(
@@ -430,7 +431,7 @@ class NodeRegistry[C]:
                     definition.id,
                     version=definition.version,
                 )
-            nodes[definition.id] = with_defaults(
+            added[definition.id] = with_defaults(
                 definition, tags=self._tags, category=self._category, extra=self._extra
             )
         return added
@@ -458,12 +459,14 @@ class NodeRegistry[C]:
         self._node_types = _types_used(nodes.values(), {}, self._named_types)
         self._nodes = nodes
         self._subgraph_graphs = {}
-        present = set(self._categories())
-        self._category_titles = {
-            category: title
-            for category, title in self._category_titles.items()
-            if category in present
-        }
+        # only a registry with category titles has any to drop, so filtering or retitling one without stays as cheap
+        if self._category_titles:
+            present = set(self._categories())
+            self._category_titles = {
+                category: title
+                for category, title in self._category_titles.items()
+                if category in present
+            }
 
     def _not_here(self, node_id: str) -> KeyError:
         return KeyError(
