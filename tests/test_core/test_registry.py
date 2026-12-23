@@ -6,6 +6,7 @@ in gets the registry's defaults, by the same rule. ``replace``, ``remove`` and `
 offered. Looping over a registry gives its definitions.
 """
 
+import copy
 import json
 import logging
 from dataclasses import dataclass
@@ -204,9 +205,33 @@ def test_a_loop_over_a_registry_may_add_to_it_and_sees_the_nodes_there_were_when
     assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
 
 
+def test_a_filter_whose_predicate_adds_to_the_registry_keeps_the_nodes_there_were_when_it_began():
+    registry = NodeRegistry()
+    registry.add(_node("a"), _node("b"))
+
+    kept = registry.filter(lambda definition: registry.add(_node(f"{definition.id}-copy")) is None)
+
+    assert [definition.id for definition in kept] == ["a", "b"]
+    assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
+
+
+def test_a_copy_of_a_registry_and_the_registry_take_later_adds_apart():
+    registry = NodeRegistry()
+    registry.add(_node("a"))
+    copied = copy.copy(registry)
+
+    copied.add(weigh)
+    registry.add(_node("b"))
+
+    assert [definition.id for definition in registry] == ["a", "b"]
+    assert [definition.id for definition in copied] == ["a", "weigh"]
+    assert "text" not in registry.types
+    assert [described.id for described in registry.describe().nodes] == ["a", "b"]
+
+
 @pytest.mark.slow
 def test_ten_thousand_nodes_added_one_at_a_time_take_under_two_seconds():
-    """Each add reads only the node it adds, so the time grows in step with the number of nodes, not faster."""
+    """An add works out the types of only the nodes it is given, not of every node the registry has."""
     import time
 
     nodes = [_node(f"n{index}") for index in range(10_000)]

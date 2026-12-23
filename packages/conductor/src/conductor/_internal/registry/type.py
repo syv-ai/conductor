@@ -168,14 +168,13 @@ class NodeRegistry[C]:
         #: The host's titles for the nodes' categories, by category (``with_titles``). Only for a category a node
         #: here has: ``_set_contents`` drops the rest. Never changed in place either.
         self._category_titles: dict[str, str] = {}
-        #: The nodes, by id, in the order they were added. An add changes it in place, so a copy of the registry
-        #: gets its own, from ``_set_contents``.
+        #: The nodes, by id, in the order they were added. Never changed in place, so a copy may share it.
         self._nodes: dict[str, NodeDefinition] = {}
-        #: The classes the nodes use, by id, in the order the nodes declare them. ``types`` adds the named ones. An
-        #: add changes it in place too.
+        #: The classes the nodes use, by id, in the order the nodes declare them. Never changed in place either.
         self._node_types: dict[str, type] = {}
-        #: The types the host named, whether or not a node uses them.
-        self._named_types: tuple[type, ...] = ()
+        #: The types the host named, whether or not a node uses them, by id, in the order named. Never changed in
+        #: place either.
+        self._named_types: dict[str, type] = {}
         #: Each subgraph's own graph, by id, compiled against this registry. Cleared whenever the nodes change.
         self._subgraph_graphs: dict[str, Graph[C]] = {}
         # adds no nodes, and checks that no two named types have one id
@@ -205,11 +204,8 @@ class NodeRegistry[C]:
         return len(self._nodes)
 
     def __iter__(self) -> Iterator[NodeDefinition]:
-        """Loops over the nodes, in the order they were added.
-
-        It loops over the nodes there are when it starts, so a loop may add nodes to the registry it loops over.
-        """
-        return iter(tuple(self._nodes.values()))
+        """Loops over the nodes, in the order they were added."""
+        return iter(self._nodes.values())
 
     # -- the nodes ---------------------------------------------------------------
 
@@ -257,7 +253,7 @@ class NodeRegistry[C]:
         Raises:
             NodeDeclarationError: ``duplicate_node_id`` if an id is already here. It names where both were declared.
         """
-        self._put(self._added(definitions), self._named_types)
+        self._put(self._added(definitions))
 
     def replace(self, definition: NodeDefinition) -> None:
         """Puts ``definition`` in place of the node with the same id.
@@ -273,7 +269,7 @@ class NodeRegistry[C]:
                 definition, tags=self._tags, category=self._category, extra=self._extra
             ),
         }
-        self._set_contents(nodes, self._named_types)
+        self._set_contents(nodes)
 
     def remove(self, node_id: str) -> None:
         """Takes out the node with the id ``node_id``.
@@ -286,7 +282,7 @@ class NodeRegistry[C]:
         nodes = {
             held_id: definition for held_id, definition in self._nodes.items() if held_id != node_id
         }
-        self._set_contents(nodes, self._named_types)
+        self._set_contents(nodes)
 
     def add_subregistry(self, subregistry: NodeRegistry[C] | NodeRegistry[None]) -> None:
         """Adds every node of ``subregistry``, as ``add`` does, and the types it names.
@@ -322,11 +318,7 @@ class NodeRegistry[C]:
             )
         if subregistry.event_type not in (None, self.event_type):
             raise NodeDeclarationError(declaration_problems.event_type_differs())
-        named = (
-            *self._named_types,
-            *(dtype for dtype in subregistry._named_types if dtype not in self._named_types),
-        )
-        self._put(self._added(subregistry), named)
+        self._put(self._added(subregistry), tuple(subregistry._named_types.values()))
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 
@@ -391,7 +383,7 @@ class NodeRegistry[C]:
             for node_id, definition in self._nodes.items()
         }
         titled = copy.copy(self)
-        titled._set_contents(nodes, self._named_types)
+        titled._set_contents(nodes)
         titled._category_titles = {**self._category_titles, **read.categories}
         return titled
 
@@ -407,7 +399,7 @@ class NodeRegistry[C]:
             for definition in self._nodes.values()
             if predicate(definition)
         }
-        kept._set_contents(nodes, self._named_types)
+        kept._set_contents(nodes)
         return kept
 
     def _categories(self) -> list[str]:
@@ -439,29 +431,28 @@ class NodeRegistry[C]:
             )
         return added
 
-    def _put(self, added: dict[str, NodeDefinition], named_types: tuple[type, ...]) -> None:
-        """Adds ``added``, from ``_added``, and makes ``named_types`` the types the host named.
+    def _put(self, added: dict[str, NodeDefinition], named: tuple[type, ...] = ()) -> None:
+        """Adds ``added``, from ``_added``, and names the types ``named`` too.
 
-        The types are checked before anything changes, so a refused add leaves the registry as it was. Only what is
-        added is read, so each add costs the same however many nodes are here already. Adding never takes away a
-        category, so the categories' titles all stay.
+        The types are checked before anything changes, so a refused add leaves the registry as it was. Only the types
+        of the nodes added are worked out, not those of the nodes here already. Adding never takes away a category,
+        so the categories' titles all stay.
         """
-        node_types = _types_used(added.values(), named_types, self._node_types)
-        self._nodes.update(added)
-        self._node_types.update(node_types)
-        self._named_types = named_types
+        used = _types_used(added.values(), self._node_types, self._named_types)
+        node_types = {**self._node_types, **used}
+        named_types = _named(named, node_types, self._named_types)
+        self._nodes = {**self._nodes, **added}
+        self._node_types, self._named_types = node_types, named_types
         self._subgraph_graphs = {}
 
-    def _set_contents(
-        self, nodes: dict[str, NodeDefinition], named_types: tuple[type, ...]
-    ) -> None:
-        """Replaces what the registry has with ``nodes`` and ``named_types``, and works out its types again.
+    def _set_contents(self, nodes: dict[str, NodeDefinition]) -> None:
+        """Replaces the registry's nodes with ``nodes``, and works out their types again.
 
         A category's title is dropped once no node has the category, so a title never outlives what it titles, as a
         node's titles go with the node.
         """
-        self._node_types = _types_used(nodes.values(), named_types, {})
-        self._nodes, self._named_types = nodes, named_types
+        self._node_types = _types_used(nodes.values(), {}, self._named_types)
+        self._nodes = nodes
         self._subgraph_graphs = {}
         present = set(self._categories())
         self._category_titles = {
@@ -493,8 +484,7 @@ class NodeRegistry[C]:
 
         It is the types there are when it is read: a node added later doesn't show in it.
         """
-        named = _by_id(self._named_types, self._node_types)
-        return MappingProxyType({**self._node_types, **named})
+        return MappingProxyType({**self._node_types, **self._named_types})
 
     def describe(self) -> RegistryDescription:
         """Describes the registry for an editor's palette: every node, every category and every type.
@@ -618,21 +608,39 @@ def _distinct_categories(categories: Iterable[str]) -> list[str]:
 
 
 def _types_used(
-    definitions: Iterable[NodeDefinition], named_types: Iterable[type], held: dict[str, type]
+    definitions: Iterable[NodeDefinition], held: Mapping[str, type], named: Mapping[str, type]
 ) -> dict[str, type]:
     """Returns the classes ``definitions`` use that ``held`` doesn't have yet, by id, in the order they are declared.
 
-    ``held`` is the classes of the nodes a registry has already. The classes are checked in the order a registry's
-    ``types`` lists them: those of the nodes, then ``named_types``.
+    ``held`` is the classes of the nodes a registry has already, and ``named`` the types it names, by id. Each new
+    class is looked up in ``named`` by its id, so the named types aren't walked.
 
     Raises:
-        NodeDeclarationError: ``duplicate_type_id`` if two classes have the same id, among ``held``, the ones
-            ``definitions`` use and ``named_types``.
+        NodeDeclarationError: ``duplicate_type_id`` if two classes have the same id: two the nodes use, or one of
+            those and a named one. A registry lists its named types after its nodes' (``types``), so a clash between
+            two of the nodes' classes is reported first, and then the clash of the type named first.
     """
     used = _by_id(_types_declared_by(definitions), held)
-    # checks the named types and keeps none: one that no node uses is listed after the nodes' (``types``)
-    _by_id(named_types, ChainMap(used, held))
+    clashing = [
+        type_id for type_id, given in used.items() if named.get(type_id, given) is not given
+    ]
+    if clashing:
+        type_id = min(clashing, key=list(named).index)
+        raise _type_clash(type_id, first=used[type_id], second=named[type_id])
     return used
+
+
+def _named(
+    types: tuple[type, ...], node_types: dict[str, type], named: dict[str, type]
+) -> dict[str, type]:
+    """Returns ``named`` with ``types`` named too, by id, each new one after them.
+
+    Raises:
+        NodeDeclarationError: ``duplicate_type_id`` if one of ``types`` has the id of another class, one the nodes
+            use, one already named or one before it in ``types``.
+    """
+    _by_id(types, ChainMap(node_types, named))
+    return {**named, **{Type(given).id: given for given in types}}
 
 
 def _by_id(types: Iterable[type], held: Mapping[str, type]) -> dict[str, type]:
@@ -647,12 +655,17 @@ def _by_id(types: Iterable[type], held: Mapping[str, type]) -> dict[str, type]:
         type_id = Type(given).id
         existing = held[type_id] if type_id in held else by_id.setdefault(type_id, given)
         if existing is not given:
-            raise NodeDeclarationError(
-                declaration_problems.duplicate_type_id(
-                    id=type_id, first=qualified_name(existing), second=qualified_name(given)
-                )
-            )
+            raise _type_clash(type_id, first=existing, second=given)
     return by_id
+
+
+def _type_clash(type_id: str, *, first: type, second: type) -> NodeDeclarationError:
+    """Returns the ``duplicate_type_id`` error for two classes declared with the id ``type_id``."""
+    return NodeDeclarationError(
+        declaration_problems.duplicate_type_id(
+            id=type_id, first=qualified_name(first), second=qualified_name(second)
+        )
+    )
 
 
 def _types_declared_by(definitions: Iterable[NodeDefinition]) -> list[type]:
