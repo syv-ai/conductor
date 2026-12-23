@@ -71,8 +71,8 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
     """The problem, and the problem made again by its kind with one change to its ``ctx`` each time.
 
     The changes meet each case of the rule and each wording: a text with a quote in it, a ``reason`` that ends in a
-    full stop, a number 2 more (so never 1), a list empty, cut to its first item and with a ``None`` item where its type
-    takes one, each key that may be left out given or left out, and all of them left out.
+    full stop, a whole number as 1 and as 2 more, a list empty, cut to its first item and with a ``None`` item where its
+    type takes one, each key that may be left out given or left out, and all of them left out.
 
     A kind takes the keys that are parts of ``loc`` first, by position, and the rest by name, and only one split of
     ``ctx`` fits its signature. The parts of ``loc`` that aren't keys aren't in the message, so they are left out.
@@ -100,7 +100,7 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
         if key == "reason" and isinstance(found, str):
             changed.append({key: f"{found.rstrip('.')}."})
         if isinstance(found, int) and not isinstance(found, bool):
-            changed.append({key: found + 2})
+            changed += [{key: 1}, {key: found + 2}]
         if isinstance(found, list) and found and not isinstance(found[0], dict):
             changed += [{key: []}, {key: found[:1]}]
             if type(None) in typing.get_args(typing.get_args(hint)[0]):
