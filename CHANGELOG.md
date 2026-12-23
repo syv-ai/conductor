@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.11.0]
+
 - **A kind's `sentence`, filled from a problem's `ctx`, is its message, by a rule the reference states (docs, fix).** The reference ("How a sentence is filled", in "Problem and error codes") says how: each `{key}` takes its value as `str` writes it, a list as its items joined by `, ` (`none` when it is empty), and a text with a full stop or a comma right after its field drops the full stops it ends with. In 2.10.0 it said a sentence was "the message" with a field for each value, and a host that filled `unknown_input`'s `{inputs}` with `.format(**ctx)` got `['value', 'factor']`. A few kinds have more than one wording, picked by a key that may be left out or by a value: `type_not_named`, `invalid_answer`, `invalid_record`, `run_not_complete`, `branches_from_different_loops` (a `None` in `series` is written "none (not in a loop)"), `not_json`, `columns_not_aligned` and `run_not_resumable`; `node_error`'s message is the node's own. Each kind's docstring, which its catalogue's page prints, gives every wording. A whole float keeps its `.0`, as Python writes it. Two message fixes make the rule hold for every value of every kind with one wording: 18 kinds that quoted a text with Python's `repr`, such as `answer_stale`'s waiting ids and `invalid_place`'s text, quote it in single quotes, so a text with a quote, a backslash or a newline in it reads as itself; and nine kinds that quoted a `reason` before a full stop or a comma without dropping its own, such as `invalid_argument` and `invalid_pattern`, drop it, as the other `reason`s did, so the message has no `..`. No code, `ctx` key, `ctx` value or `sentence` changes.
 - **`registry.add` no longer works out the types of every node the registry has (fix).** In every 2.x release so far, each add read every port of every node the registry had to work out its types again, so adding nodes one at a time took time that grew with the square of their number: 10,000 single adds took 20 to 40 s. Now an add works out the types of only the nodes it is given. It still copies the registry's table of nodes, which is quick but grows with the registry: 10,000 single adds take 0.25 to 0.3 s and 30,000 about 2 s. `add_subregistry` and `@registry.node` gain alike, and a registry that names many types no longer checks each of them again on every add. Nothing else changes: an add is refused with the same problem, in the same order, and leaves the registry as it was; `registry.types` lists the same types in the same order; and a copy of a registry, a mapping read from it and a loop over it are unchanged by a later add.
 
@@ -897,7 +899,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/syv-ai/conductor/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/syv-ai/conductor/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/syv-ai/conductor/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/syv-ai/conductor/compare/v2.7.0...v2.8.0
