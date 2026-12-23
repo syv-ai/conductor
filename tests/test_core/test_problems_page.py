@@ -20,7 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
-from tests.test_core.sentences import wrong_fills
+from tests.test_core.sentences import gives_its_sentence, wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -33,7 +33,13 @@ _NO_FIX = {"node_error", "compute_hook_failed", "external_failed", "invalid_answ
 _MESSAGE_IS_THE_NODES = {"node_error"}
 #: The kinds with more than one wording, picked by a key that may be left out or by a value. Their sentence is one of
 #: them, and their docstring gives each.
-_SEVERAL_WORDINGS = {"type_not_named", "invalid_answer", "invalid_record", "run_not_complete"}
+_SEVERAL_WORDINGS = {
+    "type_not_named",
+    "invalid_answer",
+    "invalid_record",
+    "run_not_complete",
+    "branches_from_different_loops",
+}
 
 
 def test_every_message_says_what_to_do() -> None:
@@ -97,15 +103,19 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
 ) -> None:
     """A host fills a kind's sentence from ``ctx`` as the reference says, and gets conductor's message.
 
-    A kind with several wordings says so in its docstring instead, which the problems page prints.
+    A kind with several wordings says so in its docstring, which the problems page prints, and its sentence is the
+    wording with no key that may be left out. A node's failure has the node's own message.
     """
-    if kind.code in _SEVERAL_WORDINGS | _MESSAGE_IS_THE_NODES:
-        assert "wording" in (kind.__doc__ or "") or kind.code in _MESSAGE_IS_THE_NODES
-        return
     monkeypatch.chdir(tmp_path)
     made = run_problem_example(kind.code).made
 
-    assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
+    if kind.code in _MESSAGE_IS_THE_NODES:
+        assert kind.sentence == kind().msg
+    elif kind.code in _SEVERAL_WORDINGS:
+        assert "wording" in (kind.__doc__ or "")
+        assert all(gives_its_sentence(kind, problem) for problem in made)
+    else:
+        assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

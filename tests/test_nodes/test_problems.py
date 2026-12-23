@@ -20,7 +20,7 @@ from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
 from pytest import MonkeyPatch
 
-from tests.test_core.sentences import wrong_fills
+from tests.test_core.sentences import gives_its_sentence, wrong_fills
 
 #: The function behind ``NodeError.from_problem`` and ``ExternalError.from_problem``.
 _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
@@ -127,10 +127,12 @@ def test_a_failure_has_a_declared_code_and_the_message_its_kind_writes_from_its_
     kind = KINDS[code]
     assert set(ctx) <= set(kind.ctx_type.__annotations__)
     assert kind(**ctx).msg == message
+    problem = Problem(type=code, msg=message, ctx=ctx)
     if code in _SEVERAL_WORDINGS:
         assert "wording" in (kind.__doc__ or "")
+        assert gives_its_sentence(kind, problem)
     else:
-        assert wrong_fills(kind, Problem(type=code, msg=message, ctx=ctx)) == []
+        assert wrong_fills(kind, problem) == []
 
 
 def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:
