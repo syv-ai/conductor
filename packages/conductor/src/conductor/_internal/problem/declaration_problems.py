@@ -66,7 +66,7 @@ def arriving_on_compute_added_inputs(*, parameter: str) -> str:
         declaration_refused(lambda: node("adds", title="Adds", description="Passes the text on as it is.", compute_added_inputs=added)(adds))
     """
     return (
-        f"the compute_added_inputs parameter {parameter!r} asks for the type arriving on an input, but added inputs are worked out "
+        f"the compute_added_inputs parameter '{parameter}' asks for the type arriving on an input, but added inputs are worked out "
         "before any edge is read. Read the arriving type in compute_outputs instead."
     )
 
@@ -165,7 +165,7 @@ def param_limit_value_invalid(*, limits: str, type: str, reason: str) -> str:
 
         declaration_refused(lambda: node("narrow", title="Narrow", description="Passes the number on as it is.")(narrow))
     """
-    return f"the limits {limits} don't fit {type}: {reason}. Give each limit a value that fits the type."
+    return f"the limits {limits} don't fit {type}: {reason.rstrip('.')}. Give each limit a value that fits the type."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -210,7 +210,7 @@ def choices_invalid(*, type: str, reason: str, errors: list[dict[str, Any]], ins
 
         declaration_refused(lambda: node("pick-moods", title="Pick moods", description="Counts the moods picked.")(pick_moods))
     """
-    return f"the choices in {type} can't be used: {reason}. {instead}"
+    return f"the choices in {type} can't be used: {reason.rstrip('.')}. {instead}"
 
 
 @DECLARATION_PROBLEMS.problem
@@ -567,7 +567,7 @@ def default_invalid(
 
         declaration_refused(lambda: node("counted", title="Counted", description="Passes the number on as it is.")(counted))
     """
-    return f"the default {default} isn't a value of {type} that can be written as JSON: {reason}. Give a default that is."
+    return f"the default {default} isn't a value of {type} that can be written as JSON: {reason.rstrip('.')}. Give a default that is."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -628,7 +628,7 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
         twice.add(upper)
         declaration_refused(lambda: twice.node("upper", title="Uppercase", description="Turns a text into capital letters.")(upper_again))
     """
-    return f"two nodes have the id {id!r}: {first} and {second}. Give one of them another id, or swap the old one for the new one with registry.replace(...)."
+    return f"two nodes have the id '{id}': {first} and {second}. Give one of them another id, or swap the old one for the new one with registry.replace(...)."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -658,7 +658,7 @@ def duplicate_type_id(*, id: str, first: str, second: str) -> str:
         declaration_refused(lambda: NodeRegistry(types=[Amount, Price]))
     """
     return (
-        f"the type id {id!r} is declared by both {first} and {second}. Give one of them another id."
+        f"the type id '{id}' is declared by both {first} and {second}. Give one of them another id."
     )
 
 
@@ -706,7 +706,7 @@ def hook_parameter_unknown(*, hook: str, parameter: str, inputs: list[str]) -> s
 
         declaration_refused(lambda: node("named", title="Named", description="Gives one answer per label.", compute_outputs=from_names)(named))
     """
-    return f"the {hook} parameter {parameter!r} isn't an input of the node. Its inputs are {comma_separated(inputs)}."
+    return f"the {hook} parameter '{parameter}' isn't an input of the node. Its inputs are {comma_separated(inputs)}."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -732,7 +732,7 @@ def hook_parameter_not_by_name(*, hook: str, parameter: str) -> str:
 
         declaration_refused(lambda: node("starred", title="Starred", description="Gives one answer per label.", compute_outputs=from_any)(starred))
     """
-    return f"the {hook} parameter {parameter!r} can't be passed by name, and a hook gets each input by name. Make it a plain parameter named after an input."
+    return f"the {hook} parameter '{parameter}' can't be passed by name, and a hook gets each input by name. Make it a plain parameter named after an input."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -840,9 +840,7 @@ def invalid_declaration_argument(
 
         declaration_refused(lambda: host_type("parcel", title="Parcel")(Parcel))
     """
-    return (
-        f"{declared_with} can't take its arguments: {reason}. Fix each argument as its fault says."
-    )
+    return f"{declared_with} can't take its arguments: {reason.rstrip('.')}. Fix each argument as its fault says."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1111,7 +1109,7 @@ def replaces_another_node(*, declared_with: str, id: str, replaces: str) -> str:
 
         declaration_refused(lambda: node("lower", title="Lower", description="Turns a text into small letters.", replaces=upper)(lower))
     """
-    return f"{declared_with}({id!r}) replaces {replaces}, which is another node. A node only replaces an earlier version of itself, with the same id."
+    return f"{declared_with}('{id}') replaces {replaces}, which is another node. A node only replaces an earlier version of itself, with the same id."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1133,7 +1131,7 @@ def type_declaration_not_on_a_class(*, id: str, given: str) -> str:
 
         declaration_refused(lambda: host_type("address", title="Address")(Address))
     """
-    return f"@host_type({id!r}) goes above a class, and {given} isn't one it can name. A TypedDict is read by its fields, and needs no declaration."
+    return f"@host_type('{id}') goes above a class, and {given} isn't one it can name. A TypedDict is read by its fields, and needs no declaration."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1152,7 +1150,7 @@ def type_declaration_not_writable(*, id: str, cls: str) -> str:
 
         declaration_refused(lambda: host_type("ordered", title="Ordered mapping")(OrderedDict))
     """
-    return f"@host_type({id!r}) can't declare {cls}, since Python doesn't let anyone change that class. Put the value in a class of your own, and declare that."
+    return f"@host_type('{id}') can't declare {cls}, since Python doesn't let anyone change that class. Put the value in a class of your own, and declare that."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1222,7 +1220,7 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
 
         declaration_refused(lambda: node("scores", title="Scores", description="Reads the scores in a text.")(scores))
     """
-    return f"in column '{column}' of the row type {row}, a table doesn't keep {cell} as it is: {reason}. Give the column a type a table keeps, such as a model whose fields are all required."
+    return f"in column '{column}' of the row type {row}, a table doesn't keep {cell} as it is: {reason.rstrip('.')}. Give the column a type a table keeps, such as a model whose fields are all required."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1521,7 +1519,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
         declaration_refused(lambda: node("attachment-size", title="Attachment size", description="Measures a file.")(attachment_size))
     """
     return (
-        f"{cls} reads and writes its field {field!r} as text, and conductor carries bytes as base64 text. "
+        f"{cls} reads and writes its field '{field}' as text, and conductor carries bytes as base64 text. "
         f"Build the config of {cls} from conductor.JSON_CONFIG, as ConfigDict(**JSON_CONFIG, ...)."
     )
 
@@ -1546,7 +1544,7 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
         declaration_refused(lambda: host_type("plain", title="Plain")(Plain))
     """
     return (
-        f"@host_type({id!r}) can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a frozen pydantic model or a "
+        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a frozen pydantic model or a "
         "frozen dataclass, with @host_type above @dataclass(frozen=True), or give it its own __get_pydantic_core_schema__."
     )
 
@@ -1562,6 +1560,9 @@ def type_not_named(
 
     To fix it, write ``@host_type`` above the class. The message suggests an id and a title made from the class's
     name, such as ``@host_type("invoice-line", title="Invoice line")`` for ``InvoiceLine``.
+
+    It has two wordings. With ``parent``, the message goes on: "{parent} is declared, but a subclass doesn't inherit
+    its declaration." The kind's ``sentence`` is its wording without ``parent``.
 
     Args:
         cls: The class, by its module and name.
@@ -1730,7 +1731,7 @@ def upgrade_renames_collide(*, onto: str, old: list[str]) -> str:
         declaration_refused(lambda: node("glue", title="Glue", description="Glues two texts.", replaces=glue_v1, upgrade=Upgrade(renamed_inputs={"a": "b"}))(glue))
     """
     return (
-        f"the Upgrade gives the input {onto!r} what each of the old inputs {comma_separated(old)} got, so a graph "
+        f"the Upgrade gives the input '{onto}' what each of the old inputs {comma_separated(old)} got, so a graph "
         "upgraded by it would lose all but one. Rename one of them elsewhere, or join them in a rewrite."
     )
 
@@ -1782,7 +1783,7 @@ def upgrade_without_replaces(*, declared_with: str, id: str) -> str:
 
         declaration_refused(lambda: node("hi", title="Hi", description="Says hi to a person.", upgrade=Upgrade(renamed_inputs={"name": "first"}))(hi))
     """
-    return f"{declared_with}({id!r}) has an upgrade= but no replaces=. Name the version it upgrades from with replaces=."
+    return f"{declared_with}('{id}') has an upgrade= but no replaces=. Name the version it upgrades from with replaces=."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1827,7 +1828,7 @@ def version_not_after(*, declared_with: str, id: str, version: int, replaced: in
 
         declaration_refused(lambda: node("greeting", title="Greeting", description="Says hello to a person.", replaces=greeting_v1, version=1)(greeting_again))
     """
-    return f"{declared_with}({id!r}) is version {version}, which isn't after version {replaced}, the one it replaces. Leave version= out, or give a number above {replaced}."
+    return f"{declared_with}('{id}') is version {version}, which isn't after version {replaced}, the one it replaces. Leave version= out, or give a number above {replaced}."
 
 
 @DECLARATION_PROBLEMS.problem
