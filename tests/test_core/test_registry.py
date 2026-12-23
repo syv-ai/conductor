@@ -6,6 +6,7 @@ in gets the registry's defaults, by the same rule. ``replace``, ``remove`` and `
 offered. Looping over a registry gives its definitions.
 """
 
+import copy
 import json
 import logging
 from dataclasses import dataclass
@@ -189,6 +190,56 @@ def test_a_refused_add_adds_none_of_the_nodes_it_was_given():
         registry.add(_node("fresh"), _node("taken"))
 
     assert "fresh" not in registry
+
+
+def test_a_loop_over_a_registry_may_add_to_it_and_sees_the_nodes_there_were_when_it_began():
+    registry = NodeRegistry()
+    registry.add(_node("a"), _node("b"))
+
+    seen = []
+    for definition in registry:
+        seen.append(definition.id)
+        registry.add(_node(f"{definition.id}-copy"))
+
+    assert seen == ["a", "b"]
+    assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
+
+
+def test_a_filter_whose_predicate_adds_to_the_registry_keeps_the_nodes_there_were_when_it_began():
+    registry = NodeRegistry()
+    registry.add(_node("a"), _node("b"))
+
+    kept = registry.filter(lambda definition: registry.add(_node(f"{definition.id}-copy")) is None)
+
+    assert [definition.id for definition in kept] == ["a", "b"]
+    assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
+
+
+def test_a_copy_of_a_registry_and_the_registry_take_later_adds_apart():
+    registry = NodeRegistry()
+    registry.add(_node("a"))
+    copied = copy.copy(registry)
+
+    copied.add(weigh)
+    registry.add(_node("b"))
+
+    assert [definition.id for definition in registry] == ["a", "b"]
+    assert [definition.id for definition in copied] == ["a", "weigh"]
+    assert "text" not in registry.types
+    assert [described.id for described in registry.describe().nodes] == ["a", "b"]
+
+
+@pytest.mark.slow
+def test_ten_thousand_nodes_added_one_at_a_time_take_under_two_seconds():
+    """An add works out the types of only the nodes it is given, not of every node the registry has."""
+    import time
+
+    nodes = [_node(f"n{index}") for index in range(10_000)]
+    registry = NodeRegistry()
+    started = time.monotonic()
+    for definition in nodes:
+        registry.add(definition)
+    assert time.monotonic() - started < 2 and len(registry) == 10_000
 
 
 def test_replace_puts_a_node_in_place_of_the_one_under_its_id():
@@ -412,6 +463,15 @@ def test_a_subregistrys_named_types_come_along():
     top.add_subregistry(NodeRegistry(types=[Money]))
 
     assert top.types == {"money": Money}
+
+
+def test_a_generic_or_a_union_both_registries_name_is_listed_once_when_they_join():
+    """Each ``list[int]`` written is a new object, so the two registries name equal types, not the same object."""
+    registry = NodeRegistry(types=[list[int], int | str])
+
+    registry.add_subregistry(NodeRegistry(types=[list[int], int | str]))
+
+    assert list(registry.types) == ["list[int]", "int | str"]
 
 
 def test_a_registry_per_request_leaves_the_shared_one_as_it_was():
@@ -799,6 +859,40 @@ def test_a_subclass_that_declares_its_parents_id_cannot_sit_beside_its_parent():
 
     assert raised.value.problems[0].type == "duplicate_type_id"
     assert dict(registry.types) == {"text": Text}
+
+
+def test_the_types_list_the_ones_the_nodes_use_first_and_then_the_named_ones_whenever_a_node_is_added():
+    @node("count", title="Count", description="For a test.")
+    def count(weight: Number) -> int:
+        return int(weight)
+
+    registry = NodeRegistry(types=[Text, Number])
+    before = registry.types
+
+    registry.add(count)
+
+    assert list(registry.types) == ["number", "int", "text"]
+    assert list(before) == ["text", "number"]
+
+
+def test_a_type_clash_with_a_named_type_no_node_uses_names_the_nodes_class_first():
+    @node("whisper", title="Whisper", description="For a test.")
+    def whisper(text: AnotherText) -> str:
+        return text.lower()
+
+    registry = NodeRegistry(types=[Text])
+
+    with pytest.raises(NodeDeclarationError) as raised:
+        registry.add(whisper)
+
+    problem = raised.value.problems[0]
+    assert problem.type == "duplicate_type_id"
+    assert problem.ctx == {
+        "id": "text",
+        "first": f"{AnotherText.__module__}.AnotherText",
+        "second": f"{Text.__module__}.Text",
+    }
+    assert "whisper" not in registry
 
 
 def test_the_types_are_read_only_and_filter_keeps_the_named_ones():
