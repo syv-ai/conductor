@@ -465,6 +465,15 @@ def test_a_subregistrys_named_types_come_along():
     assert top.types == {"money": Money}
 
 
+def test_a_generic_or_a_union_both_registries_name_is_listed_once_when_they_join():
+    """Each ``list[int]`` written is a new object, so the two registries name equal types, not the same object."""
+    registry = NodeRegistry(types=[list[int], int | str])
+
+    registry.add_subregistry(NodeRegistry(types=[list[int], int | str]))
+
+    assert list(registry.types) == ["list[int]", "int | str"]
+
+
 def test_a_registry_per_request_leaves_the_shared_one_as_it_was():
     shared = NodeRegistry()
     shared.add(_node("built-in"))

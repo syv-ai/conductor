@@ -318,7 +318,11 @@ class NodeRegistry[C]:
             )
         if subregistry.event_type not in (None, self.event_type):
             raise NodeDeclarationError(declaration_problems.event_type_differs())
-        self._put(self._added(subregistry), tuple(subregistry._named_types.values()))
+        # by equality, not identity: each ``list[int]`` or ``int | str`` written is a new object, and an equal one
+        # named here already is the same type
+        held = self._named_types.values()
+        named = tuple(dtype for dtype in subregistry._named_types.values() if dtype not in held)
+        self._put(self._added(subregistry), named)
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 
