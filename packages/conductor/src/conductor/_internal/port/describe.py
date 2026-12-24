@@ -67,8 +67,9 @@ class PortDescription(ConductorModel):
             columns.
         type_variables: The names of the type variables the hint leaves open, for an edge to fill in. Two ports
             that share a name have the same type once it is filled in.
-        json_schema: The JSON schema of one value, the same value ``type`` names. A table's schema lists its
-            columns. A port with ``choices`` has their ids as its ``enum``.
+        json_schema: The JSON schema of one value, the same value ``type`` names. A table's schema says
+            what each of its columns holds. A port with ``choices`` has their ids as its ``enum``. A limit JSON Schema
+            has no keyword for, such as the first date allowed, is in its ``x-limits``.
         required: Whether the port can't be left out. An input with no default is required. So is an output an
             answer must give: ``-> str`` is required, while ``-> str | None`` may be left out and is then ``None``.
         default: The value an editor starts the port with, as JSON, which the port also gets when it is left out
