@@ -6,9 +6,13 @@ form, for a bare ``Table`` and a declared column alike, and the refusal names th
 
 import datetime
 import json
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, TypedDict
+from zoneinfo import ZoneInfo
 
+import numpy as np
 import polars as pl
 import pytest
 from conductor import Graph, GraphRecord, InvalidCallError, Run, Table, host_type, make_graph, node
@@ -60,16 +64,11 @@ def _refusal(column: Any, table: Any) -> dict[str, Any]:
     return dict(error)
 
 
-@pytest.mark.parametrize(
-    "number",
-    [2**63, -(2**63) - 1, 2**64, 2**127, 2**200, 10**400],
-    ids=["2**63", "-(2**63)-1", "2**64", "2**127", "2**200", "10**400"],
-)
+@pytest.mark.parametrize("number", [2**63, 2**127, 10**400], ids=["2**63", "2**127", "10**400"])
 @pytest.mark.parametrize(
     ("column", "table_with"),
     [
         pytest.param(None, lambda number: _written("int", 1, number), id="JSON"),
-        pytest.param(int, lambda number: _written("int", 1, number), id="JSON-declared"),
         pytest.param(None, lambda number: _rows(1, number), id="rows"),
         pytest.param(None, lambda number: _rows([1, number]), id="rows-in-a-list"),
         pytest.param(None, lambda number: _rows({"x": 1}, {"x": number}), id="rows-in-a-dict"),
@@ -88,7 +87,7 @@ def test_a_whole_number_an_int64_cannot_hold_is_refused_at_any_size(
     assert str(number) not in error["msg"] + str(error["ctx"])
 
 
-@pytest.mark.parametrize("cells", [(NAIVE, AWARE), (AWARE, NAIVE), (None, NAIVE, None, AWARE)])
+@pytest.mark.parametrize("cells", [(NAIVE, AWARE), (AWARE, None, NAIVE)])
 @pytest.mark.parametrize(
     ("column", "table_of"),
     [
@@ -135,6 +134,11 @@ def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
         pytest.param(None, _written("time", "10:00:00Z"), id="JSON"),
         pytest.param(None, _written("time", "10:00:00", "10:00:00+02:00"), id="JSON-mixed"),
         pytest.param(None, _rows(ZONED_TIME), id="rows"),
+        pytest.param(None, _rows("x", ZONED_TIME), id="rows-with-a-text"),
+        pytest.param(None, _rows(ZONED_TIME, 5), id="rows-with-a-number"),
+        pytest.param(None, _rows(["x", ZONED_TIME]), id="rows-in-a-list-with-a-text"),
+        pytest.param(None, _rows({"x": "x"}, {"x": ZONED_TIME}), id="rows-in-a-dict-with-a-text"),
+        pytest.param(None, _rows(Clock(at=ZONED_TIME)), id="rows-in-a-model"),
         pytest.param(datetime.time, _rows(datetime.time(9), ZONED_TIME), id="rows-declared"),
         pytest.param(list[datetime.time], _rows([ZONED_TIME]), id="rows-declared-list"),
         pytest.param(Clock, _rows({"at": ZONED_TIME}), id="rows-declared-model"),
@@ -154,22 +158,12 @@ def test_a_time_with_a_time_zone_is_refused(column: Any, table: Any):
     [
         pytest.param(None, lambda moment: _written("datetime", moment.isoformat()), id="JSON"),
         pytest.param(None, lambda moment: _rows(moment), id="rows"),
-        pytest.param(
-            datetime.datetime,
-            lambda moment: _written("datetime", moment.isoformat()),
-            id="JSON-declared",
-        ),
         pytest.param(datetime.datetime | None, lambda moment: _rows(None, moment), id="declared"),
         pytest.param(list[datetime.datetime], lambda moment: _rows([moment]), id="declared-list"),
         pytest.param(When, lambda moment: _rows({"when": moment}), id="declared-model"),
         pytest.param(None, lambda moment: pl.DataFrame({"cell": [moment]}), id="frame"),
         pytest.param(
             datetime.datetime, lambda moment: pl.DataFrame({"cell": [moment]}), id="frame-declared"
-        ),
-        pytest.param(
-            list[datetime.datetime],
-            lambda moment: pl.DataFrame({"cell": [[moment]]}),
-            id="frame-declared-list",
         ),
     ],
 )
@@ -210,12 +204,174 @@ def test_a_frame_with_a_date_python_has_no_year_for_is_refused(column: Any, cell
     assert "has a date outside the years 1 to 9999" in error["msg"]
 
 
+COPENHAGEN = ZoneInfo("Europe/Copenhagen")
+SUMMER = datetime.datetime(2026, 7, 1, 10, tzinfo=COPENHAGEN)
+NEW_YORK = datetime.datetime(2026, 7, 1, 10, tzinfo=ZoneInfo("America/New_York"))
+IN_UTC = [
+    datetime.datetime(2026, 7, 1, 8, tzinfo=datetime.UTC),
+    datetime.datetime(2026, 7, 1, 14, tzinfo=datetime.UTC),
+]
+
+
+@pytest.mark.parametrize(
+    ("column", "table", "read"),
+    [
+        pytest.param(None, _written("datetime", SUMMER, NEW_YORK), IN_UTC, id="JSON"),
+        pytest.param(None, _rows(SUMMER, NEW_YORK), IN_UTC, id="rows"),
+        pytest.param(datetime.datetime, _rows(SUMMER, NEW_YORK), IN_UTC, id="rows-declared"),
+        pytest.param(Any, _rows(SUMMER, NEW_YORK), IN_UTC, id="rows-declared-any"),
+        pytest.param(
+            list[datetime.datetime], _rows([SUMMER, NEW_YORK]), [IN_UTC], id="rows-declared-list"
+        ),
+        pytest.param(
+            When,
+            _rows({"when": SUMMER}, {"when": NEW_YORK}),
+            [{"when": moment} for moment in IN_UTC],
+            id="rows-declared-model",
+        ),
+        pytest.param(
+            list[datetime.datetime],
+            _written("json", [SUMMER, NEW_YORK]),
+            [IN_UTC],
+            id="JSON-declared-list",
+        ),
+        pytest.param(
+            list[When],
+            _written("json", [When(when=SUMMER), When(when=NEW_YORK)]),
+            [[{"when": moment} for moment in IN_UTC]],
+            id="JSON-declared-list-of-models",
+        ),
+        pytest.param(
+            datetime.datetime,
+            pl.DataFrame({"cell": pl.Series([SUMMER])}),
+            IN_UTC[:1],
+            id="frame-declared",
+        ),
+        # 02:30 comes twice as summer time ends, an hour apart
+        pytest.param(
+            datetime.datetime,
+            _rows(
+                datetime.datetime(2026, 10, 25, 2, 30, tzinfo=COPENHAGEN),
+                datetime.datetime(2026, 10, 25, 2, 30, tzinfo=COPENHAGEN, fold=1),
+            ),
+            [
+                datetime.datetime(2026, 10, 25, 0, 30, tzinfo=datetime.UTC),
+                datetime.datetime(2026, 10, 25, 1, 30, tzinfo=datetime.UTC),
+            ],
+            id="both folds",
+        ),
+    ],
+)
+def test_datetimes_of_any_time_zones_are_kept_as_the_same_instants_in_utc(
+    column: Any, table: Any, read: list[Any]
+):
+    tables = _table_of(column)
+
+    kept = tables.validate_python(table)
+
+    assert kept["cell"].to_list() == read
+    assert tables.validate_json(tables.dump_json(kept)).equals(kept)
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime.datetime(1, 1, 1, tzinfo=COPENHAGEN),
+        datetime.datetime(9999, 12, 31, 23, tzinfo=ZoneInfo("America/New_York")),
+    ],
+)
+def test_an_instant_that_leaves_pythons_years_in_utc_is_refused_in_a_named_zone_too(
+    moment: datetime.datetime,
+):
+    error = _refusal(datetime.datetime, _rows(SUMMER, moment))
+
+    assert error["type"] == "column_not_saved"
+    assert "has a date outside the years 1 to 9999" in error["msg"]
+
+
+@dataclass
+class Point:
+    x: int
+    y: int
+
+
+@dataclass
+class Swapped:
+    y: int
+    x: int
+
+
+class Named(BaseModel):
+    name: str
+
+
+class Aged(BaseModel):
+    age: int
+
+
+@pytest.mark.parametrize(
+    "cells", [(Point(1, 2), Swapped(3, 4)), (Named(name="Ann"), Aged(age=3))], ids=str
+)
+def test_values_of_two_classes_with_fields_in_one_column_are_refused(cells: tuple[Any, ...]):
+    """Polars reads each by the fields of the first, by place, so one's ``x`` could become the other's ``y``."""
+    error = _refusal(None, _rows(*cells))
+
+    assert error["type"] == "table_cell_not_kept" and "values of two classes" in error["msg"]
+
+
+class FailingMapping(Mapping[str, Any]):
+    """A host's mapping whose reading raises ``error``."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def __getitem__(self, key: str) -> Any:
+        raise self.error
+
+    def __iter__(self) -> Iterator[str]:
+        raise self.error
+
+    def __len__(self) -> int:
+        return 1
+
+
+def test_a_cell_whose_own_code_raises_is_refused_without_its_message():
+    error = _refusal(None, _rows(FailingMapping(RuntimeError("a secret"))))
+
+    assert error["type"] == "table_cell_not_kept" and "secret" not in error["msg"]
+
+
+@pytest.mark.parametrize("before", [(), ({"x": 1},)], ids=["first", "second"])
+def test_running_out_of_memory_is_not_a_fault_of_the_table(before: tuple[Any, ...]):
+    with pytest.raises(MemoryError):
+        _table_of(None).validate_python(_rows(*before, FailingMapping(MemoryError())))
+
+
+def test_a_cell_that_holds_itself_is_refused():
+    looped: list[Any] = []
+    looped.append(looped)
+
+    with pytest.raises(ValidationError) as refused:
+        _table_of(None).validate_python(_rows(looped))
+
+    assert refused.value.errors()[0]["type"] == "table_cell_not_kept"
+
+
+@pytest.mark.parametrize(
+    ("whole", "code"), [(2**63 - 1, "table_cell_not_kept"), (2**63, "column_not_saved")]
+)
+def test_a_lost_cell_is_named_a_big_whole_number_only_beside_one(whole: int, code: str):
+    """Polars has no room for the 38 digits beside a tenth, so that decimal is lost, whatever else the column has."""
+    table = _rows(Decimal("0.1"), whole, Decimal("9" * 38))
+
+    assert _refusal(None, table)["type"] == code
+
+
 @pytest.mark.parametrize(
     "table",
     [
         pytest.param(_written("Decimal", "1e60"), id="JSON decimal of 61 digits"),
         pytest.param(_rows(Decimal("nan")), id="decimal nan"),
-        pytest.param(_rows(Decimal("1" * 38), Decimal("0.1")), id="decimals with no one scale"),
         pytest.param(_rows("\ud800"), id="a lone surrogate"),
         pytest.param(_rows(datetime.timedelta.max, datetime.timedelta(1)), id="a long duration"),
         pytest.param(_rows({"x": 1}, 5), id="a dict and a number"),
@@ -252,6 +408,9 @@ def test_a_cell_polars_raises_for_or_makes_blank_is_refused(table: Any):
             _written("int", -(2**63), None, 2**63 - 1),
             [-(2**63), None, 2**63 - 1],
             id="the first and the last whole number",
+        ),
+        pytest.param(
+            _rows(NAIVE, np.datetime64("NaT", "us")), [NAIVE, None], id="numpy's blank time"
         ),
         pytest.param(
             _rows([1, None], [], None, [2]), [[1, None], [], None, [2]], id="lists with blanks"

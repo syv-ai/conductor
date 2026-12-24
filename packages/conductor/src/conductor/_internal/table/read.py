@@ -55,12 +55,14 @@ from conductor._internal.types import (
 )
 
 from .cells import (
+    OUT_OF_YEARS,
     TOO_BIG_FOR_INT64,
     cell_not_kept,
     cell_type,
     column_dtype,
     column_of,
     kept_column,
+    polars_column,
 )
 from .write import CELLS, WORDS, WRITTEN_TABLE, written_table
 
@@ -94,15 +96,22 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
         ) from None
 
 
-def _frame_written(table: Mapping[str, list[dict[str, Any]]]) -> pl.DataFrame:
+def _frame_written(
+    table: Mapping[str, list[dict[str, Any]]], make: Callable[..., pl.Series]
+) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
     Each column is made as a column of rows is (``column_of``), of cells of the type its ``type`` word names. A
     column written as ``json`` says nothing of its cells, so it gets the type polars picks for them: ``1`` and
     ``2.5`` become floats.
+
+    Args:
+        table: The table's JSON.
+        make: What makes each column: ``column_of`` where a row type reads the columns, which can read a column of
+            Python objects by each object's class, and ``polars_column`` for a bare table.
     """
     return _frame_of(
-        column_of(column["name"], column["values"], cell_type(WORDS[column["type"]]))
+        make(column["name"], column["values"], cell_type(WORDS[column["type"]]))
         for column in table["columns"]
     )
 
@@ -270,7 +279,7 @@ def _out_of_years(column: pl.Series) -> str | None:
         if _any_out_of_years(dates) or (
             zoned and _any_out_of_years(dates.dt.replace_time_zone(None))
         ):
-            return "has a date outside the years 1 to 9999 (a time with a time zone is counted in UTC), which Python can't hold"
+            return OUT_OF_YEARS
     return None
 
 
@@ -746,7 +755,7 @@ def _table_schemas(
         frame = _frame_of(
             kept_column(name, [one.get(name) for one in rows], cell_types[name])
             if declared
-            else column_of(name, [one.get(name) for one in rows], cell_type(Any))
+            else polars_column(name, [one.get(name) for one in rows], cell_type(Any))
             for name in names
         )
         return frame, {}
@@ -880,7 +889,10 @@ def _table_schemas(
             functools.partial(from_frame, given=given), columns_given
         )
 
-    written = core_schema.no_info_after_validator_function(_frame_written, WRITTEN_TABLE)
+    written = core_schema.no_info_after_validator_function(
+        functools.partial(_frame_written, make=column_of if declared else polars_column),
+        WRITTEN_TABLE,
+    )
     rows = core_schema.list_schema(one_row)
 
     def with_cells(rows_form: CoreSchema) -> CoreSchema:
