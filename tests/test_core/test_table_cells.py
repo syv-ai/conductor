@@ -27,12 +27,12 @@ ZONED_TIME = datetime.time(10, tzinfo=datetime.UTC)
 
 
 @host_type("when", title="When")
-class When(BaseModel):
+class When(BaseModel, frozen=True):
     when: datetime.datetime
 
 
 @host_type("clock", title="Clock")
-class Clock(BaseModel):
+class Clock(BaseModel, frozen=True):
     at: datetime.time
 
 
