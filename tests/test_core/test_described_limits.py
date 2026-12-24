@@ -20,6 +20,7 @@ from pydantic import (
     AllowInfNan,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     FiniteFloat,
@@ -30,11 +31,13 @@ from pydantic import (
     RedisDsn,
     StringConstraints,
     TypeAdapter,
+    WithJsonSchema,
     condecimal,
 )
 from pydantic_core import CoreSchema, core_schema
 
 DAY = dt.date(2026, 1, 1)
+AN_HOUR_AHEAD = dt.timezone(dt.timedelta(hours=1))
 FROM_DAY = Annotated[dt.date, Param(ge=DAY)]
 FROM_DAY_SCHEMA = {"type": "string", "format": "date", "x-limits": {"ge": "2026-01-01"}}
 
@@ -135,13 +138,12 @@ def test_a_decimals_limit_is_said_once():
 
 def test_a_bound_with_a_time_zone_is_written_in_utc():
     """Python counts two values of one moment equal, so either may be the bound a hint keeps."""
-    an_hour_ahead = dt.timezone(dt.timedelta(hours=1))
     # no other test bounds a hint by this moment, whose hint would then be kept for this one
-    one_in_the_morning = dt.datetime(2026, 3, 1, 1, tzinfo=an_hour_ahead)
+    one_in_the_morning = dt.datetime(2026, 3, 1, 1, tzinfo=AN_HOUR_AHEAD)
     assert schema_of(Annotated[dt.datetime, Param(ge=one_in_the_morning)])["x-limits"] == {
         "ge": "2026-03-01T00:00:00Z"
     }
-    first_of_all = dt.datetime.min.replace(tzinfo=an_hour_ahead)  # in UTC it is before year 1
+    first_of_all = dt.datetime.min.replace(tzinfo=AN_HOUR_AHEAD)  # in UTC it is before year 1
     assert schema_of(Annotated[dt.datetime, Param(ge=first_of_all)])["x-limits"] == {
         "ge": "0001-01-01T00:00:00+01:00"
     }
@@ -188,11 +190,113 @@ def test_a_hosts_own_schema_is_kept_as_it_is_and_sees_no_key_of_conductors():
 
     described = node("take", title="Take", description="Takes a day.")(take).describe()
     assert described.inputs[0].json_schema == {
-        "anyOf": ({"type": "string", "format": "date"}, {"type": "null"}),
-        "x-handed": ["format", "type"],
+        "anyOf": (FROM_DAY_SCHEMA, {"type": "null"}),
+        "x-handed": ["format", "type", "x-limits"],
         "x-names": {1: "one"},
         "x-limits": {"ge": "2026-01-01"},
     }
+
+
+def host_class(name: str, schema: Any, described: Any = None) -> Any:
+    """Returns a host's class checked by the core ``schema``, whose JSON schema is what ``described`` gives, if any."""
+
+    class Host:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            return schema
+
+        if described is not None:
+
+            @classmethod
+            def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> dict[str, Any]:
+                return described(handler)
+
+    Host.__name__ = Host.__qualname__ = name
+    return host_type(name.lower(), title=name)(Host)
+
+
+@pytest.mark.parametrize(
+    ("handed", "limits"),
+    [
+        (core_schema.date_schema(ge=DAY), {"ge": "2026-01-01"}),
+        (core_schema.bytes_schema(max_length=4), {"max_length": 4}),
+        (
+            core_schema.str_schema(pattern=re.compile("^a", re.IGNORECASE)),
+            {"pattern": "^a", "pattern_flags": "i"},
+        ),
+    ],
+)
+def test_a_limit_in_the_core_schema_a_host_describes_its_class_by_is_shown(handed, limits):
+    checked = core_schema.no_info_plain_validator_function(
+        str, serialization=core_schema.to_string_ser_schema()
+    )
+    described = host_class("Handed", checked, lambda handler: handler(handed))
+    assert schema_of(described)["x-limits"] == limits
+
+
+def test_a_validator_that_names_an_input_type_is_described_by_that_types_limits_alone():
+    from_a_number = BeforeValidator(dt.date.fromordinal, json_schema_input_type=int)
+    assert schema_of(Annotated[dt.date, Param(ge=DAY), from_a_number]) == {"type": "integer"}
+
+    a_moment = Annotated[dt.datetime, Field(le=dt.datetime(2030, 1, 1))]
+    from_a_moment = BeforeValidator(dt.datetime.date, json_schema_input_type=a_moment)
+    assert schema_of(Annotated[dt.date, Param(ge=DAY), from_a_moment])["x-limits"] == {
+        "le": "2030-01-01T00:00:00"
+    }
+
+
+@host_type("letter", title="Letter")
+class Letter(BaseModel):
+    """A text given as bytes, whose length counts its characters and not the base64 text's."""
+
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+    body: Annotated[
+        str, BeforeValidator(bytes.decode, json_schema_input_type=bytes), Field(max_length=4)
+    ]
+
+
+def test_a_limit_after_a_validator_that_names_an_input_type_is_not_put_on_that_type():
+    assert schema_of(Letter)["properties"]["body"] == {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "title": "Body",
+    }
+
+
+def test_a_hosts_keys_in_x_limits_are_text_beside_conductors():
+    noted = WithJsonSchema({"type": "string", "x-limits": {1: "first", None: "no day"}})
+    assert schema_of(Annotated[dt.date, Param(ge=DAY), noted])["x-limits"] == {
+        "1": "first",
+        "None": "no day",
+        "ge": "2026-01-01",
+    }
+
+
+BOUND, OTHER = core_schema.date_schema(ge=DAY), core_schema.date_schema(ge=dt.date(2020, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        core_schema.json_or_python_schema(json_schema=BOUND, python_schema=OTHER),
+        core_schema.lax_or_strict_schema(lax_schema=BOUND, strict_schema=OTHER),
+        core_schema.lax_or_strict_schema(lax_schema=OTHER, strict_schema=BOUND, strict=True),
+        core_schema.chain_schema([BOUND, OTHER]),
+        core_schema.with_default_schema(BOUND, default=DAY),
+    ],
+    ids=["json-or-python", "lax-or-strict", "strict", "chain", "default"],
+)
+def test_the_limit_of_the_side_pydantic_describes_shows_beside_a_hosts_x_limits(schema):
+    """The host's ``x-limits`` is on the field, around the schema that holds the limit."""
+
+    class Held(BaseModel):
+        model_config = ConfigDict(frozen=True)
+
+        day: host_class("Sided", schema) = Field(json_schema_extra={"x-limits": {"mine": 1}})
+
+    held = schema_of(host_type("held", title="Held")(Held))
+    assert held["properties"]["day"]["x-limits"] == {"mine": 1, "ge": "2026-01-01"}
 
 
 @host_type("scan", title="Scan")
@@ -205,6 +309,13 @@ class Scan(BaseModel):
     pages: Annotated[dict[str, int], AfterValidator(dict), Field(max_length=4)]
     notes: Annotated[list[str], AfterValidator(list), Field(max_length=4)]
     name: Annotated[str, AfterValidator(str.strip), Field(max_length=4)]
+    page: Annotated[HttpUrl, Field(max_length=20)]
+    # no other test bounds a hint by this moment, as the UTC test says
+    at: Annotated[
+        dt.datetime,
+        AfterValidator(dt.datetime.astimezone),
+        Field(ge=dt.datetime(2026, 5, 1, 1, tzinfo=AN_HOUR_AHEAD)),
+    ]
 
 
 def test_a_length_after_a_validator_has_a_keyword_only_where_it_says_the_same():
@@ -219,8 +330,20 @@ def test_a_length_after_a_validator_has_a_keyword_only_where_it_says_the_same():
     assert "maxLength" not in fields["pages"] and fields["pages"]["x-limits"] == {"max_length": 4}
     assert fields["notes"]["maxItems"] == 4 and "x-limits" not in fields["notes"]
     assert fields["name"] == {"type": "string", "maxLength": 4, "title": "Name"}
-    scan = Scan(image=b"\xff\xfe\xfd\xfc", pages={}, notes=[], name="a")
+    assert fields["page"]["maxLength"] == 20 and "max_length" not in fields["page"]["x-limits"]
+    scan = Scan(
+        image=b"\xff\xfe\xfd\xfc",
+        pages={},
+        notes=[],
+        name="a",
+        page="https://a.dk/",
+        at=dt.datetime(2026, 6, 1, tzinfo=dt.UTC),
+    )
     Draft202012Validator(schema).validate(json.loads(scan.model_dump_json()))
+
+
+def test_a_bound_after_a_validator_is_written_in_utc_too():
+    assert schema_of(Scan)["properties"]["at"]["x-limits"] == {"ge": "2026-05-01T00:00:00Z"}
 
 
 type FromOne = Annotated[Grade, Param(ge=1)]

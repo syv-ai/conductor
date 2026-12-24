@@ -11,18 +11,19 @@ A program that doesn't know the key ignores it, as JSON Schema asks of every key
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
 
 from pydantic.json_schema import GenerateJsonSchema, JsonRef, JsonSchemaValue
+from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
     StringSchema,
 )
 
-from conductor._internal.base import limit_pydantic_compares, plain_json
+from conductor._internal.base import guessed_limit, plain_json, without_guessed_key
 
 #: The key of a JSON schema that has the limits JSON Schema has no keyword for, by the name each is set with.
 _LIMITS_KEY = "x-limits"
@@ -51,9 +52,6 @@ _WITHOUT_KEYWORD: Mapping[str, Mapping[str, str]] = {
     "url": _URL_LIMITS,
     "multi-host-url": _URL_LIMITS,
 }
-
-#: The kinds of core schema whose length ``minLength`` and ``maxLength`` count: the characters of a text.
-_TEXTS = ("str", "url", "multi-host-url")
 
 #: The letter Python writes each flag of a pattern with that changes what the pattern matches, as in ``(?i)``.
 _FLAG_LETTERS = {
@@ -86,20 +84,38 @@ class DescribedJsonSchema(GenerateJsonSchema):
     schema can say what it refuses.
     """
 
+    def build_schema_type_to_method(self) -> dict[Any, Callable[[Any], JsonSchemaValue]]:
+        """Returns pydantic's method for each kind of core schema, each changed to add the limits of its schema.
+
+        A host's own ``__get_pydantic_json_schema__`` may hand any core schema to its handler, which calls these
+        methods and not ``generate_inner``.
+        """
+
+        def with_limits(
+            write: Callable[[Any], JsonSchemaValue],
+        ) -> Callable[[Any], JsonSchemaValue]:
+            return lambda schema: _with_limits(write(schema), _limits(schema))
+
+        methods = super().build_schema_type_to_method()
+        return {
+            kind: with_limits(write) if kind in _WITHOUT_KEYWORD else write
+            for kind, write in methods.items()
+        }
+
     def generate_inner(self, schema: Any) -> JsonSchemaValue:
         """Returns the schema of one part of a type, with the limits of that part JSON Schema has no keyword for.
 
-        They are added once pydantic has written the part, a host's own ``json_schema_extra`` for it included, so
-        they show whatever the host wrote. A part pydantic writes as a definition of its own has them there.
+        They are put there again once pydantic has written the part, a host's own ``json_schema_extra`` for it
+        included, so they show whatever the host wrote. A part pydantic writes as a definition of its own has them
+        there.
         """
-        written = super().generate_inner(_without_guessed_key(schema))
+        written = super().generate_inner(without_guessed_key(schema))
         limits = _limits(schema)
-        if not limits:
-            return written
         if "ref" not in schema:
             return _with_limits(written, limits)
-        name = self.json_to_defs_refs[JsonRef(written["$ref"])]
-        self.definitions[name] = _with_limits(self.definitions[name], limits)
+        if limits:
+            name = self.json_to_defs_refs[JsonRef(written["$ref"])]
+            self.definitions[name] = _with_limits(self.definitions[name], limits)
         return written
 
     def bytes_schema(self, schema: BytesSchema) -> JsonSchemaValue:
@@ -128,60 +144,55 @@ def _flags(pattern: str | Pattern[str] | None) -> str:
 def _limits(schema: Mapping[str, Any]) -> dict[str, Any]:
     """Returns the limits of ``schema`` that JSON Schema has no keyword for, each as JSON, by its name.
 
-    A field and a validator have those of the schema they wrap, unless it is a definition, which has its own.
+    A field, a validator and the like have those of the schema they are described by (``_described_by``), unless it is
+    a definition, which has its own.
     """
-    kind, limits = schema["type"], dict[str, Any]()
-    if kind == "default" or kind.endswith("-field") or kind.startswith("function-"):
-        inner = schema.get("schema")
-        if inner is not None and "ref" not in inner:
-            limits = _limits(inner)
+    kind, inner = schema["type"], _described_by(schema)
+    limits = {} if inner is None or "ref" in inner else _limits(inner)
     for key, name in _WITHOUT_KEYWORD.get(kind, {}).items():
         if schema.get(key) is not None:
             limits[name] = plain_json(_in_utc(schema[key]))
     if kind == "str" and (flags := _flags(schema.get("pattern"))):
         limits |= {"pattern": schema["pattern"].pattern, "pattern_flags": flags}
-    if _guessed_key(schema) is not None:
-        for name, value in schema["function"]["function"].keywords.items():
-            limits[name] = plain_json(_in_utc(value))
+    for name, value in guessed_limit(schema).items():
+        limits[name] = plain_json(_in_utc(value))
     return limits
 
 
-def _guessed_key(schema: Mapping[str, Any]) -> str | None:
-    """Returns the key pydantic guesses for a limit it checks with a function that compares, when the guess is wrong.
+def _described_by(schema: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Returns the schema inside ``schema`` whose JSON schema pydantic writes for the whole, or ``None``.
 
-    It guesses ``"ge"`` for a bound on a host's own class, which JSON Schema doesn't have, and ``"minLength"`` for
-    the length of anything but a list, which is right only for a text.
+    That is what a field, a default or a validator wraps, but the input type a validator names for its JSON schema
+    where it names one. Of a schema with two sides it is the one pydantic's generator picks, and of a chain the
+    first step.
     """
-    limit = limit_pydantic_compares(schema)
-    if limit is None:
-        return None
-    guessed = {"min_length": "minLength", "max_length": "maxLength"}.get(limit, limit)
-    if guessed not in schema["metadata"]["pydantic_js_updates"]:
-        return None
-    while schema["type"].startswith("function-") and "schema" in schema:
-        schema = schema["schema"]
-    return None if guessed != limit and schema["type"] in _TEXTS else guessed
-
-
-def _without_guessed_key(schema: Any) -> Any:
-    """Returns ``schema`` without the key pydantic guessed for its limit (``_guessed_key``)."""
-    guessed = _guessed_key(schema)
-    if guessed is None:
-        return schema
-    metadata = schema["metadata"]
-    updates = {k: v for k, v in metadata["pydantic_js_updates"].items() if k != guessed}
-    return {**schema, "metadata": {**metadata, "pydantic_js_updates": updates}}
+    kind = schema["type"]
+    if kind == "json-or-python":
+        side: Mapping[str, Any] = schema["json_schema"]
+        return side
+    if kind == "lax-or-strict":
+        side = schema["strict_schema" if schema.get("strict") else "lax_schema"]
+        return side
+    if kind == "chain":
+        side = schema["steps"][0]
+        return side
+    if kind == "default" or kind.endswith("-field") or kind.startswith("function-"):
+        return schema.get("json_schema_input_schema") or schema.get("schema")
+    return None
 
 
 def _with_limits(written: JsonSchemaValue, limits: Mapping[str, Any]) -> JsonSchemaValue:
-    """Returns the JSON schema ``written`` with ``limits`` under ``x-limits``.
+    """Returns the JSON schema ``written`` with ``limits``, if there are any, under ``x-limits``.
 
     They go over a host's own ``x-limits`` there, which keeps its other keys, or is replaced when it isn't an object.
+    A host's key that isn't text is made the text JSON has for it, since pydantic sorts the keys.
     """
+    if not limits:
+        return written
     hosts = written.get(_LIMITS_KEY)
-    return with_keys(
-        written, {_LIMITS_KEY: {**(hosts if isinstance(hosts, dict) else {}), **limits}}
-    )
+    kept = hosts if isinstance(hosts, dict) else {}
+    as_text = {next(iter(to_jsonable_python({key: None}))): value for key, value in kept.items()}
+    return with_keys(written, {_LIMITS_KEY: {**as_text, **limits}})
 
 
 def _in_utc(value: Any) -> Any:

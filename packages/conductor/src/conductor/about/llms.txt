@@ -1210,6 +1210,7 @@ A palette is the list of nodes an editor offers. Every node in it is a `NodeDesc
   - A bound on a decimal beyond a float's digits, which is written as the nearest float.
   - `allow_inf_nan=False` in the config of a host's own model, dataclass or `TypedDict`.
   - In a host's own type, a limit written after a validator, such as a pattern, may not show, or not in its usual form, and may hide one of the same name written before the validator. On a port that is so of a `pydantic.AllowInfNan`.
+  - The limits of a type whose validator names another type for its JSON schema (`json_schema_input_type`): the schema is that other type's, with that type's limits.
 - A `pattern` is written as the hint has it, and not made one JavaScript reads. For a pattern with a flag, compile it with the flag: the text `"(?i)^a"` stays in `pattern`, where JavaScript refuses it.
 - A `Param`'s title and description are the port's own, and are never repeated there.
 - Choices are an `enum` in the JSON schema: their ids, with `null` added when the type takes `None`. `Param(choices=)` writes it at any depth: on the port, a list's item, a `TypedDict`'s field, a table's column and a field of a host's own model. On a question whose `Ask` gives choices, the schema is the type narrowed to them, so its `enum` lists the question's `choices`. Where the type's own schema is a `$ref`, like an enum's, the `enum` sits beside `{"allOf": [{"$ref": ...}]}`, so a draft-07 reader takes it too.
