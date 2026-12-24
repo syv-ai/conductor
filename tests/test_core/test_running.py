@@ -1669,9 +1669,12 @@ def test_a_call_that_times_out_after_a_cancel_ends_the_run_cancelled_and_nothing
         release.wait(BOUND)
         return x
 
-    prepared = Graph.compile(make_graph(approve, charge), registry_of(approve, charge)).with_inputs(
-        {"question": "q", "x": 1}
-    )
+    prepared = Graph.compile(
+        make_graph(
+            approve, charge, edges=[], outputs={"ok": "approve.result", "paid": "charge.result"}
+        ),
+        registry_of(approve, charge),
+    ).with_inputs({"question": "q", "x": 1})
 
     async def cancelled_once_it_runs() -> list[Any]:
         cancel, seen = AsyncioEvent(), []
