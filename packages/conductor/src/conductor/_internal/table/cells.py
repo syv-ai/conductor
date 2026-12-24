@@ -37,12 +37,13 @@ the rule above all read.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime
 import functools
 import itertools
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from enum import Enum
 from types import NoneType
 from typing import Annotated, Any, Literal, NotRequired, get_args, get_origin
@@ -330,8 +331,11 @@ _NO_TYPE_FOR_A_VALUE = "polars has no column type for a value in it"
 #: Why a table can't keep a time with a time zone.
 _ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without one"
 
-#: Why a table can't keep a column of values of two classes with fields, such as two models.
-_TWO_CLASSES = "it has values of two classes, and polars reads each by the fields of the first"
+#: Why a table can't keep a column of values of two classes with different fields, such as two models.
+_FIELDS_DIFFER = "it has values of two classes whose fields differ, and polars reads each by the fields of the first"
+
+#: Why a table can't keep a column with a cell that has no end.
+_TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
 
 #: What is wrong with a column that has a date Python has no year for.
 OUT_OF_YEARS = "has a date outside the years 1 to 9999 (a time with a time zone is counted in UTC), which Python can't hold"
@@ -421,19 +425,15 @@ def column_of(
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
     written = _written(cells, cell)
-    # Polars raises many classes for cells it can't take, a Rust panic too. Reading a cell can also run a host's
-    # code, such as the methods of a Mapping of its own. A cell that can't be read is refused like one polars has no
-    # type for. The message may quote a cell, so it isn't passed on. Running out of memory says nothing of the cells.
     try:
         given = _in_utc(written) if cell.has_times else written
-        column = pl.Series(name, given, strict=False)
+        with _refusing_unreadable_cells():
+            column = pl.Series(name, given, strict=False)
         _check_nothing_lost(column, given)
-    except MemoryError:
-        raise
     except _CellLostError as lost:
         raise _refused(within, cell, lost.fault) from None
-    except (Exception, PanicException):
-        raise _refused(within, cell, _NO_TYPE_FOR_A_VALUE) from None
+    except RecursionError:
+        raise _refused(within, cell, _TOO_DEEP) from None
     if cell.dtype is None:
         return column
     dtype = column_dtype(column.dtype, cell.dtype)
@@ -480,48 +480,81 @@ def _in_utc(cells: list[Any]) -> list[Any]:
     return [_with_utc(one) for one in cells] if _has_zoned_datetime(cells) else cells
 
 
-def _has_zoned_datetime(cells: list[Any]) -> bool:
+def _has_zoned_datetime(cells: Iterable[Any]) -> bool:
     """Says whether a datetime in the cells, or inside them, has a time zone other than UTC.
 
-    The cells of each depth are looked at together, so a long list is checked at once.
+    The cells of each depth are looked at together, so a long list is checked at once. An object that is there
+    twice at one depth is looked into once, so lists that share their items cost no more than what they hold.
 
     Raises:
-        _CellLostError: A ``time`` in or inside the cells has a time zone.
+        _CellLostError: A ``time`` in or inside the cells has a time zone, or a cell can't be read.
+        RecursionError: A cell holds itself, or is nested about as deep as Python can call.
     """
     found = False
     parts: list[Any] = []
-    for kind in set(map(type, cells)):
+    by_kind: defaultdict[type, list[Any]] = defaultdict(list)
+    for one in cells:
+        by_kind[type(one)].append(one)
+    for kind, given in by_kind.items():
         if issubclass(kind, datetime.datetime):
-            zones = {one.tzinfo for one in cells if type(one) is kind}
-            found = found or not zones <= {None, datetime.UTC}
+            # not a set of the zones: a host's own tzinfo may have no hash
+            found = found or any(
+                one.tzinfo is not None and one.tzinfo is not datetime.UTC for one in given
+            )
         elif issubclass(kind, datetime.time):
-            if any(one.tzinfo is not None for one in cells if type(one) is kind):
+            if any(one.tzinfo is not None for one in given):
                 raise _CellLostError(_ZONE_DROPPED)
         elif issubclass(kind, Mapping):
-            parts.extend(part for one in cells if type(one) is kind for part in one.values())
+            with _refusing_unreadable_cells():
+                parts.extend(part for one in _each_once(given) for part in one.values())
         elif issubclass(kind, list | tuple):
-            parts.extend(part for one in cells if type(one) is kind for part in one)
+            parts.extend(itertools.chain.from_iterable(_each_once(given)))
         elif names := _field_names(kind):
-            parts.extend(
-                getattr(one, name, None) for one in cells if type(one) is kind for name in names
-            )
+            parts.extend(getattr(one, name, None) for one in _each_once(given) for name in names)
     return (bool(parts) and _has_zoned_datetime(parts)) or found
+
+
+def _each_once(cells: list[Any]) -> Iterable[Any]:
+    """Returns the cells with an object that is there more than once given once."""
+    return {id(one): one for one in cells}.values()
+
+
+@contextlib.contextmanager
+def _refusing_unreadable_cells() -> Iterator[None]:
+    """Refuses the cells if the code inside, which is polars' or a host's, raises.
+
+    Polars raises many classes for cells it can't take, a Rust panic too, and a host's own ``Mapping`` may raise
+    anything as it is read. The message may quote a cell, so it isn't passed on. Running out of memory says nothing
+    of the cells, so that is raised as it is.
+
+    Raises:
+        _CellLostError: The code inside raised.
+    """
+    try:
+        yield
+    except MemoryError:
+        raise
+    except (Exception, PanicException):
+        raise _CellLostError(_NO_TYPE_FOR_A_VALUE) from None
 
 
 def _with_utc(value: Any) -> Any:
     """Returns ``value`` with each datetime in it that has a time zone in UTC, in its lists and dicts too.
 
     Raises:
-        _CellLostError: Such a datetime is outside the years 1 to 9999 in UTC.
+        _CellLostError: Such a datetime is outside the years 1 to 9999 in UTC, or its time zone raised.
     """
     if isinstance(value, datetime.datetime):
-        # a tzinfo may know no offset, and Python counts such a datetime as one with no time zone
-        if value.utcoffset() is None:
-            return value
+        # the zone may be a host's own class, whose methods may raise
         try:
-            return value.astimezone(datetime.UTC)
+            # a tzinfo may know no offset, and Python counts such a datetime as one with no time zone
+            return value if value.utcoffset() is None else value.astimezone(datetime.UTC)
         except OverflowError:
             raise _CellLostError(OUT_OF_YEARS) from None
+        except MemoryError:
+            raise
+        except Exception:
+            raise _CellLostError(_NO_TYPE_FOR_A_VALUE) from None
     if isinstance(value, Mapping):
         return {key: _with_utc(part) for key, part in value.items()}
     if isinstance(value, tuple) and hasattr(value, "_make"):
@@ -532,12 +565,12 @@ def _with_utc(value: Any) -> Any:
 
 
 def _field_names(kind: type) -> list[str]:
-    """Returns the names of the fields of a model or a dataclass, and none for any other class."""
+    """Returns the names of the fields of a model, a dataclass or a named tuple, and none for any other class."""
     if issubclass(kind, BaseModel):
         return list(kind.model_fields)
-    return (
-        [field.name for field in dataclasses.fields(kind)] if dataclasses.is_dataclass(kind) else []
-    )
+    if dataclasses.is_dataclass(kind):
+        return [field.name for field in dataclasses.fields(kind)]
+    return list(getattr(kind, "_fields", ()))
 
 
 def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
@@ -547,7 +580,7 @@ def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
     a column with fewer values than its cells has lost one.
 
     Raises:
-        _CellLostError: A value was lost, or the values are of two classes with fields, which polars mixes up.
+        _CellLostError: A value was lost, or the values are of classes whose fields differ, which polars mixes up.
     """
     given = [one for one in cells if one is not None]
     kept = len(column) - column.null_count()
@@ -560,8 +593,9 @@ def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
     if isinstance(dtype, pl.List):
         _check_nothing_lost(column.explode(), itertools.chain.from_iterable(given))
     if isinstance(dtype, pl.Struct):
-        if len({type(one) for one in given if not isinstance(one, Mapping)}) > 1:
-            raise _CellLostError(_TWO_CLASSES)
+        kinds = {type(one) for one in given if not isinstance(one, Mapping)}
+        if len({tuple(_field_names(kind)) for kind in kinds}) > 1:
+            raise _CellLostError(_FIELDS_DIFFER)
         # only the keys each value has, so many dicts with few keys in common cost no more than what is in them
         by_field: defaultdict[str, list[Any]] = defaultdict(list)
         for one in given:

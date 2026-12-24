@@ -9,7 +9,7 @@ import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -312,11 +312,13 @@ class Aged(BaseModel):
 @pytest.mark.parametrize(
     "cells", [(Point(1, 2), Swapped(3, 4)), (Named(name="Ann"), Aged(age=3))], ids=str
 )
-def test_values_of_two_classes_with_fields_in_one_column_are_refused(cells: tuple[Any, ...]):
+def test_values_of_two_classes_whose_fields_differ_are_refused(cells: tuple[Any, ...]):
     """Polars reads each by the fields of the first, by place, so one's ``x`` could become the other's ``y``."""
     error = _refusal(None, _rows(*cells))
 
-    assert error["type"] == "table_cell_not_kept" and "values of two classes" in error["msg"]
+    assert (
+        error["type"] == "table_cell_not_kept" and "two classes whose fields differ" in error["msg"]
+    )
 
 
 class FailingMapping(Mapping[str, Any]):
@@ -347,14 +349,152 @@ def test_running_out_of_memory_is_not_a_fault_of_the_table(before: tuple[Any, ..
         _table_of(None).validate_python(_rows(*before, FailingMapping(MemoryError())))
 
 
-def test_a_cell_that_holds_itself_is_refused():
+class SubPoint(Point):
+    pass
+
+
+class Box[T](BaseModel):
+    item: T
+
+
+class Coordinates(NamedTuple):
+    x: int
+    y: int
+
+
+class Position(NamedTuple):
+    x: int
+    y: int
+
+
+@pytest.mark.parametrize(
+    ("cells", "read"),
+    [
+        ((Point(1, 2), SubPoint(3, 4)), [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
+        ((Box[int](item=1), Box(item=2)), [{"item": 1}, {"item": 2}]),
+        ((Coordinates(1, 2), Position(3, 4)), [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
+    ],
+    ids=["a subclass", "a generic model", "named tuples"],
+)
+def test_values_of_two_classes_with_the_same_fields_are_kept(
+    cells: tuple[Any, ...], read: list[Any]
+):
+    assert _table_of(None).validate_python(_rows(*cells))["cell"].to_list() == read
+
+
+@dataclass
+class Pair:
+    left: Any = None
+    right: Any = None
+
+
+def _list_holding_itself() -> Any:
     looped: list[Any] = []
-    looped.append(looped)
+    looped += [looped, looped]
+    return looped
 
-    with pytest.raises(ValidationError) as refused:
-        _table_of(None).validate_python(_rows(looped))
 
-    assert refused.value.errors()[0]["type"] == "table_cell_not_kept"
+def _dict_whose_children_hold_it() -> Any:
+    parent: dict[str, Any] = {}
+    parent["children"] = [{"parent": parent}, {"parent": parent}]
+    return parent
+
+
+def _dataclass_holding_itself() -> Any:
+    looped = Pair()
+    looped.left = looped.right = looped
+    return looped
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize(
+    "looped", [_list_holding_itself, _dict_whose_children_hold_it, _dataclass_holding_itself]
+)
+def test_a_cell_that_holds_itself_twice_is_refused(looped: Any):
+    """A walk that followed each way round would double at every step and never end, so the limit only has to be
+    far above the few milliseconds the refusal takes."""
+    error = _refusal(None, _rows(looped()))
+
+    assert error["type"] == "table_cell_not_kept" and "holds itself" in error["msg"]
+
+
+@pytest.mark.timeout(20)
+def test_a_list_shared_at_every_depth_is_looked_into_once():
+    """The time at the bottom is refused before polars reads the cell, which would read it 2**40 times."""
+    shared: list[Any] = [ZONED_TIME]
+    for _ in range(40):
+        shared = [shared, shared]
+
+    assert "has a time zone" in _refusal(None, _rows(shared))["msg"]
+
+
+def test_a_cell_that_holds_one_list_many_times_is_kept():
+    shared: list[Any] = [1]
+    for _ in range(10):
+        shared = [shared, shared]
+
+    kept = _table_of(None).validate_python(_rows(shared))
+
+    assert kept["cell"].to_list() == [shared]
+
+
+class HostZone(datetime.tzinfo):
+    """A host's time zone with no hash, as ``dateutil``'s are. An ``hours`` of ``None`` is a zone with no offset."""
+
+    def __init__(self, hours: int | None) -> None:
+        self.hours = hours
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, HostZone) and self.hours == other.hours
+
+    def utcoffset(self, when: datetime.datetime | None) -> datetime.timedelta | None:
+        return None if self.hours is None else datetime.timedelta(hours=self.hours)
+
+    def dst(self, when: datetime.datetime | None) -> datetime.timedelta | None:
+        return None
+
+    def tzname(self, when: datetime.datetime | None) -> str:
+        return "host"
+
+
+@pytest.mark.parametrize("column", [None, datetime.datetime])
+def test_a_datetime_in_a_time_zone_with_no_hash_is_kept_in_utc(column: Any):
+    kept = _table_of(column).validate_python(_rows(NAIVE.replace(tzinfo=HostZone(2))))
+
+    assert kept["cell"].to_list() == [AWARE.astimezone(datetime.UTC)]
+
+
+class BrokenZone(HostZone):
+    def utcoffset(self, when: datetime.datetime | None) -> datetime.timedelta | None:
+        raise LookupError("a secret")
+
+
+def test_a_datetime_whose_time_zone_raises_is_refused_without_its_message():
+    error = _refusal(None, _rows(NAIVE.replace(tzinfo=BrokenZone(2))))
+
+    assert error["type"] == "table_cell_not_kept" and "secret" not in error["msg"]
+
+
+def test_a_datetime_in_a_time_zone_that_knows_no_offset_is_refused():
+    """Python would take its time as the machine's own, and so keep another instant on each machine."""
+    error = _refusal(None, _rows(NAIVE.replace(tzinfo=HostZone(None))))
+
+    assert error["type"] == "table_cell_not_kept"
+
+
+class Said(NamedTuple):
+    what: Any
+
+
+def test_a_zoned_datetime_beside_a_text_becomes_the_text_of_its_time_in_utc():
+    """At any depth, in a dict and a named tuple too, as one with an offset such as ``+02:00`` always has."""
+    text = "2026-07-01 08:00:00 UTC"
+    for cells, read in (
+        (("x", SUMMER), ["x", text]),
+        (({"what": "x"}, {"what": SUMMER}), [{"what": "x"}, {"what": text}]),
+        ((Said("x"), Said(SUMMER)), [{"what": "x"}, {"what": text}]),
+    ):
+        assert _table_of(None).validate_python(_rows(*cells))["cell"].to_list() == read
 
 
 @pytest.mark.parametrize(
