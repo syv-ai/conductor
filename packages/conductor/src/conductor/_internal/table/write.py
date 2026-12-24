@@ -41,19 +41,17 @@ CELLS: Mapping[type, tuple[Any, CoreSchema]] = {
     Decimal: (pl.Decimal, core_schema.decimal_schema()),
 }
 
-#: The polars dtype for each word a written column gives as its type, such as ``"int"`` for ``pl.Int64``.
-DTYPES = {kind.__name__: dtype for kind, (dtype, _) in CELLS.items()}
-
 #: The word a column of any other kind is written with.
 JSON_WORD = "json"
 
-#: The words a written column gives as its type, each with the schema its cells are checked by. A cell may be ``None``.
+#: The words a written column gives as its type, each with the type of its cells, such as ``int`` for ``"int"``. The
+#: word ``json`` says nothing of its cells.
+WORDS: Mapping[str, Any] = {**{kind.__name__: kind for kind in CELLS}, JSON_WORD: Any}
+
+#: The schema the cells of a column of each word are checked by. A cell may be ``None``.
 WRITTEN_CELLS: Mapping[str, CoreSchema] = {
-    word: core_schema.nullable_schema(cells)
-    for word, cells in [
-        *((kind.__name__, cells) for kind, (_, cells) in CELLS.items()),
-        (JSON_WORD, core_schema.any_schema()),
-    ]
+    word: core_schema.nullable_schema(CELLS[kind][1] if kind in CELLS else core_schema.any_schema())
+    for word, kind in WORDS.items()
 }
 
 #: The pydantic schema of a table's JSON, as the module docstring shows it. Each column's ``type`` word picks the
