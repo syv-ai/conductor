@@ -97,8 +97,8 @@ from .hint import (
     union_of,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import SIZED, DescribedJsonSchema
-from .param import CHOICES, LIMITS, Param, as_written, not_taken, split_hint
+from .json_schema import DescribedJsonSchema
+from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.

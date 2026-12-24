@@ -16,6 +16,7 @@ from annotated_types import Interval
 from conductor import JSON_CONFIG, Param, Series, Table, host_type, node
 from jsonschema import Draft202012Validator
 from pydantic import (
+    AfterValidator,
     AllowInfNan,
     AwareDatetime,
     BaseModel,
@@ -157,7 +158,7 @@ class Rank(Grade):
 class Visit(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    day: dt.date = Field(ge=DAY, json_schema_extra={"x-limits": {"season": "winter"}})
+    day: dt.date = Field(ge=DAY, json_schema_extra={"x-limits": {"season": "winter", "ge": "mine"}})
 
 
 def test_conductors_limits_show_whatever_x_limits_a_host_writes():
@@ -169,6 +170,59 @@ def test_conductors_limits_show_whatever_x_limits_a_host_writes():
     }
 
 
+class OrNothing:
+    """A host's own way to write a schema: it puts the schema it is handed in a tuple, and names a key by a number."""
+
+    def __get_pydantic_json_schema__(self, schema: Any, handler: Any) -> dict[str, Any]:
+        handed = handler(schema)
+        return {
+            "anyOf": (handed, {"type": "null"}),
+            "x-handed": sorted(handed),
+            "x-names": {1: "one"},
+        }
+
+
+def test_a_hosts_own_schema_is_kept_as_it_is_and_sees_no_key_of_conductors():
+    def take(day: Annotated[dt.date, Param(ge=DAY), OrNothing()]) -> str:
+        return "taken"
+
+    described = node("take", title="Take", description="Takes a day.")(take).describe()
+    assert described.inputs[0].json_schema == {
+        "anyOf": ({"type": "string", "format": "date"}, {"type": "null"}),
+        "x-handed": ["format", "type"],
+        "x-names": {1: "one"},
+        "x-limits": {"ge": "2026-01-01"},
+    }
+
+
+@host_type("scan", title="Scan")
+class Scan(BaseModel):
+    """A model whose limits come after a validator, where pydantic checks them on the value and not by a key."""
+
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+    image: Annotated[bytes, AfterValidator(bytes), Field(max_length=4)]
+    pages: Annotated[dict[str, int], AfterValidator(dict), Field(max_length=4)]
+    notes: Annotated[list[str], AfterValidator(list), Field(max_length=4)]
+    name: Annotated[str, AfterValidator(str.strip), Field(max_length=4)]
+
+
+def test_a_length_after_a_validator_has_a_keyword_only_where_it_says_the_same():
+    schema = schema_of(Scan)
+    fields = schema["properties"]
+    assert fields["image"] == {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "title": "Image",
+        "x-limits": {"max_length": 4},
+    }
+    assert "maxLength" not in fields["pages"] and fields["pages"]["x-limits"] == {"max_length": 4}
+    assert fields["notes"]["maxItems"] == 4 and "x-limits" not in fields["notes"]
+    assert fields["name"] == {"type": "string", "maxLength": 4, "title": "Name"}
+    scan = Scan(image=b"\xff\xfe\xfd\xfc", pages={}, notes=[], name="a")
+    Draft202012Validator(schema).validate(json.loads(scan.model_dump_json()))
+
+
 type FromOne = Annotated[Grade, Param(ge=1)]
 
 
@@ -176,6 +230,11 @@ def test_a_bound_of_a_hosts_class_is_in_x_limits_inside_a_type_alias():
     assert schema_of(list[FromOne])["$defs"]["FromOne"] == {
         "type": "integer",
         "x-limits": {"ge": 1},
+    }
+    # draft-07 ignores a key beside a $ref, so a second bound sits beside an allOf
+    assert schema_of(list[Annotated[FromOne, Param(lt=6)]])["items"] == {
+        "allOf": [{"$ref": "#/$defs/FromOne"}],
+        "x-limits": {"lt": 6},
     }
 
 
