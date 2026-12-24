@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 from conductor import (
     PROBLEMS,
-    RUN_ENDED_EARLY,
     InvalidCallError,
     Problem,
     Run,
@@ -405,17 +404,18 @@ class RunState(BaseModel):
         So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is
-        refused, as the run refuses it. Else a call that raised leaves the run ``failed`` with ``cause``. An answer
-        to a question the run asked after its last checkpoint is then refused as ``not_waiting``, and that question
-        waits again on the next resume.
+        refused, as the run refuses it. No decline is queued behind a cancel (``HostWrites.decline``), so a decline here
+        was sent before any cancel asked, and the first of the two wins.
 
         Else a cancel asked wins: the run ends ``cancelled`` here, for good, its ``run_cancelled`` keeping the
-        cancel's reason. Every answer it took is kept, whether it came before the cancel or after it, and whether the
-        call heard the cancel or ended ``waiting`` or complete first. No resume call is made only to end it. The cancel
-        came before the run's end was written, so the run ends as the cancel's answer said it would, even though its
-        last calls were made: another worker hears a cancel only at its next checkpoint or lease renewal. The row's
-        ``run`` keeps every call's outcome, for a new run to reuse. A run that ended early on its own, and took no
-        answer, keeps how it ended.
+        cancel's reason. Every answer it took is kept, whether it came before the cancel or after it, and however the
+        call ended: it heard the cancel, or it ended ``waiting``, complete or early, or raised, first. No resume call
+        is made only to end it. The cancel came before the run's end was written, so the run ends as the cancel's
+        answer said it would: another worker hears a cancel only at its next checkpoint or lease renewal. The row's
+        ``run`` keeps every call's outcome, for a new run to reuse.
+
+        Else a call that raised leaves the run ``failed`` with ``cause``. An answer to a question the run asked after
+        its last checkpoint is then refused as ``not_waiting``, and that question waits again on the next resume.
 
         Else a run that takes any answer is running again, for the worker to resume at once. So is a run whose call
         the worker stopped for a decline the run then refuses, such as one whose id is out of date: it never ended. A
@@ -440,10 +440,10 @@ class RunState(BaseModel):
         status: RunStatus
         if given is not None and given.status == "declined":
             status, why = given.status, given.cause
+        elif self.cancel_asked:
+            status, why = "cancelled", _RUN_CANCELLED(reason=self.cancel_reason)
         elif cause is not None or given is None:
             status, why = "failed", cause
-        elif self.cancel_asked and (taken or given.status not in RUN_ENDED_EARLY):
-            status, why = "cancelled", _RUN_CANCELLED(reason=self.cancel_reason)
         elif taken:
             status, why = "running", None
         else:

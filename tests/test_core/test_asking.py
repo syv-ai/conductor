@@ -3175,32 +3175,21 @@ def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_not
     assert (problem.type, problem.ctx["status"]) == ("not_waiting", "cancelled")
 
 
-def test_with_cancel_keeps_its_reason_in_ctx_and_leaves_a_run_that_ended_for_good_as_it_is():
-    """``with_cancel`` cancels a run that waits or ended early, with why in ``ctx.reason`` as ``with_decline`` keeps
-    it. A run that ended for good has nothing to cancel, so the first cancel's reason is the one kept."""
+def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
     run = _approve_then_pay().run({"text": "B:900"})
-    cancelled = run.with_cancel(reason="Out of date")
-    assert (cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
+    cancelled = run.with_cancel()
+    assert (cancelled.status, cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
+        "cancelled",
         "run_cancelled",
         (),
-        {"reason": "Out of date"},
+        {},
     )
-    assert "Out of date" not in cancelled.cause.msg
     assert run.status == "waiting"  # the run cancelled is left as it was
-    assert run.resume(timeout=60).with_cancel().cause.ctx.get("reason") is None
 
     declined = run.with_decline(run.waiting[0])
     complete = run.with_answers(run.waiting[0], True).resume()
     for ended in (cancelled, declined, complete):
-        assert ended.with_cancel(reason="Again") is ended
-
-
-@pytest.mark.parametrize("reason", [3, "\ud800"])
-def test_with_cancel_refuses_a_reason_that_isnt_text_json_can_write(reason: Any):
-    run = _approve_then_pay().run({"text": "B:900"})
-    (problem,) = _refused(lambda: run.with_cancel(reason=reason))
-    assert (problem.type, problem.loc) == ("invalid_argument", ("reason",))
-    assert problem.ctx["function"] == "run.with_cancel"
+        assert ended.with_cancel() is ended
 
 
 def test_a_decline_names_its_call_by_the_rules_an_answer_does():

@@ -585,41 +585,30 @@ class Scheduler:
         if self.going and outcome.has_outputs:  # a call that reads a waiting outcome isn't ready
             self._make_downstream_ready(node, item_indexes)
 
-    def _fail(
-        self, node: BlueprintFunctionNode, cause: Problem, *, timed_out: bool = False
-    ) -> None:
-        """A call of ``node`` failed. The first failure ends the run, and any later one changes nothing.
+    def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
+        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``.
 
-        The run usually ends as ``failed``. There are two exceptions, for a run the host asked to stop by then:
+        The first failure ends the run as ``failed``, unless the host asked it to stop by then. Then it stops as the
+        host asked, ``cancelled`` or handed back, whatever the call failed with. How a run ended stands, so a failure
+        after it changes nothing.
 
-        - A run being handed back stays handed back, whatever the call failed with, its ``attempt_timeout`` included.
-          The call has no outcome, so whoever goes on with the run makes it again. The listener hears of every such
-          failure, since nothing else says it happened.
-        - A cancelled run ends ``cancelled``. A node can be told of a cancel, since a host can put its event in the
-          context, and it stops a slow call by raising, so its failure is the cancel's doing. A timeout never is: the
-          attempt's thread is abandoned, not stopped. So it ends the run ``failed``, even one cancelled already.
+        Only the run's own ``timeout`` doesn't count as asked: a node is never told that it passed, so a failure then
+        is the node's own.
 
-        A node is never told that the run's ``timeout`` passed, so a failure then is the node's own.
+        The listener hears of the failure that ends the run, and of every one in a run being handed back, since nothing
+        else says that those happened.
 
         Args:
             node: The node whose call failed.
             cause: The problem it failed with.
-            timed_out: Whether the call ran past its ``attempt_timeout``.
         """
-        going = self.going
-        asked = self.stop() if going and self.stop is not None else self.stopped
-        cancelled = asked if isinstance(asked, EndedEarly) and asked.status == "cancelled" else None
-        ending: EndedEarly | Literal["running"] = EndedEarly(status="failed", cause=cause)
-        if asked == "running":
-            ending = asked
-        elif cancelled is not None and going and not timed_out:
-            ending = cancelled
-        elif not going and (cancelled is None or not timed_out):
-            return  # the run ended for another reason first, and that stands
-        if going:
-            self.end(ending)
-        else:
-            self.stopped = ending
+        if self.going:
+            asked = self.stop() if self.stop is not None else None
+            if asked is None or (asked != "running" and not asked.for_good):
+                asked = EndedEarly(status="failed", cause=cause)
+            self.end(asked)
+        elif self.stopped != "running":
+            return
         if self.node_events is not None:
             self.node_events.call_failed(node, cause)
 
@@ -1071,7 +1060,7 @@ class Scheduler:
             "only an attempt whose node has an attempt_timeout has a deadline"
         )
         cause = run_problems.timeout(*outcome_loc(node, item_indexes), seconds=seconds)
-        self._fail(node, cause, timed_out=True)
+        self._fail(node, cause)
 
     def _outcome(
         self, attempt: _Attempt, outputs: Any, error: BaseException | Problem | None

@@ -435,7 +435,8 @@ class Worker(Generic[M, X]):
             InvalidCallError: No run has the id (``no_such_run``), ``reason`` can't be written as JSON
                 (``invalid_decline_reason``), a run that isn't running refuses the decline (``not_waiting``,
                 ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
-                to a running run is queued without its graph, so it is refused only for its reason.
+                to a running run is queued without its graph, so it is refused only for its reason, or
+                as ``not_waiting`` while a cancel is pending, since the cancel came first.
             StoreFailedError: A method of the host's store raised.
         """
         declined = partial(self._writes.decline, waiting_id=waiting_id, reason=reason)
@@ -529,9 +530,9 @@ class Worker(Generic[M, X]):
         that holds replies queued while a worker held it, which only a resume call can give it. The cancel is written
         to the row's state. A run this worker resumes stops here, at once. Another worker hears the cancel at its
         next checkpoint or lease renewal, when it finds the row changed, and a free run's resume call, here or at the
-        next sweep, ends ``cancelled`` before any node call. A
-        run that completes before its worker hears the cancel still ends ``cancelled``, since the worker reads the
-        row again as it writes the run's end.
+        next sweep, ends ``cancelled`` before any node call. A run that completes or ends early before its worker
+        hears the cancel still ends ``cancelled``, since the worker reads the row again as it writes the run's end.
+        Only a decline sent before the cancel wins over it.
 
         The run's ``run_cancelled`` keeps ``reason`` in ``ctx.reason``, so its cause, its ``run_end`` and its events
         say why. A cancel sent again while one is pending keeps the first one's reason, as the first reply to a

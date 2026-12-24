@@ -1654,43 +1654,64 @@ def test_a_call_on_a_thread_that_fails_after_a_hand_back_is_made_again_and_fails
     assert (failed.status, failed.cause.type, calls) == ("failed", code, [1, 1])
 
 
-def test_a_call_that_times_out_after_a_cancel_ends_the_run_failed_with_timeout():
-    """A failure after a cancel is the cancel's doing, but a timeout never is: the attempt's thread is abandoned,
-    not stopped. So the run ends ``failed`` with ``timeout``, as it would without the cancel, and the call isn't
-    made again in that ``resume()``."""
+def test_a_call_that_times_out_after_a_cancel_ends_the_run_cancelled_and_nothing_resumes_it():
+    """The cancel came first, so the call's timeout ends the run as any other failure after a cancel does. The last
+    checkpoint said ``cancelled`` already, and the ``run_end`` says the same."""
     calls, release = [], ThreadEvent()
 
-    @node("charge", title="Charge", description="For a test.", policy=Policy(attempt_timeout=0.1))
+    @node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @node("charge", title="Charge", description="For a test.", policy=Policy(attempt_timeout=0.4))
     def charge(x: int) -> int:
         calls.append(x)
         release.wait(BOUND)
         return x
 
-    prepared = Graph.compile(make_graph(charge), registry_of(charge)).with_inputs({"x": 1})
+    prepared = Graph.compile(make_graph(approve, charge), registry_of(approve, charge)).with_inputs(
+        {"question": "q", "x": 1}
+    )
 
-    async def cancelled_at_once() -> Any:
-        cancel = AsyncioEvent()
-        cancel.set()
-        return [event async for event in prepared.stream(cancel=cancel)][-1]
-
-    async def cancelled_once_it_runs() -> Any:
-        cancel, last = AsyncioEvent(), None
-        async for event in prepared.stream(cancel=cancel):
-            if event.type == "node_start":
+    async def cancelled_once_it_runs() -> list[Any]:
+        cancel, seen = AsyncioEvent(), []
+        async for event in prepared.stream(cancel=cancel, checkpoint_every=0):
+            seen.append(event)
+            if event.type == "node_start" and event.loc == ("charge",):
                 cancel.set()
-            last = event
-        return last
+        return seen
 
     try:
-        ended = _bounded(cancelled_once_it_runs())
+        seen = _bounded(cancelled_once_it_runs())
     finally:
         release.set()
 
-    assert (ended.status, ended.cause.type, ended.cause.loc) == ("failed", "timeout", ("charge",))
-    assert calls == [1]
-    assert (
-        _bounded(cancelled_at_once()).status == "cancelled"
-    )  # a cancel before the call still cancels
+    ended = seen[-1]
+    last_checkpoint = [event for event in seen if event.type == "run_checkpoint"][-1]
+    assert last_checkpoint.run.status == "cancelled"
+    assert (ended.status, ended.cause.type, ended.run.waiting) == ("cancelled", "run_cancelled", [])
+    assert (ended.run.resume().status, calls) == ("cancelled", [1])
+
+
+def test_a_cancel_set_before_the_runs_own_timeout_passes_ends_the_run_cancelled():
+    """Both are due when the call returns, and the run asks for the cancel first, so it can't be resumed."""
+    cancel = ThreadEvent()
+
+    @node("slow", title="Slow", description="For a test.")
+    def slow(text: str) -> str:
+        cancel.set()
+        time.sleep(0.05)
+        return text
+
+    @node("after", title="After", description="For a test.")
+    def after(text: str) -> str:
+        return text
+
+    graph = Graph.compile(
+        make_graph(slow, after, edges=[("slow.result", "after.text")]), registry_of(slow, after)
+    )
+    ended = graph.run({"text": "x"}, cancel=cancel, timeout=0.01)
+    assert (ended.status, ended.resume().status) == ("cancelled", "cancelled")
 
 
 @pytest.mark.slow

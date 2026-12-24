@@ -14,6 +14,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from functools import partial
@@ -347,6 +348,60 @@ async def test_a_cancel_ends_a_free_run_with_nothing_queued_at_once_and_only_ask
             "running",
             True,
         ), name
+
+
+@pytest.mark.parametrize(
+    "held_as", ["waiting", "held by a worker", "lease run out", "free with a queue"]
+)
+@pytest.mark.parametrize("first", ["cancel", "decline"])
+async def test_of_a_cancel_and_a_decline_the_first_asked_ends_the_run_whoever_holds_it(
+    held_as: str, first: str
+) -> None:
+    """Both end a run for good. A decline after a cancel is refused, while the cancel is still pending too, and a
+    cancel after a decline changes no end."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    if held_as != "waiting":
+        # running again from where it waits, as a resume call that another question's answer started
+        row = store.rows[run_id]
+        state = json.dumps({**json.loads(row.state), "status": "running"})
+        row = dataclasses.replace(row, status="running", state=state)
+        no_such_call = partial(worker.writes.answer, answers={"busy": True})
+        store.rows[run_id] = {
+            "held by a worker": dataclasses.replace(
+                row, owner="worker-a", lease_until=time.time() + 60
+            ),
+            "lease run out": dataclasses.replace(row, owner="worker-a", lease_until=0.0),
+            "free with a queue": handed_back(row, no_such_call),
+        }[held_as]
+
+    async def cancel() -> None:
+        await worker.cancel(run_id, allows=EVERY_RUN, resume=False)
+
+    async def decline() -> None:
+        await worker.decline(run_id, waiting_id, allows=EVERY_RUN)
+
+    if first == "decline":
+        await decline()
+        await cancel()
+    else:
+        await cancel()
+        row = store.rows[run_id]
+        with pytest.raises(InvalidCallError) as refused:
+            await decline()
+        assert [(p.type, p.ctx["status"]) for p in refused.value.problems] == [
+            ("not_waiting", "cancelled")
+        ]
+        assert store.rows[run_id] == row
+    if held_as == "held by a worker":  # that worker is gone, and its lease runs out
+        store.rows[run_id] = dataclasses.replace(store.rows[run_id], lease_until=0.0)
+    async with worker.serving():
+        ended = await store.ended(run_id)
+
+    assert ended.status == ("declined" if first == "decline" else "cancelled")
 
 
 # -- the start gate -------------------------------------------------------------------------------

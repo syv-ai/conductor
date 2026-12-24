@@ -530,7 +530,7 @@ class Run[C]:
             ),
         )
 
-    def with_cancel(self, *, reason: str | None = None) -> Run[C]:
+    def with_cancel(self) -> Run[C]:
         """Returns a new run that the host cancelled, and so ended for good. No node is called.
 
         The run is ``cancelled``, with ``run_cancelled`` as its ``cause``, as one a ``resume(cancel=)`` ended. It is for
@@ -540,26 +540,15 @@ class Run[C]:
 
         It is provisional.
 
-        Args:
-            reason: Why the run is cancelled, for the host to show. It goes in the problem's ``ctx``, and the message
-                doesn't quote it.
-
         Returns:
             A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` at ``("reason",)`` for a reason that isn't text JSON can write, or
-                ``None``, as ``Run.reason_as_json`` refuses it.
         """
-        reason = _reason_for("run.with_cancel", reason)
         if self.status in RUN_ENDED_FOR_GOOD:
             return self
         return dataclasses.replace(
             self,
             _outcomes=self._outcomes.without_waiting(),
-            _last_resume=EndedEarly(
-                status="cancelled", cause=run_problems.run_cancelled(reason=reason)
-            ),
+            _last_resume=EndedEarly(status="cancelled", cause=run_problems.run_cancelled()),
         )
 
     @staticmethod
@@ -621,7 +610,11 @@ class Run[C]:
                 and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
                 ``no_json_form`` for text JSON can't write.
         """
-        return _reason_for("Run.reason_as_json", reason)
+        return ReasonValidator(
+            refused=lambda errors: call_problems.invalid_argument(
+                "reason", function="Run.reason_as_json", reason=errors[0]["msg"], errors=errors
+            )
+        )(reason)
 
     def _waiting_call(
         self,
@@ -901,19 +894,6 @@ def _left_by(stopped: LastResume, outcomes: RunOutcomes) -> RunOutcomes:
     if isinstance(stopped, EndedEarly) and stopped.for_good:
         return outcomes.without_waiting()
     return outcomes.copy()
-
-
-def _reason_for(function: str, reason: object) -> str | None:
-    """Checks the reason of a cancel that ``function`` was given, and returns it as text.
-
-    Raises:
-        InvalidCallError: ``invalid_argument`` at ``("reason",)``, naming ``function``.
-    """
-    return ReasonValidator(
-        refused=lambda errors: call_problems.invalid_argument(
-            "reason", function=function, reason=errors[0]["msg"], errors=errors
-        )
-    )(reason)
 
 
 def make_run[C](

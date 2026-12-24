@@ -206,10 +206,10 @@ class NodeFailed(_NodeEvent):
     event, the stream still sends ``NodeComplete`` for the nodes that are complete. A node that isn't complete gets
     no more events. The stream ends with ``RunEnd(status="failed")``, with this event's ``cause``.
 
-    If the stream's ``cancel`` was set by then, the stream ends with ``RunEnd(status="cancelled")`` instead. That's
-    because a node can be written to stop a slow call when a cancel comes, and it stops by raising. A stream
-    whose ``hand_back`` was set by then hands the run back, whatever the call failed with, and the call is made again
-    when the run goes on.
+    If the stream's ``cancel`` was set by then, the stream ends with ``RunEnd(status="cancelled")`` instead, whatever
+    the call failed with. A stream whose ``hand_back`` was set by then hands the run back, and the call is made again
+    when the run goes on. One failure is an exception, and the event can't tell: a call past its ``attempt_timeout``
+    that still returns before the stream is over keeps its outcome, and isn't made again.
 
     For example, take a node ``broken`` after ``lines`` that raises on the first line. It gets
     ``NodeFailed(loc=("broken",), cause=Problem(type="execution_failed", loc=("broken", 0), ...))``.

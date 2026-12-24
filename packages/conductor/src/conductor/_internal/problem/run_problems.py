@@ -405,8 +405,8 @@ def run_cancelled(*, reason: str | None = None) -> str:
     later, use ``run.stream(hand_back=)``.
 
     Args:
-        reason: The reason the host gave, such as to ``run.with_cancel``. It is left out when none was given, and
-            always by a ``cancel`` event. The message doesn't quote it.
+        reason: The reason a server that runs the graph was given with the cancel. It is left out when none was given,
+            and always by a ``cancel`` event and by ``run.with_cancel``. The message doesn't quote it.
 
     Example:
         async def cancelled() -> Run:

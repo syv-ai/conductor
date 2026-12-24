@@ -962,7 +962,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
       <div class="section-head">
         <p class="eyebrow">When a node raises</p>
         <h2 id="failures-h">A failure is a <code>Problem</code>, and the run stops starting calls <span class="lvl pub">Public</span></h2>
-        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> still ends it <code>failed</code>, since the timeout isn't the cancel's doing. A node may stop a slow call by raising when it sees the cancel.</p>
+        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
       </div>
       <p class="muted">The third line of <code>parse</code> was never called. With <code>parse</code>'s default policy its calls go in item order on one thread, and the failure of item 1 stopped the run before item 2.</p>
     </div>

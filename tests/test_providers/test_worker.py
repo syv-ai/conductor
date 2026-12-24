@@ -17,6 +17,7 @@ from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
+from threading import Barrier
 from threading import Event as ThreadEvent
 from typing import Any, TypedDict
 
@@ -3771,6 +3772,93 @@ async def test_a_run_handed_back_at_shutdown_is_running_with_no_cause_and_no_run
     assert sorted(calls) == list(range(40))
 
 
+@pytest.mark.parametrize("fails", ["a node raises", "the resume call times out", "context raises"])
+async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends_cancelled(
+    fails: str,
+) -> None:
+    """The cancel was written before the run's end, so it decides that end, however the resume call went: the cancel
+    answered ``running``, and nothing may resume the run after it."""
+    registry, started, gate = NodeRegistry(), ThreadEvent(), ThreadEvent()
+
+    def hold(*_: object) -> None:
+        started.set()
+        gate.wait(5)
+        if fails == "context raises":
+            raise RuntimeError("no database")
+
+    @registry.node("work", title="Work", description="For a test.")
+    def work(text: str) -> str:
+        if fails != "context raises":
+            hold()
+        if fails == "a node raises":
+            raise NodeError("No work.", code="no_work")
+        return text
+
+    @registry.node("after", title="After", description="For a test.")
+    def after(text: str) -> str:
+        return text
+
+    store = MemoryStore()
+    holder: Worker[Any, Any] = Worker(
+        store,
+        nodes_for=lambda metadata: registry,
+        context=hold if fails == "context raises" else None,
+        resume_timeout=0.05 if fails == "the resume call times out" else None,
+    )
+    other = _worker(store, registry)
+    async with holder.serving():
+        run_id = await _started(
+            holder, make_graph(work, after, edges=[("work.result", "after.text")]), {"text": "x"}
+        )
+        await asyncio.to_thread(started.wait, 5)
+        await asyncio.sleep(0.06)
+        assert (await other.cancel(run_id, allows=EVERY_RUN)).status == "running"
+        gate.set()
+        ended = await store.ended(run_id)
+        with pytest.raises(InvalidCallError) as refused:
+            await holder.resume(run_id, allows=EVERY_RUN)
+
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type) == ("cancelled", "run_cancelled")
+    assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
+
+
+async def test_a_run_that_completed_as_its_cancel_arrived_refuses_replies_as_the_cancelled_run_its_row_says() -> (
+    None
+):
+    registry, calls = NodeRegistry(), []
+    started, gate = ThreadEvent(), ThreadEvent()
+
+    @registry.node("work", title="Work", description="For a test.")
+    def work(text: str) -> str:
+        calls.append(text)
+        started.set()
+        gate.wait(5)
+        return text
+
+    graph = make_graph(work)
+    store = MemoryStore()
+    holder, other = _worker(store, registry), _worker(store, registry)
+    async with holder.serving():
+        run_id = await _started(holder, graph, {"text": "x"})
+        await asyncio.to_thread(started.wait, 5)
+        await other.cancel(run_id, allows=EVERY_RUN)
+        gate.set()
+        assert (await store.ended(run_id)).status == "cancelled"
+
+    for reply in (
+        other.answer(run_id, {"work": 1, "work@0": 2}, allows=EVERY_RUN),
+        other.decline(run_id, "work", allows=EVERY_RUN),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            await reply
+        assert {(p.type, p.ctx["status"]) for p in refused.value.problems} == {
+            ("not_waiting", "cancelled")
+        }
+        assert all("The run is cancelled." in problem.msg for problem in refused.value.problems)
+    assert calls == ["x"]
+
+
 async def test_a_cancel_from_another_worker_that_arrives_as_a_worker_hands_the_run_back_ends_it_cancelled_in_that_write() -> (
     None
 ):
@@ -4798,45 +4886,58 @@ class _OneStaleRead(MemoryStore):
         return stale if stale is not None else await super().get(run_id)
 
 
-async def test_a_resume_that_reads_a_cancel_asked_of_an_earlier_resume_call_leaves_the_current_call_going() -> (
+async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_leaves_the_current_call_going() -> (
     None
 ):
-    """A run that failed before its worker heard a cancel stays ``failed``, and a ``resume`` starts the next call. A
-    second ``resume`` whose read of the row is older than that call still shows the cancel, and leaves the call
+    """A decline under an id that is out of date stops the first resume call, and the run refuses it and goes on in a
+    second. A ``resume`` whose read of the row is older than that call still shows the decline, and leaves the call
     going."""
-    registry, calls = NodeRegistry(), []
-    started, gates = [ThreadEvent(), ThreadEvent()], [ThreadEvent(), ThreadEvent()]
+    registry, started, gate, calls = NodeRegistry(), ThreadEvent(), ThreadEvent(), []
 
-    @registry.node("flaky", title="Flaky", description="Fails the first time.")
-    def flaky(text: str) -> str:
-        call = len(calls)
+    @registry.node("a_ask", title="Ask", description="For a test.", asks=True)
+    def ask(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("b_work", title="Work", description="Fails the first time.")
+    def work(text: str) -> str:
         calls.append(text)
-        started[call].set()
-        gates[call].wait(5)
-        if call == 0:
+        if len(calls) == 1:
             raise NodeError("The service is down.", code="service_down")
+        started.set()
+        gate.wait(5)
         return text
 
+    @registry.node("c_after", title="After", description="For a test.")
+    def after(text: str) -> str:
+        return text
+
+    graph = make_graph(
+        ask,
+        work,
+        after,
+        edges=[("b_work.result", "c_after.text")],
+        outputs={"ok": "a_ask.result", "text": "c_after.result"},
+    )
+    begun = Graph.compile(graph, registry).run({"question": "q", "text": "x"})
+    (waiting,) = begun.waiting
+    stale = waiting.model_copy(update={"id": "a_ask~00000000"})
+    outcome = RunOutcome(waiting=[stale], outputs=None, progress=begun.progress)
     store = _OneStaleRead()
-    # a long lease, so the holder hears the other worker's cancel only as it writes the end of its call
-    worker, other = _worker(store, registry, lease=60.0), _worker(store, registry)
+    worker = _worker(store, registry)
+    row = dataclasses.replace(
+        left_running("run", graph, begun, owner="a-dead-worker"), outcome=outcome.model_dump_json()
+    )
+    declined = applied(row, partial(worker.writes.decline, waiting_id=stale.id))
+    await store.create(declined)
     async with worker.serving():
-        run_id = await _started(worker, make_graph(flaky), {"text": "x"})
-        await asyncio.to_thread(started[0].wait, 5)
-        assert (await other.cancel(run_id, allows=EVERY_RUN, resume=False)).status == "running"
-        with_the_cancel = store.rows[run_id]
-        gates[0].set()
-        assert (await store.ended(run_id)).status == "failed"
-        await worker.resume(run_id, allows=EVERY_RUN)
-        await asyncio.to_thread(started[1].wait, 5)
+        await asyncio.to_thread(started.wait, 5)
+        store.stale = declined
+        assert (await worker.resume("run", allows=EVERY_RUN)).status == "running"
+        gate.set()
+        ended = await store.ended("run")
 
-        store.stale = with_the_cancel
-        assert (await worker.resume(run_id, allows=EVERY_RUN)).status == "running"
-        gates[1].set()
-        ended = await store.ended(run_id)
-
-    ends = [e["status"] for e in await store.stored_events(run_id) if e["type"] == "run_end"]
-    assert (ended.status, ends, calls) == ("complete", ["failed", "complete"], ["x", "x"])
+    assert (ended.status, list(ended.refused), calls) == ("waiting", [stale.id], ["x", "x"])
+    assert await _resume_calls(store, "run") == 2  # the one the decline stopped, and the next
 
 
 async def test_a_cancel_whose_checkpoint_the_store_takes_and_whose_end_it_loses_ends_the_run_when_it_is_taken_over() -> (
@@ -4951,6 +5052,74 @@ async def test_a_call_that_fails_as_its_worker_shuts_down_is_made_again_by_the_n
     async with other.serving():
         ended = await store.ended(run_id)
     assert (ended.outputs, calls) == ({"result": "A"}, ["a", "a"])
+
+
+async def test_an_answer_queued_before_its_question_is_asked_is_kept_across_a_shutdown_and_taken_once_it_is_asked() -> (
+    None
+):
+    """No question waits as the first worker shuts down, so a run given its queue then would refuse the answer. The
+    queue stays in the row, and the next worker's resume call asks the question and takes the answer."""
+    registry, started, gate = NodeRegistry(), ThreadEvent(), ThreadEvent()
+
+    @registry.node("draft", title="Draft", description="For a test.")
+    def draft(text: str) -> str:
+        started.set()
+        gate.wait(5)
+        return text
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(text: str) -> bool:
+        raise Ask("Send it?")
+
+    graph = make_graph(draft, approve, edges=[("draft.result", "approve.text")])
+    gate.set()
+    (waiting,) = Graph.compile(graph, registry).run({"text": "x"}).waiting
+    gate.clear()
+    started.clear()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, graph, {"text": "x"})
+        await asyncio.to_thread(started.wait, 5)
+        await worker.answer(run_id, {waiting.id: True}, allows=EVERY_RUN)
+        asyncio.get_running_loop().call_later(0.1, gate.set)
+    handed_back_run = await store.view(run_id)
+    assert (handed_back_run.status, handed_back_run.waiting, handed_back_run.refused) == (
+        "running",
+        [],
+        {},
+    )
+
+    async with _worker(store, registry).serving():
+        ended = await store.ended(run_id)
+    assert (ended.status, ended.outputs, ended.refused) == ("complete", {"result": True}, {})
+
+
+async def test_of_calls_that_all_stop_for_a_cancel_the_events_tell_of_one_failure() -> None:
+    registry, running = NodeRegistry(context_type=Stoppable), Barrier(4)
+
+    @registry.node("three", title="Three", description="For a test.")
+    def three(n: int) -> Series[int]:
+        return list(range(n))
+
+    @registry.node("wait", title="Wait", description="For a test.", policy=Policy(concurrency=3))
+    def wait(ctx: Context[Stoppable], i: int) -> int:
+        running.wait(5)
+        ctx.stop.wait(5)
+        raise NodeError("Stopped.", code="stopped")
+
+    store = MemoryStore()
+    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, context=stoppable)
+    async with worker.serving():
+        run_id = await _started(
+            worker, make_graph(three, wait, edges=[("three.result", "wait.i")]), {"n": 3}
+        )
+        await asyncio.to_thread(running.wait, 5)
+        await worker.cancel(run_id, allows=EVERY_RUN)
+        ended = await store.ended(run_id)
+
+    types = [event["type"] for event in await store.stored_events(run_id)]
+    assert (ended.status, types.count("node_failed")) == ("cancelled", 1)
 
 
 async def test_a_call_that_always_times_out_is_made_again_after_each_shutdown_and_fails_the_run_on_a_worker_that_stays(

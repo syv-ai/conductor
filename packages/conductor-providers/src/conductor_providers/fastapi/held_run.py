@@ -140,7 +140,7 @@ class HeldRun:
         self._settings = settings
         # the row as last read or written
         self._row = row
-        # the rev of the row the current resume call started from: a cancel in an older row was for an earlier call
+        # the rev of the row the current resume call started from: a decline in an older row was for an earlier call
         self._call_rev = row.stored.rev
         # set to end the resume call before its next node call: the row asks it (a cancel, or a decline of a question
         # that waits), another worker took the run, or the store failed. The same event goes to the host's
@@ -217,7 +217,7 @@ class HeldRun:
         """End the resume call before its next node call, if ``row`` asks it to, as ``_hear`` says.
 
         The worker calls it with a row it has just read or written. A row older than the one the current resume call
-        started from may hold a cancel an earlier call has already ended on, so it is ignored.
+        started from may hold a decline an earlier call stopped for and the run refused, so it is ignored.
 
         It takes no lock, so a cancel or a decline is answered at once, even while the end of a resume call is being
         written. The row itself is taken in by the next write, whose compare-and-set finds the cancel there.
@@ -270,7 +270,7 @@ class HeldRun:
         last: Run[Any] | None = None
         # the outcome written with this call's last checkpoint; never the row's, which the run's last stop wrote
         written: RunOutcome | None = None
-        # why calls failed: of a run handed back, each is made again, so only the log and the events tell of it
+        # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
         failures: list[Problem] = []
         try:
             run = await settings.load(row, row.metadata)
@@ -310,12 +310,15 @@ class HeldRun:
                     else:
                         if isinstance(event, NodeFailed):
                             failures.append(event.cause)
+                            if self._stop.is_set() and len(failures) > 1:
+                                continue  # calls that read the stop event all fail for it, so one tells of them
                         if not await self._store.add_event(self.run_id, event.model_dump_json()):
                             self._stop.set()  # another worker holds the run
             if not self._stop.is_set():
                 for failure in failures:
                     log.warning(
-                        "a call of run %s failed as the worker shut down, and the next worker makes it again: %s at %s",
+                        "a call of run %s failed as the worker shut down, and the next worker makes it again unless it "
+                        "still returned: %s at %s",
                         self.run_id,
                         failure.type,
                         ".".join(map(str, failure.loc)),

@@ -277,10 +277,10 @@ def run_router(
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
         waits in it, and an answer, a decline or a resume is refused. The calls already made are kept, for a new run to
         reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
-        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first,
-        even if its calls all finish first. A run that has already ended is answered as it is. ``{"reason": ...}`` says
-        why, which the run's ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is pending, the first one's
-        reason is kept. The body may be left out."""
+        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
+        unless it takes a decline sent before the cancel. A run that has already ended is answered as it is.
+        ``{"reason": ...}`` says why, which the run's ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is
+        pending, the first one's reason is kept. The body may be left out."""
         return await worker.cancel(run_id, allows=allows, reason=body.reason)
 
     return router
