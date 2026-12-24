@@ -247,12 +247,15 @@ def test_a_validator_that_names_an_input_type_is_described_by_that_types_limits_
 
 @host_type("letter", title="Letter")
 class Letter(BaseModel):
-    """A text given as bytes, whose length counts its characters and not the base64 text's."""
+    """A text given as bytes, and bytes given as a text. Neither length counts what is given."""
 
     model_config = ConfigDict(**JSON_CONFIG, frozen=True)
 
     body: Annotated[
         str, BeforeValidator(bytes.decode, json_schema_input_type=bytes), Field(max_length=4)
+    ]
+    seal: Annotated[
+        bytes, BeforeValidator(str.encode, json_schema_input_type=str), Field(max_length=4)
     ]
 
 
@@ -262,6 +265,7 @@ def test_a_limit_after_a_validator_that_names_an_input_type_is_not_put_on_that_t
         "contentEncoding": "base64url",
         "title": "Body",
     }
+    assert schema_of(Letter)["properties"]["seal"] == {"type": "string", "title": "Seal"}
 
 
 def test_a_hosts_keys_in_x_limits_are_text_beside_conductors():
@@ -284,8 +288,20 @@ BOUND, OTHER = core_schema.date_schema(ge=DAY), core_schema.date_schema(ge=dt.da
         core_schema.lax_or_strict_schema(lax_schema=OTHER, strict_schema=BOUND, strict=True),
         core_schema.chain_schema([BOUND, OTHER]),
         core_schema.with_default_schema(BOUND, default=DAY),
+        core_schema.no_info_after_validator_function(lambda day: day, BOUND),
+        core_schema.no_info_before_validator_function(
+            lambda day: day, OTHER, json_schema_input_schema=BOUND
+        ),
     ],
-    ids=["json-or-python", "lax-or-strict", "strict", "chain", "default"],
+    ids=[
+        "json-or-python",
+        "lax-or-strict",
+        "strict",
+        "chain",
+        "default",
+        "validator",
+        "input type",
+    ],
 )
 def test_the_limit_of_the_side_pydantic_describes_shows_beside_a_hosts_x_limits(schema):
     """The host's ``x-limits`` is on the field, around the schema that holds the limit."""
