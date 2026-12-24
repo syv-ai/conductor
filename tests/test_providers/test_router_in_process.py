@@ -497,19 +497,16 @@ async def test_a_resume_refuses_an_item_limit_that_isnt_a_whole_number_of_one_or
         assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "running")
 
 
-async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason_that_is_there() -> (
-    None
-):
-    """``POST /cancel`` reads no more of its body than a ``reason`` key of a JSON object, so every request a route
-    with no body took still cancels: no body, JSON ``null``, a list, other keys, text that isn't JSON, JSON nested
-    too deep to read, another content type. A ``reason`` that is there is checked by the worker, so one of the wrong type and one JSON can't
-    write are refused alike, in the name of ``cancel``, and the run is left as it was."""
+async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at_all() -> None:
+    """Both bodies may be left out, and both routes refuse any other body alike: JSON ``null``, a value that isn't an
+    object, a key the body doesn't have, and text that isn't JSON or doesn't say it is. A refused cancel leaves the run
+    as it was."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
     app = FastAPI()
-    app.include_router(run_router(worker, metadata=_metadata, run_filter=_own_runs))
+    app.include_router(run_router(worker, metadata=_metadata, run_filter=_own_runs, start=False))
     as_json = {"content-type": "application/json"}
 
     async def held() -> str:
@@ -518,46 +515,44 @@ async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason
         )
         return created.id
 
-    no_reason: list[dict[str, Any]] = [
-        {},
-        {"content": b"null", "headers": as_json},
-        {"json": {}},
-        {"json": {"reason": None}},
-        {"json": ["x"]},
-        {"json": {"other": 1}},
-        {"content": b"{not json", "headers": as_json},
-        {"content": b"stop", "headers": {"content-type": "text/plain"}},
-        # nested deeper than Python's JSON reader goes
-        {"content": b"[" * 200_000 + b"]" * 200_000, "headers": as_json},
+    def refusal(answer: Any) -> tuple[int, list[tuple[str, list[str | int]]]]:
+        return answer.status_code, [(p["type"], p["loc"]) for p in answer.json()["detail"]]
+
+    refused: list[tuple[dict[str, Any], str, list[str | int]]] = [
+        ({"content": b"null", "headers": as_json}, "model_attributes_type", ["body"]),
+        ({"json": ["x"]}, "model_attributes_type", ["body"]),
+        ({"json": "stop"}, "model_attributes_type", ["body"]),
+        ({"json": {"other": 1}}, "extra_forbidden", ["body", "other"]),
+        ({"content": b"{not json", "headers": as_json}, "json_invalid", ["body", 1]),
+        (
+            {"content": b"stop", "headers": {"content-type": "text/plain"}},
+            "model_attributes_type",
+            ["body"],
+        ),
     ]
     async with _serving(app) as client:
-        for request in no_reason:
+        for request, code, loc in refused:
+            run_id = await held()
+            for route in ("cancel", "resume"):
+                answer = await client.post(f"/runs/{run_id}/{route}", **request)
+                assert refusal(answer) == (422, [(code, loc)]), (route, request)
+            assert (await worker.read(run_id, allows=_every_run())).status == "running"
+
+        for body, code, loc in (
+            (b'{"reason": 3}', "string_type", ["body", "reason"]),
+            (b'{"reason": ["x"]}', "string_type", ["body", "reason"]),
+            # text, but none JSON can write: the worker refuses it
+            (b'{"reason": "\\ud800"}', "invalid_argument", ["reason"]),
+        ):
+            run_id = await held()
+            answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
+            assert refusal(answer) == (422, [(code, loc)])
+            assert (await worker.read(run_id, allows=_every_run())).status == "running"
+
+        for request in ({}, {"json": {}}, {"json": {"reason": None}}):
             cancelled = await client.post(f"/runs/{await held()}/cancel", **request)
             assert _status(cancelled) == (200, "cancelled"), request
             assert cancelled.json()["cause"]["ctx"] == {}, request
-
-        refused = []
-        for body in (b'{"reason": 3}', b'{"reason": "\\ud800"}', b'{"reason": ["x"]}'):
-            run_id = await held()
-            answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
-            assert answer.status_code == 422
-            refused.append(
-                [
-                    (
-                        p["type"],
-                        p["loc"],
-                        p["ctx"]["function"],
-                        [e["type"] for e in p["ctx"]["errors"]],
-                    )
-                    for p in answer.json()["detail"]
-                ]
-            )
-            assert (await worker.read(run_id, allows=_every_run())).status == "running"
-        assert refused == [
-            [("invalid_argument", ["reason"], "cancel", ["string_type"])],
-            [("invalid_argument", ["reason"], "cancel", ["no_json_form"])],
-            [("invalid_argument", ["reason"], "cancel", ["string_type"])],
-        ]
 
 
 async def test_a_view_shows_no_queued_answer_nor_a_cancel_asked() -> None:
@@ -1115,9 +1110,12 @@ def test_the_schema_names_each_operation_and_body_as_a_generated_client_reads_th
     assert "Resume" in schema["components"]["schemas"] and not [
         name for name in schema["components"]["schemas"] if name.startswith("Body_")
     ]
-    assert operations["post", "/runs/{run_id}/resume"]["requestBody"]["content"][
-        "application/json"
-    ]["schema"] == {"$ref": "#/components/schemas/Resume", "default": {}}
+    for route, body in (("resume", "Resume"), ("cancel", "Cancel")):
+        declared = operations["post", f"/runs/{{run_id}}/{route}"]["requestBody"]
+        assert declared["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{body}",
+            "default": {},
+        }
     for key in [
         ("post", "/runs/{run_id}/answers"),
         ("post", "/runs/{run_id}/again"),

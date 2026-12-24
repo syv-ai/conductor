@@ -213,7 +213,7 @@ class HostWrites(Generic[M]):
                 ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
                 ``Run.reason_as_json``.
         """
-        reason = cancel_reason(reason)
+        reason = _cancel_reason(reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
@@ -257,10 +257,8 @@ class HostWrites(Generic[M]):
         )
 
 
-def cancel_reason(reason: object) -> str | None:
+def _cancel_reason(reason: object) -> str | None:
     """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of ``cancel``, the method the host called.
-
-    ``HostWrites.cancel`` checks its ``reason`` with it. Checking a reason twice gives it back as it was.
 
     Raises:
         InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel``.
