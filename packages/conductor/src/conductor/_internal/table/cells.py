@@ -480,7 +480,7 @@ def _in_utc(cells: list[Any]) -> list[Any]:
     return [_with_utc(one) for one in cells] if _has_zoned_datetime(cells) else cells
 
 
-def _has_zoned_datetime(cells: Iterable[Any]) -> bool:
+def _has_zoned_datetime(cells: list[Any]) -> bool:
     """Says whether a datetime in the cells, or inside them, has a time zone other than UTC.
 
     The cells of each depth are looked at together, so a long list is checked at once. An object that is there
@@ -492,10 +492,9 @@ def _has_zoned_datetime(cells: Iterable[Any]) -> bool:
     """
     found = False
     parts: list[Any] = []
-    by_kind: defaultdict[type, list[Any]] = defaultdict(list)
-    for one in cells:
-        by_kind[type(one)].append(one)
-    for kind, given in by_kind.items():
+    kinds = set(map(type, cells))
+    for kind in kinds:
+        given = cells if len(kinds) == 1 else [one for one in cells if type(one) is kind]
         if issubclass(kind, datetime.datetime):
             # not a set of the zones: a host's own tzinfo may have no hash
             found = found or any(
