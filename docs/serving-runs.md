@@ -176,7 +176,7 @@ from threading import Event
 from typing import Annotated
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import Worker, current_run_id, run_router
+from conductor_providers.fastapi import Worker, run_router
 from fastapi import Depends, FastAPI
 
 
@@ -186,7 +186,7 @@ class HostContext:
 
     user: str
     stop: Event
-    run_id: str | None  # None in an estimate, which is no run
+    run_id: str  # in an estimate, a new id that no stored run has
 
 
 def current_user() -> str:
@@ -205,7 +205,7 @@ registry = NodeRegistry(context_type=HostContext)  # yours: your nodes
 worker = Worker(
     SqliteRunStore("runs.db"),
     nodes_for=lambda metadata: registry,
-    context=lambda metadata, stop: HostContext(metadata["user"], stop, current_run_id()),
+    context=lambda run_id, metadata, stop: HostContext(metadata["user"], stop, run_id),
 )
 app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
@@ -311,7 +311,7 @@ def test_every_code_is_translated(translations: dict[str, str]) -> None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -354,7 +354,7 @@ Raise when you stop, and never return what you have so far. A value a node retur
 
 ### The run's id
 
-Tracing, a usage record per run and a failure log each need the run's id. While a worker resumes a run, `current_run_id()` gives it: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`. The smallest app above puts it in the context, so a node reads `ctx.run_id`.
+Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run: its `context` is given a new id, which no stored run has. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
 
 To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
 

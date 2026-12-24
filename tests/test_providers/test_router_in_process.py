@@ -277,7 +277,10 @@ async def test_a_typed_metadata_model_is_what_nodes_for_and_context_get_on_every
     )
     await store.create(left)
     worker: Worker[_Member, _Member] = Worker(
-        store, metadata_type=_Member, nodes_for=nodes_of, context=lambda member, stop: member
+        store,
+        metadata_type=_Member,
+        nodes_for=nodes_of,
+        context=lambda run_id, member, stop: member,
     )
     async with worker.serving():  # takes over the run a dead worker left
         assert (await store.ended("left")).outputs == {"result": "bo"}

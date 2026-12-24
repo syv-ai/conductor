@@ -143,7 +143,7 @@ async def test_the_runs_id_is_set_in_its_calls_and_not_left_in_the_tests_task() 
     worker: Worker[Any, Any] = Worker(
         MemoryStore(),
         nodes_for=lambda metadata: registry,
-        context=lambda metadata, stop: seen.append(current_run_id()),
+        context=lambda run_id, metadata, stop: seen.append(current_run_id()),
     )
     stored = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
 
