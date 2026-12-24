@@ -1,6 +1,6 @@
 """Pydantic still behaves as conductor relies on where pydantic doesn't document it.
 
-Conductor relies on two of pydantic's undocumented behaviours, both in ``base/pydantic_private.py``. A minor release
+Conductor relies on a few of pydantic's undocumented behaviours, all in ``base/pydantic_private.py``. A minor release
 of pydantic may change either without notice. These tests call each helper there against the installed pydantic, so
 the one that fails names what changed. The weekly "Newest pydantic" job (``.github/workflows/newest-pydantic.yml``)
 runs them first against the newest pydantic, before the cap moves.
@@ -8,17 +8,21 @@ runs them first against the newest pydantic, before the cap moves.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
-from annotated_types import Ge
+from annotated_types import Ge, MaxLen
 
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    guessed_limit,
     limit_pydantic_compares,
     validated_field_by_field,
+    without_guessed_key,
 )
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
+from pydantic.json_schema import GenerateJsonSchema
+from pydantic_core import core_schema
 
 
 def test_a_model_whose_init_is_validated_field_by_field_is_checked_from_data_without_it() -> None:
@@ -56,3 +60,33 @@ def test_pydantics_comparison_for_a_limit_a_schema_has_no_key_for_is_recognised(
     assert limit_pydantic_compares(TypeAdapter(Annotated[str, Ge(0)]).core_schema) == "ge"
     assert limit_pydantic_compares(on_an_int) is None
     assert on_an_int.get("ge") == 0
+
+
+def test_a_schema_whose_function_is_a_plain_function_is_no_comparison() -> None:
+    """A call schema has the function itself as its ``"function"``, where a validator's has a mapping."""
+    called = core_schema.call_schema(core_schema.arguments_schema([]), dict)
+
+    assert limit_pydantic_compares(called) is None
+
+
+def after_a_validator(hint: Any, limit: object) -> Any:
+    """Returns the core schema of ``hint`` with ``limit`` after a validator, where pydantic compares it."""
+    return TypeAdapter(Annotated[hint, AfterValidator(lambda value: value), limit]).core_schema
+
+
+def test_the_limit_whose_key_pydantic_guesses_wrong_is_given_by_name() -> None:
+    """Pydantic writes ``"ge"`` for a bound it compares, and ``"minLength"`` for a dict's length. Both are wrong."""
+    assert guessed_limit(after_a_validator(int, Ge(1))) == {"ge": 1}
+    assert guessed_limit(after_a_validator(dict[str, int], MaxLen(4))) == {"max_length": 4}
+    # a text's maxLength and a list's maxItems are right
+    assert guessed_limit(after_a_validator(str, MaxLen(4))) == {}
+    assert guessed_limit(after_a_validator(list[int], MaxLen(4))) == {}
+
+
+def test_a_key_pydantic_guesses_wrong_is_left_out_of_the_json_schema() -> None:
+    """The key comes from pydantic's ``pydantic_js_updates``. Pydantic writes it, and conductor takes only that out."""
+    bound, length = after_a_validator(int, Ge(1)), after_a_validator(str, MaxLen(4))
+
+    assert GenerateJsonSchema().generate(bound) == {"type": "integer", "ge": 1}
+    assert GenerateJsonSchema().generate(without_guessed_key(bound)) == {"type": "integer"}
+    assert without_guessed_key(length) is length

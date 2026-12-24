@@ -54,8 +54,17 @@ from conductor._internal.types import (
     type_fields,
 )
 
-from .cells import cell_not_kept, cell_type, column_dtype, kept_column
-from .write import CELLS, DTYPES, WRITTEN_TABLE, written_table
+from .cells import (
+    OUT_OF_YEARS,
+    TOO_BIG_FOR_INT64,
+    cell_not_kept,
+    cell_type,
+    column_dtype,
+    column_of,
+    kept_column,
+    polars_column,
+)
+from .write import CELLS, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
 
 
 def column_missing(column: str) -> PydanticCustomError:
@@ -72,36 +81,37 @@ def column_missing(column: str) -> PydanticCustomError:
 
 
 def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
-    """Makes a frame from its columns, each built as the frame is made, so polars' refusal of one is caught here.
+    """Makes a frame from its columns, whose cells polars already holds.
 
     Raises:
         PydanticCustomError: ``not_a_table`` if polars can't make a frame of the columns. That happens for a name
-            used twice, columns of different lengths, or cells with no one type in common.
+            used twice, or columns of different lengths.
     """
     try:
         return pl.DataFrame(list(columns))
-    except (PolarsError, TypeError):  # polars' own message may quote a cell, so it isn't passed on
+    except PolarsError:
         raise conductor_error(
             "not_a_table",
-            "the columns don't make a table: a name may be used twice, the columns may differ in length, or a column's cells may not share one type",
+            "the columns don't make a table: a name may be used twice, or the columns may differ in length",
         ) from None
 
 
-def _frame_written(table: Mapping[str, list[dict[str, Any]]]) -> pl.DataFrame:
+def _frame_written(
+    table: Mapping[str, list[dict[str, Any]]], make: Callable[..., pl.Series]
+) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
-    Each column gets the polars type its ``type`` word names, strictly. A column written as ``json`` gets the type
-    polars picks for its cells, and every cell is converted to it: so ``1`` and ``2.5`` become floats. That is never
-    strict. Strict, polars would guess the shape of a nested column from its first cells, and lose a field that is
-    null at first and ``5`` later.
+    Each column is made as a column of rows is (``column_of``), of cells of the type its ``type`` word names. A
+    column written as ``json`` says nothing of its cells, so it gets the type polars picks for them: ``1`` and
+    ``2.5`` become floats.
+
+    Args:
+        table: The table's JSON.
+        make: What makes each column: ``column_of`` where a row type reads the columns, which can read a column of
+            Python objects by each object's class, and ``polars_column`` for a bare table.
     """
     return _frame_of(
-        pl.Series(
-            column["name"],
-            column["values"],
-            dtype=DTYPES.get(column["type"]),
-            strict=column["type"] in DTYPES,
-        )
+        make(column["name"], column["values"], cell_type(WORDS[column["type"]]))
         for column in table["columns"]
     )
 
@@ -243,6 +253,48 @@ def _out_of_microseconds(column: pl.Series) -> str | None:
     return None
 
 
+#: The first and the last count in the years 1 to 9999, by what a column counts since 1970: days (``None``, a
+#: ``Date``), or a ``Datetime``'s unit. A count of nanoseconds is always inside them.
+_YEARS_IN_RANGE = {
+    None: (-719_162, 2_932_896),
+    "ms": (-62_135_596_800_000, 253_402_300_799_999),
+    "us": (-62_135_596_800_000_000, 253_402_300_799_999_999),
+    "ns": (-(2**63), 2**63 - 1),
+}
+
+
+def _out_of_years(column: pl.Series) -> str | None:
+    """Checks that every ``Date`` and ``Datetime``, in the column or inside its lists and structs, is in the years 1
+    to 9999.
+
+    Python's ``date`` and ``datetime`` hold no other year, so a cell outside them can't be written as JSON or given
+    to a node. A time with a time zone is counted in UTC, so ``0001-01-01T00:00:00+23:00`` is in the year 0.
+
+    Returns:
+        What is wrong with the column, or ``None`` if nothing is.
+    """
+    for dates in _inside(column, _is_dated):
+        # polars gives a cell by the clock of its zone, whose year can differ from the one in UTC
+        zoned = getattr(dates.dtype, "time_zone", None) not in (None, "UTC")
+        if _any_out_of_years(dates) or (
+            zoned and _any_out_of_years(dates.dt.replace_time_zone(None))
+        ):
+            return OUT_OF_YEARS
+    return None
+
+
+def _any_out_of_years(dates: pl.Series) -> bool:
+    """Says whether a cell of ``dates``, a ``Date`` or ``Datetime`` column, isn't in the years 1 to 9999."""
+    first, last = _YEARS_IN_RANGE[getattr(dates.dtype, "time_unit", None)]
+    counts = dates.cast(pl.Int64)
+    return bool(((counts < first) | (counts > last)).any())
+
+
+def _is_dated(dtype: Any) -> bool:
+    """Says whether a column of ``dtype`` holds dates, or dates with a time."""
+    return isinstance(dtype, pl.Date | pl.Datetime)
+
+
 def _in_nanoseconds(dtype: Any) -> bool:
     """Says whether a column of ``dtype`` counts in nanoseconds: a time, or a ``Datetime`` or ``Duration`` in ns."""
     return bool(dtype == pl.Time) or getattr(dtype, "time_unit", None) == "ns"
@@ -302,6 +354,24 @@ def _not_finite_inside(column: pl.Series) -> str | None:
     return None
 
 
+#: The checks of a column whose cells are given to Python, whose ``time``, ``datetime`` and ``timedelta`` hold less
+#: than polars' own types.
+_TIMES_PYTHON_HOLDS = (_finer_than_a_microsecond, _out_of_microseconds, _out_of_years)
+
+
+def _refuse_faults(column: pl.Series, checks: Iterable[Callable[[pl.Series], str | None]]) -> None:
+    """Refuses the column if one of ``checks`` finds something wrong with it.
+
+    Raises:
+        PydanticCustomError: ``column_not_saved``, naming the column and the first fault found.
+    """
+    for check in checks:
+        if (fault := check(column)) is not None:
+            raise conductor_error(
+                "column_not_saved", "column '{column}' " + fault, {"column": column.name}
+            )
+
+
 def _casts(column: pl.Series, dtype: Any) -> bool:
     """Says whether ``column`` can be cast to ``dtype`` with every cell in range."""
     try:
@@ -331,6 +401,8 @@ def _kept_as(dtype: Any, typed: bool) -> tuple[Any, tuple[Callable[[pl.Series], 
         checks.append(_finer_than_a_microsecond)
     if _has_inside(dtype, _in_milliseconds):
         checks.append(_out_of_microseconds)
+    if _has_inside(dtype, _is_dated):
+        checks.append(_out_of_years)
     if dtype.to_python() not in CELLS and _has_inside(dtype, _is_float):
         checks.append(_not_finite_inside)
     return saved, tuple(checks)
@@ -350,6 +422,7 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
     - a ``Datetime`` in nanoseconds becomes microseconds if every cell is a whole microsecond.
     - a ``Datetime`` in ``"Europe/Copenhagen"`` is refused, since it would come back in UTC.
     - a ``nan`` inside a list is refused.
+    - a ``Datetime`` or ``Date`` in the year 0 or 10000 is refused, since Python has no such date.
     - a date inside a list is kept in a column ``typed`` names, which a saved table reads back by its row type, and
       refused in any other, since it would come back as text.
 
@@ -379,11 +452,7 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
                 "column '{column}' is {type}, and a saved run would read it back as {saved}",
                 {"column": name, "type": str(dtype), "saved": str(saved)},
             )
-        for check in checks:
-            if (fault := check(frame[name])) is not None:
-                raise conductor_error(
-                    "column_not_saved", "column '{column}' " + fault, {"column": name}
-                )
+        _refuse_faults(frame[name], checks)
         if kept != dtype:
             casts[name] = kept
     if not casts:
@@ -395,7 +464,7 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
         failed = next(name for name, kept in casts.items() if not _casts(frame[name], kept))
         raise conductor_error(
             "column_not_saved",
-            "column '{column}' is {type}, and has a whole number too big for an Int64, which is what a saved run reads its whole numbers back as",
+            "column '{column}' is {type}, and " + TOO_BIG_FOR_INT64,
             {"column": failed, "type": str(frame.schema[failed])},
         ) from None
 
@@ -481,11 +550,7 @@ def _columns_as_json(frame: pl.DataFrame, names: list[str]) -> str:
             finer than a microsecond or too far out to count in microseconds.
     """
     for name in names:
-        for check in (_finer_than_a_microsecond, _out_of_microseconds):
-            if (fault := check(frame[name])) is not None:
-                raise conductor_error(
-                    "column_not_saved", "column '{column}' " + fault, {"column": name}
-                )
+        _refuse_faults(frame[name], _TIMES_PYTHON_HOLDS)
     try:
         return json_text(
             {name: frame[name].to_list() for name in names}, fallback=json_by_its_class
@@ -510,11 +575,7 @@ def _columns_as_cells(frame: pl.DataFrame, names: list[str]) -> dict[str, list[A
             to count in microseconds.
     """
     for name in names:
-        for check in (_finer_than_a_microsecond, _out_of_microseconds):
-            if (fault := check(frame[name])) is not None:
-                raise conductor_error(
-                    "column_not_saved", "column '{column}' " + fault, {"column": name}
-                )
+        _refuse_faults(frame[name], _TIMES_PYTHON_HOLDS)
     return {name: frame[name].to_list() for name in names}
 
 
@@ -648,6 +709,33 @@ def table_json_schema(schema: CoreSchema, handler: GetJsonSchemaHandler) -> Json
     return write(schema, handler)
 
 
+def _object_of(**properties: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns the JSON schema of an object that has each of ``properties`` and no other."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+def _written_column(
+    name: JsonSchemaValue, word: JsonSchemaValue, cell: JsonSchemaValue
+) -> JsonSchemaValue:
+    """Returns the JSON schema of one column as a table is written (``WRITTEN_TABLE``).
+
+    Args:
+        name: What the schema says of the column's name, beside that it is text.
+        word: What the schema says of the word for the column's type, beside that it is text.
+        cell: The JSON schema of one cell.
+    """
+    return _object_of(
+        name={"type": "string", **name},
+        type={"type": "string", **word},
+        values={"type": "array", "items": cell},
+    )
+
+
 def _table_schemas(
     source: Any, handler: GetCoreSchemaHandler, *, rows_checked: bool = False
 ) -> tuple[CoreSchema, Callable[[CoreSchema, GetJsonSchemaHandler], JsonSchemaValue]]:
@@ -694,7 +782,7 @@ def _table_schemas(
         frame = _frame_of(
             kept_column(name, [one.get(name) for one in rows], cell_types[name])
             if declared
-            else pl.Series(name, [one.get(name) for one in rows], strict=False)
+            else polars_column(name, [one.get(name) for one in rows], cell_type(Any))
             for name in names
         )
         return frame, {}
@@ -770,24 +858,27 @@ def _table_schemas(
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
         # of its choices; calling ``write`` itself would write only the bare type
         generator = write.generate_json_schema  # type: ignore[attr-defined]
-        column = [
-            {
-                "type": "object",
-                "properties": {
-                    "name": {"const": name},
-                    "values": {"type": "array", "items": generator.generate_inner(cell)},
-                },
-            }
+        if not declared:
+            any_column = [
+                _written_column({}, {"const": word}, generator.generate_inner(cell))
+                for word, cell in WRITTEN_CELLS.items()
+            ]
+            return _object_of(columns={"type": "array", "items": {"oneOf": any_column}})
+        its_columns = [
+            _written_column(
+                {"const": name},
+                # a column whose cells decide its polars type may be written with any word
+                {"enum": list(WRITTEN_CELLS)}
+                if (dtype := kept_schema[name]) is None
+                else {"const": word_of(dtype)},
+                generator.generate_inner(cell),
+            )
             for name, cell in cells.items()
         ]
-        return {
-            "type": "object",
-            "properties": {
-                "columns": {"type": "array", "prefixItems": column}
-                if declared
-                else {"type": "array"}
-            },
-        }
+        count = len(its_columns)
+        columns = {"type": "array", "minItems": count, "maxItems": count}
+        # JSON Schema takes no empty prefixItems, which a row type with no fields would give
+        return _object_of(columns={**columns, "prefixItems": its_columns} if count else columns)
 
     # each written with its row class, so a fault in a column names the row's field, as in a bare TypedDict; a row
     # is read by the row class's own config when it has one, else by conductor's, so a bytes cell reads base64
@@ -828,7 +919,10 @@ def _table_schemas(
             functools.partial(from_frame, given=given), columns_given
         )
 
-    written = core_schema.no_info_after_validator_function(_frame_written, WRITTEN_TABLE)
+    written = core_schema.no_info_after_validator_function(
+        functools.partial(_frame_written, make=column_of if declared else polars_column),
+        WRITTEN_TABLE,
+    )
     rows = core_schema.list_schema(one_row)
 
     def with_cells(rows_form: CoreSchema) -> CoreSchema:
