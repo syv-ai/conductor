@@ -418,14 +418,13 @@ def _lost(column: pl.Series, cells: Iterable[Any]) -> str | None:
     zone given with one is lost.
     """
     given = [one for one in cells if one is not None]
-    kept = column.drop_nulls()
-    if len(kept) < len(given):
+    if len(column) - column.null_count() < len(given):
         return TOO_BIG_FOR_INT64 if any(map(_past_int64, given)) else _NO_TYPE_FOR_A_VALUE
     dtype = column.dtype
     if dtype == pl.Time:
         return _ZONE_DROPPED if any(one.tzinfo is not None for one in given) else None
     if isinstance(dtype, pl.List):
-        return _lost(kept.explode(), itertools.chain.from_iterable(given))
+        return _lost(column.drop_nulls().explode(), itertools.chain.from_iterable(given))
     if isinstance(dtype, pl.Struct):
         # only the keys each value has, so many dicts with few keys in common cost no more than what is in them
         by_field: defaultdict[str, list[Any]] = defaultdict(list)
@@ -438,7 +437,9 @@ def _lost(column: pl.Series, cells: Iterable[Any]) -> str | None:
             )
             for field, value in fields.items():
                 by_field[field].append(value)
-        faults = (_lost(kept.struct.field(field), values) for field, values in by_field.items())
+        # taken apart once: polars walks every field to give one of them
+        kept = column.drop_nulls().struct.unnest()
+        faults = (_lost(kept[field], values) for field, values in by_field.items())
         return next((fault for fault in faults if fault is not None), None)
     return None
 
