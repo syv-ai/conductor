@@ -68,6 +68,7 @@ from conductor._internal.widget import Widget
 from .choice import check_one_of, declared_choices, pick_texts
 from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of
 from .host_type import NotBlank
+from .json_schema import with_keys
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
 #: of that name is its value. ``Param(ge=0)`` is handed over as ``Ge(ge=0)``, and ``Param(pattern="x")`` as
@@ -320,10 +321,6 @@ class Param:
         since ``None`` is taken beside them. A choice is finite (``declared_choices``), so JSON Schema reads each as
         the run does. This matters at any depth: on a list's item, on a field of a ``TypedDict`` or of a host's own
         model, and on a table's column, the JSON schema is where they show up.
-
-        A schema that is a ``$ref``, like an enum's, is put in an ``allOf`` before anything is added beside it. JSON
-        Schema draft-07 ignores every key beside a ``$ref``, so a form reading ``{"$ref": ..., "enum": ["red"]}`` that
-        way would offer every member; ``{"allOf": [{"$ref": ...}], "enum": ["red"]}`` means the same in every draft.
         """
         written = handler(schema)
         enum = None
@@ -340,9 +337,7 @@ class Param:
                 if getattr(self, key) is not None
             },
         }
-        if added and "$ref" in written:
-            written = {"allOf": [{"$ref": written.pop("$ref")}], **written}
-        return {**written, **added}
+        return with_keys(written, added)
 
 
 #: Checks the fields of a ``Param`` but its choices, each by the annotation ``Param`` declares it with, strictly.
