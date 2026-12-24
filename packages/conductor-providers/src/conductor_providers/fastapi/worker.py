@@ -372,8 +372,9 @@ class Worker(Generic[M, X]):
 
         A running run a worker holds, or one handed back with replies queued, queues the answers until its resume
         call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
-        outcome is written from the answered run, so an answered question no longer shows as waiting. A ``declined``
-        run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change nothing. The
+        outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
+        or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
+        nothing. The
         queue's rules are in ``python -m conductor.about answers-and-declines``.
 
         Args:
@@ -455,8 +456,8 @@ class Worker(Generic[M, X]):
         since it was just stored or handed back. Any other ``running`` run is left as it is. That covers a run a sweep
         took after it was stored, so a late resume changes nothing. It covers a run whose worker died too: that run
         still names its owner, and the sweep takes it once its lease runs out. And it covers a held run, which no
-        worker takes until ``admit`` lets it go. A ``waiting`` or ``complete`` run
-        didn't end early, and a ``declined`` one has ended for good, so each is refused. A run this worker resumes
+        worker takes until ``admit`` lets it go. A ``waiting`` run didn't end early, and a ``complete``, ``cancelled``
+        or ``declined`` one has ended for good, so each is refused. A run this worker resumes
         whose row asks it to stop, as ``cancel(..., resume=False)`` or a ``decline`` writes, stops before its next node
         call.
 
@@ -467,8 +468,7 @@ class Worker(Generic[M, X]):
         longest ago first.
 
         With ``start=False``, no run is taken: a run that ended early is written running and held, for ``admit`` to
-        let go, and a running run is left as it is. A host that starts runs under limits of its own passes it, so a
-        held run that was cancelled stays held rather than going on.
+        let go, and a running run is left as it is. A host that starts runs under limits of its own passes it.
 
         Args:
             run_id: The run's id.
@@ -483,7 +483,7 @@ class Worker(Generic[M, X]):
             The run as written: ``running``, or held.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), the run did not end early or was declined
+            InvalidCallError: No run has the id (``no_such_run``), the run did not end early
                 (``run_not_resumable``), or, with ``max_items``, the run is running (``run_not_resumable``) or the
                 stored run can't be loaded to raise its ceiling.
             RuntimeError: The run would be resumed, and the worker has never served.
@@ -516,12 +516,14 @@ class Worker(Generic[M, X]):
         resume: bool = True,
         reason: str | None = None,
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call.
+        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good.
+
+        A cancelled run keeps every call's outcome, and nothing waits in it: a later answer, decline or resume is
+        refused, as a declined run refuses it. ``again``, or ``create`` with ``previous``, starts a new run from it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, a held one, and a running one free for any worker to take, such as after
-        ``answer(..., resume=False)``. No resume call is made, so this needs no serving worker. Its run is left as it
-        was: a waiting run's questions still wait, and an answer or a ``resume`` goes on from it.
+        ``answer(..., resume=False)``. No resume call is made, so this needs no serving worker.
 
         Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one
         that holds replies queued while a worker held it, which only a resume call can give it. The cancel is written
@@ -529,14 +531,13 @@ class Worker(Generic[M, X]):
         next checkpoint or lease renewal, when it finds the row changed, and a free run's resume call, here or at the
         next sweep, ends ``cancelled`` before any node call. A
         run that completes before its worker hears the cancel still ends ``cancelled``, since the worker reads the
-        row again as it writes the run's end. Every call's outcome is kept, so a ``resume`` then makes no call and
-        completes it.
+        row again as it writes the run's end.
 
         The run's ``run_cancelled`` keeps ``reason`` in ``ctx.reason``, so its cause, its ``run_end`` and its events
         say why. A cancel sent again while one is pending keeps the first one's reason, as the first reply to a
         question wins.
 
-        A run that is complete or already ended early has nothing to cancel, and is left as it is.
+        A run that has already ended, early or for good, has nothing to cancel, and is left as it is.
 
         Args:
             run_id: The run's id.
@@ -544,7 +545,7 @@ class Worker(Generic[M, X]):
             resume: Whether to take a free run with replies queued here, so its resume call ends it. With
                 ``False``, the cancel is only written, and the sweep takes such a run; a running run this worker
                 resumes hears it at once either way, and another worker at its next checkpoint or lease renewal.
-                Call no ``resume`` after it: one after a cancel that ended the run goes on with the run.
+                Call no ``resume`` after it: one after a cancel that ended the run is refused.
             reason: Why the run is cancelled, such as ``"The run's time ran out"``: text, or ``None`` for none
                 (provisional).
 

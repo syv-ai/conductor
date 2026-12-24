@@ -1616,6 +1616,44 @@ def test_the_arguments_of_a_call_that_returned_arent_kept_until_its_attempt_time
     assert graph.run({"text": ",".join(given)}).outputs == {"result": 0}
 
 
+@pytest.mark.parametrize("fails", ["by raising", "past its attempt_timeout"])
+def test_a_call_on_a_thread_that_fails_after_a_hand_back_is_made_again_and_fails_the_run_with_no_hand_back(
+    fails: str,
+):
+    """However a call fails once ``hand_back`` is set, the run is handed back without it, and its ``node_failed`` says
+    so. The call fails every time, so the resume after, with no hand back asked, makes it again and ends ``failed``."""
+    calls, release = [], ThreadEvent()
+
+    @node("charge", title="Charge", description="For a test.", policy=Policy(attempt_timeout=0.4))
+    def charge(x: int) -> int:
+        calls.append(x)
+        if fails == "by raising":
+            time.sleep(0.2)
+            raise NodeError("The card was refused.", code="refused")
+        release.wait(BOUND)
+        return x
+
+    prepared = Graph.compile(make_graph(charge), registry_of(charge)).with_inputs({"x": 1})
+
+    async def handed_back() -> list[Any]:
+        hand_back, seen = AsyncioEvent(), []
+        async for event in prepared.stream(hand_back=hand_back):
+            seen.append(event)
+            if event.type == "node_start":
+                hand_back.set()
+        return seen
+
+    code = "refused" if fails == "by raising" else "timeout"
+    try:
+        seen = _bounded(handed_back())
+        assert [event.type for event in seen][-2:] == ["node_failed", "run_checkpoint"]
+        assert (seen[-2].cause.type, seen[-1].run.status, calls) == (code, "running", [1])
+        failed = seen[-1].run.resume()
+    finally:
+        release.set()
+    assert (failed.status, failed.cause.type, calls) == ("failed", code, [1, 1])
+
+
 def test_a_call_that_times_out_after_a_cancel_ends_the_run_failed_with_timeout():
     """A failure after a cancel is the cancel's doing, but a timeout never is: the attempt's thread is abandoned,
     not stopped. So the run ends ``failed`` with ``timeout``, as it would without the cancel, and the call isn't
@@ -1882,10 +1920,11 @@ def test_a_cancel_set_mid_run_ends_the_run_cancelled_at_once():
     assert after < 0.3 and len(calls) < 20, (after, len(calls))
 
 
-def test_a_cancel_given_to_resume_ends_the_run_cancelled_before_the_next_call_and_a_resume_without_it_goes_on():
+def test_a_cancel_given_to_resume_ends_the_run_cancelled_before_the_next_call_and_a_resume_calls_nothing():
     """``resume(cancel=)`` stops as ``stream(cancel=)`` does: no new call once the event is set.
 
-    The first call of ``slow`` sets the event, so no other item is called, and the call that set it is kept.
+    The first call of ``slow`` sets the event, so no other item is called, and the call that set it is kept. The run
+    has ended for good, so a resume without the event calls nothing either.
     """
     cancel, calls = ThreadEvent(), []
 
@@ -1898,8 +1937,9 @@ def test_a_cancel_given_to_resume_ends_the_run_cancelled_before_the_next_call_an
     stopped = _per_item(cancels, 3).with_inputs().resume(cancel=cancel)
     assert (stopped.status, stopped.cause.type, len(calls)) == ("cancelled", "run_cancelled", 1)
 
-    finished = stopped.resume()
-    assert finished.status == "complete" and len(calls) == 3
+    resumed = stopped.resume()
+    assert (resumed.status, resumed.cause, len(calls)) == ("cancelled", stopped.cause, 1)
+    assert resumed.results["slow"]["result"] == ["0", None, None]
 
 
 def test_a_cancel_set_while_outcomes_of_the_previous_run_are_reused_ends_the_run_before_the_remaining_items():
@@ -2026,8 +2066,8 @@ def test_a_cancel_during_a_retry_delay_ends_the_run_before_every_attempt_has_run
 def _stopped_in_the_call(stop: str, then: Callable[[], Any]) -> Any:
     """Runs ``lines`` then ``echo`` with ``max_items=2``, and returns the run as it ended.
 
-    In its first call, ``lines`` stops the run and then does ``then``. When ``stop`` is ``"cancel"`` it sets
-    ``cancel``. Otherwise it sleeps past ``timeout``. The call runs on the scheduler's own thread, so whether to stop
+    In its first call, ``lines`` stops the run and then does ``then``. When ``stop`` is ``"cancel"`` or
+    ``"hand_back"`` it sets that event of the stream. Otherwise it sleeps past ``timeout``. The call runs on the scheduler's own thread, so whether to stop
     isn't checked again before the call ends.
     """
     stop_now: list[Callable[[], None]] = []
@@ -2046,22 +2086,13 @@ def _stopped_in_the_call(stop: str, then: Callable[[], Any]) -> Any:
         {"text": "x"}, max_items=2
     )
 
-    async def stream_with_a_cancel() -> Any:
-        loop, cancel, cancel_is_set = asyncio.get_running_loop(), AsyncioEvent(), ThreadEvent()
+    async def stream_with_an_event() -> Any:
+        event = ThreadEvent()
+        stop_now.append(event.set)
+        return [event async for event in prepared.stream(**{stop: event})][-1].run
 
-        def set_the_cancel() -> None:
-            cancel.set()
-            cancel_is_set.set()
-
-        def cancel_and_wait() -> None:
-            loop.call_soon_threadsafe(set_the_cancel)
-            assert cancel_is_set.wait(BOUND)
-
-        stop_now.append(cancel_and_wait)
-        return [event async for event in prepared.stream(cancel=cancel)][-1].run
-
-    if stop == "cancel":
-        return _bounded(stream_with_a_cancel())
+    if stop in ("cancel", "hand_back"):
+        return _bounded(stream_with_an_event())
     stop_now.append(lambda: time.sleep(0.05))
     return prepared.resume(timeout=0.01)
 
@@ -2131,17 +2162,22 @@ def test_a_series_reused_over_the_item_limit_starts_its_node_before_it_completes
 
 @pytest.mark.parametrize(
     ("stop", "ends", "cause"),
-    [("cancel", "cancelled", "run_cancelled"), ("timeout", "failed", "no_lines")],
+    [
+        ("cancel", "cancelled", "run_cancelled"),
+        ("hand_back", "running", None),
+        ("timeout", "failed", "no_lines"),
+    ],
 )
-def test_a_call_that_fails_after_a_cancel_ends_the_run_cancelled_and_after_the_timeout_failed_and_is_made_again_on_resume(
-    stop: str, ends: str, cause: str
+def test_a_call_that_fails_after_the_host_stopped_the_run_leaves_it_as_the_host_asked_and_after_the_timeout_failed(
+    stop: str, ends: str, cause: str | None
 ):
-    """A call that fails after a cancel ends the run ``cancelled``, and one that fails after the timeout ends it
-    ``failed``.
+    """A call that fails after a cancel ends the run ``cancelled``, one that fails after a hand back leaves it
+    ``running``, and one that fails after the timeout ends it ``failed``.
 
-    A node can be told of a cancel, and a node that stops a slow call then raises. So a failure after a cancel ends
-    the run ``cancelled``. Nothing tells a node that the timeout passed, so a failure after it is the node's own. It
-    ends the run ``failed``, with the node's cause. Either way the call has no outcome, and a resume makes it again.
+    A node can be told of the host's event, and a node that stops a slow call then raises. So a failure after it is
+    the stop's doing. Nothing tells a node that the timeout passed, so a failure after it is the node's own. It ends
+    the run ``failed``, with the node's cause. Either way the call has no outcome. So a resume makes it again, unless
+    the run was cancelled, which ended it for good.
     """
     calls: list[str] = []
 
@@ -2153,8 +2189,11 @@ def test_a_call_that_fails_after_a_cancel_ends_the_run_cancelled_and_after_the_t
 
     ended = _stopped_in_the_call(stop, fail_the_first_time)
 
-    assert (ended.status, ended.cause.type) == (ends, cause)
+    assert (ended.status, ended.cause.type if ended.cause else None) == (ends, cause)
     resumed = ended.resume()
+    if stop == "cancel":
+        assert (resumed.status, calls) == ("cancelled", ["lines"])
+        return
     assert (resumed.status, resumed.outputs, calls) == (
         "complete",
         {"result": ["a"]},

@@ -207,8 +207,9 @@ class NodeFailed(_NodeEvent):
     no more events. The stream ends with ``RunEnd(status="failed")``, with this event's ``cause``.
 
     If the stream's ``cancel`` was set by then, the stream ends with ``RunEnd(status="cancelled")`` instead. That's
-    because a node can be written to stop a slow call when a cancel comes, and it stops by raising. The failed call
-    has no outcome, so a resume makes it again.
+    because a node can be written to stop a slow call when a cancel comes, and it stops by raising. A stream
+    whose ``hand_back`` was set by then hands the run back, whatever the call failed with, and the call is made again
+    when the run goes on.
 
     For example, take a node ``broken`` after ``lines`` that raises on the first line. It gets
     ``NodeFailed(loc=("broken",), cause=Problem(type="execution_failed", loc=("broken", 0), ...))``.
@@ -308,18 +309,18 @@ def with_run[E: _EventWithRun](event: E, run: Run) -> E:
 
 
 class RunEnd(_EventWithRun):
-    """The last event of a stream: the run is complete, is waiting for a person, or ended early.
+    """The last event of a stream: the run is complete, is waiting for a person, or ended before it was complete.
 
     It comes after every other event, whatever the status. Its status is never ``running``. A stream stopped with
     ``stream(hand_back=)`` leaves the run going, so it gets no ``RunEnd``. It ends with ``RunCheckpoint`` instead.
 
     Attributes:
-        status: ``complete``, ``waiting`` (for a person's answer), or how the run ended early. It ends early as
-            ``failed`` when a call failed, and as ``stopped`` when a series had more items than the run's item
-            limit, set with ``run.with_max_items(...)``. It ends as ``cancelled`` when the stream's ``cancel`` was
-            set, and as ``timed_out`` when the stream's ``timeout`` passed. A run a person declined is ``declined``,
-            and a stream of it calls no node.
-        cause: The problem that ended the run early, or ``None`` when the status is ``complete`` or ``waiting``.
+        status: ``complete``, ``waiting`` (for a person's answer), or how the run ended before it was complete. It
+            ends early as ``failed`` when a call failed, as ``stopped`` when a series had more items than the run's
+            item limit, set with ``run.with_max_items(...)``, and as ``timed_out`` when the stream's ``timeout``
+            passed. It ends for good as ``cancelled`` when the stream's ``cancel`` was set. A stream of a run already
+            ``cancelled`` or ``declined`` calls no node.
+        cause: The problem that ended the run, or ``None`` when the status is ``complete`` or ``waiting``.
         run: The run as the stream left it, with all its values. It isn't in the event's JSON.
     """
 

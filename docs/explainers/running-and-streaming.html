@@ -795,7 +795,7 @@ print([waiting.loc for waiting in run.waiting])</pre>
   <div class="section-head prose">
     <p class="eyebrow">How a run stands</p>
     <h2 id="status-h">The status is read from the outcomes and the last resume <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>run.status</code> comes from the outcomes and from how the last <code>resume()</code> left the run. <a href="asking-a-person.html#answering"><code>run.with_decline</code></a> stores its own ending in the same place, <code>declined</code>, with <a href="asking-a-person.html#answering"><code>answer_declined</code></a> as its cause. The one rule, with the order its checks go in, is in the reference: <code>python -m conductor.about running</code>, under "The status".</p>
+    <p class="muted"><code>run.status</code> comes from the outcomes and from how the last <code>resume()</code> left the run. <a href="asking-a-person.html#answering"><code>run.with_decline</code></a> stores its own ending in the same place, <code>declined</code>, with <a href="asking-a-person.html#answering"><code>answer_declined</code></a> as its cause, and so does <code>run.with_cancel</code>, <code>cancelled</code>. The one rule, with the order its checks go in, is in the reference: <code>python -m conductor.about running</code>, under "The status".</p>
   </div>
   <div class="sample" style="max-width:var(--col)">
     <p class="label">A sample and what it prints &middot; the run above, waiting at <code>approve</code></p>
@@ -810,7 +810,7 @@ print(declined.resume().status, declined.waiting)</pre>
 complete
 declined answer_declined ('approve', 3)
 declined []</pre>
-    <p class="small">An answer is read from the outcomes at once: every call now has one, so the run is <code>complete</code> with no <code>resume()</code>. A decline drops every waiting question, and a declined run stays <code>declined</code>.</p>
+    <p class="small">An answer is read from the outcomes at once: every call now has one, so the run is <code>complete</code> with no <code>resume()</code>. A decline drops every waiting question, and a declined run stays <code>declined</code>. A cancel does the same, and the run stays <code>cancelled</code>.</p>
   </div>
 </section>
 
@@ -962,7 +962,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
       <div class="section-head">
         <p class="eyebrow">When a node raises</p>
         <h2 id="failures-h">A failure is a <code>Problem</code>, and the run stops starting calls <span class="lvl pub">Public</span></h2>
-        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead. A call past its <code>attempt_timeout</code> still ends it <code>failed</code>, since the timeout isn't the cancel's doing. A node may stop a slow call by raising when it sees the cancel.</p>
+        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> still ends it <code>failed</code>, since the timeout isn't the cancel's doing. A node may stop a slow call by raising when it sees the cancel.</p>
       </div>
       <p class="muted">The third line of <code>parse</code> was never called. With <code>parse</code>'s default policy its calls go in item order on one thread, and the failure of item 1 stopped the run before item 2.</p>
     </div>
@@ -1017,7 +1017,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
     <p class="muted"><span class="lvl int">Internal</span> The listener, <code class="int" title="Internal">NodeEvents</code>, turns what the scheduler reports about calls into events about nodes. An asyncio queue carries each event to the generator.</p>
   </div>
 
-    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for threads, it asks that check every 50 milliseconds. Leaving the <code>async for</code> early cancels the run once the generator is closed, so hold it with <code>contextlib.aclosing</code>.</figcaption>
+    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for threads, it asks that check every 50 milliseconds. Leaving the <code>async for</code> early stops the calls once the generator is closed, so hold it with <code>contextlib.aclosing</code>.</figcaption>
     <p class="small">Solid boxes are public. They are the loop you write and the events you set. The dashed boxes are internal.</p>
   <p class="muted">The events are the classes of <code>conductor.events</code>, in the order a run reports them. What each one carries, and when it comes, is in the reference: <code>python -m conductor.about events</code>. <code>run_end</code> and <code>run_checkpoint</code> also hand the host the run itself as <code>event.run</code>, which isn't part of the event's JSON.</p>
     </div>
@@ -1110,7 +1110,7 @@ asyncio.run(follow())</pre>
   <div class="section-head prose">
     <p class="eyebrow">Limits and checkpoints</p>
     <h2 id="limits-h">A run can stop early and go on later <span class="lvl pub">Public</span></h2>
-    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, the host cancels it, or <code>timeout</code> passes. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls on threads are waited for, each up to its <code>attempt_timeout</code>, and kept. A later <code>resume()</code> goes on from there, though a run stopped at the item limit needs a higher one first.</p>
+    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, or <code>timeout</code> passes. A host's <code>cancel</code> ends it for good. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls on threads are waited for, each up to its <code>attempt_timeout</code>, and kept. A later <code>resume()</code> goes on from a run that ended early, though one stopped at the item limit needs a higher one first. After a cancel, <code>run.again()</code> starts a new run that reuses those calls. To stop a run and go on with it later, set <code>hand_back</code> instead.</p>
   </div>
 
   <div class="two">

@@ -136,7 +136,7 @@ class Limits(TypedDict, total=False):
     timeout: float | None
     checkpoint_every: float | None
     cancel: AsyncioEvent | ThreadEvent | None
-    hand_back: AsyncioEvent | None
+    hand_back: AsyncioEvent | ThreadEvent | None
 
 
 def _event_schema(named: str, *classes: type) -> core_schema.CoreSchema:
@@ -156,7 +156,7 @@ _MUST_BE = {
     "timeout": "a finite number of seconds above 0",
     "checkpoint_every": "a finite number of seconds, 0 or more",
     "cancel": "an asyncio.Event or a threading.Event",
-    "hand_back": "an asyncio.Event",
+    "hand_back": "an asyncio.Event or a threading.Event",
 }
 
 #: The limits in seconds, which are refused as ``invalid_limit_seconds`` rather than ``invalid_limit``.
@@ -183,7 +183,9 @@ _LIMITS = SchemaValidator(
             "cancel": core_schema.typed_dict_field(
                 _event_schema("asyncio.Event or threading.Event", AsyncioEvent, ThreadEvent)
             ),
-            "hand_back": core_schema.typed_dict_field(_event_schema("asyncio.Event", AsyncioEvent)),
+            "hand_back": core_schema.typed_dict_field(
+                _event_schema("asyncio.Event or threading.Event", AsyncioEvent, ThreadEvent)
+            ),
         }
     )
 )
@@ -194,8 +196,8 @@ class LimitsValidator(Validator[Limits, Limits]):
 
     ``max_items`` must be a whole number of at least 1. ``timeout`` is seconds, finite and above 0.
     ``checkpoint_every`` is seconds, finite and 0 or more: 0 asks for a checkpoint after every outcome recorded.
-    ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``. A yes or no
-    is none of these. So ``LimitsValidator()({"max_items": 0})`` raises.
+    ``cancel`` and ``hand_back`` are each an ``asyncio.Event`` or a ``threading.Event``. A yes or no is none of
+    these. So ``LimitsValidator()({"max_items": 0})`` raises.
 
     It returns ``timeout`` and ``checkpoint_every`` as a ``float``, so ``timeout=Decimal("1.5")`` becomes ``1.5``.
 

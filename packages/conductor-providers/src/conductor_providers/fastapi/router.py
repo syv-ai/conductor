@@ -222,7 +222,7 @@ def run_router(
         ],
     ) -> RunView:
         """Answer what waits by its ids, whatever the run's status: the run goes on with them, and an answer it refuses
-        is a 422, such as any answer to a ``declined`` run; while the run is running, the answers are queued until it
+        is a 422, such as any answer to a ``cancelled`` or ``declined`` run; while the run is running, the answers are queued until it
         stops, and one it refuses then is in its ``refused``."""
         return await worker.answer(run_id, answers, allows=allows, start=start)
 
@@ -250,7 +250,7 @@ def run_router(
     ) -> RunView:
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
         the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet is
-        started. A ``declined`` run has ended for good, and is refused."""
+        started. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
         return await worker.resume(run_id, body.max_items, allows=allows, start=start)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
@@ -280,11 +280,11 @@ def run_router(
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         request: Request,
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A run no worker
-        holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a running one no worker
-        has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first, even if its calls
-        all finish first. The calls already made are kept, its questions still wait, and an answer or a resume goes
-        on. A run that is complete or ended early is answered as it is. ``{"reason": ...}`` says why, which the run's
+        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
+        waits in it, and an answer, a decline or a resume is refused. The calls already made are kept, for a new run to
+        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
+        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first,
+        even if its calls all finish first. A run that has already ended is answered as it is. ``{"reason": ...}`` says why, which the run's
         ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is pending, the first one's reason is kept. A body
         that gives no ``reason`` cancels with none, whatever else it is, and a ``reason`` that isn't text JSON can
         write is a 422, ``invalid_argument``."""
