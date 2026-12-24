@@ -17,6 +17,7 @@ The files:
 - ``param.py`` and ``choice.py``: ``Param``, and ``Choice`` with the rules a value is held to a type's choices by.
 - ``host_type.py``: ``@host_type``, and the names of conductor's own classes and of Python's.
 - ``hint.py``: small helpers that take a hint apart, and ``type_fields``, the fields a class declares.
+- ``json_schema.py``: how a type's JSON schema is written, with the limits JSON Schema has no keyword for.
 - ``fit.py``: whether an edge may join two types.
 - ``fields.py``: one field taken out of a value.
 - ``rules.py``: the rules conductor adds to a type's own check, from which ``Type`` builds the check of an argument

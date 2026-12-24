@@ -1232,9 +1232,12 @@ def test_a_table_with_a_bytes_field_is_described_as_base64url_cells():
     assert described.json_schema["properties"]["columns"]["prefixItems"][1] == {
         "type": "object",
         "properties": {
-            "name": {"const": "data"},
+            "name": {"type": "string", "const": "data"},
+            "type": {"type": "string", "const": "bytes"},
             "values": {"type": "array", "items": {"type": "string", "format": "base64url"}},
         },
+        "required": ["name", "type", "values"],
+        "additionalProperties": False,
     }
 
 
