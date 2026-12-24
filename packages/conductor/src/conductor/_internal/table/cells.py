@@ -333,10 +333,8 @@ _ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without o
 #: Why a table can't keep a column of values of two classes with different fields, such as two models.
 _FIELDS_DIFFER = "it has values of two classes whose fields differ, and polars reads each by the fields of the first"
 
-#: Why a table can't keep a column where polars reads a model or a dataclass as a list.
-_NAMES_LOST = (
-    "polars would keep a model or a dataclass in it as a list of its values, without their names"
-)
+#: Why a table can't keep a column where polars reads a dataclass as a list.
+_NAMES_LOST = "polars would keep a dataclass in it as a list of its values, without their names"
 
 #: Why a table can't keep a column with a cell that has no end.
 _TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
@@ -594,10 +592,13 @@ def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
         # polars reads a dataclass as the list of its values, with no names, where the first cell of the column is a
         # list or is blank inside another dataclass
         if any(
-            not issubclass(kind, tuple) and _field_names(kind) for kind in set(map(type, given))
+            dataclasses.is_dataclass(kind) and not issubclass(kind, list | tuple)
+            for kind in set(map(type, given))
         ):
             raise _CellLostError(_NAMES_LOST)
-        _check_nothing_lost(column.explode(), itertools.chain.from_iterable(given))
+        # polars takes a model as pydantic writes it, and one it writes as a list has no items here to compare
+        items = [one for one in given if not isinstance(one, BaseModel)]
+        _check_nothing_lost(column.explode(), itertools.chain.from_iterable(items))
     if isinstance(dtype, pl.Struct):
         kinds = {type(one) for one in given if not isinstance(one, Mapping)}
         if len({tuple(_field_names(kind)) for kind in kinds}) > 1:

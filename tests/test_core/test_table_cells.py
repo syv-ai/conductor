@@ -19,7 +19,7 @@ import numpy as np
 import polars as pl
 import pytest
 from conductor import Graph, GraphRecord, InvalidCallError, Run, Table, host_type, make_graph, node
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError, model_serializer
 
 from .nodes import registry_of
 
@@ -433,9 +433,12 @@ def test_a_numpy_array_of_objects_beside_an_empty_list_is_refused():
 
 
 @pytest.mark.parametrize("before", [(), ({"x": 1},)], ids=["first", "second"])
-def test_running_out_of_memory_is_not_a_fault_of_the_table(before: tuple[Any, ...]):
-    with pytest.raises(MemoryError):
-        _table_of(None).validate_python(_rows(*before, FailingMapping(MemoryError())))
+@pytest.mark.parametrize("error", [MemoryError, KeyboardInterrupt])
+def test_running_out_of_memory_or_an_interrupt_is_not_a_fault_of_the_table(
+    error: type[BaseException], before: tuple[Any, ...]
+):
+    with pytest.raises(error):
+        _table_of(None).validate_python(_rows(*before, FailingMapping(error())))
 
 
 @dataclass(frozen=True)
@@ -729,6 +732,54 @@ GOOD_CELLS: dict[str, tuple[Any, list[Any], list[Any] | None]] = {
     "a list of models": (list[Clock], [[Clock(at=datetime.time(9))]], [[{"at": datetime.time(9)}]]),
     "Any": (Any, ["a", "b"], None),
 }
+
+
+class Tags(RootModel[list[str]]):
+    """A model pydantic writes as a list, so polars takes it as one."""
+
+
+class Items(RootModel[list[Named]]):
+    pass
+
+
+class Doc(BaseModel):
+    tags: Tags | None = None
+    groups: list[Tags] = []
+    items: Items = Items([])
+
+
+class Pages(BaseModel):
+    cover: Doc
+
+
+class Span(BaseModel):
+    start: int
+    end: int
+
+    @model_serializer
+    def as_list(self) -> list[int]:
+        return [self.start, self.end]
+
+
+class Chapter(BaseModel):
+    span: Span
+
+
+@dataclass
+class Numbers(list[int]):
+    """A list with a name of its own, whose items are what polars keeps."""
+
+    unit: str
+
+
+def _numbers(*items: int) -> Numbers:
+    numbers = Numbers("m")
+    numbers.extend(items)
+    return numbers
+
+
+_DOC = Doc(tags=Tags(["a", "b"]), groups=[Tags(["c"]), Tags([])], items=Items([Named(name="Ann")]))
+_DOC_READ = {"tags": ["a", "b"], "groups": [["c"], []], "items": [{"name": "Ann"}]}
 #: Cells rows of a bare table keep, whose type a row can't declare, or that need none.
 GOOD_BARE_CELLS: dict[str, tuple[list[Any], list[Any]]] = {
     "whole numbers, floats and a blank": ([1, None, 2.5], [1.0, None, 2.5]),
@@ -749,6 +800,10 @@ GOOD_BARE_CELLS: dict[str, tuple[list[Any], list[Any]]] = {
     "models": ([Named(name="Ann"), Named(name="Bo")], [{"name": "Ann"}, {"name": "Bo"}]),
     "named tuples": ([Coordinates(1, 2), Position(3, 4)], [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
     "named tuples in a list": ([[Coordinates(1, 2)]], [[{"x": 1, "y": 2}]]),
+    "models with a list as their root": ([_DOC, _DOC], [_DOC_READ, _DOC_READ]),
+    "one in a model": ([Pages(cover=_DOC)], [{"cover": _DOC_READ}]),
+    "a model written as a list": ([Chapter(span=Span(start=1, end=2))], [{"span": [1, 2]}]),
+    "a list class that is a dataclass": ([[1], _numbers(2, 3)], [[1], [2, 3]]),
     "a tuple beside a list": ([(1, 2), [3]], [[1, 2], [3]]),
     "a range": ([range(3)], [[0, 1, 2]]),
     "a numpy array": ([np.array([1, 2])], [[1, 2]]),
