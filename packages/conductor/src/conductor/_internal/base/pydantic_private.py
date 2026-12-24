@@ -102,6 +102,9 @@ def _wrapped(schema: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
 
 
 def _input_type(schema: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """Returns the type a validator in ``schema`` names for its JSON schema (``json_schema_input_type``), if any."""
+    """Returns the type a validator in ``schema`` names for its JSON schema (``json_schema_input_type``), if any.
+
+    ``Any`` counts as none: it is what pydantic gives a ``PlainValidator`` that names no type.
+    """
     named = (part.get("json_schema_input_schema") for part in _wrapped(schema))
-    return next((one for one in named if one is not None), None)
+    return next((one for one in named if one is not None and one["type"] != "any"), None)

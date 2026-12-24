@@ -28,6 +28,7 @@ from pydantic import (
     HttpUrl,
     MongoDsn,
     PastDatetime,
+    PlainValidator,
     RedisDsn,
     StringConstraints,
     TypeAdapter,
@@ -266,6 +267,25 @@ def test_a_limit_after_a_validator_that_names_an_input_type_is_not_put_on_that_t
         "title": "Body",
     }
     assert schema_of(Letter)["properties"]["seal"] == {"type": "string", "title": "Seal"}
+
+
+@host_type("parcel", title="Parcel")
+class Parcel(BaseModel):
+    """A model whose fields a host checks alone. Pydantic gives such a validator the input type ``Any``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    weight: Annotated[int, PlainValidator(int), Field(ge=1)]
+    label: Annotated[str, PlainValidator(str), Field(max_length=4)]
+    height: Annotated[int, PlainValidator(int), Field(ge=1), WithJsonSchema({"type": "integer"})]
+
+
+def test_a_limit_after_a_validator_that_checks_alone_is_shown():
+    assert schema_of(Parcel)["properties"] == {
+        "weight": {"title": "Weight", "x-limits": {"ge": 1}},
+        "label": {"title": "Label", "x-limits": {"max_length": 4}},
+        "height": {"type": "integer", "title": "Height", "x-limits": {"ge": 1}},
+    }
 
 
 def test_a_hosts_keys_in_x_limits_are_text_beside_conductors():
