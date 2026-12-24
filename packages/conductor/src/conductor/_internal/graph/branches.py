@@ -58,7 +58,7 @@ def conflicting_edges(
             )
             refused.add(name)
         elif len(loops_of_inputs) > 1:
-            series = [place_text(*loops[-1]) if loops else None for loops in loops_of_inputs[:2]]
+            series = [place_text(*loops[-1]) for loops in loops_of_inputs[:2] if loops]
             problems.append(
                 compile_problems.branches_from_different_loops(node_id, name, series=series)
             )

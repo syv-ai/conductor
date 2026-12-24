@@ -575,6 +575,14 @@ def test_edges_from_two_branches_into_one_input_from_different_loops_are_refused
     assert graph.problems[0].ctx["series"] == ["a.result", "b.result"]
 
 
+def test_edges_from_a_branch_inside_a_loop_and_one_in_no_loop_into_one_input_name_the_one_loop():
+    edges = [("w.yes", "a.folder"), ("a.result", "u.text"), ("w.no", "u.text")]
+    graph = compile_graph({"w": "decide", "a": "documents", "u": "upper"}, edges)
+
+    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert graph.problems[0].ctx["series"] == ["a.result"]
+
+
 # -- the graph's inputs ----------------------------------------------------------------------------
 
 

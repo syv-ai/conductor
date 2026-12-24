@@ -178,7 +178,7 @@ print([field.type for field in graph.describe().nodes["control-decide"].outputs]
 - The regular-expression nodes use the `regex` package, and every search has a timeout. The `regex` package finishes many patterns that would make Python's `re` hang, and one that still runs too long fails the node with `pattern_timeout`.
 - `math-round` rounds a half away from zero, the way people do: 2.5 becomes 3, and 0.125 becomes 0.13 at two decimals.
 - Every node is marked `Policy(costs_nothing=True)`. So `run.resume(only_costs_nothing=True)` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
-- `json-parse` and `json-stringify` refuse a number that isn't finite, with `not_json`. `json-parse` refuses `NaN`, `Infinity` and `-Infinity`, which aren't JSON, and a number too large for a float, such as `1e999`. `json-stringify` refuses a value holding `inf` or `nan`, such as a `math-multiply` result too large for a float.
+- `json-parse` and `json-stringify` refuse a number that isn't finite. `json-parse` refuses `NaN`, `Infinity` and `-Infinity`, which aren't JSON, and a number too large to read, such as `1e999`, with `number_unreadable`. `json-stringify` refuses a value holding `inf` or `nan`, such as a `math-multiply` result too large for a float, with `number_unwritable`.
 - When a node can't do its job, it fails with a code you can act on, such as `division_by_zero`, `not_json`, `invalid_pattern` or `not_text`.
 
 ## Problem codes
@@ -190,7 +190,7 @@ kinds = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
 print(kinds["case_given_twice"].sentence)  # The case '{case}' is given twice. Give each case once.
 ```
 
-A kind's `sentence`, filled from a problem's `ctx` by the rule of conductor's reference ("How a sentence is filled"), is its message. It is the wording with no key that may be left out. `not_json` has five wordings, picked by which keys its `ctx` has, and `columns_not_aligned` says "1 value" and "1 row" where its sentence has the plural. Their docstrings give each wording, and so does the problem codes page of the docs. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` and its title as `title`, so you can show your own title for it.
+A kind's `sentence`, filled from a problem's `ctx` by the rule of conductor's reference ("How a sentence is filled"), is its message. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` and its title as `title`, so you can show your own title for it.
 
 A test then keeps your words complete when a code is added: `assert conductor_nodes.PROBLEMS.codes <= translations.keys()`. Each module declares the codes of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`.
 

@@ -1094,18 +1094,12 @@ def test_a_rewrite_giving_a_value_to_an_input_with_edges_or_a_graph_input_is_ref
     with pytest.raises(InvalidCallError) as refused:
         registry.upgrade(graph, "f")
     [problem] = refused.value.problems
-    assert (
-        problem.type,
-        problem.loc,
-        problem.ctx["errors"][0]["type"],
-        problem.ctx["written_by"],
-    ) == (
-        "invalid_record",
+    assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
+        "invalid_record_from_upgrade",
         ("record", "nodes", "f", "inputs", "text"),
         "one_of_constant_graph_input_sources",
-        "the Upgrade of 'fed' to version 2",
     )
-    assert problem.msg.endswith("Fix the Upgrade of 'fed' to version 2.")
+    assert (problem.ctx["node"], problem.ctx["version"], problem.ctx["target"]) == ("fed", 1, 2)
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from conductor import Problem
 from conductor.about import fill_placeholders
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
-from tests.test_core.sentences import gives_its_sentence, wrong_fills
+from tests.test_core.sentences import wrong_fills
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 #: Each kind of the catalogue, by its code.
@@ -25,18 +25,16 @@ def test_every_serving_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brac
 
 
 def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
-    """``run_not_resumable`` has a second wording, for a run that is running, which its docstring gives."""
     made: list[Problem] = [
         KINDS["no_such_run"](),
         KINDS["no_such_run"]("previous"),
+        KINDS["run_not_resumable"](status="waiting"),
+        KINDS["new_item_limit_while_running"](),
         KINDS["raised_outside_a_node"](error="ValueError"),
     ]
-    resumed = KINDS["run_not_resumable"](status="running")
 
-    assert {problem.type for problem in [*made, resumed]} == KINDS.keys()
+    assert {problem.type for problem in made} == KINDS.keys()
     assert [wrong for problem in made for wrong in wrong_fills(KINDS[problem.type], problem)] == []
-    assert "wording" in (KINDS["run_not_resumable"].__doc__ or "")
-    assert gives_its_sentence(KINDS["run_not_resumable"], resumed)
 
 
 def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:

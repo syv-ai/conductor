@@ -159,9 +159,6 @@ _MUST_BE = {
     "hand_back": "an asyncio.Event or a threading.Event",
 }
 
-#: The limits in seconds, which are refused as ``invalid_limit_seconds`` rather than ``invalid_limit``.
-_IN_SECONDS = frozenset({"timeout", "checkpoint_every"})
-
 #: Checks the limits a caller gives a run. A limit left out is ``None``, which isn't checked.
 _LIMITS = SchemaValidator(
     core_schema.typed_dict_schema(
@@ -203,7 +200,7 @@ class LimitsValidator(Validator[Limits, Limits]):
 
     Raises (when called):
         InvalidCallError: One ``invalid_limit`` for each limit refused, in the order above, with pydantic's errors
-            and not the value. For ``timeout`` and ``checkpoint_every``, it's ``invalid_limit_seconds``.
+            and not the value.
     """
 
     def __call__(self, limits: Limits) -> Limits:
@@ -242,8 +239,8 @@ def check_limits(
     ``check_limits(checkpoint_every=0)`` doesn't (provisional).
 
     Raises:
-        InvalidCallError: One ``invalid_limit`` or ``invalid_limit_seconds`` for each limit refused, as
-            ``graph.run`` and ``run.stream`` refuse it.
+        InvalidCallError: One ``invalid_limit`` for each limit refused, as ``graph.run`` and ``run.stream``
+            refuse it.
     """
     LimitsValidator()(
         {"max_items": max_items, "timeout": timeout, "checkpoint_every": checkpoint_every}
@@ -251,12 +248,9 @@ def check_limits(
 
 
 def _refusal(limit: str, error: ValidationError) -> Problem:
-    """The problem for one limit that ``error`` refused: ``invalid_limit``, or ``invalid_limit_seconds`` for seconds."""
+    """The ``invalid_limit`` problem for one limit that ``error`` refused."""
     errors = UNTYPED.refusal(error, (limit,))["errors"]
-    refusal = (
-        call_problems.invalid_limit_seconds if limit in _IN_SECONDS else call_problems.invalid_limit
-    )
-    return refusal(limit, must_be=_MUST_BE[limit], errors=errors)
+    return call_problems.invalid_limit(limit, must_be=_MUST_BE[limit], errors=errors)
 
 
 class ConstantValidator(Validator[JsonValue, Any]):

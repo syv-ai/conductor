@@ -500,10 +500,10 @@ class Graph[C]:
         Raises:
             InvalidCallError: The graph's own problems, if it has any, before any answer is read. Then
                 ``invalid_argument`` if a waiting id isn't text, with every such key in ``ctx.errors``. Else every
-                refusal at once, each an ``invalid_answer`` at the call its waiting id names: for ``SKIPPED`` on an
-                output that isn't a branch, and for an answer JSON can't write, such as a ``str`` with a lone
-                surrogate. An id that names no node of the graph has its answer written as JSON as it is, and the
-                run refuses it as ``not_waiting``.
+                refusal at once, each at the call its waiting id names: ``SKIPPED`` on an output that isn't a branch,
+                refused as ``run.with_answers`` refuses it, and ``invalid_answer`` for an answer JSON can't write,
+                such as a ``str`` with a lone surrogate. An id that names no node of the graph has its
+                answer written as JSON as it is, and the run refuses it as ``not_waiting``.
         """
         if self.problems:
             raise InvalidCallError(self.problems)

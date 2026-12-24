@@ -634,7 +634,7 @@ run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # 
 print(run.outputs)  # {'approved': True, 'note': None, 'owner': 'ida'}
 ```
 
-The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer`](problems.md#invalid_answer) per wrong question, whose `ctx.errors` has pydantic's codes (`bool_type`, `not_a_choice`, `extra_forbidden`):
+The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong question, whose `ctx.errors` has pydantic's codes (`bool_type`, `not_a_choice`, `extra_forbidden`):
 
 ```python
 from conductor import InvalidCallError

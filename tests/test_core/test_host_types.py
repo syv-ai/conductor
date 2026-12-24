@@ -339,10 +339,9 @@ def test_a_subclass_does_not_inherit_its_parents_declaration() -> None:
     def f(value: Rich) -> str:
         return ""
 
-    refused = _refused(lambda: declared(f))
-    assert refused.problems[
-        0
-    ].type == "type_not_named" and "a subclass doesn't inherit its declaration" in str(refused)
+    (problem,) = _refused(lambda: declared(f)).problems
+    assert problem.type == "type_not_named" and "a subclass doesn't inherit it" in problem.msg
+    assert problem.ctx.keys() == {"cls", "suggested_id", "suggested_title"}
 
 
 def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
@@ -649,8 +648,7 @@ def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_a
     None
 ):
     """A subclass doesn't inherit its parent's declaration, and a dataclass with a declaration anywhere among its
-    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named`` with the parent named, as
-    taking one is."""
+    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named``, as taking one is."""
 
     @dataclasses.dataclass(frozen=True)
     class Point3(Point):
@@ -668,12 +666,10 @@ def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_a
 
     returned, taken = _refused(returning), _refused(taking)
 
-    assert [(each.type, each.ctx["parent"]) for each in returned.problems] == [
-        ("type_not_named", "Point")
-    ]
-    assert [(each.type, each.ctx["parent"]) for each in taken.problems] == [
-        ("type_not_named", "Point")
-    ]
+    for refused in (returned, taken):
+        assert [(each.type, each.ctx["suggested_id"]) for each in refused.problems] == [
+            ("type_not_named", "point-3")
+        ]
 
 
 def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> None:

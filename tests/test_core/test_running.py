@@ -2805,7 +2805,7 @@ def test_checkpoint_every_is_a_number_of_seconds_of_zero_or_more(every: Any, err
         for p in refused.value.problems
     ] == [
         (
-            "invalid_limit_seconds",
+            "invalid_limit",
             ("checkpoint_every",),
             ["checkpoint_every", error],
         ),
@@ -2821,18 +2821,18 @@ def test_check_limits_takes_the_limits_a_run_takes() -> None:
 @pytest.mark.parametrize(
     ("limits", "refused"),
     [
-        ({"timeout": 0}, [("invalid_limit_seconds", "timeout", "greater_than")]),
+        ({"timeout": 0}, [("invalid_limit", "timeout", "greater_than")]),
         (
             {"checkpoint_every": -1},
-            [("invalid_limit_seconds", "checkpoint_every", "greater_than_equal")],
+            [("invalid_limit", "checkpoint_every", "greater_than_equal")],
         ),
         ({"max_items": True}, [("invalid_limit", "max_items", "bool_is_not_a_number")]),
-        ({"timeout": True}, [("invalid_limit_seconds", "timeout", "bool_is_not_a_number")]),
+        ({"timeout": True}, [("invalid_limit", "timeout", "bool_is_not_a_number")]),
         (
             {"max_items": 0, "timeout": -1},
             [
                 ("invalid_limit", "max_items", "greater_than_equal"),
-                ("invalid_limit_seconds", "timeout", "greater_than"),
+                ("invalid_limit", "timeout", "greater_than"),
             ],
         ),
     ],
@@ -2856,7 +2856,7 @@ def test_a_timeout_of_resume_or_stream_that_is_not_a_number_of_seconds_above_zer
         with pytest.raises(InvalidCallError) as refused:
             call(graph.with_inputs({"text": "a"}))
         assert [(p.type, p.loc, p.ctx["limit"]) for p in refused.value.problems] == [
-            ("invalid_limit_seconds", ("timeout",), "timeout")
+            ("invalid_limit", ("timeout",), "timeout")
         ]
         assert "value" not in refused.value.problems[0].ctx
 
@@ -2885,7 +2885,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
         graph.with_inputs({"text": "a"}).stream(checkpoint_every=True, timeout=0)
     assert [(p.type, p.ctx) for p in refused.value.problems] == [
         (
-            "invalid_limit_seconds",
+            "invalid_limit",
             {
                 "limit": "timeout",
                 "must_be": "a finite number of seconds above 0",
@@ -2900,7 +2900,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             },
         ),
         (
-            "invalid_limit_seconds",
+            "invalid_limit",
             {
                 "limit": "checkpoint_every",
                 "must_be": "a finite number of seconds, 0 or more",
