@@ -135,9 +135,10 @@ def test_a_decimals_limit_is_said_once():
 def test_a_bound_with_a_time_zone_is_written_in_utc():
     """Python counts two values of one moment equal, so either may be the bound a hint keeps."""
     an_hour_ahead = dt.timezone(dt.timedelta(hours=1))
-    one_in_the_morning = dt.datetime(2026, 1, 1, 1, tzinfo=an_hour_ahead)
+    # no other test bounds a hint by this moment, whose hint would then be kept for this one
+    one_in_the_morning = dt.datetime(2026, 3, 1, 1, tzinfo=an_hour_ahead)
     assert schema_of(Annotated[dt.datetime, Param(ge=one_in_the_morning)])["x-limits"] == {
-        "ge": "2026-01-01T00:00:00Z"
+        "ge": "2026-03-01T00:00:00Z"
     }
     first_of_all = dt.datetime.min.replace(tzinfo=an_hour_ahead)  # in UTC it is before year 1
     assert schema_of(Annotated[dt.datetime, Param(ge=first_of_all)])["x-limits"] == {
