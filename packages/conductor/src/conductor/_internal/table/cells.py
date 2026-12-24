@@ -37,13 +37,12 @@ the rule above all read.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import datetime
 import functools
 import itertools
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from types import NoneType
 from typing import Annotated, Any, Literal, NotRequired, get_args, get_origin
@@ -334,6 +333,11 @@ _ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without o
 #: Why a table can't keep a column of values of two classes with different fields, such as two models.
 _FIELDS_DIFFER = "it has values of two classes whose fields differ, and polars reads each by the fields of the first"
 
+#: Why a table can't keep a column where polars reads a model or a dataclass as a list.
+_NAMES_LOST = (
+    "polars would keep a model or a dataclass in it as a list of its values, without their names"
+)
+
 #: Why a table can't keep a column with a cell that has no end.
 _TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
 
@@ -366,24 +370,20 @@ def kept_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     return column
 
 
-def polars_column(
-    name: str, cells: list[Any], cell: CellType, *, within: str | None = None
-) -> pl.Series:
+def polars_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     """Makes the column ``column_of`` makes, and refuses one polars can only keep as Python objects.
 
     Raises:
         PydanticCustomError: ``table_cell_not_kept`` if polars has no one column type for the cells, such as for a
             ``datetime`` with a time zone beside one without; and what ``column_of`` raises.
     """
-    column = column_of(name, cells, cell, within=within)
+    column = column_of(name, cells, cell)
     if column.dtype == pl.Object:
-        raise _refused(name if within is None else within, cell, _NO_ONE_TYPE)
+        raise _refused(name, cell, _NO_ONE_TYPE)
     return column
 
 
-def column_of(
-    name: str, cells: list[Any], cell: CellType, *, within: str | None = None
-) -> pl.Series:
+def column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     """Makes the polars column ``name`` from its cells, each a value of the type ``cell``.
 
     A column of a model, a dataclass or a ``TypedDict`` is built field by field, each field a column of its own, so
@@ -401,39 +401,62 @@ def column_of(
         name: The name the column gets.
         cells: The cells, ``None`` for a blank one.
         cell: The type of the cells, ``Any`` where nothing is known of them.
-        within: The table's column a refusal names, when this one is a field of it. ``None`` is the column itself.
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if polars can't take the cells, or would drop a value or a
-            part of one: a ``time`` with a time zone, or a ``timedelta`` too long for the column.
+        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read or polars can't take it, or would drop
+            a value or a part of one: a ``time`` with a time zone, or a ``timedelta`` too long for the column.
             ``column_not_saved`` for a whole number so big that polars has no type for it, or a time that is
             outside the years 1 to 9999 in UTC.
     """
-    within = name if within is None else within
+    try:
+        return _checked_column(name, cells, cell)
+    except _CellLostError as lost:
+        raise _refused(name, lost.cell or cell, lost.fault) from None
+
+
+def _checked_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
+    """Makes the column ``column_of`` returns, or one of its fields, and checks that it lost nothing.
+
+    Polars raises many classes for cells it can't take, a Rust panic too, and a cell of a host's own class may raise
+    anything as it is read. So whatever is raised here says that the cells can't be kept. Its message may quote a
+    cell, so it isn't passed on. Running out of memory says nothing of the cells, so that is raised as it is.
+
+    Raises:
+        _CellLostError: The cells can't be kept.
+    """
+    try:
+        return _made_column(name, cells, cell)
+    except MemoryError:
+        raise
+    except _CellLostError as lost:
+        lost.cell = lost.cell or cell
+        raise
+    except RecursionError:
+        raise _CellLostError(_TOO_DEEP, cell) from None
+    except (Exception, PanicException):
+        raise _CellLostError(_NO_TYPE_FOR_A_VALUE, cell) from None
+
+
+def _made_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
+    """Makes and checks the column for ``_checked_column``, which refuses it for whatever is raised here."""
     if cell.kind == "fields":
         typed_dict = cell.typed_dict
-        parts = [
-            polars_column(
-                field,
-                [_field_of(one, field, typed_dict) for one in cells],
-                field_type,
-                within=within,
+        parts = []
+        for field, field_type in cell.fields.items():
+            part = _checked_column(
+                field, [_field_of(one, field, typed_dict) for one in cells], field_type
             )
-            for field, field_type in cell.fields.items()
-        ]
+            # polars has no struct of Python objects
+            if part.dtype == pl.Object:
+                raise _CellLostError(_NO_ONE_TYPE, field_type)
+            parts.append(part)
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
     written = _written(cells, cell)
-    try:
-        given = _in_utc(written) if cell.has_times else written
-        with _refusing_unreadable_cells():
-            column = pl.Series(name, given, strict=False)
-        _check_nothing_lost(column, given)
-    except _CellLostError as lost:
-        raise _refused(within, cell, lost.fault) from None
-    except RecursionError:
-        raise _refused(within, cell, _TOO_DEEP) from None
+    given = _in_utc(written) if cell.has_times else written
+    column = pl.Series(name, given, strict=False)
+    _check_nothing_lost(column, given)
     if cell.dtype is None:
         return column
     dtype = column_dtype(column.dtype, cell.dtype)
@@ -441,15 +464,17 @@ def column_of(
 
 
 class _CellLostError(Exception):
-    """A column's cell, or a part of one, that polars would lose.
+    """A column's cell, or a part of one, that can't be kept.
 
     Attributes:
         fault: What is wrong with the column, one of the texts above.
+        cell: The type of the cells it is about, or ``None`` where that isn't known yet.
     """
 
-    def __init__(self, fault: str) -> None:
+    def __init__(self, fault: str, cell: CellType | None = None) -> None:
         super().__init__(fault)
         self.fault = fault
+        self.cell = cell
 
 
 def _refused(column: str, cell: CellType, fault: str) -> PydanticCustomError:
@@ -487,7 +512,7 @@ def _has_zoned_datetime(cells: list[Any]) -> bool:
     twice at one depth is looked into once, so lists that share their items cost no more than what they hold.
 
     Raises:
-        _CellLostError: A ``time`` in or inside the cells has a time zone, or a cell can't be read.
+        _CellLostError: A ``time`` in or inside the cells has a time zone.
         RecursionError: A cell holds itself, or is nested about as deep as Python can call.
     """
     found = False
@@ -504,8 +529,7 @@ def _has_zoned_datetime(cells: list[Any]) -> bool:
             if any(one.tzinfo is not None for one in given):
                 raise _CellLostError(_ZONE_DROPPED)
         elif issubclass(kind, Mapping):
-            with _refusing_unreadable_cells():
-                parts.extend(part for one in _each_once(given) for part in one.values())
+            parts.extend(part for one in _each_once(given) for part in one.values())
         elif issubclass(kind, list | tuple):
             parts.extend(itertools.chain.from_iterable(_each_once(given)))
         elif names := _field_names(kind):
@@ -518,42 +542,18 @@ def _each_once(cells: list[Any]) -> Iterable[Any]:
     return {id(one): one for one in cells}.values()
 
 
-@contextlib.contextmanager
-def _refusing_unreadable_cells() -> Iterator[None]:
-    """Refuses the cells if the code inside, which is polars' or a host's, raises.
-
-    Polars raises many classes for cells it can't take, a Rust panic too, and a host's own ``Mapping`` may raise
-    anything as it is read. The message may quote a cell, so it isn't passed on. Running out of memory says nothing
-    of the cells, so that is raised as it is.
-
-    Raises:
-        _CellLostError: The code inside raised.
-    """
-    try:
-        yield
-    except MemoryError:
-        raise
-    except (Exception, PanicException):
-        raise _CellLostError(_NO_TYPE_FOR_A_VALUE) from None
-
-
 def _with_utc(value: Any) -> Any:
     """Returns ``value`` with each datetime in it that has a time zone in UTC, in its lists and dicts too.
 
     Raises:
-        _CellLostError: Such a datetime is outside the years 1 to 9999 in UTC, or its time zone raised.
+        _CellLostError: Such a datetime is outside the years 1 to 9999 in UTC.
     """
     if isinstance(value, datetime.datetime):
-        # the zone may be a host's own class, whose methods may raise
         try:
             # a tzinfo may know no offset, and Python counts such a datetime as one with no time zone
             return value if value.utcoffset() is None else value.astimezone(datetime.UTC)
         except OverflowError:
             raise _CellLostError(OUT_OF_YEARS) from None
-        except MemoryError:
-            raise
-        except Exception:
-            raise _CellLostError(_NO_TYPE_FOR_A_VALUE) from None
     if isinstance(value, Mapping):
         return {key: _with_utc(part) for key, part in value.items()}
     if isinstance(value, tuple) and hasattr(value, "_make"):
@@ -569,7 +569,8 @@ def _field_names(kind: type) -> list[str]:
         return list(kind.model_fields)
     if dataclasses.is_dataclass(kind):
         return [field.name for field in dataclasses.fields(kind)]
-    return list(getattr(kind, "_fields", ()))
+    # any other class may have a ``_fields`` that means something else
+    return list(getattr(kind, "_fields", ())) if issubclass(kind, tuple) else []
 
 
 def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
@@ -590,6 +591,12 @@ def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
             raise _CellLostError(TOO_BIG_FOR_INT64 if too_big else _NO_TYPE_FOR_A_VALUE)
     dtype = column.dtype
     if isinstance(dtype, pl.List):
+        # polars reads a dataclass as the list of its values, with no names, where the first cell of the column is a
+        # list or is blank inside another dataclass
+        if any(
+            not issubclass(kind, tuple) and _field_names(kind) for kind in set(map(type, given))
+        ):
+            raise _CellLostError(_NAMES_LOST)
         _check_nothing_lost(column.explode(), itertools.chain.from_iterable(given))
     if isinstance(dtype, pl.Struct):
         kinds = {type(one) for one in given if not isinstance(one, Mapping)}

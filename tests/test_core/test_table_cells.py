@@ -6,10 +6,13 @@ form, for a bare ``Table`` and a declared column alike, and the refusal names th
 
 import datetime
 import json
+import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, NamedTuple, TypedDict
+from enum import Enum, IntEnum
+from types import MappingProxyType
+from typing import Any, Literal, NamedTuple, TypedDict
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -289,7 +292,8 @@ def test_an_instant_that_leaves_pythons_years_in_utc_is_refused_in_a_named_zone_
     assert "has a date outside the years 1 to 9999" in error["msg"]
 
 
-@dataclass
+@host_type("point", title="Point")
+@dataclass(frozen=True)
 class Point:
     x: int
     y: int
@@ -309,8 +313,24 @@ class Aged(BaseModel):
     age: int
 
 
+class Coordinates(NamedTuple):
+    x: int
+    y: int
+
+
+class SwappedCoordinates(NamedTuple):
+    y: int
+    x: int
+
+
 @pytest.mark.parametrize(
-    "cells", [(Point(1, 2), Swapped(3, 4)), (Named(name="Ann"), Aged(age=3))], ids=str
+    "cells",
+    [
+        (Point(1, 2), Swapped(3, 4)),
+        (Named(name="Ann"), Aged(age=3)),
+        (Coordinates(1, 2), SwappedCoordinates(3, 4)),
+    ],
+    ids=["dataclasses", "models", "named tuples"],
 )
 def test_values_of_two_classes_whose_fields_differ_are_refused(cells: tuple[Any, ...]):
     """Polars reads each by the fields of the first, by place, so one's ``x`` could become the other's ``y``."""
@@ -337,10 +357,79 @@ class FailingMapping(Mapping[str, Any]):
         return 1
 
 
-def test_a_cell_whose_own_code_raises_is_refused_without_its_message():
-    error = _refusal(None, _rows(FailingMapping(RuntimeError("a secret"))))
+class FailingList(list[Any]):
+    def __iter__(self) -> Iterator[Any]:
+        raise RuntimeError("a secret")
+
+
+class LazyField:
+    """A field that is loaded as it is read, as a database's are, and can't be."""
+
+    def __get__(self, owner: object, kind: type) -> Any:
+        if owner is None:
+            return None
+        raise RuntimeError("a secret")
+
+    def __set__(self, owner: object, value: Any) -> None:
+        pass
+
+
+@dataclass
+class Order:
+    number: int
+    lines: Any = LazyField()
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        FailingMapping(RuntimeError("a secret")),
+        FailingList([1]),
+        Order(1),
+        [Order(1)],
+        {"order": Order(1)},
+    ],
+    ids=["a mapping", "a list", "a lazy field", "one in a list", "one in a dict"],
+)
+def test_a_cell_whose_own_code_raises_is_refused_without_its_message(cell: Any):
+    error = _refusal(None, _rows(cell))
 
     assert error["type"] == "table_cell_not_kept" and "secret" not in error["msg"]
+
+
+@host_type("address", title="Address")
+@dataclass(frozen=True)
+class Address:
+    city: str
+    code: str
+
+
+@host_type("person", title="Person")
+@dataclass(frozen=True)
+class Person:
+    name: str
+    address: Address | None = None
+
+
+def test_a_dataclass_polars_reads_as_a_list_is_refused_and_kept_where_it_is_not():
+    """Polars reads a field by its first value, and a later dataclass there as the list of its values."""
+    ann, bo = Person("Ann"), Person("Bo", Address("Aarhus", "8000"))
+
+    error = _refusal(None, _rows(ann, bo))
+    read = [
+        {"name": "Ann", "address": None},
+        {"name": "Bo", "address": {"city": "Aarhus", "code": "8000"}},
+    ]
+
+    assert error["type"] == "table_cell_not_kept" and "without their names" in error["msg"]
+    assert _table_of(None).validate_python(_rows(bo, ann))["cell"].to_list() == read[::-1]
+    assert _table_of(Person).validate_python(_rows(ann, bo))["cell"].to_list() == read
+
+
+def test_a_numpy_array_of_objects_beside_an_empty_list_is_refused():
+    objects = np.array([[2**100, None], [2**100, None]], dtype=object)
+
+    assert _refusal(None, _rows(None, [], objects, None))["type"] == "table_cell_not_kept"
 
 
 @pytest.mark.parametrize("before", [(), ({"x": 1},)], ids=["first", "second"])
@@ -349,17 +438,13 @@ def test_running_out_of_memory_is_not_a_fault_of_the_table(before: tuple[Any, ..
         _table_of(None).validate_python(_rows(*before, FailingMapping(MemoryError())))
 
 
+@dataclass(frozen=True)
 class SubPoint(Point):
     pass
 
 
 class Box[T](BaseModel):
     item: T
-
-
-class Coordinates(NamedTuple):
-    x: int
-    y: int
 
 
 class Position(NamedTuple):
@@ -419,11 +504,20 @@ def test_a_cell_that_holds_itself_twice_is_refused(looped: Any):
 
 
 @pytest.mark.timeout(20)
-def test_a_list_shared_at_every_depth_is_looked_into_once():
+@pytest.mark.parametrize(
+    "share",
+    [
+        lambda inner: [inner, inner],
+        lambda inner: {"left": inner, "right": inner},
+        lambda inner: Pair(inner, inner),
+    ],
+    ids=["lists", "dicts", "dataclasses"],
+)
+def test_a_value_shared_at_every_depth_is_looked_into_once(share: Any):
     """The time at the bottom is refused before polars reads the cell, which would read it 2**40 times."""
-    shared: list[Any] = [ZONED_TIME]
+    shared: Any = ZONED_TIME
     for _ in range(40):
-        shared = [shared, shared]
+        shared = share(shared)
 
     assert "has a time zone" in _refusal(None, _rows(shared))["msg"]
 
@@ -569,6 +663,123 @@ def test_a_table_with_nothing_lost_is_kept_and_its_json_reads_back(table: Any, r
 
     assert kept["cell"].to_list() == read
     assert tables.validate_json(tables.dump_json(kept)).equals(kept)
+
+
+@host_type("label", title="Label")
+class Label(str):
+    """A text of a host's own, with a ``_fields`` that has nothing to do with a named tuple's."""
+
+    _fields = None
+
+
+@host_type("shade", title="Shade")
+class Shade(Enum):
+    DARK = "dark"
+
+
+@host_type("priority", title="Priority")
+class Priority(IntEnum):
+    LOW = 1
+
+
+UTC_MOMENT = AWARE.astimezone(datetime.UTC)
+#: Cells a table keeps, by what they are: the type a row declares for them, the cells, and the cells as polars gives
+#: them back, ``None`` where those are the same.
+GOOD_CELLS: dict[str, tuple[Any, list[Any], list[Any] | None]] = {
+    "bool": (bool, [True, False], None),
+    "int": (int, [-(2**63), 2**63 - 1], None),
+    "float": (float, [1.5, math.inf], None),
+    "str": (str, ["", "a\x00é🙂"], None),
+    "bytes": (bytes, [b"", b"\xff"], None),
+    "date": (datetime.date, [datetime.date.min, datetime.date.max], None),
+    "datetime": (datetime.datetime, [datetime.datetime.min, datetime.datetime.max], None),
+    "time": (datetime.time, [datetime.time(23, 59, 59, 999999)], None),
+    "timedelta": (datetime.timedelta, [datetime.timedelta(-1, 5)], None),
+    "Decimal": (Decimal, [Decimal("1.25"), Decimal("-" + "9" * 30)], None),
+    "UTC": (datetime.datetime, [UTC_MOMENT], None),
+    "an offset": (datetime.datetime, [AWARE, UTC_MOMENT], [UTC_MOMENT, UTC_MOMENT]),
+    "a named zone": (datetime.datetime, [SUMMER, NEW_YORK], IN_UTC),
+    "a host's zone": (
+        datetime.datetime,
+        [NAIVE.replace(tzinfo=HostZone(2)), NAIVE.replace(tzinfo=HostZone(0))],
+        [UTC_MOMENT, NAIVE.replace(tzinfo=datetime.UTC)],
+    ),
+    "a str of a host's own": (Label, [Label("a")], ["a"]),
+    "an enum": (Shade, [Shade.DARK], ["dark"]),
+    "an int enum": (Priority, [Priority.LOW], [1]),
+    "a Literal": (Literal["a", "b"], ["a", "b"], None),
+    "a list": (list[int], [[1, 2], []], None),
+    "a list of lists": (list[list[str]], [[["a"], []], []], None),
+    "a tuple": (tuple[int, ...], [(1, 2), ()], [[1, 2], []]),
+    "a list of zoned datetimes": (
+        list[datetime.datetime],
+        [[SUMMER], [NEW_YORK]],
+        [[IN_UTC[0]], [IN_UTC[1]]],
+    ),
+    "a dataclass": (Point, [Point(1, 2)], [{"x": 1, "y": 2}]),
+    "a dataclass in a dataclass": (
+        Person,
+        [Person("Ann"), Person("Bo", Address("Aarhus", "8000"))],
+        [
+            {"name": "Ann", "address": None},
+            {"name": "Bo", "address": {"city": "Aarhus", "code": "8000"}},
+        ],
+    ),
+    "a model": (When, [When(when=SUMMER)], [{"when": IN_UTC[0]}]),
+    "a list of models": (list[Clock], [[Clock(at=datetime.time(9))]], [[{"at": datetime.time(9)}]]),
+    "Any": (Any, ["a", "b"], None),
+}
+#: Cells rows of a bare table keep, whose type a row can't declare, or that need none.
+GOOD_BARE_CELLS: dict[str, tuple[list[Any], list[Any]]] = {
+    "whole numbers, floats and a blank": ([1, None, 2.5], [1.0, None, 2.5]),
+    "a number and a text": (["x", 2], ["x", "2"]),
+    "dicts of different keys": (
+        [{"x": 1}, {"y": "a"}],
+        [{"x": 1, "y": None}, {"x": None, "y": "a"}],
+    ),
+    "a host's str": ([Label("a")], ["a"]),
+    "dataclasses": ([Point(1, 2), SubPoint(3, 4)], [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
+    "a dataclass in a dataclass": (
+        [Person("Bo", Address("Aarhus", "8000")), Person("Ann")],
+        [
+            {"name": "Bo", "address": {"city": "Aarhus", "code": "8000"}},
+            {"name": "Ann", "address": None},
+        ],
+    ),
+    "models": ([Named(name="Ann"), Named(name="Bo")], [{"name": "Ann"}, {"name": "Bo"}]),
+    "named tuples": ([Coordinates(1, 2), Position(3, 4)], [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
+    "named tuples in a list": ([[Coordinates(1, 2)]], [[{"x": 1, "y": 2}]]),
+    "a tuple beside a list": ([(1, 2), [3]], [[1, 2], [3]]),
+    "a range": ([range(3)], [[0, 1, 2]]),
+    "a numpy array": ([np.array([1, 2])], [[1, 2]]),
+    "numpy's numbers": ([np.int64(1), np.int64(2)], [1, 2]),
+    "a polars Series": ([pl.Series([1, 2])], [[1, 2]]),
+    "a mapping": ([MappingProxyType({"x": 1})], [{"x": 1}]),
+    "a named zone and a host's": (
+        [SUMMER, NAIVE.replace(tzinfo=HostZone(2))],
+        [IN_UTC[0], UTC_MOMENT],
+    ),
+}
+
+
+@pytest.mark.parametrize(("column", "cells", "read"), GOOD_CELLS.values(), ids=GOOD_CELLS.keys())
+def test_good_cells_of_a_declared_column_are_never_refused(
+    column: Any, cells: list[Any], read: list[Any] | None
+):
+    """Whatever raises as a column is made refuses it, so a mistake in making one would show only as good cells
+    refused. This holds each kind of cell a table keeps, blank ones among them."""
+    tables = _table_of(column | None if column is not Any else Any)
+
+    kept = tables.validate_python(_rows(None, *cells, None))
+
+    assert kept["cell"].to_list() == [None, *(cells if read is None else read), None]
+
+
+@pytest.mark.parametrize(("cells", "read"), GOOD_BARE_CELLS.values(), ids=GOOD_BARE_CELLS.keys())
+def test_good_cells_of_a_bare_table_are_never_refused(cells: list[Any], read: list[Any]):
+    kept = _table_of(None).validate_python(_rows(*cells))
+
+    assert kept["cell"].to_list() == read
 
 
 @pytest.mark.parametrize("word", ["bool", "int", "str", "datetime", "Decimal", "timedelta", "time"])
