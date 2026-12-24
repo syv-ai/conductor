@@ -16,13 +16,17 @@ from annotated_types import Interval
 from conductor import JSON_CONFIG, Param, Series, Table, host_type, node
 from jsonschema import Draft202012Validator
 from pydantic import (
+    AllowInfNan,
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
+    FiniteFloat,
     FutureDate,
     HttpUrl,
+    MongoDsn,
     PastDatetime,
+    RedisDsn,
     StringConstraints,
     TypeAdapter,
     condecimal,
@@ -42,8 +46,10 @@ def schema_of(hint: Any) -> dict[str, Any]:
 
     take.__annotations__ = {"value": hint, "return": str}
     described = node("take", title="Take", description="Takes a value.")(take).describe()
-    # what a host gets, once the description has crossed JSON
-    return json.loads(described.model_dump_json())["inputs"][0]["json_schema"]
+    schema = described.inputs[0].json_schema
+    # it is plain JSON data in Python too, so a host may write it with json.dumps
+    assert json.loads(json.dumps(schema)) == schema
+    return schema
 
 
 @pytest.mark.parametrize(
@@ -67,7 +73,7 @@ def test_a_bound_on_a_date_a_time_or_a_duration_is_in_the_schema(of, value, writ
     ("hint", "limits"),
     [
         (Annotated[dt.timedelta, Param(multiple_of=dt.timedelta(minutes=15))], {"multiple_of": "PT15M"}),
-        (Annotated[bytes, Param(min_length=1, max_length=4)], {"min_length": 1, "max_length": 4}),
+        (Annotated[Table, Param(min_length=1, max_length=4)], {"min_length": 1, "max_length": 4}),
         (Annotated[dt.date, Interval(ge=DAY, lt=dt.date(2027, 1, 1))], {"ge": "2026-01-01", "lt": "2027-01-01"}),
         (condecimal(max_digits=4, decimal_places=2), {"max_digits": 4, "decimal_places": 2}),
         (Annotated[str, StringConstraints(ascii_only=True)], {"ascii_only": True}),
@@ -75,6 +81,9 @@ def test_a_bound_on_a_date_a_time_or_a_duration_is_in_the_schema(of, value, writ
         (PastDatetime, {"now": "past"}),
         (FutureDate, {"now": "future"}),
         (HttpUrl, {"allowed_schemes": ["http", "https"]}),
+        (RedisDsn, {"allowed_schemes": ["redis", "rediss"], "host_required": True}),
+        (MongoDsn, {"allowed_schemes": ["mongodb", "mongodb+srv"]}),
+        (FiniteFloat, {"allow_inf_nan": False}),
     ],
 )  # fmt: skip
 def test_every_other_limit_json_schema_has_no_keyword_for_is_in_the_schema(hint, limits):
@@ -98,6 +107,74 @@ def test_the_bounds_of_a_hosts_own_class_are_in_x_limits():
     assert schema_of(Annotated[Grade, Param(ge=1, lt=6)]) == {
         "type": "integer",
         "x-limits": {"ge": 1, "lt": 6},
+    }
+
+
+def test_the_length_of_bytes_counts_bytes_and_not_characters():
+    """``maxLength`` would count the base64 text, and refuse four bytes, which are eight characters."""
+    assert schema_of(Annotated[bytes, Param(min_length=1, max_length=4)]) == {
+        "type": "string",
+        "contentEncoding": "base64url",
+        "x-limits": {"min_length": 1, "max_length": 4},
+    }
+
+
+def test_a_tables_rows_are_counted_in_x_limits_alone():
+    counted = schema_of(Annotated[Table, Param(min_length=1)])
+    assert counted == {**schema_of(Table), "x-limits": {"min_length": 1}}
+
+
+def test_a_decimals_limit_is_said_once():
+    """A decimal's schema has its number's inside it, where the limit isn't said again."""
+    assert schema_of(Annotated[Decimal, AllowInfNan(False)]) == {
+        "anyOf": [{"type": "number"}, {"type": "string"}],
+        "x-limits": {"allow_inf_nan": False},
+    }
+
+
+def test_a_bound_with_a_time_zone_is_written_in_utc():
+    """Python counts two values of one moment equal, so either may be the bound a hint keeps."""
+    an_hour_ahead = dt.timezone(dt.timedelta(hours=1))
+    one_in_the_morning = dt.datetime(2026, 1, 1, 1, tzinfo=an_hour_ahead)
+    assert schema_of(Annotated[dt.datetime, Param(ge=one_in_the_morning)])["x-limits"] == {
+        "ge": "2026-01-01T00:00:00Z"
+    }
+    first_of_all = dt.datetime.min.replace(tzinfo=an_hour_ahead)  # in UTC it is before year 1
+    assert schema_of(Annotated[dt.datetime, Param(ge=first_of_all)])["x-limits"] == {
+        "ge": "0001-01-01T00:00:00+01:00"
+    }
+
+
+@host_type("rank", title="Rank")
+class Rank(Grade):
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> dict[str, Any]:
+        return {"type": "integer", "x-limits": "see the handbook"}
+
+
+@host_type("visit", title="Visit")
+class Visit(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    day: dt.date = Field(ge=DAY, json_schema_extra={"x-limits": {"season": "winter"}})
+
+
+def test_conductors_limits_show_whatever_x_limits_a_host_writes():
+    assert schema_of(Rank)["x-limits"] == "see the handbook"
+    assert schema_of(Annotated[Rank, Param(ge=1)]) == {"type": "integer", "x-limits": {"ge": 1}}
+    assert schema_of(Visit)["properties"]["day"]["x-limits"] == {
+        "season": "winter",
+        "ge": "2026-01-01",
+    }
+
+
+type FromOne = Annotated[Grade, Param(ge=1)]
+
+
+def test_a_bound_of_a_hosts_class_is_in_x_limits_inside_a_type_alias():
+    assert schema_of(list[FromOne])["$defs"]["FromOne"] == {
+        "type": "integer",
+        "x-limits": {"ge": 1},
     }
 
 
@@ -219,6 +296,15 @@ def test_a_table_conductor_writes_passes_its_schema_whatever_its_columns(table, 
     given = written(table, pl.DataFrame(CELLS).head(rows))
     assert [column["type"] for column in given["columns"]] == list(CELLS)
     Draft202012Validator(schema_of(table)).validate(given)
+
+
+def test_a_row_type_with_no_fields_has_a_valid_schema():
+    nothing = TypedDict("Nothing", {})
+    schema = schema_of(Table[nothing])
+    Draft202012Validator.check_schema(schema)
+    checks = Draft202012Validator(schema)
+    assert checks.is_valid(written(Table[nothing], pl.DataFrame()))
+    assert not checks.is_valid(column_of("n", "int", 1))
 
 
 def test_a_column_whose_cells_decide_its_type_may_be_written_with_any_word():

@@ -68,7 +68,7 @@ from conductor._internal.widget import Widget
 from .choice import check_one_of, declared_choices, pick_texts
 from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of
 from .host_type import NotBlank
-from .json_schema import with_keys
+from .json_schema import SIZED, with_keys
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
 #: of that name is its value. ``Param(ge=0)`` is handed over as ``Ge(ge=0)``, and ``Param(pattern="x")`` as
@@ -86,10 +86,6 @@ LIMITS: dict[str, type[BaseMetadata | StringConstraints]] = {
 
 #: The keyword of each class in ``LIMITS``.
 _KEYWORDS = {kind: keyword for keyword, kind in LIMITS.items()}
-
-#: The key of a core schema's metadata that says its values are sized, so they take ``min_length`` and
-#: ``max_length``, which count them with ``len()``: a table's schema sets it, and a table's length is its rows.
-SIZED = "conductor_sized"
 
 #: The key of a core schema's metadata where a ``Param`` keeps its choices: the ``Type`` they are values of (the
 #: type the ``Param`` is on, with its limits) and the choices as that type read them, into their JSON form.

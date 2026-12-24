@@ -1037,6 +1037,7 @@ def test_a_tables_json_schema_is_its_json_with_each_columns_values() -> None:
                     column("price", "float", {"type": "number", "minimum": 0}),
                 ],
                 "minItems": 2,
+                "maxItems": 2,
             }
         },
         "required": ["columns"],

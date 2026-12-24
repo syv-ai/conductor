@@ -19,6 +19,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     validated_field_by_field,
 )
 from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic_core import core_schema
 
 
 def test_a_model_whose_init_is_validated_field_by_field_is_checked_from_data_without_it() -> None:
@@ -56,3 +57,10 @@ def test_pydantics_comparison_for_a_limit_a_schema_has_no_key_for_is_recognised(
     assert limit_pydantic_compares(TypeAdapter(Annotated[str, Ge(0)]).core_schema) == "ge"
     assert limit_pydantic_compares(on_an_int) is None
     assert on_an_int.get("ge") == 0
+
+
+def test_a_schema_whose_function_is_a_plain_function_is_no_comparison() -> None:
+    """A call schema has the function itself as its ``"function"``, where a validator's has a mapping."""
+    called = core_schema.call_schema(core_schema.arguments_schema([]), dict)
+
+    assert limit_pydantic_compares(called) is None

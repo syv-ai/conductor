@@ -38,7 +38,7 @@ def limit_pydantic_compares(schema: Mapping[str, Any]) -> str | None:
     a ``functools.partial`` of pydantic's own comparison, given the limit by name (``ge=0``), with the limit kept for
     the JSON schema in its metadata (``pydantic_js_updates``). ``None`` for any other schema.
     """
-    # only here is "function" a mapping: a NamedTuple's schema has the class itself there
+    # a call schema, which a host's class may build, has the function itself as its "function"
     if schema["type"] != "function-after":
         return None
     function = schema["function"].get("function")

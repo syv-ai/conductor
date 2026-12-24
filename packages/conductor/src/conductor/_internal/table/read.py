@@ -814,9 +814,10 @@ def _table_schemas(
             )
             for name, cell in cells.items()
         ]
-        return _object_of(
-            columns={"type": "array", "prefixItems": its_columns, "minItems": len(its_columns)}
-        )
+        count = len(its_columns)
+        columns = {"type": "array", "minItems": count, "maxItems": count}
+        # JSON Schema takes no empty prefixItems, which a row type with no fields would give
+        return _object_of(columns={**columns, "prefixItems": its_columns} if count else columns)
 
     # each written with its row class, so a fault in a column names the row's field, as in a bare TypedDict; a row
     # is read by the row class's own config when it has one, else by conductor's, so a bytes cell reads base64
