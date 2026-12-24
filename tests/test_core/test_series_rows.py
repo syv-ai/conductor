@@ -1008,41 +1008,40 @@ class PricedRow(TypedDict):
 
 def test_a_tables_json_schema_is_its_json_with_each_columns_values() -> None:
     """A table's JSON schema is conductor's JSON for it, ``{"columns": [...]}``, one entry per column in the row's
-    order, each with its name and the JSON schema of its values, where a cell's title, description and limit show.
+    order, each with its name, the word for its type and the JSON schema of its values, where a cell's title, description and limit show.
 
     The table writes it with its own ``__get_pydantic_json_schema__``, so it is the same wherever the table sits: alone,
     in a list and as a model's field.
     """
+
+    def column(name: str, word: str, cell: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "const": name},
+                "type": {"type": "string", "const": word},
+                "values": {"type": "array", "items": cell},
+            },
+            "required": ["name", "type", "values"],
+            "additionalProperties": False,
+        }
+
+    item = {"type": "string", "title": "Item", "description": "What is sold"}
     columns = {
         "type": "object",
         "properties": {
             "columns": {
                 "type": "array",
                 "prefixItems": [
-                    {
-                        "type": "object",
-                        "properties": {
-                            "name": {"const": "item"},
-                            "values": {
-                                "type": "array",
-                                "items": {
-                                    "type": "string",
-                                    "title": "Item",
-                                    "description": "What is sold",
-                                },
-                            },
-                        },
-                    },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "name": {"const": "price"},
-                            "values": {"type": "array", "items": {"type": "number", "minimum": 0}},
-                        },
-                    },
+                    column("item", "str", item),
+                    column("price", "float", {"type": "number", "minimum": 0}),
                 ],
+                "minItems": 2,
+                "maxItems": 2,
             }
         },
+        "required": ["columns"],
+        "additionalProperties": False,
     }
 
     class PricedSheet(BaseModel):

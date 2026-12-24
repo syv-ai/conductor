@@ -97,6 +97,7 @@ from .hint import (
     union_of,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
+from .json_schema import DescribedJsonSchema
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
@@ -666,12 +667,12 @@ class Type:
 
     @functools.cached_property
     def json_schema(self) -> dict[str, Any]:
-        """The JSON schema of one value of the type.
+        """The JSON schema of one value of the type, with every limit it has (``DescribedJsonSchema``).
 
         It is ``{}`` for a type pydantic can't write a JSON schema for. An editor then offers no control for it.
         """
         try:
-            return self._built[1].json_schema(**WRITE_BY_NAME)
+            return self._built[1].json_schema(**WRITE_BY_NAME, schema_generator=DescribedJsonSchema)
         except PydanticInvalidForJsonSchema:
             return {}
 

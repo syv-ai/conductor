@@ -41,9 +41,18 @@ CELLS: Mapping[type, tuple[Any, CoreSchema]] = {
     Decimal: (pl.Decimal, core_schema.decimal_schema()),
 }
 
-#: The type of the cells of a column written with each word, such as ``int`` for ``"int"``. The word ``json`` says
-#: nothing of its cells.
-WORDS: Mapping[str, Any] = {**{kind.__name__: kind for kind in CELLS}, "json": Any}
+#: The word a column of any other kind is written with.
+JSON_WORD = "json"
+
+#: The words a written column gives as its type, each with the type of its cells, such as ``int`` for ``"int"``. The
+#: word ``json`` says nothing of its cells.
+WORDS: Mapping[str, Any] = {**{kind.__name__: kind for kind in CELLS}, JSON_WORD: Any}
+
+#: The schema the cells of a column of each word are checked by. A cell may be ``None``.
+WRITTEN_CELLS: Mapping[str, CoreSchema] = {
+    word: core_schema.nullable_schema(CELLS[kind][1] if kind in CELLS else core_schema.any_schema())
+    for word, kind in WORDS.items()
+}
 
 #: The pydantic schema of a table's JSON, as the module docstring shows it. Each column's ``type`` word picks the
 #: schema its cells are checked by. Each column is read by conductor's config (``json_typed_dict_schema``), so a
@@ -61,15 +70,12 @@ WRITTEN_TABLE = core_schema.typed_dict_schema(
                                     core_schema.literal_schema([word])
                                 ),
                                 "values": core_schema.typed_dict_field(
-                                    core_schema.list_schema(core_schema.nullable_schema(cells))
+                                    core_schema.list_schema(cells)
                                 ),
                             },
                             extra_behavior="forbid",
                         )
-                        for word, cells in [
-                            *((kind.__name__, cells) for kind, (_, cells) in CELLS.items()),
-                            ("json", core_schema.any_schema()),
-                        ]
+                        for word, cells in WRITTEN_CELLS.items()
                     },
                     discriminator="type",
                 )
@@ -93,11 +99,14 @@ def written_columns(frame: pl.DataFrame, cells: Mapping[str, list[Any]]) -> dict
     """
     columns = []
     for (name, values), dtype in zip(cells.items(), frame.dtypes, strict=True):
-        kind = dtype.to_python()
-        columns.append(
-            {"name": name, "type": kind.__name__ if kind in CELLS else "json", "values": values}
-        )
+        columns.append({"name": name, "type": word_of(dtype), "values": values})
     return {"columns": columns}
+
+
+def word_of(dtype: Any) -> str:
+    """Returns the word a column of the polars type ``dtype`` is written with, such as ``"int"`` for ``pl.Int64``."""
+    kind = dtype.to_python()
+    return kind.__name__ if kind in CELLS else JSON_WORD
 
 
 #: The digests ``table_digest`` has worked out, by ``id(frame)``. A frame has no hash, so it can't be a dict key

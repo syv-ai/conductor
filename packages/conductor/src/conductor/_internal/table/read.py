@@ -64,7 +64,7 @@ from .cells import (
     kept_column,
     polars_column,
 )
-from .write import CELLS, WORDS, WRITTEN_TABLE, written_table
+from .write import CELLS, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
 
 
 def column_missing(column: str) -> PydanticCustomError:
@@ -709,6 +709,33 @@ def table_json_schema(schema: CoreSchema, handler: GetJsonSchemaHandler) -> Json
     return write(schema, handler)
 
 
+def _object_of(**properties: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns the JSON schema of an object that has each of ``properties`` and no other."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+def _written_column(
+    name: JsonSchemaValue, word: JsonSchemaValue, cell: JsonSchemaValue
+) -> JsonSchemaValue:
+    """Returns the JSON schema of one column as a table is written (``WRITTEN_TABLE``).
+
+    Args:
+        name: What the schema says of the column's name, beside that it is text.
+        word: What the schema says of the word for the column's type, beside that it is text.
+        cell: The JSON schema of one cell.
+    """
+    return _object_of(
+        name={"type": "string", **name},
+        type={"type": "string", **word},
+        values={"type": "array", "items": cell},
+    )
+
+
 def _table_schemas(
     source: Any, handler: GetCoreSchemaHandler, *, rows_checked: bool = False
 ) -> tuple[CoreSchema, Callable[[CoreSchema, GetJsonSchemaHandler], JsonSchemaValue]]:
@@ -831,24 +858,27 @@ def _table_schemas(
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
         # of its choices; calling ``write`` itself would write only the bare type
         generator = write.generate_json_schema  # type: ignore[attr-defined]
-        column = [
-            {
-                "type": "object",
-                "properties": {
-                    "name": {"const": name},
-                    "values": {"type": "array", "items": generator.generate_inner(cell)},
-                },
-            }
+        if not declared:
+            any_column = [
+                _written_column({}, {"const": word}, generator.generate_inner(cell))
+                for word, cell in WRITTEN_CELLS.items()
+            ]
+            return _object_of(columns={"type": "array", "items": {"oneOf": any_column}})
+        its_columns = [
+            _written_column(
+                {"const": name},
+                # a column whose cells decide its polars type may be written with any word
+                {"enum": list(WRITTEN_CELLS)}
+                if (dtype := kept_schema[name]) is None
+                else {"const": word_of(dtype)},
+                generator.generate_inner(cell),
+            )
             for name, cell in cells.items()
         ]
-        return {
-            "type": "object",
-            "properties": {
-                "columns": {"type": "array", "prefixItems": column}
-                if declared
-                else {"type": "array"}
-            },
-        }
+        count = len(its_columns)
+        columns = {"type": "array", "minItems": count, "maxItems": count}
+        # JSON Schema takes no empty prefixItems, which a row type with no fields would give
+        return _object_of(columns={**columns, "prefixItems": its_columns} if count else columns)
 
     # each written with its row class, so a fault in a column names the row's field, as in a bare TypedDict; a row
     # is read by the row class's own config when it has one, else by conductor's, so a bytes cell reads base64
