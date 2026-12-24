@@ -487,12 +487,12 @@ class Said(NamedTuple):
 
 
 def test_a_zoned_datetime_beside_a_text_becomes_the_text_of_its_time_in_utc():
-    """At any depth, in a dict and a named tuple too, as one with an offset such as ``+02:00`` always has."""
+    """In a dict, and in a named tuple in a list, too, as one with an offset such as ``+02:00`` always has."""
     text = "2026-07-01 08:00:00 UTC"
     for cells, read in (
         (("x", SUMMER), ["x", text]),
         (({"what": "x"}, {"what": SUMMER}), [{"what": "x"}, {"what": text}]),
-        ((Said("x"), Said(SUMMER)), [{"what": "x"}, {"what": text}]),
+        (([Said("x"), Said(SUMMER)],), [[{"what": "x"}, {"what": text}]]),
     ):
         assert _table_of(None).validate_python(_rows(*cells))["cell"].to_list() == read
 
