@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [2.12.0]
+
 - **A table that polars would change without a word, or that couldn't be written, is refused where it is read (fix).** Three faults in how a `Table`, bare or declared, was read. The refusal names the column and quotes no cell.
   - **Times with and without a time zone in one column of a table's JSON** were changed: `["2026-01-01T10:00:00", "2026-01-01T10:00:00+02:00"]` was kept as 10:00 and 08:00 with no zone. The column is now `table_cell_not_kept`, as it was in rows of a declared column. A bare `Table`'s rows of such `datetime` objects were `column_not_saved`, and are `table_cell_not_kept` too. A `time` with a time zone lost its zone, in rows and in JSON, at any depth, and is `table_cell_not_kept`. Beside a text or a number such a time became one, and is refused too. All this is of rows a node returns or a `pydantic.TypeAdapter` is given, and of a table's JSON. Rows a caller or a person gives a graph are written as JSON first, as before: in a bare `Table` there a time, a datetime and a `Decimal("nan")` are kept as their texts, and an object as the dict of its fields.
   - **A date or datetime outside the years 1 to 9999**, counted in UTC, such as `0001-01-01T00:00:00+23:00`, was read and then couldn't be written. It is now `column_not_saved`, in rows, in JSON and in a frame, at any depth.
@@ -912,7 +914,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.11.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.12.0...HEAD
+[2.12.0]: https://github.com/syv-ai/conductor/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/syv-ai/conductor/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/syv-ai/conductor/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/syv-ai/conductor/compare/v2.8.0...v2.9.0
