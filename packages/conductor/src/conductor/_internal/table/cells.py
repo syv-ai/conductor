@@ -494,7 +494,7 @@ def _has_zoned_datetime(cells: list[Any]) -> bool:
     parts: list[Any] = []
     kinds = set(map(type, cells))
     for kind in kinds:
-        given = cells if len(kinds) == 1 else [one for one in cells if type(one) is kind]
+        given: list[Any] = cells if len(kinds) == 1 else [one for one in cells if type(one) is kind]
         if issubclass(kind, datetime.datetime):
             # not a set of the zones: a host's own tzinfo may have no hash
             found = found or any(
