@@ -1165,7 +1165,7 @@ as-list SeriesItems ['hi Ida', 'hi Bo']</pre>
       <text class="d-sub" x="554" y="216">save for a column with no value at all.</text>
     </svg></div>
     <div class="aside">
-      <figcaption>A run <a href="saved-runs-and-reuse.html#saved">saves its values as JSON</a>, and some polars types don't come back the same. So each column is converted to the type it will come back as, when that changes no cell, and refused otherwise. A <code>Datetime</code> in a time zone other than UTC is refused, since it would come back in UTC.</figcaption>
+      <figcaption>A run <a href="saved-runs-and-reuse.html#saved">saves its values as JSON</a>, and some polars types don't come back the same. So each column is converted to the type it will come back as, when that changes no cell, and refused otherwise. A <code>Datetime</code> in a time zone other than UTC is refused, since it would come back in UTC. So is a column that mixes times with and without a time zone, and one with a date outside the years 1 to 9999.</figcaption>
       <p class="small">A <code>Table[R]</code> input wired to rows inside a loop collects them into one table, the way a <code>Series</code> input collects items. What a row type may declare is in <code>python -m conductor.about one-or-many</code>, under "A table is one value".</p>
       <p class="small">A solid outline is public and a dashed one is internal.</p>
     </div>

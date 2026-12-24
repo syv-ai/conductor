@@ -1,0 +1,328 @@
+"""Tests of the cells a table can't keep: what polars has no room for, would drop, or couldn't give back.
+
+A table is given as rows, as a frame or as conductor's JSON for one. A cell that would be lost is refused in every
+form, for a bare ``Table`` and a declared column alike, and the refusal names the column and quotes no cell.
+"""
+
+import datetime
+import json
+from decimal import Decimal
+from typing import Any, TypedDict
+
+import polars as pl
+import pytest
+from conductor import Graph, GraphRecord, InvalidCallError, Run, Table, host_type, make_graph, node
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from .nodes import registry_of
+
+NAIVE = datetime.datetime(2026, 1, 1, 10)
+AWARE = NAIVE.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
+#: The year 0, and the year 10000, once counted in UTC.
+BEFORE_YEAR_1 = datetime.datetime(1, 1, 1, tzinfo=datetime.timezone(datetime.timedelta(hours=23)))
+AFTER_YEAR_9999 = datetime.datetime(
+    9999, 12, 31, 23, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))
+)
+ZONED_TIME = datetime.time(10, tzinfo=datetime.UTC)
+
+
+@host_type("when", title="When")
+class When(BaseModel):
+    when: datetime.datetime
+
+
+@host_type("clock", title="Clock")
+class Clock(BaseModel):
+    at: datetime.time
+
+
+def _written(word: str, *cells: Any) -> dict[str, Any]:
+    """A table of one column, as conductor writes it."""
+    return {"columns": [{"name": "cell", "type": word, "values": list(cells)}]}
+
+
+def _rows(*cells: Any) -> list[dict[str, Any]]:
+    return [{"cell": cell} for cell in cells]
+
+
+def _table_of(column: Any) -> TypeAdapter[Any]:
+    """The check of a table with one column of the type ``column``, or of a bare table for ``None``."""
+    row: Any = TypedDict("Row", {"cell": column})  # type: ignore[misc]  # the type is a test's parameter
+    return TypeAdapter(Table if column is None else Table[row])
+
+
+def _refusal(column: Any, table: Any) -> dict[str, Any]:
+    """The one error a table with a column of ``column`` is refused with."""
+    with pytest.raises(ValidationError) as refused:
+        _table_of(column).validate_python(table)
+    (error,) = refused.value.errors()
+    assert error["ctx"]["column"] == "cell" and "column 'cell'" in error["msg"]
+    return dict(error)
+
+
+@pytest.mark.parametrize(
+    "number",
+    [2**63, -(2**63) - 1, 2**64, 2**127, 2**200, 10**400],
+    ids=["2**63", "-(2**63)-1", "2**64", "2**127", "2**200", "10**400"],
+)
+@pytest.mark.parametrize(
+    ("column", "table_with"),
+    [
+        pytest.param(None, lambda number: _written("int", 1, number), id="JSON"),
+        pytest.param(int, lambda number: _written("int", 1, number), id="JSON-declared"),
+        pytest.param(None, lambda number: _rows(1, number), id="rows"),
+        pytest.param(None, lambda number: _rows([1, number]), id="rows-in-a-list"),
+        pytest.param(None, lambda number: _rows({"x": 1}, {"x": number}), id="rows-in-a-dict"),
+        pytest.param(int | None, lambda number: _rows(None, number), id="rows-declared"),
+        pytest.param(list[int], lambda number: _rows([1, number]), id="rows-declared-list"),
+    ],
+)
+def test_a_whole_number_an_int64_cannot_hold_is_refused_at_any_size(
+    column: Any, table_with: Any, number: int
+):
+    """Polars raises for one past 128 bits, or puts a blank in its place, and picks a wider type for a smaller one."""
+    error = _refusal(column, table_with(number))
+
+    assert error["type"] == "column_not_saved"
+    assert "has a whole number too big for an Int64" in error["msg"]
+    assert str(number) not in error["msg"] + str(error["ctx"])
+
+
+@pytest.mark.parametrize("cells", [(NAIVE, AWARE), (AWARE, NAIVE), (None, NAIVE, None, AWARE)])
+@pytest.mark.parametrize(
+    ("column", "table_of"),
+    [
+        pytest.param(None, lambda cells: _written("datetime", *cells), id="JSON"),
+        pytest.param(
+            datetime.datetime | None, lambda cells: _written("datetime", *cells), id="JSON-declared"
+        ),
+        pytest.param(None, lambda cells: _rows(*cells), id="rows"),
+        pytest.param(None, lambda cells: _rows(list(cells)), id="rows-in-a-list"),
+        pytest.param(datetime.datetime | None, lambda cells: _rows(*cells), id="rows-declared"),
+        pytest.param(
+            list[datetime.datetime | None],
+            lambda cells: _rows(list(cells)),
+            id="rows-declared-list",
+        ),
+        pytest.param(
+            When | None,
+            lambda cells: _rows(*(None if cell is None else {"when": cell} for cell in cells)),
+            id="rows-declared-model",
+        ),
+        pytest.param(
+            list[datetime.datetime | None],
+            lambda cells: _written(
+                "json", [None if cell is None else cell.isoformat() for cell in cells]
+            ),
+            id="JSON-declared-list",
+        ),
+    ],
+)
+def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
+    column: Any, table_of: Any, cells: tuple[Any, ...]
+):
+    """Polars has one time zone per column, so it would change the cells of one kind into the other."""
+    error = _refusal(column, table_of(cells))
+
+    assert error["type"] == "table_cell_not_kept"
+    assert "a datetime with a time zone beside one without" in error["msg"]
+    assert "2026" not in error["msg"]
+
+
+@pytest.mark.parametrize(
+    ("column", "table"),
+    [
+        pytest.param(None, _written("time", "10:00:00Z"), id="JSON"),
+        pytest.param(None, _written("time", "10:00:00", "10:00:00+02:00"), id="JSON-mixed"),
+        pytest.param(None, _rows(ZONED_TIME), id="rows"),
+        pytest.param(datetime.time, _rows(datetime.time(9), ZONED_TIME), id="rows-declared"),
+        pytest.param(list[datetime.time], _rows([ZONED_TIME]), id="rows-declared-list"),
+        pytest.param(Clock, _rows({"at": ZONED_TIME}), id="rows-declared-model"),
+        pytest.param(list[Clock], _rows([{"at": ZONED_TIME}]), id="rows-declared-list-of-models"),
+    ],
+)
+def test_a_time_with_a_time_zone_is_refused(column: Any, table: Any):
+    """Polars keeps no time zone for a time, so the zone would be lost."""
+    error = _refusal(column, table)
+
+    assert error["type"] == "table_cell_not_kept" and "has a time zone" in error["msg"]
+
+
+@pytest.mark.parametrize("moment", [BEFORE_YEAR_1, AFTER_YEAR_9999])
+@pytest.mark.parametrize(
+    ("column", "table_with"),
+    [
+        pytest.param(None, lambda moment: _written("datetime", moment.isoformat()), id="JSON"),
+        pytest.param(None, lambda moment: _rows(moment), id="rows"),
+        pytest.param(
+            datetime.datetime,
+            lambda moment: _written("datetime", moment.isoformat()),
+            id="JSON-declared",
+        ),
+        pytest.param(datetime.datetime | None, lambda moment: _rows(None, moment), id="declared"),
+        pytest.param(list[datetime.datetime], lambda moment: _rows([moment]), id="declared-list"),
+        pytest.param(When, lambda moment: _rows({"when": moment}), id="declared-model"),
+        pytest.param(None, lambda moment: pl.DataFrame({"cell": [moment]}), id="frame"),
+        pytest.param(
+            datetime.datetime, lambda moment: pl.DataFrame({"cell": [moment]}), id="frame-declared"
+        ),
+        pytest.param(
+            list[datetime.datetime],
+            lambda moment: pl.DataFrame({"cell": [[moment]]}),
+            id="frame-declared-list",
+        ),
+    ],
+)
+def test_a_datetime_whose_year_in_utc_python_has_no_date_for_is_refused(
+    column: Any, table_with: Any, moment: datetime.datetime
+):
+    """A table holds a time with a zone in UTC, so one that is then in the year 0 or 10000 couldn't be written."""
+    error = _refusal(column, table_with(moment))
+
+    assert error["type"] == "column_not_saved"
+    assert "has a date outside the years 1 to 9999" in error["msg"]
+
+
+@pytest.mark.parametrize(
+    ("column", "cells"),
+    [
+        pytest.param(None, pl.Series([2_932_897], dtype=pl.Int32).cast(pl.Date), id="date"),
+        pytest.param(
+            None, pl.Series([2**62]).cast(pl.Datetime("us")), id="datetime in microseconds"
+        ),
+        pytest.param(
+            None, pl.Series([-(2**47)]).cast(pl.Datetime("ms")), id="datetime in milliseconds"
+        ),
+        # by its own clock it is the year 10000, though in UTC it is still 9999
+        pytest.param(
+            datetime.datetime,
+            pl.Series(
+                [datetime.datetime(9999, 12, 31, 23, 30, tzinfo=datetime.UTC)]
+            ).dt.convert_time_zone("Europe/Copenhagen"),
+            id="datetime in a time zone",
+        ),
+    ],
+)
+def test_a_frame_with_a_date_python_has_no_year_for_is_refused(column: Any, cells: pl.Series):
+    error = _refusal(column, pl.DataFrame({"cell": cells}))
+
+    assert error["type"] == "column_not_saved"
+    assert "has a date outside the years 1 to 9999" in error["msg"]
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        pytest.param(_written("Decimal", "1e60"), id="JSON decimal of 61 digits"),
+        pytest.param(_rows(Decimal("nan")), id="decimal nan"),
+        pytest.param(_rows(Decimal("1" * 38), Decimal("0.1")), id="decimals with no one scale"),
+        pytest.param(_rows("\ud800"), id="a lone surrogate"),
+        pytest.param(_rows(datetime.timedelta.max, datetime.timedelta(1)), id="a long duration"),
+        pytest.param(_rows({"x": 1}, 5), id="a dict and a number"),
+        pytest.param(_rows({"x": 1}, {"x": {"y": 1}}), id="a number and a dict inside a dict"),
+    ],
+)
+def test_a_cell_polars_raises_for_or_makes_blank_is_refused(table: Any):
+    assert _refusal(None, table)["type"] == "table_cell_not_kept"
+
+
+@pytest.mark.parametrize(
+    ("table", "read"),
+    [
+        pytest.param(
+            _written("datetime", "2026-01-01T10:00:00+02:00", None, "2026-01-01T10:00:00-05:00"),
+            [
+                datetime.datetime(2026, 1, 1, 8, tzinfo=datetime.UTC),
+                None,
+                datetime.datetime(2026, 1, 1, 15, tzinfo=datetime.UTC),
+            ],
+            id="times of different offsets are the same instants in UTC",
+        ),
+        pytest.param(
+            _written("datetime", "0001-01-01T00:00:00", "9999-12-31T23:59:59.999999"),
+            [datetime.datetime.min, datetime.datetime.max],
+            id="the first and the last datetime",
+        ),
+        pytest.param(
+            _written("date", "0001-01-01", "9999-12-31"),
+            [datetime.date.min, datetime.date.max],
+            id="the first and the last date",
+        ),
+        pytest.param(
+            _written("int", -(2**63), None, 2**63 - 1),
+            [-(2**63), None, 2**63 - 1],
+            id="the first and the last whole number",
+        ),
+        pytest.param(
+            _rows([1, None], [], None, [2]), [[1, None], [], None, [2]], id="lists with blanks"
+        ),
+        pytest.param(
+            _rows({"x": 1}, None, {"y": [None]}),
+            [{"x": 1, "y": None}, None, {"x": None, "y": [None]}],
+            id="dicts of different keys, with blanks",
+        ),
+    ],
+)
+def test_a_table_with_nothing_lost_is_kept_and_its_json_reads_back(table: Any, read: list[Any]):
+    tables = TypeAdapter(Table)
+
+    kept = tables.validate_python(table)
+
+    assert kept["cell"].to_list() == read
+    assert tables.validate_json(tables.dump_json(kept)).equals(kept)
+
+
+@pytest.mark.parametrize("word", ["bool", "int", "str", "datetime", "Decimal", "timedelta", "time"])
+@pytest.mark.parametrize("cells", [[], [None, None]], ids=["empty", "blank"])
+def test_a_written_column_with_no_value_is_of_the_type_its_word_names(word: str, cells: list[Any]):
+    tables = TypeAdapter(Table)
+
+    kept = tables.validate_python(_written(word, *cells))
+
+    assert kept["cell"].to_list() == cells
+    assert json.loads(tables.dump_json(kept)) == _written(word, *cells)
+
+
+@pytest.mark.parametrize(
+    ("table", "code"),
+    [
+        pytest.param(
+            _written("datetime", "2026-01-01T10:00:00", "2026-01-01T10:00:00+02:00"),
+            "table_cell_not_kept",
+            id="mixed",
+        ),
+        pytest.param(
+            _written("datetime", "0001-01-01T00:00:00+23:00"), "column_not_saved", id="year 0"
+        ),
+    ],
+)
+def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
+    table: dict[str, Any], code: str
+):
+    """A record's constant or default is ``invalid_value``, and a saved run's JSON ``saved_run_unreadable``."""
+
+    @node("rows", title="Rows", description="For a test.")
+    def rows(table: Table) -> Table:
+        return table
+
+    def codes(problem: Any) -> tuple[str, list[str]]:
+        return problem.type, [error["type"] for error in problem.ctx["errors"]]
+
+    registry = registry_of(rows)
+    constant = Graph.compile(make_graph(rows, constants={"rows.table": table}, inputs={}), registry)
+    record = make_graph(rows)
+    with_default = record.model_dump(mode="json")
+    with_default["inputs"]["table"]["default"] = table
+    default = Graph.compile(GraphRecord.model_validate(with_default), registry)
+    for graph in (constant, default):
+        assert [codes(problem) for problem in graph.problems] == [("invalid_value", [code])]
+
+    graph = Graph.compile(record, registry)
+    moment = "2030-05-05T05:05:05"
+    saved = graph.run({"table": _written("datetime", moment)}).to_json()
+    cells = json.dumps(table["columns"][0]["values"], separators=(",", ":"))
+    edited = saved.replace(f'["{moment}"]', cells)
+    assert edited != saved
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(edited, graph)
+    assert codes(refused.value.problems[0]) == ("saved_run_unreadable", [code])

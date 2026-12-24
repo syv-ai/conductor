@@ -41,8 +41,9 @@ CELLS: Mapping[type, tuple[Any, CoreSchema]] = {
     Decimal: (pl.Decimal, core_schema.decimal_schema()),
 }
 
-#: The polars dtype for each word a written column gives as its type, such as ``"int"`` for ``pl.Int64``.
-DTYPES = {kind.__name__: dtype for kind, (dtype, _) in CELLS.items()}
+#: The type of the cells of a column written with each word, such as ``int`` for ``"int"``. The word ``json`` says
+#: nothing of its cells.
+WORDS: Mapping[str, Any] = {**{kind.__name__: kind for kind in CELLS}, "json": Any}
 
 #: The pydantic schema of a table's JSON, as the module docstring shows it. Each column's ``type`` word picks the
 #: schema its cells are checked by. Each column is read by conductor's config (``json_typed_dict_schema``), so a

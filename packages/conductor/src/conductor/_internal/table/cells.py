@@ -21,6 +21,9 @@ for them all. So ``[1, 1.5]`` would become ``[1.0, 1.5]``, and a model would bec
 column is kept only if polars gives back every value as it was given, and refused when the table is made
 otherwise (``table_cell_not_kept`` again): ``[1, 2]`` is kept, ``[1, 1.5]`` is not.
 
+Every column conductor makes from cells is made by ``column_of``, whether the cells came as rows or as a table's
+JSON. So what polars can't hold, or would drop without a word, is refused there, for all of them.
+
 A kept cell is written by the fields its column's type declares, as they are, with no host serialization rule: a
 ``field_serializer`` is not applied, a ``computed_field`` is not added, a field marked ``exclude=True`` is kept,
 and an instance of a subclass is written by the declared class's fields. A model or a dataclass is the dict of its
@@ -34,11 +37,15 @@ the rule above all read.
 from __future__ import annotations
 
 import functools
+import itertools
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from types import NoneType
 from typing import Annotated, Any, Literal, NotRequired, get_args, get_origin
 
 import polars as pl
+from polars.exceptions import PanicException
 from pydantic_core import PydanticCustomError
 
 from conductor._internal.problem import conductor_error
@@ -299,70 +306,146 @@ def cell_not_kept(
     )
 
 
+#: Why a table can't keep a column of cells polars has no one type for.
+_NO_ONE_TYPE = "its cells have no one polars type, like a datetime with a time zone beside one without, or a decimal of more than 38 digits"
+
+#: Why a table can't keep a column with a value polars can't hold, or puts a null in place of.
+_NO_TYPE_FOR_A_VALUE = "polars has no column type for a value in it"
+
+#: Why a table can't keep a time with a time zone.
+_ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without one"
+
+#: What is wrong with a column that has a whole number an ``Int64`` can't hold.
+TOO_BIG_FOR_INT64 = "has a whole number too big for an Int64, which is what a saved run reads its whole numbers back as"
+
+
 def kept_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     """Returns the cells of the column ``name``, each a value of ``cell``, a type a table keeps, as a table keeps
     them.
 
-    A column of a model, a dataclass or a ``TypedDict`` is built field by field, each field a column of its own, so
-    no dict is made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into
-    the struct column ``[{"amount": 1.0}, None]``. Any other column is written cell by cell (``CellType.write``).
-
-    A column is of the polars type its cells give, and of its type's own (``CellType.dtype``) where they give none.
-    So a ``Money`` column of no cells, or of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell
-    is (``column_dtype``).
-
-    A column whose type doesn't say its polars type (``CellType.dtype`` is ``None``), like ``Any``, gets the type
-    polars picks for its values. It is kept only if polars has a type for them and gives back each value as it was
-    written, of the same class: ``[1, 2]`` is kept, but ``[1, 1.5]`` would come back as ``[1.0, 1.5]``, a model as a
-    dict, and two dicts with different keys each with the other's keys added.
+    It is the column ``column_of`` makes, with one more check for a type that doesn't say its polars type
+    (``CellType.dtype`` is ``None``), like ``Any``. Such a column gets the type polars picks for its values. It is
+    kept only if polars gives back each value as it was written, of the same class: ``[1, 2]`` is kept, but
+    ``[1, 1.5]`` would come back as ``[1.0, 1.5]``, a model as a dict, and two dicts with different keys each with
+    the other's keys added.
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if polars has no one column type for the cells, such as a
-            ``datetime`` with a time zone beside one without, or a ``Decimal`` of more than 38 digits; or, for a
-            column whose type doesn't say its polars type, if polars would change a cell.
+        PydanticCustomError: ``table_cell_not_kept`` or ``column_not_saved``, as ``column_of`` raises them, or
+            ``table_cell_not_kept`` if polars would change a cell of a type that doesn't say its polars type.
     """
-    column, written = _column(name, cells, cell)
-    if cell.dtype is not None and column.dtype == pl.Object:
-        raise cell_not_kept(
-            name,
-            cell.name,
-            "its cells have no one polars type, like a datetime with a time zone beside one without, or a decimal of more than 38 digits",
-            GIVE_ONE_TYPE,
-        )
-    if cell.dtype is None and (
-        column.dtype == pl.Object
-        or not _gives_back(
-            [cell.write(one) for one in cells] if written is None else written, column
-        )
-    ):
+    column = column_of(name, cells, cell)
+    if cell.dtype is None and not _gives_back(_written(cells, cell), column):
         raise cell_not_kept(
             name, cell.name, "polars has no column type for a value in it, or would change one"
         )
     return column
 
 
-def _column(name: str, cells: list[Any], cell: CellType) -> tuple[pl.Series, list[Any] | None]:
-    """Builds the column ``kept_column`` returns, with no check that polars kept its values, and the cells as
-    written (``CellType.write``), or ``None`` for a struct column, which is built field by field."""
+def column_of(
+    name: str, cells: list[Any], cell: CellType, *, within: str | None = None
+) -> pl.Series:
+    """Makes the polars column ``name`` from its cells, each a value of the type ``cell``.
+
+    A column of a model, a dataclass or a ``TypedDict`` is built field by field, each field a column of its own, so
+    no dict is made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into
+    the struct column ``[{"amount": 1.0}, None]``. Any other column is written cell by cell (``CellType.write``).
+
+    Polars picks one type for the cells and converts each cell to it, so ``[1, 2.5]`` becomes floats. Where the
+    cells give no type, the column is of its type's own (``CellType.dtype``). So a ``Money`` column of no cells, or
+    of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell is (``column_dtype``).
+
+    Args:
+        name: The name the column gets.
+        cells: The cells, ``None`` for a blank one.
+        cell: The type of the cells, ``Any`` where nothing is known of them.
+        within: The table's column a refusal names, when this one is a field of it. ``None`` is the column itself.
+
+    Raises:
+        PydanticCustomError: ``table_cell_not_kept`` if polars has no one column type for the cells, or would drop
+            a value or a part of one: a ``datetime`` with a time zone beside one without, a ``time`` with a time
+            zone, or a ``Decimal`` of more than 38 digits. ``column_not_saved`` for a whole number so big that
+            polars has no type for it.
+    """
+    within = name if within is None else within
     if cell.kind == "fields":
         typed_dict = cell.typed_dict
         parts = [
-            _column(field, [_field_of(one, field, typed_dict) for one in cells], field_type)[0]
+            column_of(
+                field,
+                [_field_of(one, field, typed_dict) for one in cells],
+                field_type,
+                within=within,
+            )
             for field, field_type in cell.fields.items()
         ]
-        # polars has no struct of Python objects, so such a column is one of Python objects, which kept_column refuses
-        if any(part.dtype == pl.Object for part in parts):
-            return pl.Series(name, cells, dtype=pl.Object), None
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
-        return pl.select(pl.when(present).then(column)).to_series().alias(name), None
-    # a value of a type with no items or fields, Any's too, is written as it is
-    written = cells if cell.kind == "value" else [cell.write(one) for one in cells]
-    column = pl.Series(name, written, strict=False)
+        return pl.select(pl.when(present).then(column)).to_series().alias(name)
+    written = _written(cells, cell)
+    fix = GIVE_A_KEPT_TYPE if cell.dtype is None else GIVE_ONE_TYPE
+    # Polars runs none of a host's code here, so whatever it raises says that it can't hold these cells. It raises
+    # many classes for that, a Rust panic too, and its message may quote a cell, so neither is passed on.
+    try:
+        column = pl.Series(name, written, strict=False)
+    except (Exception, PanicException):
+        raise cell_not_kept(within, cell.name, _NO_TYPE_FOR_A_VALUE, fix) from None
+    if column.dtype == pl.Object:
+        raise cell_not_kept(within, cell.name, _NO_ONE_TYPE, fix)
+    lost = _lost(column, written)
+    if lost == TOO_BIG_FOR_INT64:
+        raise conductor_error(
+            "column_not_saved", "column '{column}' " + TOO_BIG_FOR_INT64, {"column": within}
+        )
+    if lost is not None:
+        raise cell_not_kept(within, cell.name, lost, fix)
     if cell.dtype is None:
-        return column, written
+        return column
     dtype = column_dtype(column.dtype, cell.dtype)
-    return (column if dtype == column.dtype else column.cast(dtype)), written
+    return column if dtype == column.dtype else column.cast(dtype)
+
+
+def _written(cells: list[Any], cell: CellType) -> list[Any]:
+    """Returns the cells, each written as a table keeps it (``CellType.write``)."""
+    # a value of a type with no items or fields, Any's too, is written as it is
+    return cells if cell.kind == "value" else [cell.write(one) for one in cells]
+
+
+def _lost(column: pl.Series, cells: Iterable[Any]) -> str | None:
+    """Says what polars dropped as it made ``column`` from ``cells``, at any depth, or ``None`` if nothing.
+
+    Polars puts a null in place of a value it has no room for, such as ``10**400`` or a very long ``timedelta``. So
+    a column with fewer values than its cells has lost one. Polars also keeps a ``time`` with no time zone, so a
+    zone given with one is lost.
+    """
+    given = [one for one in cells if one is not None]
+    kept = column.drop_nulls()
+    if len(kept) < len(given):
+        return TOO_BIG_FOR_INT64 if any(map(_past_int64, given)) else _NO_TYPE_FOR_A_VALUE
+    dtype = column.dtype
+    if dtype == pl.Time:
+        return _ZONE_DROPPED if any(one.tzinfo is not None for one in given) else None
+    if isinstance(dtype, pl.List):
+        return _lost(kept.explode(), itertools.chain.from_iterable(given))
+    if isinstance(dtype, pl.Struct):
+        # only the keys each value has, so many dicts with few keys in common cost no more than what is in them
+        by_field: defaultdict[str, list[Any]] = defaultdict(list)
+        for one in given:
+            # polars makes a struct of a model and of a named tuple too, by their attributes
+            fields = (
+                one
+                if isinstance(one, Mapping)
+                else {f.name: getattr(one, f.name) for f in dtype.fields}
+            )
+            for field, value in fields.items():
+                by_field[field].append(value)
+        faults = (_lost(kept.struct.field(field), values) for field, values in by_field.items())
+        return next((fault for fault in faults if fault is not None), None)
+    return None
+
+
+def _past_int64(value: Any) -> bool:
+    """Says whether ``value`` is a whole number an ``Int64`` can't hold."""
+    return isinstance(value, int) and not -(2**63) <= value < 2**63
 
 
 def column_dtype(read: Any, declared: Any) -> Any:
