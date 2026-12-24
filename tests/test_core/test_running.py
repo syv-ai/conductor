@@ -2583,39 +2583,39 @@ def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not
 
 
 def test_a_run_that_fails_while_a_checkpoint_is_owed_yields_one_failed_checkpoint_before_the_long_call_is_back():
-    """A quick call that comes back only after the failure adds an outcome, and so a checkpoint of its own. Without a new
-    outcome there is one."""
-    failed_seen = ThreadEvent()
+    """The host saves the first checkpoint until call 2 has failed, so the outcomes of calls 0 and 1 owe one meanwhile.
+    Call 3 returns only once the host has saved the failed checkpoint."""
+    saving, failing, failed_saved = ThreadEvent(), ThreadEvent(), ThreadEvent()
 
     @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=4))
     def paid(n: int) -> int:
-        if n == 3:
-            failed_seen.wait(BOUND)
-        else:
-            time.sleep([0.01, 0.02, 0.03][n])
+        (failed_saved if n == 3 else saving).wait(BOUND)
         if n == 2:
+            time.sleep(0.3)  # long after calls 0 and 1 are back
+            failing.set()
             raise RuntimeError("boom")
         return n
 
     graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
 
-    async def failed_checkpoints() -> list[tuple[int, bool]]:
+    async def checkpoints() -> list[tuple[str, bool]]:
         seen = []
         async for event in graph.with_inputs({"n": [0, 1, 2, 3]}).stream(checkpoint_every=0):
             if event.type == "run_checkpoint":
+                results = event.run.results["paid"]["result"] or []
+                seen.append((event.run.status, len(results) == 4 and results[3] is not None))
+                saving.set()
+                await asyncio.to_thread(failing.wait, BOUND)
+                await asyncio.sleep(0.05)
                 if event.run.status == "failed":
-                    results = event.run.results["paid"]["result"]
-                    finished = event.run.progress.nodes["paid"].finished
-                    seen.append((finished, results[3] is not None))
-                await asyncio.sleep(0.05)  # the save, while the quick calls come back and one fails
-                if event.run.status == "failed":
-                    failed_seen.set()  # only now may the long call return
+                    failed_saved.set()
         return seen
 
-    seen = _bounded(failed_checkpoints())
-    before_the_long_call = [finished for finished, long_call_back in seen if not long_call_back]
-    assert before_the_long_call, seen
-    assert len(set(before_the_long_call)) == len(before_the_long_call), seen
+    seen = _bounded(checkpoints())
+    # (status, whether the long call is back): the run fails once, before the long call is back
+    assert [status for status, long_call_back in seen if not long_call_back].count("failed") == 1, (
+        seen
+    )
 
 
 def test_the_checkpoint_made_as_a_run_stops_with_calls_on_threads_comes_though_another_waits_to_be_taken():
