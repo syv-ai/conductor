@@ -15,16 +15,23 @@ per user.
 
 from __future__ import annotations
 
-import dataclasses
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import PROBLEMS, RUN_GOING_ON, Graph, GraphRecord, InvalidCallError, Run
+from conductor import (
+    PROBLEMS,
+    RUN_GOING_ON,
+    Graph,
+    GraphRecord,
+    InvalidCallError,
+    NodeRegistry,
+    Run,
+    make_graph,
+)
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
-from conductor_providers.fastapi.state import RunOutcome, RunState, outcome_once_cancelled
+from conductor_providers.fastapi.state import RunOutcome, RunState, outcome_with_nothing_waiting
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
     HELD,
@@ -35,13 +42,20 @@ from conductor_providers.fastapi.store import (
     run_write,
 )
 
-_KINDS = {kind.code: kind for kind in PROBLEMS}
-
 #: conductor's refusal of an argument of the wrong type, which names the function the caller called.
-_INVALID_ARGUMENT = _KINDS["invalid_argument"]
+_INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
 
-#: conductor's refusal of a reply to a question that isn't waiting, which says the run's status.
-_NOT_WAITING = _KINDS["not_waiting"]
+_NODES = NodeRegistry()
+
+
+@_NODES.node("unused", title="Unused", description="Is never called.")
+def _unused(text: str) -> str:
+    return text
+
+
+#: A cancelled run, which refuses a reply for any run whose row says ``cancelled``: every id is ``not_waiting`` there,
+#: whatever the graph. So the row's own graph isn't compiled, nor its run loaded, only to refuse.
+_CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""}).with_cancel()
 
 
 class HostWrites(Generic[M]):
@@ -158,12 +172,13 @@ class HostWrites(Generic[M]):
         if not answers:
             return None
         row = RunRow.of(stored, self._metadata)
+        if row.state.status == "cancelled":
+            _CANCELLED_RUN.with_answers(answers)  # it refuses every one
         graph = self._settings.graph(stored, row.metadata)
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
-        with _refused_as_the_row_says(row.state):
-            answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
+        answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
         running = row.state.answered(answers.keys()).running()
         held = row.held if row.state.is_running else not start
         return run_write(
@@ -181,7 +196,7 @@ class HostWrites(Generic[M]):
         run, a held one included, takes it at once, and ends ``declined``, with its ``run_end`` in the same write.
 
         A decline and a cancel both end a run for good, so the one asked first wins. A run with a cancel pending
-        refuses a decline as the cancelled run it is about to be does, whoever holds it.
+        refuses a decline as a cancelled run does, whoever holds it.
 
         Args:
             stored: The run's row as read.
@@ -192,18 +207,15 @@ class HostWrites(Generic[M]):
             InvalidCallError: As ``Worker.decline`` refuses the same decline.
         """
         row = RunRow.of(stored, self._metadata)
-        state = row.state
-        if state.cancel_asked:
-            state = state.cancelled_at_once(None)
-            stored = dataclasses.replace(stored, state=state.model_dump_json())
-        elif row.queues:
+        if row.state.cancel_asked or row.state.status == "cancelled":
+            _CANCELLED_RUN.with_decline(waiting_id, reason=reason)  # it refuses every one
+        if row.queues:
             reasons = Run.declines_as_json({waiting_id: reason})
-            return run_write(stored.rev, state=state.with_queued(declines=reasons))
-        with _refused_as_the_row_says(state):
-            declined = self._settings.loaded(stored, row.metadata).with_decline(
-                waiting_id, reason=reason
-            )
-        stopped = state.ended_at_once(declined)
+            return run_write(stored.rev, state=row.state.with_queued(declines=reasons))
+        declined = self._settings.loaded(stored, row.metadata).with_decline(
+            waiting_id, reason=reason
+        )
+        stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
 
     def cancel(self, stored: StoredRun, *, reason: str | None = None) -> RunWrite | None:
@@ -238,7 +250,7 @@ class HostWrites(Generic[M]):
         return run_write(
             stored.rev,
             state=row.state.cancelled_at_once(reason),
-            outcome=outcome_once_cancelled(stored.outcome),
+            outcome=outcome_with_nothing_waiting(stored.outcome),
         )
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
@@ -271,28 +283,6 @@ class HostWrites(Generic[M]):
             rev=0,
             **written.changes,
         )
-
-
-@contextmanager
-def _refused_as_the_row_says(state: RunState) -> Iterator[None]:
-    """Lets a run refuse a reply, and says ``cancelled`` in a ``not_waiting`` when its row, in ``state``, is.
-
-    A run that completed as its cancel came is ``complete`` itself, and only its row says ``cancelled``. A reader sees
-    the row, so the refusal says what the row says.
-    """
-    try:
-        yield
-    except InvalidCallError as refused:
-        if state.status != "cancelled":
-            raise
-        raise InvalidCallError(
-            [
-                _NOT_WAITING(*problem.loc, **{**problem.ctx, "status": state.status})
-                if problem.type == _NOT_WAITING.code
-                else problem
-                for problem in refused.problems
-            ]
-        ) from None
 
 
 def _cancel_reason(reason: object) -> str | None:

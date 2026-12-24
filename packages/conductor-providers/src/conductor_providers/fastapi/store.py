@@ -133,8 +133,9 @@ class RunRow(Generic[M]):
 
     @property
     def queues(self) -> bool:
-        """Whether a reply to the run joins its state's queue, rather than being taken at once: the one rule for who
-        takes an answer, a decline or a cancel.
+        """Whether a reply to the run joins its state's queue, rather than being taken at once: the one rule for an
+        answer, a decline and a cancel, but for a decline sent while a cancel is pending, which is refused
+        (``HostWrites.decline``).
 
         It does while a resume call is to give the run its queue: the run is running and a worker holds it, or it
         already holds replies, as a run handed back with replies queued does. So the first reply to a question wins

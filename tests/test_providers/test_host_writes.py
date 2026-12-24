@@ -37,7 +37,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking, handed_back
+from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, applied, asking, handed_back
 
 #: The metadata of the runs the tests start.
 ANNA = {"user": "anna"}
@@ -402,6 +402,40 @@ async def test_of_a_cancel_and_a_decline_the_first_asked_ends_the_run_whoever_ho
         ended = await store.ended(run_id)
 
     assert ended.status == ("declined" if first == "decline" else "cancelled")
+
+
+async def test_a_reply_a_cancel_rules_out_is_refused_from_the_row_whatever_the_hosts_nodes_do() -> (
+    None
+):
+    """The row says that nothing waits, so a graph that no longer compiles and a ``nodes_for`` that raises don't
+    change the answer: ``not_waiting``, at the call the id names, once the cancel is written."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    run_id = await _waiting(store, registry, graph, inputs)
+    good = _worker(store, registry)
+    waiting = store.rows[run_id]
+    state = json.dumps({**json.loads(waiting.state), "status": "running"})
+    held = dataclasses.replace(
+        waiting, status="running", state=state, owner="worker-a", lease_until=time.time() + 60
+    )
+    pending, cancelled = applied(held, good.writes.cancel), applied(waiting, good.writes.cancel)
+
+    def raising(metadata: object) -> NodeRegistry[Any]:
+        raise RuntimeError("no database")
+
+    for nodes_for in (lambda metadata: NodeRegistry(), raising):
+        writes = Worker(store, nodes_for=nodes_for).writes
+        for refuse in (
+            partial(writes.decline, pending, waiting_id),
+            partial(writes.decline, cancelled, waiting_id, reason="No"),
+            partial(writes.answer, cancelled, {waiting_id: True}),
+        ):
+            with pytest.raises(InvalidCallError) as refused:
+                refuse()
+            assert [(p.type, p.loc, p.ctx["status"]) for p in refused.value.problems] == [
+                ("not_waiting", ("confirm",), "cancelled")
+            ]
 
 
 # -- the start gate -------------------------------------------------------------------------------

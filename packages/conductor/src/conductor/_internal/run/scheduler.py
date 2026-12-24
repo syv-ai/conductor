@@ -474,6 +474,18 @@ class Scheduler:
             if timer.kind == "retry":
                 self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
 
+    def _end_early(self, ending: EndedEarly) -> None:
+        """Ends the run as ``ending``, for what a call did, unless the host asked the run to stop by then. Then it stops
+        as the host asked, ``cancelled`` or handed back.
+
+        So a run whose cancel is set never ends in a way a ``resume()`` goes on from. The run's own ``timeout`` doesn't
+        count as asked: no node is told that it passed, so what a call did then stands.
+        """
+        asked = self.stop() if self.stop is not None else None
+        if asked is None or (asked != "running" and not asked.for_good):
+            asked = ending
+        self.end(asked)
+
     @property
     def going(self) -> bool:
         """Whether calls are still being started, which is until ``end`` is called."""
@@ -588,12 +600,8 @@ class Scheduler:
     def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``.
 
-        The first failure ends the run as ``failed``, unless the host asked it to stop by then. Then it stops as the
-        host asked, ``cancelled`` or handed back, whatever the call failed with. How a run ended stands, so a failure
-        after it changes nothing.
-
-        Only the run's own ``timeout`` doesn't count as asked: a node is never told that it passed, so a failure then
-        is the node's own.
+        The first failure ends the run as ``failed``, unless the host asked it to stop by then (``_end_early``). How a
+        run ended stands, so a failure after it changes nothing.
 
         The listener hears of the failure that ends the run, and of every one in a run being handed back, since nothing
         else says that those happened.
@@ -603,10 +611,7 @@ class Scheduler:
             cause: The problem it failed with.
         """
         if self.going:
-            asked = self.stop() if self.stop is not None else None
-            if asked is None or (asked != "running" and not asked.for_good):
-                asked = EndedEarly(status="failed", cause=cause)
-            self.end(asked)
+            self._end_early(EndedEarly(status="failed", cause=cause))
         elif self.stopped != "running":
             return
         if self.node_events is not None:
@@ -802,8 +807,8 @@ class Scheduler:
 
         ``stop`` isn't asked once the run has ended, so the first reason to stop is the one that counts. A cancel
         set after a call failed, or after a series went over the item limit, leaves the run ``failed`` or
-        ``stopped``. But a call that fails while a cancel or a hand back is set ends the run as the host asked (see
-        ``_fail``).
+        ``stopped``. But a call that fails, or goes over the item limit, while a cancel or a hand back is set ends the
+        run as the host asked (``_end_early``).
 
         Returns:
             Whether the run has ended.
@@ -1199,8 +1204,8 @@ class Scheduler:
     ) -> bool:
         """Ends the run as ``stopped`` if a series in ``outcome`` that a loop runs over has too many items.
 
-        Too many is more than ``item_limit``. The run ends with the problem ``item_limit``, unless ``end`` was
-        called before. In that case the first cause stays.
+        Too many is more than ``item_limit``. The run ends with the problem ``item_limit``, unless the host asked it to
+        stop by then (``_end_early``). If ``end`` was called before, the first cause stays.
 
         The problem names the series the way the graph that has the loop names it. ``node.looped_outputs[output]``
         gives that name. It's usually the node and output themselves. But if the loop is outside a subgraph the
@@ -1215,7 +1220,7 @@ class Scheduler:
             if items > item_limit:
                 if self.going:
                     loc = outcome_loc(node, item_indexes)
-                    self.end(
+                    self._end_early(
                         EndedEarly(
                             status="stopped",
                             cause=run_problems.item_limit(

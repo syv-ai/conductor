@@ -348,7 +348,7 @@ class HeldRun:
         except Exception as error:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             cause = raised_outside_a_node(error=type(error).__name__)
-        return lambda state: state.failed(cause, last)
+        return lambda state: state.failed(cause, last, row.stored.outcome)
 
     async def _finish(self, ended: Callable[[RunState], Stopped]) -> None:
         """Write how a resume call ended.

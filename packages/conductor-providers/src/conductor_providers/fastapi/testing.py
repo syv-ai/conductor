@@ -50,7 +50,7 @@ from conductor_providers.fastapi.state import (
     RunOutcome,
     RunState,
     RunView,
-    outcome_once_cancelled,
+    outcome_with_nothing_waiting,
 )
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
@@ -120,7 +120,7 @@ _CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_
 def _cancel(run: StoredRun, rev: int) -> RunWrite:
     """The write, at ``rev``, that ends ``run`` cancelled at once, with its ``run_end``, as ``HostWrites.cancel``
     writes a run no worker holds."""
-    written = run_write(rev, state=_CANCELLED, outcome=outcome_once_cancelled(run.outcome))
+    written = run_write(rev, state=_CANCELLED, outcome=outcome_with_nothing_waiting(run.outcome))
     return RunWrite(rev, written.changes, _CANCELLED_END)
 
 

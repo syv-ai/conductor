@@ -90,12 +90,13 @@ class RunOutcome(BaseModel):
         return cls(waiting=run.waiting, outputs=outputs, progress=run.progress)
 
 
-def outcome_once_cancelled(outcome: str) -> RunOutcome:
-    """The outcome of a run that a cancel ends at once, from the row's own, with the run not loaded.
+def outcome_with_nothing_waiting(outcome: str) -> RunOutcome:
+    """The outcome of a run that ends with nothing waiting and isn't loaded, from the row's own: one a cancel ends at
+    once, and one whose saved run can't be loaded.
 
-    Nothing waits in a cancelled run, so it is the row's outcome with no question left in ``waiting`` and none counted in
-    ``progress``, as ``RunOutcome.of`` gives it for ``run.with_cancel()``. The questions are dropped unread, since each
-    carries its inputs and there can be many.
+    It is the row's outcome with no question left in ``waiting`` and none counted in ``progress``, as ``RunOutcome.of``
+    gives it for ``run.with_cancel()``. The questions are dropped unread, since each carries its inputs and there can
+    be many.
 
     Args:
         outcome: The row's ``outcome``, as JSON.
@@ -300,7 +301,7 @@ class RunState(BaseModel):
 
         That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
         to take. There is no resume call to stop, and none is made. The row's ``run`` is left as it is, and its
-        ``outcome`` becomes ``outcome_once_cancelled``.
+        ``outcome`` becomes ``outcome_with_nothing_waiting``.
         """
         # a row that takes a cancel at once queues nothing, so no cancel is pending here; the first reason is read
         # all the same, so the rule holds wherever a cancel ends a run
@@ -368,16 +369,18 @@ class RunState(BaseModel):
         """
         return self._stopped(run, run.to_json(), None, None)
 
-    def failed(self, cause: Problem, run: Run[Any] | None) -> Stopped:
+    def failed(self, cause: Problem, run: Run[Any] | None, outcome: str) -> Stopped:
         """This state once a resume call raised, or conductor refused it, so it returned no run.
 
         The run as the row has it, its last checkpoint, is given what was queued meanwhile, as ``_stopped`` says.
         When the row's run can't be loaded, there is no run to give the queue to, so each queued reply is refused
-        with ``cause``, in ``refused`` by its waiting id.
+        with ``cause``, in ``refused`` by its waiting id. A cancel asked ends the run ``cancelled`` even so: the host's
+        code may raise every time, and a run kept for another try would never end.
 
         Args:
             cause: Why the resume call failed.
             run: The run as the row has it, or ``None`` when it couldn't be loaded.
+            outcome: The row's outcome, as JSON, whose progress a run that couldn't be loaded keeps.
 
         Returns:
             What the row takes: ``run`` is ``None`` to keep the row's, and the outcome has nothing waiting when the
@@ -385,9 +388,10 @@ class RunState(BaseModel):
         """
         if run is None:
             refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
-            return self.model_copy(update={"queued": [], "refused": refused})._stopped(
+            stopped = self.model_copy(update={"queued": [], "refused": refused})._stopped(
                 None, None, cause, None
             )
+            return stopped._replace(outcome=outcome_with_nothing_waiting(outcome))
         return self._stopped(run, None, cause, None)
 
     def _stopped(
@@ -432,7 +436,7 @@ class RunState(BaseModel):
                 stopped.
 
         Returns:
-            What the row takes.
+            What the row takes: no outcome for no run, which ``failed`` makes from the row's.
         """
         given, taken, refused = run, False, self.refused
         if given is not None:
@@ -458,10 +462,8 @@ class RunState(BaseModel):
                 "cancel_reason": None,
             }
         )
-        if run is None or given is None:
-            return Stopped(
-                state, None, RunOutcome(waiting=[], outputs=None, progress=None), call_end
-            )
+        if given is None:
+            return Stopped(state, None, None, call_end)
         written = given.to_json() if taken else saved
         shown = given.with_cancel() if status == "cancelled" else given
         return Stopped(state, written, RunOutcome.of(shown, status), call_end)

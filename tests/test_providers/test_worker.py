@@ -3823,6 +3823,40 @@ async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends
     assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
 
 
+@pytest.mark.parametrize("reply", ["answer", "decline"])
+async def test_a_cancel_ends_a_run_that_cant_be_loaded_and_refuses_the_reply_queued_before_it(
+    reply: str,
+) -> None:
+    """The host's code may raise every time, so the cancel ends the run at the first try. The view says why the reply
+    wasn't taken, and how far the run came."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    asked = Graph.compile(graph, registry).run(inputs)
+    outcome = RunOutcome(waiting=asked.waiting, outputs=None, progress=asked.progress)
+    row = dataclasses.replace(
+        left_running("run", graph, asked, owner="a-dead-worker"), outcome=outcome.model_dump_json()
+    )
+    store = MemoryStore()
+    writes = _worker(store, registry).writes
+    replied = (
+        partial(writes.answer, answers={waiting_id: True})
+        if reply == "answer"
+        else partial(writes.decline, waiting_id=waiting_id)
+    )
+    await store.create(applied(row, replied, writes.cancel))
+
+    def no_nodes(metadata: object) -> NodeRegistry[Any]:
+        raise RuntimeError("no database")
+
+    async with Worker(store, nodes_for=no_nodes).serving():
+        ended = await store.ended("run")
+
+    assert (ended.status, ended.waiting) == ("cancelled", [])
+    assert [problem.type for problem in ended.refused[waiting_id]] == ["raised_outside_a_node"]
+    assert ended.progress is not None and asked.progress is not None
+    assert (ended.progress.finished, ended.progress.waiting) == (asked.progress.finished, 0)
+
+
 async def test_a_run_that_completed_as_its_cancel_arrived_refuses_replies_as_the_cancelled_run_its_row_says() -> (
     None
 ):
@@ -4890,53 +4924,65 @@ async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_
     None
 ):
     """A decline under an id that is out of date stops the first resume call, and the run refuses it and goes on in a
-    second. A ``resume`` whose read of the row is older than that call still shows the decline, and leaves the call
-    going."""
-    registry, started, gate, calls = NodeRegistry(), ThreadEvent(), ThreadEvent(), []
+    second. A ``resume`` whose read of the row is older than the end of the first still shows the decline, and leaves
+    the second going."""
+    registry, calls = NodeRegistry(), []
+    started = {"b_work": ThreadEvent(), "c_work": ThreadEvent()}
+    gates = {"b_work": ThreadEvent(), "c_work": ThreadEvent()}
 
     @registry.node("a_ask", title="Ask", description="For a test.", asks=True)
     def ask(question: str) -> bool:
         raise Ask("Go on?")
 
-    @registry.node("b_work", title="Work", description="Fails the first time.")
-    def work(text: str) -> str:
-        calls.append(text)
-        if len(calls) == 1:
-            raise NodeError("The service is down.", code="service_down")
-        started.set()
-        gate.wait(5)
-        return text
+    def work(name: str) -> Any:
+        @registry.node(name, title=name, description="Fails as the run is made, and then waits.")
+        def one_call(text: str) -> str:
+            calls.append(name)
+            if len(calls) == 1:
+                raise NodeError("The service is down.", code="service_down")
+            started[name].set()
+            gates[name].wait(5)
+            return text
 
-    @registry.node("c_after", title="After", description="For a test.")
+        return one_call
+
+    @registry.node("d_after", title="After", description="For a test.")
     def after(text: str) -> str:
         return text
 
     graph = make_graph(
         ask,
-        work,
+        work("b_work"),
+        work("c_work"),
         after,
-        edges=[("b_work.result", "c_after.text")],
-        outputs={"ok": "a_ask.result", "text": "c_after.result"},
+        edges=[("b_work.result", "c_work.text"), ("c_work.result", "d_after.text")],
+        outputs={"ok": "a_ask.result", "text": "d_after.result"},
     )
     begun = Graph.compile(graph, registry).run({"question": "q", "text": "x"})
-    (waiting,) = begun.waiting
-    stale = waiting.model_copy(update={"id": "a_ask~00000000"})
+    stale = begun.waiting[0].model_copy(update={"id": "a_ask~00000000"})
     outcome = RunOutcome(waiting=[stale], outputs=None, progress=begun.progress)
     store = _OneStaleRead()
     worker = _worker(store, registry)
-    row = dataclasses.replace(
-        left_running("run", graph, begun, owner="a-dead-worker"), outcome=outcome.model_dump_json()
+    await store.create(
+        dataclasses.replace(
+            left_running("run", graph, begun, owner="a-dead-worker"),
+            outcome=outcome.model_dump_json(),
+        )
     )
-    declined = applied(row, partial(worker.writes.decline, waiting_id=stale.id))
-    await store.create(declined)
     async with worker.serving():
-        await asyncio.to_thread(started.wait, 5)
-        store.stale = declined
+        await asyncio.to_thread(started["b_work"].wait, 5)
+        await worker.decline("run", stale.id, allows=EVERY_RUN)
+        with_the_decline = store.rows["run"]
+        gates["b_work"].set()
+        await asyncio.to_thread(started["c_work"].wait, 5)
+
+        store.stale = with_the_decline
         assert (await worker.resume("run", allows=EVERY_RUN)).status == "running"
-        gate.set()
+        gates["c_work"].set()
         ended = await store.ended("run")
 
-    assert (ended.status, list(ended.refused), calls) == ("waiting", [stale.id], ["x", "x"])
+    assert (ended.status, list(ended.refused)) == ("waiting", [stale.id])
+    assert calls == ["b_work", "b_work", "c_work"]
     assert await _resume_calls(store, "run") == 2  # the one the decline stopped, and the next
 
 
