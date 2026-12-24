@@ -1068,7 +1068,7 @@ def test_a_call_on_bytes_is_matched_by_their_base64_text_given_as_bytes_or_as_te
     assert as_bytes.id == as_text.id
 
 
-def test_a_binary_constant_and_default_are_written_as_base64_and_described_as_base64url():
+def test_a_binary_constant_and_default_are_written_as_base64_and_described_so():
     @node("padded-size", title="Padded size", description="For a test.")
     def padded_size(data: bytes = b"\xff\x00") -> int:
         return len(data)
@@ -1081,7 +1081,7 @@ def test_a_binary_constant_and_default_are_written_as_base64_and_described_as_ba
     }
     (described,) = padded_size.describe().inputs
     assert (described.json_schema, described.default) == (
-        {"format": "base64url", "type": "string"},
+        {"contentEncoding": "base64url", "type": "string"},
         "_wA=",
     )
 
@@ -1232,9 +1232,15 @@ def test_a_table_with_a_bytes_field_is_described_as_base64url_cells():
     assert described.json_schema["properties"]["columns"]["prefixItems"][1] == {
         "type": "object",
         "properties": {
-            "name": {"const": "data"},
-            "values": {"type": "array", "items": {"type": "string", "format": "base64url"}},
+            "name": {"type": "string", "const": "data"},
+            "type": {"type": "string", "const": "bytes"},
+            "values": {
+                "type": "array",
+                "items": {"type": "string", "contentEncoding": "base64url"},
+            },
         },
+        "required": ["name", "type", "values"],
+        "additionalProperties": False,
     }
 
 
