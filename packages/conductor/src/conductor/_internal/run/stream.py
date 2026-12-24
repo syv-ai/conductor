@@ -28,7 +28,7 @@ async def stream(
     ],
     timeout: float | None,
     cancel: AsyncioEvent | ThreadEvent | None,
-    hand_back: AsyncioEvent | None,
+    hand_back: AsyncioEvent | ThreadEvent | None,
 ) -> AsyncGenerator[Event]:
     """Runs ``run_scheduler`` on a thread of its own, and gives out its events as they come.
 
@@ -45,7 +45,7 @@ async def stream(
     its loop holds the next copy back until the save is done. A host that falls behind gets the newest run in its
     next checkpoint, and fewer copies are made.
 
-    If the host stops iterating, the run is cancelled. If the scheduler itself raises, the stream raises the same
+    If the host stops iterating, no new call starts. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
     """
     loop, events = asyncio.get_running_loop(), Queue["Event | None"]()

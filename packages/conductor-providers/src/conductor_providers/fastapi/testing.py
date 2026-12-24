@@ -46,7 +46,12 @@ from conductor.events import NodeComplete, RunEnd, RunStart
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
-from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
+from conductor_providers.fastapi.state import (
+    RunOutcome,
+    RunState,
+    RunView,
+    outcome_with_nothing_waiting,
+)
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
     HELD,
@@ -112,9 +117,11 @@ _CANCELLED = RunState.new().cancelled_at_once(None)
 _CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_dump_json()
 
 
-def _cancel(rev: int) -> RunWrite:
-    """The write, at ``rev``, that ends a run no worker holds cancelled at once, with its ``run_end``."""
-    return RunWrite(rev, run_write(rev, state=_CANCELLED).changes, _CANCELLED_END)
+def _cancel(run: StoredRun, rev: int) -> RunWrite:
+    """The write, at ``rev``, that ends ``run`` cancelled at once, with its ``run_end``, as ``HostWrites.cancel``
+    writes a run no worker holds."""
+    written = run_write(rev, state=_CANCELLED, outcome=outcome_with_nothing_waiting(run.outcome))
+    return RunWrite(rev, written.changes, _CANCELLED_END)
 
 
 def _new_run(
@@ -410,7 +417,7 @@ async def _events_are_numbered_and_kept_for_the_owner(
     for each in (other, run, held):
         await guarded("create", store.create(each))
     # held, then cancelled, as a cancel ends it: no owner, and its run_end
-    stopped = _cancel(held.rev)
+    stopped = _cancel(held, held.rev)
     if not await guarded(
         "update", store.update(held.id, stopped.rev, stopped.changes, stopped.event)
     ):
@@ -497,7 +504,7 @@ async def _an_update_with_an_event_writes_both_or_neither(
         "update", store.update(run.id, run.rev, unheld)
     ):
         return []  # the check of update reports it
-    stop = _cancel(run.rev + 1)
+    stop = _cancel(run, run.rev + 1)
     if not await guarded("update", store.update(run.id, stop.rev, stop.changes, stop.event)):
         return [
             "update: gave False for an update with an event at the run's rev; write the changes, append the event "
@@ -694,7 +701,7 @@ async def _an_event_lands_with_its_write(
     await guarded("create", store.create(run))
     if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):
         return []  # check_run_store reports it
-    stop = _cancel(run.rev)
+    stop = _cancel(run, run.rev)
     if not await _applied(apply, run.id, stop):
         return [
             "apply: gave False for a write with an event at the run's rev; write the changes, insert the event and "

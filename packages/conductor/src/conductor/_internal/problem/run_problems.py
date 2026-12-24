@@ -395,13 +395,18 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
 
 @RUN_PROBLEMS.problem
 def run_cancelled(*, reason: str | None = None) -> str:
-    """The run's ``cancel`` event, given to ``resume``, ``graph.run`` or ``stream``, was set.
+    """The host cancelled the run, and so ended it for good.
 
-    Calls that returned before the cancel are kept. To go on, save the run and call ``resume()`` on it.
+    It set the ``cancel`` event it gave ``resume``, ``graph.run`` or ``stream``, or called ``run.with_cancel``. Calls
+    that returned before the cancel are kept, so the run's results show what ran. No call is made any more, and
+    nothing waits.
+
+    To fix it, start a new run with ``run.again()``, which reuses what this run ran. To stop a run and go on with it
+    later, use ``run.stream(hand_back=)``.
 
     Args:
-        reason: Why the run was cancelled, as a host that serves runs keeps it. It is left out when none was given,
-            and always by ``stream`` itself. The message doesn't quote it.
+        reason: The reason a server that runs the graph was given with the cancel. It is left out when none was given,
+            and always by a ``cancel`` event and by ``run.with_cancel``. The message doesn't quote it.
 
     Example:
         async def cancelled() -> Run:
@@ -415,7 +420,10 @@ def run_cancelled(*, reason: str | None = None) -> str:
 
         why_it_stopped(asyncio.run(cancelled()))
     """
-    return "The run was cancelled. Resume it to go on, or start a new run."
+    return (
+        "The run was cancelled, so it ended here. The calls made before keep their results. "
+        "Call run.again() to start a new run from it."
+    )
 
 
 @RUN_PROBLEMS.problem

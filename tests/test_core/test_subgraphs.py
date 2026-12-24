@@ -500,13 +500,13 @@ def in_one_graph(inner: str, splitter: str = "words"):
     return graph
 
 
-def stream(run, cancel_when=None, **options):
+def stream(run, hand_back_when=None, **options):
     async def go():
-        cancel, events = Event(), []
-        async for event in run.stream(cancel=cancel, **options):
+        hand_back, events = Event(), []
+        async for event in run.stream(hand_back=hand_back, **options):
             events.append(event)
-            if cancel_when is not None and cancel_when(event):
-                cancel.set()
+            if hand_back_when is not None and hand_back_when(event):
+                hand_back.set()
         return events
 
     return asyncio.run(go())
@@ -1179,19 +1179,19 @@ def test_an_inner_nodes_concurrency_limit_counts_its_calls_across_every_item_of_
     )
 
 
-def test_a_cancel_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_repeats_none():
+def test_a_hand_back_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_repeats_none():
     graph = inside_a_loop("fetch-inner")
     events = stream(
         graph.with_inputs({"text": "a b c d"}),
-        cancel_when=lambda e: isinstance(e, NodeStart) and e.loc == ("e", "f"),
+        hand_back_when=lambda e: isinstance(e, NodeStart) and e.loc == ("e", "f"),
     )
-    cancelled = events[-1].run
-    assert cancelled.status == "cancelled" and cancelled.cause.type == "run_cancelled"
+    left = events[-1].run
+    assert left.status == "running"
     assert (
         CALLS["fetch"] in (1, 2)
-    )  # the calls that had a thread when the cancel came. Those still waiting for a thread were dropped
-    assert cancelled.results["e"] == {"result": [None, None, None, None]}
-    resumed = Run.from_json(cancelled.to_json(), graph).resume()
+    )  # the calls that had a thread when the hand back came. Those still waiting for a thread were dropped
+    assert left.results["e"] == {"result": [None, None, None, None]}
+    resumed = Run.from_json(left.to_json(), graph).resume()
     assert resumed.status == "complete" and resumed.results["e"]["result"] == [
         "A?",
         "B?",
