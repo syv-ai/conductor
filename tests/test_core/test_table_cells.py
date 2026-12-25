@@ -1433,9 +1433,20 @@ def test_a_cell_of_a_subclass_is_kept_as_pythons_own_class(column: Any, cell: An
     assert table["cell"].to_list() == [kept]
 
 
-def test_a_text_beside_a_number_is_refused_whatever_the_text_says_it_equals():
+class AgreeableWhole(int):
+    """A whole number that says it equals anything."""
+
+    __hash__ = int.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+def test_a_number_that_would_change_is_refused_whatever_it_says_it_equals():
     """The check compares plain values, so a host's own comparison can't make two values equal."""
-    assert _refusal(None, _rows(1, LoudText("a")))["type"] == "table_cell_not_kept"
+    error = _refusal(None, _rows(AgreeableWhole(2**53 + 1), 0.5))
+
+    assert error["type"] == "table_cell_not_kept"
 
 
 class Finer(datetime.datetime):
