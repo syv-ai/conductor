@@ -134,6 +134,44 @@ class MemoryStore:
         return [json.loads(body) for _, body in await self.events(run_id, -1)]
 
 
+class Door(MemoryStore):
+    """One worker's own way to the rows of another ``MemoryStore``, as each web replica has its own connections.
+
+    Attributes:
+        down: Whether every call through this door raises, as when one replica can't reach the database.
+        owners: The ``owner`` of each take written through this door.
+    """
+
+    def __init__(self, behind: MemoryStore) -> None:
+        vars(self).update(vars(behind))  # the same rows, events and lock
+        self.down = False
+        self.owners: set[str] = set()
+
+    def _pass(self) -> None:
+        if self.down:
+            raise ConnectionError("this worker can't reach the store")
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        self._pass()
+        return await super().get(run_id)
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        self._pass()
+        if owner := changes.get("owner"):
+            self.owners.add(owner)
+        return await super().update(run_id, rev, changes, event)
+
+    async def expired(self, now: float) -> list[StoredRun]:
+        self._pass()
+        return await super().expired(now)
+
+    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+        self._pass()
+        return await super().add_event(run_id, owner, body)
+
+
 def is_checkpoint(changes: RunChanges) -> bool:
     """Whether an ``update`` of ``changes`` is a checkpoint of a run going on: the run and its state, with its
     ``outcome`` or without, and no change to who holds the run."""

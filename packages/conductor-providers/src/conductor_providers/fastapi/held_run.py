@@ -8,6 +8,10 @@ than the run gets the run as it is when each write lands, and no copies pile up.
 other worker takes the run. When a resume call ends, it writes how it ended, and lets the run go unless an answer
 queued meanwhile means it should go on at once.
 
+Each time a worker takes a run it writes a new id as the row's ``owner``, the id of that take, and the ``HeldRun`` goes
+by it. So one that lost its run stays without it, also when its own worker has taken the run again since: it writes
+nothing more to the row, and the store refuses its events.
+
 A held run only ever gets a ``GuardedStore``, so anything the host's store raises comes out as
 ``StoreFailedError``. That is an outage, never the run's fault: the worker gives the run up and lets the lease run
 out, and another worker goes on from the last checkpoint.
@@ -35,7 +39,13 @@ from conductor_providers.fastapi.state import (
     Stopped,
     listed_waiting_ids,
 )
-from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
+from conductor_providers.fastapi.store import (
+    ANY_WORKER,
+    GuardedStore,
+    RunRow,
+    StoredRun,
+    StoreFailedError,
+)
 
 
 @dataclass(frozen=True)
@@ -123,11 +133,12 @@ class HeldRun:
 
     Args:
         store: The worker's store, guarded.
-        row: The run's row, as the worker just wrote it to take the run.
+        row: The run's row, as the worker just wrote it to take the run, with the take's id as its ``owner``.
         settings: The worker's settings for resume calls.
 
     Attributes:
         run_id: The run's id.
+        take: The id of this take of the run, which the row names as its ``owner`` for as long as this holds the run.
     """
 
     def __init__(
@@ -138,6 +149,8 @@ class HeldRun:
         self._log_extra = {"run_id": self.run_id}
         self._store = store
         self._settings = settings
+        assert row.stored.owner is not None
+        self.take = row.stored.owner
         # the row as last read or written
         self._row = row
         # the rev of the row the current resume call started from: a decline in an older row was for an earlier call
@@ -301,8 +314,10 @@ class HeldRun:
                             failures.append(event.cause)
                             if self._stop.is_set() and len(failures) > 1:
                                 continue  # calls that read the stop event all fail for it, so one tells of them
-                        if not await self._store.add_event(self.run_id, event.model_dump_json()):
-                            self._stop.set()  # another worker holds the run
+                        if not await self._store.add_event(
+                            self.run_id, self.take, event.model_dump_json()
+                        ):
+                            self._stop.set()  # the run was taken again
             if not self._stop.is_set():
                 for failure in failures:
                     log.warning(
@@ -399,7 +414,7 @@ class HeldRun:
             goes_on = state.is_running and not handing_back.is_set()
             written = await self._store.update(
                 row,
-                holds=goes_on,
+                lease=self._store.lease_of(self.take) if goes_on else ANY_WORKER,
                 state=state,
                 run=stopped.run,
                 outcome=stopped.outcome,
@@ -433,7 +448,7 @@ class HeldRun:
 
         async def renewed(row: RunRow[Any]) -> RunRow[Any] | None:
             async with asyncio.timeout(lease / 3):
-                return await self._store.update(row, holds=True)
+                return await self._store.update(row, lease=self._store.lease_of(self.take))
 
         wait = lease / 3
         while not self._released:
@@ -496,7 +511,7 @@ class HeldRun:
         """Take in the row as read: what another writer changed in its state, whether it asks the resume call to
         stop, and whether another worker took it."""
         self._row = row
-        self._released = not self._store.owns(row)
+        self._released = row.stored.owner != self.take
         if self._released:
             self._stop.set()
         self._hear(row)

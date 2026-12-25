@@ -43,6 +43,7 @@ from conductor_providers.fastapi.problems import (
 )
 from conductor_providers.fastapi.state import RunState, RunView
 from conductor_providers.fastapi.store import (
+    ANY_WORKER,
     HELD,
     GuardedStore,
     M,
@@ -165,7 +166,7 @@ class Worker(Generic[M, X]):
             if type(seconds) not in (int, float) or not 0 < seconds < math.inf:
                 raise ValueError(f"{name} must be a finite number of seconds above 0")
         self._metadata = TypeAdapter(metadata_type)
-        self._store = GuardedStore(store, self._metadata, worker_id=uuid.uuid4().hex, lease=lease)
+        self._store = GuardedStore(store, self._metadata, lease=lease)
         self._settings = ResumeSettings(
             nodes_for=nodes_for,
             context=context,
@@ -177,7 +178,7 @@ class Worker(Generic[M, X]):
         self._writes = HostWrites(self._settings, self._metadata, max_items)
         self._poll = poll
         self._served = False
-        # every run this worker holds, by id, with the task that resumes it
+        # every take of a run this worker is resuming, by the ``owner`` it wrote, with the task that resumes the run
         self._held: dict[str, tuple[HeldRun, Task[None]]] = {}
         self._max_runs = max_runs
         # the takes whose write is in flight: each has a slot of max_runs before it writes, so two takes at once
@@ -686,7 +687,7 @@ class Worker(Generic[M, X]):
             row
             for row in await self._store.expired(time.time())
             # a held run is never expired; this guards against a store whose expired gives one anyway
-            if row.stored.id not in self._held and not row.held
+            if row.stored.owner not in self._held and not row.held
         ]
         # a row that isn't held has a lease_until
         return sorted(due, key=lambda row: row.stored.lease_until or 0.0)
@@ -877,7 +878,7 @@ class Worker(Generic[M, X]):
         if self._full:
             if state == row.state and changed is None:
                 return row
-            return await self._store.update(row, holds=False, state=state, run=changed)
+            return await self._store.update(row, lease=ANY_WORKER, state=state, run=changed)
         self._taking += 1
         try:
             written = await self._take(row, state, changed=changed)
@@ -894,6 +895,9 @@ class Worker(Generic[M, X]):
         resume call in the background (``_claim``) or in the caller's task (``_resume_here``). ``max_runs`` caps only
         the first, so ``resume_here`` drives a run whatever the cap.
 
+        The row's ``owner`` is a new id for each take, never one id for the worker. A worker can lose a run and take it
+        again while its first resume call still waits for a node, and the two must not both write the row.
+
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
@@ -903,7 +907,8 @@ class Worker(Generic[M, X]):
         Returns:
             The row as written; ``None`` when another call wrote it first.
         """
-        return await self._store.update(row, holds=True, state=state, run=changed)
+        lease = self._store.lease_of(uuid.uuid4().hex)
+        return await self._store.update(row, lease=lease, state=state, run=changed)
 
     def _stop_if_asked(self, row: RunRow[M]) -> None:
         """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to
@@ -913,8 +918,8 @@ class Worker(Generic[M, X]):
         its next checkpoint or lease renewal. It does no I/O, so every write of ``_act`` makes it, a write-only one
         too.
         """
-        if row.stored.id in self._held:
-            held, _ = self._held[row.stored.id]
+        if (taken := row.stored.owner) in self._held:
+            held, _ = self._held[taken]
             held.stop_if_asked(row)
 
     def _resume_in_background(self, row: RunRow[M]) -> None:
@@ -929,11 +934,8 @@ class Worker(Generic[M, X]):
             try:
                 await held.run()
             finally:
-                # The run may have been taken again while this task wrote that it lets the run go. Then the entry
-                # is the newer task's, and that task removes it.
-                if self._held.get(row.stored.id, (None,))[0] is held:
-                    del self._held[row.stored.id]
-                    if self._max_runs is not None:
-                        self._slot_freed.set()
+                del self._held[held.take]
+                if self._max_runs is not None:
+                    self._slot_freed.set()
 
-        self._held[row.stored.id] = (held, asyncio.get_running_loop().create_task(hold()))
+        self._held[held.take] = (held, asyncio.get_running_loop().create_task(hold()))

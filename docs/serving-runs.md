@@ -16,7 +16,7 @@ The worker keeps each run as one row of ten columns, a `StoredRun`. Your store d
 
 There is one rule that matters. `update(run_id, rev, changes)` writes only while the row is still at the `rev` it was given, and then moves `rev` on by one. That is what lets several workers share one run safely: of two writes made from the same read, the second loses.
 
-Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
+Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `owner` is a new id, 32 hex digits, each time a worker takes the run, so it names that take and not the worker. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
 
 The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
 

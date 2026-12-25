@@ -58,6 +58,7 @@ from pytest import LogCaptureFixture, MonkeyPatch
 from tests.test_providers.in_memory import (
     BEGUN_RUN_STATE,
     EVERY_RUN,
+    Door,
     MemoryStore,
     Stoppable,
     applied,
@@ -4419,40 +4420,91 @@ async def test_two_workers_capped_at_one_run_each_share_three_due_runs_and_compl
 ):
     registry, graph = _waits_on(gate := ThreadEvent())
 
-    class CountsHolders(MemoryStore):
-        """Keeps the most running runs one owner held at once, after every write."""
+    class CountsHeld(Door):
+        """Keeps the most running runs the worker of this door held at once, after each of its writes."""
 
-        most: dict[str, int]
+        most = 0
 
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
             written = await super().update(run_id, rev, changes, event)
-            held: dict[str, int] = {}
-            for row in self.rows.values():
-                if row.status == "running" and row.owner is not None:
-                    held[row.owner] = held.get(row.owner, 0) + 1
-            for owner, count in held.items():
-                self.most[owner] = max(self.most.get(owner, 0), count)
+            held = [row for row in self.rows.values() if row.owner in self.owners]
+            self.most = max(self.most, len(held))
             return written
 
-    store = CountsHolders()
-    store.most = {}
-    first, second = (_worker(store, registry, max_runs=1, lease=0.3) for _ in range(2))
+    store = MemoryStore()
+    doors = [CountsHeld(store), CountsHeld(store)]
+    first, second = (_worker(door, registry, max_runs=1, lease=0.3) for door in doors)
     run_ids = [
         (await first.create(graph, {"text": text}, ANNA, allows=EVERY_RUN)).id
         for text in ("a", "b", "c")
     ]
     async with first.serving(), second.serving():
         # each worker takes one, and the third waits for a slot
-        await store.until(run_ids[0], lambda _: len(store.most) == 2)
+        await store.until(run_ids[0], lambda _: all(door.most for door in doors))
         gate.set()
         ended = [await store.ended(run_id) for run_id in run_ids]
 
     assert [(view.status, view.outputs) for view in ended] == [
         ("complete", {"result": text}) for text in ("a", "b", "c")
     ]
-    assert list(store.most.values()) == [1, 1]
+    assert [door.most for door in doors] == [1, 1]
+
+
+async def test_a_worker_that_takes_a_run_again_while_its_first_resume_call_goes_on_keeps_the_answer_it_took() -> (
+    None
+):
+    """The worker can't reach the store past its lease, and another worker takes the run until it waits. Then the first
+    worker takes an answer, and so holds the run again. Its first resume call still waits for a node, and what it
+    writes as that node returns must not land over the answered run."""
+    registry = NodeRegistry()
+    calls: list[str] = []
+    slow_returns, after_started, after_returns = ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+    @registry.node("a_ask", title="Ask", description="For a test.", asks=True)
+    def ask(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("b_slow", title="Slow", description="Waits on its first call alone.")
+    def slow(text: str) -> str:
+        calls.append("b_slow")
+        if len(calls) == 1:
+            slow_returns.wait(10)
+        return text
+
+    @registry.node("c_after", title="After", description="For a test.")
+    def after(ok: bool, text: str) -> bool:
+        after_started.set()
+        after_returns.wait(10)
+        return ok
+
+    graph = make_graph(
+        ask, slow, after, edges=[("a_ask.result", "c_after.ok"), ("b_slow.result", "c_after.text")]
+    )
+    store = MemoryStore()
+    door = Door(store)
+    first = _worker(door, registry, lease=0.3, checkpoint_every=0)
+    second = _worker(store, registry, lease=0.3, checkpoint_every=0)
+
+    async with first.serving():
+        run_id = await _started(first, graph, {"question": "q", "text": "x"})
+        await store.until(run_id, lambda row: '"a_ask~' in row.outcome)
+        door.down = True
+        async with second.serving():
+            waiting = await store.ended(run_id)
+        door.down = False
+        await first.answer(run_id, {waiting.waiting[0].id: True}, allows=EVERY_RUN)
+        await asyncio.to_thread(after_started.wait, 10)
+        slow_returns.set()
+        await asyncio.sleep(
+            0.2
+        )  # the first resume call takes the node's return in, and tries to write it
+        after_returns.set()
+        ended = await store.ended(run_id)
+
+    assert (ended.status, ended.outputs, ended.refused) == ("complete", {"result": True}, {})
+    assert calls == ["b_slow", "b_slow"] and len(door.owners) == 2
 
 
 async def test_resume_on_a_full_worker_leaves_the_run_due_and_the_worker_takes_it_once_a_slot_frees() -> (
