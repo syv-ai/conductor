@@ -366,7 +366,8 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
     those fails. How many subgraphs a graph uses side by side has no limit.
 
     The problem is on the node that adds one too many, counted from the innermost subgraph. Inside a subgraph, its
-    ``loc`` starts with the subgraph node's id.
+    ``loc`` starts with the subgraph node's id. So the length of its ``loc`` says how far over the limit the graph is
+    there: ``("i",)`` is one subgraph too many, and ``("a", "b", "i")`` three.
 
     To fix it, put the nodes of one of the subgraphs straight into the graph that uses it.
 

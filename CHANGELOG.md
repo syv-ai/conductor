@@ -47,19 +47,36 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   |---|---|---|
   | `logic-equals` | `logic-compare` | `value` and `other` stay; add `"relation": {"constant": "equals"}` |
   | `logic-is-empty` | `logic-compare` | `value` stays; add `"relation": {"constant": "is_empty"}` |
-  | `text-contains` | `logic-compare` | `text` becomes `value`, and `needle` becomes `other`; add `"relation": {"constant": "contains"}`. `case_sensitive` becomes `ignore_case` with the opposite constant, and is left out where the record left it out. One wired to an edge or a graph input goes through a `logic-not` |
+  | `text-contains` | `logic-compare` | `text` becomes `value`, and `needle` becomes `other`; add `"relation": {"constant": "contains"}`. `case_sensitive` becomes `ignore_case` with the opposite constant, and is left out where the record left it out. One wired to an edge goes through a `logic-not` |
+
+  Then look at each `graph_input` that fed one of these nodes, in the 2.x record. Two inputs that share a graph input must have one type, and `logic-compare` types its inputs in its own way. So a graph input that feeds another node too, such as the text that goes to `text-contains` and to `text-uppercase`, or the value that goes to `logic-equals` and to `control-decide`, would be `graph_input_used_two_ways`. One that feeds nothing else would compile, but callers would see another type. Put a new node between the graph input and `logic-compare`, and every graph input stays as callers know it, with its type, limits, widget and title. Only the order of `graph.inputs` may change:
+
+  | The graph input fed | The new node | Its `inputs` |
+  |---|---|---|
+  | `text-contains.text` | `text-replace`, which changes nothing here | `text`: the graph input; `needle` and `replacement`: `{"constant": " "}` |
+  | `text-contains.needle` | a node of your own (below) | `needle`: the graph input |
+  | `text-contains.case_sensitive` | `logic-not` | `value`: the graph input |
+  | `logic-equals.value` or `.other` | `control-choose` | `when`: `{"constant": true}`; `if_true`: the graph input; `if_false`: the entry the node's other input had in the 2.x record |
+  | `logic-is-empty.value` | `control-choose` | `when`: `{"constant": true}`; `if_true`: the graph input; `if_false`: `{"constant": null}` |
+
+  `logic-compare`'s input then reads the new node: `{"sources": [{"node": "<its id>", "output": "result"}]}`. Where the old node has `"off": true`, give it to the new node too. The node of your own, which you add to your registry:
+
+  ```python
+  @node("text-to-find", title="Text to find", description="Gives the text it gets.")
+  def text_to_find(needle: Annotated[str, Param(min_length=1)]) -> str:
+      return needle
+  ```
 
   The answer is the same, but for these:
   - **A missing value (`None`).** `logic-compare` answers no when either value is `None`, so a `control-decide` after it takes `if_false`. `text-contains`, and `logic-equals` on values typed to be one kind or missing (`str | None`), weren't called then, and neither way was taken. `logic-equals` on values of any type said yes to two missing ones: ask `is_empty` of each, and join the answers with `logic-all`.
   - **A text of only spaces** is empty to `is_empty`, and wasn't to `logic-is-empty`. For a text that is never missing, `equals` with the constant `""` asks what the old node asked.
-  - **An empty text to find** was refused by `text-contains`. Every text contains it now, so the answer is yes.
-  - **A graph input** that fed `text-contains` was a `str`, checked when a run starts. `logic-compare` takes any type, so the graph input is `Any`, unless another node gives it a type, and a value that isn't text fails the call with `not_text`.
+  - **An empty text to find** was refused by `text-contains`. Every text contains it now, so the answer is yes when it comes from an edge or a constant. From a graph input it is still refused.
   - **Two tables** still can't be compared, and fail with `not_a_single_value`, where it was `invalid_output`.
 
   A changed record has another `fingerprint`, so a run saved from the old one doesn't load into it. Finish those runs first.
 - **Each subgraph is compiled once in a `Graph.compile` (fix).** In 2.x a subgraph was compiled once per way to it through the subgraphs around it, so graphs nested in each other cost far more than there were graphs: five levels that each name ten subgraphs of the level below made 11,111 compiles for 41 graphs. So did subgraphs that contain each other. Now it is 41, and a `compute_added_inputs` or `compute_outputs` hook inside is called once per node of a record. What compiles, and every fingerprint, is unchanged.
 - **A subgraph's problems are listed once for each node of the graph (breaking).** In 2.x they were listed once per place inside that node that used the subgraph, which could be thousands of copies of one problem. Now only the first place is listed. A graph whose own nodes use a broken subgraph directly has the problems it had, and so has any graph where each node leads to the subgraph one way. A host that reads `graph.problems` inside a subgraph to mark each place mends the first, or compiles that subgraph's own record.
-- **More than 50 subgraphs inside one another are a problem, `subgraphs_nested_too_deep` (breaking).** In 2.x a chain of a few hundred made `Graph.compile` raise `RecursionError`, and a shorter one failed where it was read or run, depending on how deep the caller was already. Now the graph compiles with the problem on the node that adds one too many, with `node` and `limit` in `ctx`, and what is within the limit works everywhere. The limit is fixed. A host that words problems itself adds a sentence for the code. A host whose graphs go deeper puts the nodes of some subgraphs straight into the graphs that use them.
+- **More than 50 subgraphs inside one another are a problem, `subgraphs_nested_too_deep` (breaking).** In 2.x a chain of a few hundred made `Graph.compile` raise `RecursionError`, and a shorter one failed where it was read or run, depending on how deep the caller was already. Now the graph compiles with the problem on the node that adds one too many, with `node` and `limit` in `ctx`, and nothing within the limit raises `RecursionError`. The limit is on depth alone: `with_inputs`, a run and `values_of` take a step for each place a subgraph is used, so 50 levels that each use two of the level below compile at once and never finish there. The limit is fixed. A host that words problems itself adds a sentence for the code. A host whose graphs go deeper puts the nodes of some subgraphs straight into the graphs that use them.
 
 ## [2.12.0]
 

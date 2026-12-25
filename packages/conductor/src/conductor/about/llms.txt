@@ -624,7 +624,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - `input_has_no_value`, `graph_input_used_two_ways`, `graph_input_not_declared` and `graph_input_not_used`: see "The graph record".
 - `cycle`.
 - `subgraph_contains_itself`, on the node that closes the circle. A circle is the same id and version: a subgraph's new version may use the version it replaces.
-- `subgraphs_nested_too_deep` (`ctx`: `node`, `limit`): more than 50 subgraphs inside one another, on the node that adds one too many, counted from the innermost. The limit is fixed. Everything a graph at the limit is asked, a run of it and its JSON included, works at Python's own recursion limit, from a call that is up to 700 calls deep already. Subgraphs side by side have no limit.
+- `subgraphs_nested_too_deep` (`ctx`: `node`, `limit`): more than 50 subgraphs inside one another, on the node that adds one too many, counted from the innermost. The limit is fixed. The length of its `loc` is how many subgraphs too many there are on that way in. No call on a graph within the limit, or on a run of it, raises `RecursionError` at Python's own limit, from a call that is up to 700 calls deep already. But `with_inputs`, a run and `values_of` take a step for each place a subgraph is used, not for each subgraph, so 50 levels that each use two of the level below compile at once and never finish there. Subgraphs side by side have no limit.
 - `input_takes_only_a_constant`: an edge or a graph input into an input that takes only a constant.
 
 ### What a node returns
