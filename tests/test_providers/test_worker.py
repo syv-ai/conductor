@@ -58,12 +58,14 @@ from pytest import LogCaptureFixture, MonkeyPatch
 from tests.test_providers.in_memory import (
     BEGUN_RUN_STATE,
     EVERY_RUN,
+    Door,
     MemoryStore,
     Stoppable,
     applied,
     asking,
     gated,
     handed_back,
+    is_checkpoint,
     left_running,
     stoppable,
     stopping,
@@ -1945,7 +1947,7 @@ async def test_a_decline_that_stopped_a_resume_call_and_is_refused_lets_the_run_
     stale = waiting.model_copy(update={"id": waiting_id.partition("~")[0] + "~00000000"})
     store = MemoryStore()
     worker = _worker(store, registry)
-    outcome = RunOutcome(waiting=[stale], outputs=None, progress=checkpoint.progress)
+    outcome = RunOutcome(waiting=[stale], outputs=None)
     row = dataclasses.replace(
         left_running("run", graph, checkpoint, owner="a-dead-worker"),
         outcome=outcome.model_dump_json(),
@@ -3179,11 +3181,7 @@ async def test_a_resume_call_the_store_raises_in_is_given_up_and_the_run_is_resu
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
-            if (
-                fails == "the write of a checkpoint"
-                and changes.keys() == {"run", "outcome"}
-                and self.down()
-            ):
+            if fails == "the write of a checkpoint" and is_checkpoint(changes) and self.down():
                 raise ConnectionError("the store is down for one statement")
             return await super().update(run_id, rev, changes, event)
 
@@ -3709,18 +3707,18 @@ def _slow_items() -> tuple[NodeRegistry, GraphRecord, ThreadEvent, list[int]]:
     return registry, make_graph(many, slow, edges=[("many.result", "slow.x")]), called, calls
 
 
-async def test_a_checkpoint_writes_the_runs_outcome_as_a_running_row_shows_it_with_no_outputs_until_it_completes() -> (
+async def test_each_checkpoint_writes_how_far_the_run_is_and_only_the_first_its_outcome_while_nothing_waits() -> (
     None
 ):
     registry, graph, _, _ = _slow_items()
-    written: list[dict[str, Any]] = []
+    written: list[tuple[str, str | None]] = []
 
     class Recording(MemoryStore):
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
-            if changes.keys() == {"run", "outcome"}:
-                written.append(json.loads(changes["outcome"]))
+            if is_checkpoint(changes):
+                written.append((changes["state"], changes.get("outcome")))
             return await super().update(run_id, rev, changes, event)
 
     store = Recording()
@@ -3729,15 +3727,13 @@ async def test_a_checkpoint_writes_the_runs_outcome_as_a_running_row_shows_it_wi
         run_id = await _started(worker, graph, {"n": 20})
         await store.ended(run_id)
 
-        assert written and {
-            outcome["waiting"] == [] and outcome["outputs"] is None for outcome in written
-        } == {True}
-        finished = [outcome["progress"]["nodes"]["slow"]["finished"] for outcome in written]
-        assert (
-            finished == sorted(finished)
-            and finished[0] < 20
-            and written[0]["progress"]["nodes"]["slow"]["total"] == 20
-        )
+        # nothing waits in any checkpoint, so only the first writes the outcome
+        (first, *later) = [outcome for _, outcome in written]
+        assert json.loads(first) == {"waiting": [], "outputs": None}
+        assert later and set(later) == {None}
+        slow = [json.loads(state)["progress"]["nodes"]["slow"] for state, _ in written]
+        finished = [count["finished"] for count in slow]
+        assert finished == sorted(finished) and finished[0] < 20 and slow[0]["total"] == 20
         assert (await store.view(run_id)).outputs == {"result": list(range(20))}
 
 
@@ -3955,7 +3951,7 @@ async def test_a_cancel_ends_a_run_that_cant_be_loaded_and_refuses_the_reply_que
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     asked = Graph.compile(graph, registry).run(inputs)
-    outcome = RunOutcome(waiting=asked.waiting, outputs=None, progress=asked.progress)
+    outcome = RunOutcome(waiting=asked.waiting, outputs=None)
     row = dataclasses.replace(
         left_running("run", graph, asked, owner="a-dead-worker"), outcome=outcome.model_dump_json()
     )
@@ -4145,7 +4141,7 @@ async def test_a_deploy_whose_last_checkpoint_the_store_fails_to_take_leaves_the
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
-            if self.armed and not self.raised and changes.keys() == {"run", "outcome"}:
+            if self.armed and not self.raised and is_checkpoint(changes):
                 self.raised = True
                 raise ConnectionError("the store is down for one statement")
             return await super().update(run_id, rev, changes, event)
@@ -4539,40 +4535,91 @@ async def test_two_workers_capped_at_one_run_each_share_three_due_runs_and_compl
 ):
     registry, graph = _waits_on(gate := ThreadEvent())
 
-    class CountsHolders(MemoryStore):
-        """Keeps the most running runs one owner held at once, after every write."""
+    class CountsHeld(Door):
+        """Keeps the most running runs the worker of this door held at once, after each of its writes."""
 
-        most: dict[str, int]
+        most = 0
 
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
             written = await super().update(run_id, rev, changes, event)
-            held: dict[str, int] = {}
-            for row in self.rows.values():
-                if row.status == "running" and row.owner is not None:
-                    held[row.owner] = held.get(row.owner, 0) + 1
-            for owner, count in held.items():
-                self.most[owner] = max(self.most.get(owner, 0), count)
+            held = [row for row in self.rows.values() if row.owner in self.owners]
+            self.most = max(self.most, len(held))
             return written
 
-    store = CountsHolders()
-    store.most = {}
-    first, second = (_worker(store, registry, max_runs=1, lease=0.3) for _ in range(2))
+    store = MemoryStore()
+    doors = [CountsHeld(store), CountsHeld(store)]
+    first, second = (_worker(door, registry, max_runs=1, lease=0.3) for door in doors)
     run_ids = [
         (await first.create(graph, {"text": text}, ANNA, allows=EVERY_RUN)).id
         for text in ("a", "b", "c")
     ]
     async with first.serving(), second.serving():
         # each worker takes one, and the third waits for a slot
-        await store.until(run_ids[0], lambda _: len(store.most) == 2)
+        await store.until(run_ids[0], lambda _: all(door.most for door in doors))
         gate.set()
         ended = [await store.ended(run_id) for run_id in run_ids]
 
     assert [(view.status, view.outputs) for view in ended] == [
         ("complete", {"result": text}) for text in ("a", "b", "c")
     ]
-    assert list(store.most.values()) == [1, 1]
+    assert [door.most for door in doors] == [1, 1]
+
+
+async def test_a_worker_that_takes_a_run_again_while_its_first_resume_call_goes_on_keeps_the_answer_it_took() -> (
+    None
+):
+    """The worker can't reach the store past its lease, and another worker takes the run until it waits. Then the first
+    worker takes an answer, and so holds the run again. Its first resume call still waits for a node, and what it
+    writes as that node returns must not land over the answered run."""
+    registry = NodeRegistry()
+    calls: list[str] = []
+    slow_returns, after_started, after_returns = ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+    @registry.node("a_ask", title="Ask", description="For a test.", asks=True)
+    def ask(question: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("b_slow", title="Slow", description="Waits on its first call alone.")
+    def slow(text: str) -> str:
+        calls.append("b_slow")
+        if len(calls) == 1:
+            slow_returns.wait(10)
+        return text
+
+    @registry.node("c_after", title="After", description="For a test.")
+    def after(ok: bool, text: str) -> bool:
+        after_started.set()
+        after_returns.wait(10)
+        return ok
+
+    graph = make_graph(
+        ask, slow, after, edges=[("a_ask.result", "c_after.ok"), ("b_slow.result", "c_after.text")]
+    )
+    store = MemoryStore()
+    door = Door(store)
+    first = _worker(door, registry, lease=0.3, checkpoint_every=0)
+    second = _worker(store, registry, lease=0.3, checkpoint_every=0)
+
+    async with first.serving():
+        run_id = await _started(first, graph, {"question": "q", "text": "x"})
+        await store.until(run_id, lambda row: '"a_ask~' in row.outcome)
+        door.down = True
+        async with second.serving():
+            waiting = await store.ended(run_id)
+        door.down = False
+        await first.answer(run_id, {waiting.waiting[0].id: True}, allows=EVERY_RUN)
+        await asyncio.to_thread(after_started.wait, 10)
+        slow_returns.set()
+        await asyncio.sleep(
+            0.2
+        )  # the first resume call takes the node's return in, and tries to write it
+        after_returns.set()
+        ended = await store.ended(run_id)
+
+    assert (ended.status, ended.outputs, ended.refused) == ("complete", {"result": True}, {})
+    assert calls == ["b_slow", "b_slow"] and len(door.owners) == 2
 
 
 async def test_resume_on_a_full_worker_leaves_the_run_due_and_the_worker_takes_it_once_a_slot_frees() -> (
@@ -4751,7 +4798,7 @@ async def test_a_checkpoint_the_store_fails_to_write_stops_a_slow_node_at_once()
         async def update(
             self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
         ) -> bool:
-            if changes.keys() == {"run", "outcome"} and slow_started.is_set():
+            if is_checkpoint(changes) and slow_started.is_set():
                 raise ConnectionError("the store is down")
             return await super().update(run_id, rev, changes, event)
 
@@ -4786,7 +4833,7 @@ class _SlowCheckpoints(MemoryStore):
     async def update(
         self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
     ) -> bool:
-        if changes.keys() == {"run", "outcome"}:
+        if is_checkpoint(changes):
             self.checkpoints += 1
             await asyncio.sleep(0.01)
         return await super().update(run_id, rev, changes, event)
@@ -5083,7 +5130,7 @@ async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_
     )
     begun = Graph.compile(graph, registry).run({"question": "q", "text": "x"})
     stale = begun.waiting[0].model_copy(update={"id": "a_ask~00000000"})
-    outcome = RunOutcome(waiting=[stale], outputs=None, progress=begun.progress)
+    outcome = RunOutcome(waiting=[stale], outputs=None)
     store = _OneStaleRead()
     worker = _worker(store, registry)
     await store.create(

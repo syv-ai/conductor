@@ -31,7 +31,7 @@ from conductor import (
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
-from conductor_providers.fastapi.state import RunOutcome, RunState, outcome_with_nothing_waiting
+from conductor_providers.fastapi.state import RunOutcome, RunState
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
     HELD,
@@ -179,7 +179,7 @@ class HostWrites(Generic[M]):
         if row.queues:
             return run_write(stored.rev, state=queued)
         answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
-        running = row.state.answered(answers.keys()).running()
+        running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
         held = row.held if row.state.is_running else not start
         return run_write(
             stored.rev,
@@ -247,11 +247,8 @@ class HostWrites(Generic[M]):
             return None
         if row.queues:
             return run_write(stored.rev, state=row.state.asked_to_stop(reason))
-        return run_write(
-            stored.rev,
-            state=row.state.cancelled_at_once(reason),
-            outcome=outcome_with_nothing_waiting(stored.outcome),
-        )
+        stopped = row.state.cancelled_at_once(reason)
+        return run_write(stored.rev, state=stopped.state, outcome=stopped.outcome)
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
         """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
@@ -268,7 +265,7 @@ class HostWrites(Generic[M]):
     ) -> StoredRun:
         """The row of a new run: ``running``, with nothing queued, held by no worker, held for the host unless
         ``start``."""
-        state = RunState.new()
+        state = RunState.new(run.progress)
         written = run_write(
             0,
             state=state,
