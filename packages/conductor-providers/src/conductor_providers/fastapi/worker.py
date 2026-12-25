@@ -34,7 +34,11 @@ from pydantic import TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
-from conductor_providers.fastapi.held_run import HeldRun, ResumeSettings
+from conductor_providers.fastapi.held_run import (
+    HeldRun,
+    ResumeSettings,
+    refuse_a_context_without_a_run_id,
+)
 from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import (
     new_item_limit_while_running,
@@ -156,6 +160,8 @@ class Worker(Generic[M, X]):
                 run's own name for it, ``timeout``.
             ValueError: ``max_runs`` isn't a whole number of 1 or more, or ``lease`` or ``poll`` isn't a finite
                 number of seconds above 0; a ``bool`` is neither.
+            TypeError: ``context`` can't be called as ``context(run_id, metadata, stop)``, or the store's ``update``
+                can't be given ``event`` as its fourth argument.
         """
         check_limits(max_items=max_items, timeout=resume_timeout, checkpoint_every=checkpoint_every)
         # the worker's own settings, which no run has, are checked here
@@ -165,6 +171,8 @@ class Worker(Generic[M, X]):
             # a lease or poll of 0 would make the sweep, the renewals or a follower spin
             if type(seconds) not in (int, float) or not 0 < seconds < math.inf:
                 raise ValueError(f"{name} must be a finite number of seconds above 0")
+        if context is not None:
+            refuse_a_context_without_a_run_id(context)
         self._metadata = TypeAdapter(metadata_type)
         self._store = GuardedStore(store, self._metadata, lease=lease)
         self._settings = ResumeSettings(

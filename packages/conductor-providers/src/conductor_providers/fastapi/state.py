@@ -565,6 +565,9 @@ class RunView(RunOutcome):
         host that reads a row from its own table, such as in a sync route, gets the same view, with the run's
         ``cause`` and ``admitted``, and never reads the worker's own ``state``.
 
+        It reads five columns: ``id``, ``metadata``, ``state``, ``outcome`` and ``lease_until``. So a host that lists
+        many runs may leave ``graph`` and ``run``, which can be megabytes, out of its query, and give ``""`` for each.
+
         Args:
             stored: The run's row as read.
 

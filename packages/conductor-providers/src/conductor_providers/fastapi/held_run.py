@@ -45,7 +45,23 @@ from conductor_providers.fastapi.store import (
     RunRow,
     StoredRun,
     StoreFailedError,
+    can_be_called_with,
 )
+
+
+def refuse_a_context_without_a_run_id(context: Callable[..., Any]) -> None:
+    """Refuse a host's ``context`` that can't be called as ``context(run_id, metadata, stop)``.
+
+    Every resume call would raise, and so fail its run. So the function is refused once, before any run is taken.
+
+    Raises:
+        TypeError: ``context`` can't be called with the three arguments.
+    """
+    if not can_be_called_with(context, "run_id", {}, Event()):
+        raise TypeError(
+            "the worker's context can't be called as context(run_id, metadata, stop); give it a function that takes the "
+            "run's id, the run's metadata and a stop event, in that order"
+        )
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,8 @@ import dataclasses
 import json
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import wraps
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -569,6 +570,73 @@ async def test_a_store_whose_update_cant_be_given_an_event_is_refused_at_once_na
         Worker(store(), nodes_for=lambda metadata: NodeRegistry())
     with pytest.raises(TypeError, match=named):
         await check_run_store(store())
+
+
+class _UpdateWrapsOneWithoutAnEvent(MemoryStore):
+    """Adds the event in a wrapper, whose signature Python reports as the one of what it wraps."""
+
+    async def _columns_only(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+    @wraps(_columns_only)
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        return await super().update(run_id, rev, changes, event)
+
+
+class _UpdateWrapsOneWithAnEvent(MemoryStore):
+    """Its own ``update`` takes no event, though the one it wraps does."""
+
+    @wraps(MemoryStore.update)
+    async def update(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+
+def _retried(function: Callable[..., Any]) -> Callable[..., Any]:
+    """A host's ordinary decorator, which hands on whatever it is given."""
+
+    @wraps(function)
+    async def call(*args: Any, **kwargs: Any) -> Any:
+        return await function(*args, **kwargs)
+
+    return call
+
+
+class _RetriedWithoutAnEvent(MemoryStore):
+    @_retried
+    async def update(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+
+class _RetriedWithAnEvent(MemoryStore):
+    @_retried
+    @_retried
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        return await super().update(run_id, rev, changes, event)
+
+
+async def test_an_update_under_a_decorator_that_hands_on_its_arguments_is_judged_by_what_it_wraps() -> (
+    None
+):
+    """The decorator takes anything, so its own parameters say nothing, and the first write would raise."""
+    with pytest.raises(TypeError, match="can't be given an event as its fourth argument"):
+        Worker(_RetriedWithoutAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+
+    Worker(_RetriedWithAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+    assert await check_run_store(_RetriedWithAnEvent()) == []
+
+
+async def test_a_wrapped_update_is_judged_by_the_parameters_it_is_called_with() -> None:
+    """``functools.wraps`` makes Python report the signature of the wrapped function, but the worker calls the
+    wrapper."""
+    Worker(_UpdateWrapsOneWithoutAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+    assert await check_run_store(_UpdateWrapsOneWithoutAnEvent()) == []
+
+    with pytest.raises(TypeError, match="can't be given an event as its fourth argument"):
+        Worker(_UpdateWrapsOneWithAnEvent(), nodes_for=lambda metadata: NodeRegistry())
 
 
 class _KeepsMetadataInColumnsOfItsOwn(MemoryStore):
