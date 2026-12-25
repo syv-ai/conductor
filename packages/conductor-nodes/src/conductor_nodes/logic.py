@@ -1,9 +1,8 @@
-"""Nodes that answer yes or no: ``logic-compare``, ``logic-all``, ``logic-any``, ``logic-not`` and two older ones.
+"""Nodes that answer yes or no: ``logic-compare``, ``logic-all``, ``logic-any`` and ``logic-not``.
 
 Wire the answer into ``control-decide.when`` to send a value one way or the other. ``logic-compare`` is the one
 comparison: equal, greater, contains, matches a pattern, empty and the rest, picked by its ``relation``.
-``logic-all`` and ``logic-any`` join several answers into one. ``logic-equals`` and ``logic-is-empty`` came before
-``logic-compare``. They are deprecated, and kept as they were so the graphs that use them keep working.
+``logic-all`` and ``logic-any`` join several answers into one.
 """
 
 import math
@@ -14,7 +13,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 import polars as pl
-from conductor import Choice, Deprecation, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
+from conductor import Choice, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
 
 from . import regex_ops
 
@@ -22,13 +21,10 @@ registry = NodeRegistry(category="logic")
 
 
 def _empty(value: object) -> bool:
-    """Whether ``value`` is ``None``, or has a length of 0, like ``""``, ``[]`` or a table with no rows."""
+    """Whether ``value`` is ``None``, a text of only spaces, or has a length of 0, like ``[]`` or a table with no rows."""
+    if isinstance(value, str):
+        return not value.strip()
     return value is None or (isinstance(value, Sized) and len(value) == 0)
-
-
-def _blank(value: object) -> bool:
-    """Whether ``value`` is empty once a text is trimmed, so a text of only spaces is blank too."""
-    return _empty(value.strip() if isinstance(value, str) else value)
 
 
 def _is_nan(value: object) -> bool:
@@ -106,8 +102,8 @@ _RELATIONS = {
         "Ends with", "text", lambda a, b, i: _folded(a, i).endswith(_folded(b, i))
     ),
     "matches": _Relation("Matches pattern", "text", lambda a, b, i: regex_ops.match(a, b, i)),
-    "is_empty": _Relation("Is empty", "one", lambda a, b, i: _blank(a)),
-    "is_not_empty": _Relation("Is not empty", "one", lambda a, b, i: not _blank(a)),
+    "is_empty": _Relation("Is empty", "one", lambda a, b, i: _empty(a)),
+    "is_not_empty": _Relation("Is not empty", "one", lambda a, b, i: not _empty(a)),
 }
 
 
@@ -316,44 +312,3 @@ def any_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="An
 def negate(value: bool) -> Annotated[bool, Param(title="Negated")]:
     """Turns yes into no and no into yes."""
     return not value
-
-
-@registry.node(
-    "logic-equals",
-    title="Equals",
-    description="Tells whether the value is the same as the other value.",
-    policy=Policy(costs_nothing=True),
-    deprecation=Deprecation(
-        header="Use Compare",
-        description="It counts a missing value as equal to another missing value, where Compare's equals is false.",
-        alternative="logic-compare",
-    ),
-)
-def equals[T](value: T, other: T) -> Annotated[bool, Param(title="Equal")]:
-    """Whether ``value == other``.
-
-    ``other`` takes the type of what is wired to ``value``. So after ``text-length``, a constant ``3`` is the
-    number 3. Texts are compared exactly, upper and lower case included. To ignore case, put ``text-lowercase`` in
-    front.
-    """
-    return value == other
-
-
-@registry.node(
-    "logic-is-empty",
-    title="Is empty",
-    description="Tells whether the value is missing, or is a text, list or table with nothing in it.",
-    policy=Policy(costs_nothing=True),
-    deprecation=Deprecation(
-        header="Use Compare",
-        description="It counts a text of only spaces as not empty, where Compare's is_empty counts it as empty.",
-        alternative="logic-compare",
-    ),
-)
-def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
-    """Whether ``value`` is ``None``, or has a length of 0.
-
-    So ``None``, ``""``, ``[]``, ``{}`` and a table with no rows are empty. ``0`` and ``False`` are not. A text of
-    only spaces isn't empty either. Put ``text-trim`` in front to count it as empty.
-    """
-    return value is None or (isinstance(value, Sized) and len(value) == 0)

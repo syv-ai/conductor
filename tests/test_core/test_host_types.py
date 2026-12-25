@@ -339,10 +339,9 @@ def test_a_subclass_does_not_inherit_its_parents_declaration() -> None:
     def f(value: Rich) -> str:
         return ""
 
-    refused = _refused(lambda: declared(f))
-    assert refused.problems[
-        0
-    ].type == "type_not_named" and "a subclass doesn't inherit its declaration" in str(refused)
+    (problem,) = _refused(lambda: declared(f)).problems
+    assert problem.type == "type_not_named" and "a subclass doesn't inherit it" in problem.msg
+    assert problem.ctx.keys() == {"cls", "suggested_id", "suggested_title"}
 
 
 def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
@@ -649,8 +648,7 @@ def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_a
     None
 ):
     """A subclass doesn't inherit its parent's declaration, and a dataclass with a declaration anywhere among its
-    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named`` with the parent named, as
-    taking one is."""
+    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named``, as taking one is."""
 
     @dataclasses.dataclass(frozen=True)
     class Point3(Point):
@@ -668,12 +666,10 @@ def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_a
 
     returned, taken = _refused(returning), _refused(taking)
 
-    assert [(each.type, each.ctx["parent"]) for each in returned.problems] == [
-        ("type_not_named", "Point")
-    ]
-    assert [(each.type, each.ctx["parent"]) for each in taken.problems] == [
-        ("type_not_named", "Point")
-    ]
+    for refused in (returned, taken):
+        assert [(each.type, each.ctx["suggested_id"]) for each in refused.problems] == [
+            ("type_not_named", "point-3")
+        ]
 
 
 def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> None:
@@ -886,7 +882,7 @@ def test_a_table_keeps_a_hosts_class_in_a_cell_as_its_fields_or_its_value(
 
 def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> None:
     """A frame may hold a host's models as Python objects. Each is read by its own class's schema, so a model is
-    taken and kept as its fields, and an object with no JSON form is refused as a column a saved run can't keep."""
+    taken and kept as its fields, and an object of a class conductor doesn't know is refused."""
 
     def returns(cells: list[Any]) -> Any:
         @node("table", title="Table", description="For a test.")
@@ -901,7 +897,9 @@ def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> No
     assert returns([Money(amount=1)]).outputs["result"].to_dicts() == [{"money": {"amount": 1.0}}]
     assert refused.cause is not None
     assert refused.cause.type == "invalid_output"
-    assert refused.cause.ctx["reason"] == "column 'money' is Object, which can't be written as JSON"
+    assert refused.cause.ctx["reason"].startswith(
+        "column 'money' of type Money has a value of type object"
+    )
 
 
 @host_type("trimmed-name", title="Trimmed name")
@@ -1202,43 +1200,61 @@ def _any_table(cells: list[Any]) -> Any:
         [[1, 2], [3]],
         [{"x": 1, "y": None}, {"y": 2, "x": 3}],
         [datetime.date(2026, 1, 1)],
+        [1, 1.5],
+        [[1], [1.5]],
     ],
-    ids=["whole numbers", "texts", "lists of one type", "dicts of the same keys", "dates"],
+    ids=[
+        "whole numbers",
+        "texts",
+        "lists of one type",
+        "dicts of the same keys",
+        "dates",
+        "a whole number and a float",
+        "lists of such numbers",
+    ],
 )
-def test_an_any_cell_polars_gives_back_as_it_was_is_kept(cells: list[Any]) -> None:
+def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
     run = _any_table(cells).run({})
 
     assert run.outputs["result"]["cell"].to_list() == cells
 
 
 @pytest.mark.parametrize(
+    ("cells", "read"),
+    [
+        ([Money(amount=1)], [{"amount": 1.0}]),
+        ([[Money(amount=1)]], [[{"amount": 1.0}]]),
+        ([{"colour": Colour.RED}], [{"colour": Colour.RED.value}]),
+        ([(1, 2)], [[1, 2]]),
+    ],
+    ids=["a model", "a list of models", "an enum in a dict", "a tuple"],
+)
+def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
+    cells: list[Any], read: list[Any]
+) -> None:
+    run = _any_table(cells).run({})
+
+    assert run.outputs["result"]["cell"].to_list() == read
+
+
+@pytest.mark.parametrize(
     "cells",
     [
-        [1, 1.5],
         [1, "x"],
         [True, 2],
-        [[1], [1.5]],
+        [2**53 + 1, 1.5],
         [{"x": 1}, {"y": 2}],
-        [Money(amount=1)],
-        [[Money(amount=1)]],
-        [{"colour": Colour.RED}],
-        [(1, 2)],
     ],
     ids=[
-        "a whole number and a float",
         "a number and a text",
         "a yes or no and a number",
-        "lists of different items",
+        "a whole number no float holds and a float",
         "dicts of different keys",
-        "a model",
-        "a list of models",
-        "an enum in a dict",
-        "a tuple",
     ],
 )
 def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(cells: list[Any]) -> None:
     """A column of ``Any`` gets the type polars picks for its values, so it is kept only if polars gives each value
-    back as it was, of the same class: ``1`` beside ``1.5`` would come back as ``1.0``."""
+    back equal: ``1`` beside ``"x"`` would come back as ``"1"``."""
     run = _any_table(cells).run({})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("table",))
@@ -1446,7 +1462,9 @@ def test_a_frame_with_two_columns_of_python_objects_names_the_one_with_no_json_f
     refused = Graph.compile(make_graph(table), registry).run({})
 
     assert refused.cause is not None
-    assert refused.cause.ctx["reason"] == "column 'owed' is Object, which can't be written as JSON"
+    assert refused.cause.ctx["reason"].startswith(
+        "column 'owed' of type Money has a value of type object"
+    )
 
 
 @dataclasses.dataclass

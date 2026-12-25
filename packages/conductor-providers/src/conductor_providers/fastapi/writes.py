@@ -18,7 +18,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Generic
 
-from conductor import PROBLEMS, RUN_GOING_ON, Graph, GraphRecord, InvalidCallError, Run
+from conductor import (
+    PROBLEMS,
+    RUN_GOING_ON,
+    Graph,
+    GraphRecord,
+    InvalidCallError,
+    NodeRegistry,
+    Run,
+    make_graph,
+)
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
@@ -35,6 +44,18 @@ from conductor_providers.fastapi.store import (
 
 #: conductor's refusal of an argument of the wrong type, which names the function the caller called.
 _INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
+
+_NODES = NodeRegistry()
+
+
+@_NODES.node("unused", title="Unused", description="Is never called.")
+def _unused(text: str) -> str:
+    return text
+
+
+#: A cancelled run, which refuses a reply for any run whose row says ``cancelled``: every id is ``not_waiting`` there,
+#: whatever the graph. So the row's own graph isn't compiled, nor its run loaded, only to refuse.
+_CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""}).with_cancel()
 
 
 class HostWrites(Generic[M]):
@@ -151,12 +172,14 @@ class HostWrites(Generic[M]):
         if not answers:
             return None
         row = RunRow.of(stored, self._metadata)
+        if row.state.status == "cancelled":
+            _CANCELLED_RUN.with_answers(answers)  # it refuses every one
         graph = self._settings.graph(stored, row.metadata)
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
         answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
-        running = row.state.answered(answers.keys()).running()
+        running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
         held = row.held if row.state.is_running else not start
         return run_write(
             stored.rev,
@@ -172,6 +195,9 @@ class HostWrites(Generic[M]):
         A run a worker holds, or one that already holds replies, queues the decline (``RunRow.queues``). Any other
         run, a held one included, takes it at once, and ends ``declined``, with its ``run_end`` in the same write.
 
+        A decline and a cancel both end a run for good, so the one asked first wins. A run with a cancel pending
+        refuses a decline as a cancelled run does, whoever holds it.
+
         Args:
             stored: The run's row as read.
             waiting_id: The id of the waiting call, as the run's ``waiting`` lists it.
@@ -181,6 +207,8 @@ class HostWrites(Generic[M]):
             InvalidCallError: As ``Worker.decline`` refuses the same decline.
         """
         row = RunRow.of(stored, self._metadata)
+        if row.state.cancel_asked or row.state.status == "cancelled":
+            _CANCELLED_RUN.with_decline(waiting_id, reason=reason)  # it refuses every one
         if row.queues:
             reasons = Run.declines_as_json({waiting_id: reason})
             return run_write(stored.rev, state=row.state.with_queued(declines=reasons))
@@ -197,28 +225,30 @@ class HostWrites(Generic[M]):
         write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
         run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
         which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
-        hears the cancel. Its ``run_cancelled`` keeps ``reason`` in ``ctx.reason``: the first cancel's, when a second
-        comes while the first is pending.
+        hears the cancel, unless it takes a decline queued first. Its ``run_cancelled`` keeps ``reason`` in
+        ``ctx.reason``: the first cancel's, when a second comes while the first is pending. A cancelled run has ended
+        for good, as a declined one has: nothing waits in it, and nothing resumes it.
 
         Args:
             stored: The run's row as read.
             reason: Why the run is cancelled, such as ``"The run's time ran out"``; ``None`` for none.
 
         Returns:
-            The write; ``None`` for a run that is complete or ended early, which has nothing to cancel.
+            The write; ``None`` for a run that has ended, early or for good, which has nothing to cancel.
 
         Raises:
             InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
                 ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
                 ``Run.reason_as_json``.
         """
-        reason = cancel_reason(reason)
+        reason = _cancel_reason(reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
         if row.queues:
             return run_write(stored.rev, state=row.state.asked_to_stop(reason))
-        return run_write(stored.rev, state=row.state.cancelled_at_once(reason))
+        stopped = row.state.cancelled_at_once(reason)
+        return run_write(stored.rev, state=stopped.state, outcome=stopped.outcome)
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
         """The write that lets a held run go, for the next sweep of any worker or a ``resume`` to take.
@@ -235,7 +265,7 @@ class HostWrites(Generic[M]):
     ) -> StoredRun:
         """The row of a new run: ``running``, with nothing queued, held by no worker, held for the host unless
         ``start``."""
-        state = RunState.new()
+        state = RunState.new(run.progress)
         written = run_write(
             0,
             state=state,
@@ -252,11 +282,8 @@ class HostWrites(Generic[M]):
         )
 
 
-def cancel_reason(reason: object) -> str | None:
+def _cancel_reason(reason: object) -> str | None:
     """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of ``cancel``, the method the host called.
-
-    ``HostWrites.cancel`` checks its ``reason`` with it, and so does the cancel route, on the ``reason`` a body gives,
-    so the worker is given a ``str`` or ``None``. Checking a reason twice gives it back as it was.
 
     Raises:
         InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel``.

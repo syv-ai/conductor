@@ -367,7 +367,7 @@ def test_a_deploy_hands_its_runs_to_another_worker_and_no_call_is_made_twice(
     _run(scenario)
 
 
-def test_a_cancel_sent_to_either_worker_stops_the_run_and_a_resume_finishes_it(
+def test_a_cancel_sent_to_either_worker_stops_the_run_for_good_and_a_new_run_reuses_its_calls(
     served: Served,
 ) -> None:
     async def scenario() -> None:
@@ -380,38 +380,42 @@ def test_a_cancel_sent_to_either_worker_stops_the_run_and_a_resume_finishes_it(
             served.open_the_gate()  # a cancel waits for the node call already started, and keeps its outcome
             await a.until_status(run_id, "cancelled")
 
-            assert (await b.client.post(f"/runs/{run_id}/resume", json={})).status_code == 202
-            await b.until_status(run_id, "waiting")
+            assert (await b.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            again = await b.client.post(f"/runs/{run_id}/again", json={})
+            await b.until_status(again.json()["id"], "waiting")
             assert served.calls == ["gate"]
 
     _run(scenario)
 
 
-def test_a_cancel_sent_to_one_worker_while_the_other_resumes_the_run_ends_it_cancelled(
+def test_a_cancel_sent_to_one_worker_while_the_other_answers_the_run_ends_it_cancelled(
     served: Served,
 ) -> None:
-    """A cancel answered ``running`` ends the run ``cancelled``, however it races a resume.
+    """A cancel answered ``running`` ends the run ``cancelled``, however it races an answer.
 
-    The test sends a resume to one worker and a cancel to the other at the same moment, fifteen times over. Whenever
-    the cancel's answer says ``running``, the cancel was taken, so the run must end ``cancelled``.
+    The test sends an answer to one worker and a cancel to the other at the same moment, for fifteen runs. A cancel
+    that comes first ends the run, and the answer is refused. Whenever the cancel's answer says ``running`` or
+    ``cancelled``, the cancel was taken, so the run must end ``cancelled``.
     """
 
     async def scenario() -> None:
         async with _workers(served) as (a, b):
             served.open_the_gate()
-            run_id = await a.start(_GATE_ASK)
-            await a.until_status(run_id, "waiting")
             for _ in range(15):
-                assert (await b.client.post(f"/runs/{run_id}/cancel")).status_code == 200
-                await a.until_status(run_id, "cancelled")
-                resumed, cancelled = await asyncio.gather(
-                    a.client.post(f"/runs/{run_id}/resume", json={}),
+                run_id = await a.start(_GATE_ASK)
+                waiting = await a.until_status(run_id, "waiting")
+                answered, cancelled = await asyncio.gather(
+                    a.client.post(
+                        f"/runs/{run_id}/answers", json={waiting["waiting"][0]["id"]: True}
+                    ),
                     b.client.post(f"/runs/{run_id}/cancel"),
                 )
-                assert resumed.status_code == 202, resumed.text
-                ended = await a.until_status(run_id, "waiting", "cancelled")
-                if cancelled.json()["status"] == "running":
+                assert answered.status_code in (202, 422), answered.text
+                ended = await a.until_status(run_id, "complete", "cancelled")
+                if cancelled.json()["status"] != "complete":
                     assert ended["status"] == "cancelled"
+                if answered.status_code == 422:
+                    assert cancelled.json()["status"] == ended["status"] == "cancelled"
 
     _run(scenario)
 

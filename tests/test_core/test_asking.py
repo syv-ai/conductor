@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, dataclass, fields
 from enum import Enum, StrEnum
+from threading import Event as ThreadEvent
 from typing import Annotated, Any, Literal, TypedDict
 
 import polars as pl
@@ -259,7 +260,7 @@ def test_a_branch_typed_as_a_literal_offers_its_values_and_left_out_is_skipped()
     (question,) = [q for q in run.waiting[0].questions if q.name == "escalate_to"]
     assert (question.choices, question.required) == (described["escalate_to"].choices, False)
     (fault,) = _refused(lambda: run.with_answers("q", {"reason": "done", "escalate_to": "zed"}))
-    assert fault.type == "invalid_answer"
+    assert (fault.type, fault.ctx["question"]) == ("invalid_answer_to_question", "escalate_to")
     taken = run.with_answers("q", {"reason": "done", "escalate_to": "ida"}).resume()
     assert taken.outputs["escalate_to"] == "ida"
     skipped = run.with_answers("q", {"reason": "done"}).resume()
@@ -703,7 +704,8 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         "due": [datetime.date(2026, 12, 1), datetime.date(2027, 1, 1)],
     }
     faults = _refused(lambda: run.with_answers("q@0", {"amount": "lots", "colour": "red"}))
-    assert [(f.ctx.get("question"), f.msg, f.ctx["errors"][0]["type"]) for f in faults] == [
+    assert {f.type for f in faults} == {"invalid_answer_to_question"}
+    assert [(f.ctx["question"], f.msg, f.ctx["errors"][0]["type"]) for f in faults] == [
         (
             "approved",
             "That isn't a valid answer to 'approved': Field required.",
@@ -721,11 +723,12 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         ),
     ]
     (whole,) = _refused(lambda: run.with_answers("q@0", True))
-    assert (whole.msg, whole.ctx.get("question"), whole.ctx["errors"][0]["type"]) == (
+    assert (whole.type, whole.msg, whole.ctx["errors"][0]["type"]) == (
+        "invalid_answer",
         "That isn't a valid answer: Input should be a valid dictionary.",
-        None,
         "dict_type",
     )
+    assert "question" not in whole.ctx
 
 
 @dataclass(frozen=True)
@@ -790,7 +793,7 @@ def test_skipped_on_an_answer_output_that_isnt_a_branch_is_refused_at_its_questi
         (problem,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
         (error,) = problem.ctx["errors"]
         assert (problem.type, problem.ctx["question"], error["type"], error["loc"]) == (
-            "invalid_answer",
+            "invalid_answer_to_question",
             "note",
             "skipped_not_a_branch",
             [],
@@ -1968,13 +1971,16 @@ def test_an_answer_is_given_once():
 
 def test_a_value_no_question_can_read_is_refused_as_a_problem_never_an_exception_of_its_own():
     _, run = _waiting_outcomes(review)
-    for value in (
-        object(),
-        {"approved": object()},
-        {"approved": True, "amount": float("nan"), "due": object()},
+    for value, code in (
+        (object(), "invalid_answer"),
+        ({"approved": object()}, "invalid_answer_to_question"),
+        (
+            {"approved": True, "amount": float("nan"), "due": object()},
+            "invalid_answer_to_question",
+        ),
     ):
         assert {f.type for f in _refused(lambda value=value: run.with_answers("q@0", value))} == {
-            "invalid_answer"
+            code
         }
     graph = _lines_graph()
     for value in ([object()], [{"sku": object(), "qty": 1}], pl.DataFrame({"sku": [1]})):
@@ -2536,30 +2542,6 @@ def test_an_id_whose_item_index_is_not_a_number_answers_nothing_not_even_a_node_
     }  # Answered, and there is no call left to make.
 
 
-async def test_a_cancelled_run_takes_an_answer_to_what_waits_in_it_as_every_run_that_ended_early_does():
-    from asyncio import Event
-
-    gate, called = _counted()
-    _, run = _waiting_outcomes(gate, text="b1,b2")
-    cancel = Event()
-    cancel.set()
-    async for event in run.stream(cancel=cancel):
-        if event.type == "run_end":
-            cancelled = event.run
-    assert cancelled.status == "cancelled" and [place(w) for w in cancelled.waiting] == [
-        "q@0",
-        "q@1",
-    ]
-
-    answered = cancelled.with_answers("q@0", "B1")
-    assert (answered.status, answered.cause) == (
-        "waiting",
-        None,
-    )  # The cancel ended that stream only, so the answered run has no cause. q@1 still waits.
-    resumed = answered.resume()
-    assert resumed.status == "waiting" and [place(w) for w in resumed.waiting] == ["q@1"]
-
-
 def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_call_says_where_it_is():
     from conductor import make_graph, node
 
@@ -2709,7 +2691,11 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
         "e": {"z1_a": "A", "z1_b": 5, "z2_a": "A", "z2_b": 5}
     }
     (wrong,) = _refused(lambda: run.with_answers({run.waiting[0].id: {"a": 3}}))
-    assert (wrong.type, wrong.loc, wrong.ctx["question"]) == ("invalid_answer", ("e", "z1"), "a")
+    assert (wrong.type, wrong.loc, wrong.ctx["question"]) == (
+        "invalid_answer_to_question",
+        ("e", "z1"),
+        "a",
+    )
 
 
 def test_an_answer_to_a_run_with_nothing_waiting_says_the_runs_status():
@@ -3131,6 +3117,90 @@ def test_a_decline_ends_the_other_questions_too_so_an_answer_or_a_decline_to_the
     ]
 
 
+def _cancelled_by_resume(run: Run) -> Run:
+    cancel = ThreadEvent()
+    cancel.set()
+    return run.resume(cancel=cancel)
+
+
+def _declined(run: Run) -> Run:
+    return run.with_decline(run.waiting[0])
+
+
+@pytest.mark.parametrize(
+    ("end", "status"),
+    [
+        (_declined, "declined"),
+        (_cancelled_by_resume, "cancelled"),
+        (lambda run: run.with_cancel(), "cancelled"),
+        (lambda run: _read_back(_cancelled_by_resume(run), run.graph), "cancelled"),
+        (lambda run: _read_back(run.with_cancel(), run.graph), "cancelled"),
+    ],
+    ids=["declined", "cancel-event", "with-cancel", "cancel-event-saved", "with-cancel-saved"],
+)
+async def test_a_cancelled_run_is_as_final_as_a_declined_one(
+    end: Callable[[Run], Run], status: str
+):
+    """A run a person declined and one the host cancelled have both ended for good, by one rule: what ran is kept,
+    nothing waits, every answer and decline is ``not_waiting``, and neither ``resume`` nor ``stream`` calls a node. A
+    new run made from it reuses what ran and asks again."""
+    run = _approve_then_pay().run({"text": "A:100,B:900,C:900"})
+    first, second = run.waiting
+    calls_made.clear()
+
+    ended = end(run)
+
+    assert (ended.status, ended.waiting, ended.progress.waiting) == (status, [], 0)
+    assert ended.results["pay"]["result"] == ["paid A", None, None]
+    for refused in (
+        lambda: ended.with_answers(second, True),
+        lambda: ended.with_answers({first.id: True, second.id: True}),
+        lambda: ended.with_decline(second),
+    ):
+        assert {(p.type, p.ctx["status"]) for p in _refused(refused)} == {("not_waiting", status)}
+    resumed = ended.resume()
+    assert (resumed.status, resumed.cause) == (status, ended.cause)
+    events = [event async for event in ended.stream()]
+    assert [event.type for event in events] == ["run_start", "run_end"]
+    assert (events[-1].status, events[-1].cause) == (status, ended.cause)
+    assert ended.with_max_items(9).resume().status == status
+    assert calls_made == []
+    again = ended.again()
+    assert [w.id for w in again.waiting] == [first.id, second.id]
+    assert calls_made == [("approval", "B"), ("approval", "C")]
+
+
+def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_nothing():
+    """Conductor 2.x saved a cancelled run with its questions still waiting. It reads back as final as any other."""
+    run = _approve_then_pay().run({"text": "B:900"})
+    saved = json.loads(run.to_json())
+    cause = {"type": "run_cancelled", "loc": [], "msg": "The run was cancelled."}
+    saved["ended_early"] = {"status": "cancelled", "cause": cause}
+
+    read = Run.from_json(json.dumps(saved), run.graph)
+
+    assert (read.status, read.waiting) == ("cancelled", [])
+    (problem,) = _refused(lambda: read.with_answers(run.waiting[0], True))
+    assert (problem.type, problem.ctx["status"]) == ("not_waiting", "cancelled")
+
+
+def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
+    run = _approve_then_pay().run({"text": "B:900"})
+    cancelled = run.with_cancel()
+    assert (cancelled.status, cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
+        "cancelled",
+        "run_cancelled",
+        (),
+        {},
+    )
+    assert run.status == "waiting"  # the run cancelled is left as it was
+
+    declined = run.with_decline(run.waiting[0])
+    complete = run.with_answers(run.waiting[0], True).resume()
+    for ended in (cancelled, declined, complete):
+        assert ended.with_cancel() is ended
+
+
 def test_a_decline_names_its_call_by_the_rules_an_answer_does():
     graph = _approve_then_pay()
     run = graph.run({"text": "A:900"})
@@ -3259,8 +3329,8 @@ def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_
     assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))
 
 
-def test_a_queued_frame_whose_column_a_saved_run_cant_keep_is_refused_naming_the_column():
-    """The column is named as every refusal of a column names it, by ``ctx.column`` and the error's ``loc``."""
+def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is():
+    """A column the table names is refused as the run refuses it, by its name, and one it doesn't name is left out."""
 
     class Row(TypedDict):
         a: int
@@ -3276,15 +3346,22 @@ def test_a_queued_frame_whose_column_a_saved_run_cant_keep_is_refused_naming_the
 
     run = Graph.compile(make_graph(rows), registry_of(rows)).run({"x": 1})
     (waiting,) = run.waiting
-    frame = pl.DataFrame({"a": [1], "b": [object()]}, schema={"a": pl.Int64, "b": pl.Object})
-    (problem,) = _refused(lambda: run.graph.answers_as_json({waiting.id: {"rows": frame}}))
-    (error,) = problem.ctx["errors"]
-    assert (problem.type, problem.ctx["column"], error["type"], error["loc"]) == (
-        "invalid_answer",
-        "b",
-        "column_not_saved",
-        ["b"],
-    )
+
+    unnamed = {
+        "rows": pl.DataFrame({"a": [1], "b": [object()]}, schema={"a": pl.Int64, "b": pl.Object})
+    }
+    (queued,) = run.graph.answers_as_json({waiting.id: unnamed}).values()
+    assert queued == {"rows": {"columns": [{"name": "a", "type": "int", "values": [1]}]}}
+
+    refused = {"rows": pl.DataFrame({"a": ["x"]})}
+    (problem,) = _refused(lambda: run.graph.answers_as_json({waiting.id: refused}))
+    assert (problem.type, problem.ctx["column"]) == ("invalid_answer_to_question", "a")
+    assert [problem] == _refused(lambda: run.with_answers(waiting, refused))
+
+    both = {**refused, "count": "x"}
+    problems = _refused(lambda: run.graph.answers_as_json({waiting.id: both}))
+    assert problems == _refused(lambda: run.with_answers(waiting, both))
+    assert [problem.ctx["question"] for problem in problems] == ["rows", "count"]
 
 
 def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():

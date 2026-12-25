@@ -56,7 +56,7 @@ from conductor._internal.table import own_copy
 from conductor._internal.types import UnreadableFieldError, field_of
 
 from .blueprint import BlueprintFunctionNode, RunBlueprint, loop_body_of
-from .outcome import NoneInput, NotReady, Outcome, Skipped
+from .outcome import NoneInput, NotReady, Outcome, Skipped, Unanswered
 
 #: Returned in place of a value when the outcomes are asked about any item of a loop, and some item may have a
 #: value. When no item can have one, what every item would get is returned instead: ``SKIPPED`` or ``None``.
@@ -195,8 +195,8 @@ class RunOutcomes:
     ) -> RunOutcomes:
         """Returns a copy in which each call in ``changes`` has its new outcome, and each call in ``removing`` none.
 
-        ``with_answers`` replaces a waiting call's ``Unanswered`` with ``Done`` this way, and ``with_decline`` removes
-        every ``Unanswered``.
+        ``with_answers`` replaces a waiting call's ``Unanswered`` with ``Done`` this way, and ``without_waiting``
+        removes every ``Unanswered``.
         """
         copied = self.copy()
         for (node, item_indexes), outcome in changes.items():
@@ -204,6 +204,16 @@ class RunOutcomes:
         for node, item_indexes in removing:
             del copied._by_node[node.node_path][item_indexes]
         return copied
+
+    def without_waiting(self) -> RunOutcomes:
+        """Returns a copy in which no call waits for a person: each that did has no outcome.
+
+        It is what a run that ended for good keeps, cancelled or declined: nothing waits in it, so no answer finds a
+        call, and ``again()`` calls the node afresh.
+        """
+        return self.replacing(
+            removing=[(node, item_indexes) for node, item_indexes, _ in self.calls(Unanswered)]
+        )
 
     def item_indexes(
         self, loops: tuple[tuple[NodePath, str], ...], prefix: ItemIndexes = ()

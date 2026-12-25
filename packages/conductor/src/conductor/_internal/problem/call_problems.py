@@ -287,37 +287,77 @@ def invalid_answer(
     waiting_id: str,
     reason: str,
     errors: list[dict[str, Any]],
-    question: str | None = None,
     column: str | None = None,
 ) -> str:
-    """An answer isn't a value of the type the question takes, or doesn't fit the questions the call asked.
+    """An answer as a whole is wrong: it isn't a value of the type its one question takes, or doesn't fit the several
+    questions the call asked.
 
-    Answers are checked the way their JSON would be, so a yes or no is ``true``, not ``"yes"``. Every fault is
-    reported at once: one problem per question that is wrong, and one for the answer as a whole, such as no mapping
-    where there are several questions, or two branches answered. ``ctx.errors`` has each fault with pydantic's code,
-    such as ``bool_type``, ``missing`` for a question left out, ``extra_forbidden`` for a name that isn't a question,
-    ``not_a_choice``, ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a branch, or
-    ``several_branches_given``, and a ``loc`` inside the question's value.
+    Answers are checked the way their JSON would be, so a yes or no is ``true``, not ``"yes"``. An answer to several
+    questions is wrong as a whole when it is no mapping, or answers two branches. A fault in the answer to one of
+    several questions is ``invalid_answer_to_question``, and every fault is reported at once. ``ctx.errors`` has each
+    fault with pydantic's code or conductor's, such as ``bool_type``, ``not_a_choice``, ``dict_type`` for no mapping
+    or ``several_branches_given``, and a ``loc`` inside the value.
 
-    To fix it, answer with a value of the question's type.
-
-    It has two wordings. With ``question``, the message reads "That isn't a valid answer to '{question}': {reason}."
-    The kind's ``sentence`` is its wording without ``question``.
+    To fix it, answer one question with a value of its type, and several with a mapping by output name.
 
     Args:
         loc: The node and the item indexes of the call the answer is for.
         waiting_id: The waiting id the answer was given for.
         reason: What is wrong with the answer: the first error's message.
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the answer.
-        question: For a node that asks several questions, one per output, the name of the question that is wrong.
         column: For a table, the column of the first value refused.
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
         refused(lambda: waiting.with_answers(waiting.waiting[0].id, "yes"))
     """
-    to = f" to '{question}'" if question is not None else ""
-    return f"That isn't a valid answer{to}: {reason.rstrip('.')}."
+    return f"That isn't a valid answer: {reason.rstrip('.')}."
+
+
+@CALL_PROBLEMS.problem
+def invalid_answer_to_question(
+    *loc: str | int,
+    waiting_id: str,
+    question: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+    column: str | None = None,
+) -> str:
+    """The answer to one question of a node that asks several isn't one it takes.
+
+    A node of several outputs asks one question per output, and is answered with a mapping by output name. There is
+    one problem per question that is wrong. ``ctx.errors`` has each fault in it with pydantic's code or conductor's,
+    such as ``bool_type``, ``missing`` for a question left out, ``extra_forbidden`` for a name that isn't a question,
+    ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a branch, and a ``loc``
+    inside the question's value. A fault in the answer as a whole is ``invalid_answer``.
+
+    To fix it, answer the question with a value of its type. In the example, ``hours`` takes a number.
+
+    Args:
+        loc: The node and the item indexes of the call the answer is for.
+        waiting_id: The waiting id the answer was given for.
+        question: The question that is wrong: the output's name, or a name in the answer that isn't a question.
+        reason: What is wrong with the answer to it: the first error's message.
+        errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
+            answer.
+        column: For a table, the column of the first value refused.
+
+    Example:
+        @dataclass(frozen=True)
+        class Plan:
+            hours: int
+            note: str
+
+
+        @registry.node("plan", title="Plan", description="Asks a person to plan a task.", asks=True)
+        def plan(task: str) -> Plan:
+            raise Ask(f"How long does {task} take?")
+
+
+        planning = Graph.compile(make_graph(plan), registry).run({"task": "painting"})
+        refused(lambda: planning.with_answers("plan", {"hours": "two", "note": "Ida paints"}))
+    """
+    return f"That isn't a valid answer to '{question}': {reason.rstrip('.')}."
 
 
 @CALL_PROBLEMS.problem
@@ -437,82 +477,133 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
 def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) -> str:
     """A call gives a limit or a stop event a value it doesn't take.
 
-    ``max_items`` is a whole number of at least 1, so ``0``, ``2.5`` and ``True`` are refused: a yes or no isn't a
-    number. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``.
-    ``ctx.errors`` has pydantic's error, such as ``greater_than_equal`` for ``max_items=0``, ``int_type`` for
-    ``max_items=True`` or ``is_instance_of`` for ``cancel=True``, without the value.
+    ``max_items`` is a whole number of at least 1. ``timeout`` is a finite number of seconds above 0, and
+    ``checkpoint_every`` one of 0 or more: 0 asks for a checkpoint after every outcome recorded. ``cancel`` and
+    ``hand_back`` are each an ``asyncio.Event`` or a ``threading.Event``. A yes or no is none of these.
+    ``ctx.errors`` has pydantic's error, such as ``greater_than_equal`` for ``max_items=0``, ``finite_number`` for
+    ``timeout=float("inf")`` or ``is_instance_of`` for ``cancel=True``, without the value.
 
-    To fix it, give a value of the kind the message names. Or leave it out: no limit on items, or no event.
+    To fix it, give a value of the kind the message names. Or leave it out: no limit on items or time, no
+    checkpoints, or no event.
 
     Args:
-        limit: ``max_items``, ``cancel`` or ``hand_back``.
+        limit: ``max_items``, ``timeout``, ``checkpoint_every``, ``cancel`` or ``hand_back``.
         must_be: What the limit takes, in words, such as ``a whole number of 1 or more``.
         errors: What pydantic refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             value.
 
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, max_items=0))
+        refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, timeout=0))
     """
     return f"{limit} must be {must_be}. Leave it out if the run needs none."
 
 
 @CALL_PROBLEMS.problem
-def invalid_limit_seconds(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) -> str:
-    """A call gives ``timeout`` or ``checkpoint_every`` a value that isn't a finite number of seconds it takes.
-
-    ``timeout`` takes seconds above 0, and ``checkpoint_every`` seconds of 0 or more: 0 asks for a checkpoint after
-    every outcome recorded. So ``inf``, ``nan`` and ``True`` are refused for both, ``0`` for ``timeout`` and ``-1`` for
-    ``checkpoint_every``. A yes or no isn't a number. ``ctx.errors`` has pydantic's error, such as ``greater_than``
-    for ``timeout=0`` or ``finite_number`` for ``inf``, without the value.
-
-    To fix it, give a number of seconds the message names. Or leave the limit out, for no time limit or no
-    checkpoints.
-
-    Args:
-        limit: ``timeout`` or ``checkpoint_every``.
-        must_be: What the limit takes, in words, such as ``a finite number of seconds above 0``.
-        errors: What pydantic refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
-            value.
-
-    Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).with_inputs({"text": "a"}).resume(timeout=0))
-    """
-    return f"{limit} must be {must_be}. Leave it out for no limit."
-
-
-@CALL_PROBLEMS.problem
-def invalid_record(
-    *loc: str | int,
-    where: str,
-    reason: str,
-    errors: list[dict[str, Any]],
-    written_by: str | None = None,
-) -> str:
+def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[str, Any]]) -> str:
     """What was given as a graph record isn't one, because its JSON doesn't have a graph record's shape.
 
     A graph record of the right shape is always compiled, however unfinished it is. What is wrong with it then goes in
     ``graph.problems``. This problem is only for JSON that isn't shaped like a record at all. In the example, the node
     says ``type`` where a graph record says ``node``.
 
+    A record conductor wrote from what Python code gave it has a code of its own:
+    ``invalid_record_from_make_graph`` or ``invalid_record_from_upgrade``.
+
     To fix it, fix the JSON. ``ctx.where`` says where it stops being a graph record. There is one problem per fault,
     and its ``ctx.errors`` has the fault's error, with ``loc`` ``[]``: pydantic's, such as ``extra_forbidden``, or
     conductor's own, such as ``json_invalid`` for text that isn't JSON or ``repeated_key`` for a key written twice.
-
-    It has two wordings. With ``written_by``, the message ends "Fix {written_by}." in place of "Fix the record's
-    JSON." The kind's ``sentence`` is its wording without ``written_by``.
 
     Args:
         loc: ``"record"`` and the steps to the fault inside the graph record.
         where: The same steps as one text, joined by dots. ``the record`` means the graph record as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
-        written_by: What wrote the record, when it wasn't given as JSON: ``make_graph``'s arguments, or a node's
-            ``Upgrade``.
 
     Example:
         refused(lambda: Graph.compile('{"nodes": {"u": {"type": "upper"}}}', registry))
     """
-    return f"This isn't a valid graph record. At '{where}': {reason.rstrip('.')}. Fix {written_by or "the record's JSON"}."
+    return f"This isn't a valid graph record. At '{where}': {reason.rstrip('.')}. Fix the record's JSON."
+
+
+@CALL_PROBLEMS.problem
+def invalid_record_from_make_graph(
+    *loc: str | int, where: str, reason: str, errors: list[dict[str, Any]]
+) -> str:
+    """``make_graph``'s arguments would write something a graph record can't hold.
+
+    For example, one edge is given twice, one id is given to two nodes, or a graph output names a field of an output.
+    The fix is in the call, not in any JSON, which is why it isn't ``invalid_record``.
+
+    To fix it, change the argument that wrote what ``ctx.where`` names. In the example, the same edge is given twice.
+
+    Args:
+        loc: ``"record"`` and the steps to the fault inside the graph record.
+        where: The same steps as one text, joined by dots.
+        reason: What is wrong there.
+        errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+
+    Example:
+        refused(lambda: make_graph(
+            ("a", upper), ("b", upper), edges=[("a.result", "b.text"), ("a.result", "b.text")],
+        ))
+    """
+    return f"make_graph's arguments don't make a valid graph record. At '{where}': {reason.rstrip('.')}. Fix make_graph's arguments."
+
+
+@CALL_PROBLEMS.problem
+def invalid_record_from_upgrade(
+    *loc: str | int,
+    node: str,
+    version: int,
+    target: int,
+    where: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+) -> str:
+    """``registry.upgrade`` ran a version's ``Upgrade``, and what it wrote isn't a valid graph record.
+
+    For example, a ``rewrite`` returns a value for an input that edges lead into, or that takes a graph input. That
+    input would get two things. The record that was given is valid, so the mistake is the node author's.
+
+    ``ctx.version`` and ``ctx.target`` are the step that wrote it. On a move over several versions, that may be a
+    later step than the first.
+
+    To fix it, fix that version's ``Upgrade``. In the example, the rewrite gives a value to ``name``, which takes a
+    graph input.
+
+    Args:
+        loc: ``"record"`` and the steps to the fault inside the graph record.
+        node: The id of the node definition the ``Upgrade`` is of.
+        version: The version the step moves from.
+        target: The version the step moves to.
+        where: The same steps as ``loc``'s inside the record, as one text, joined by dots.
+        reason: What is wrong there.
+        errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+
+    Example:
+        @node("bow", title="Bow", description="Bows to a person.")
+        def bow_v1(name: str) -> str:
+            return f"Bow to {name}"
+
+
+        def always_ada(values: dict) -> dict:
+            return {"name": "Ada"}
+
+
+        @node("bow", title="Bow", description="Bows to a person.", replaces=bow_v1, upgrade=Upgrade(rewrite=always_ada))
+        def bow(name: str) -> str:
+            return f"A deep bow to {name}"
+
+
+        bowing = NodeRegistry()
+        bowing.add(bow)
+        refused(lambda: bowing.upgrade(make_graph(bow_v1), "bow"))
+    """
+    return (
+        f"The Upgrade of '{node}' from version {version} to version {target} doesn't write a valid graph record. "
+        f"At '{where}': {reason.rstrip('.')}. Fix that Upgrade."
+    )
 
 
 @CALL_PROBLEMS.problem
@@ -818,24 +909,45 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
 
 
 @CALL_PROBLEMS.problem
-def run_not_complete(*loc: str | int, status: str, reason: str) -> str:
-    """``run.outputs`` is read on a run that isn't complete.
+def run_not_complete(*loc: str | int, status: str) -> str:
+    """``run.outputs`` is read on a run that isn't complete yet, such as one that waits for a person.
+
+    A run that ended before it was complete, such as one that failed, is ``run_not_complete_ended``.
 
     To fix it, answer what is waiting and call ``resume()``. Or read ``run.results``, which has every node's outputs so
     far.
 
-    It has two wordings. When ``reason`` is empty, the message ends at "so far.", with no space after it.
+    Args:
+        loc: ``"outputs"``.
+        status: The run's status: ``ready``, ``waiting`` or ``running``.
+
+    Example:
+        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        refused(lambda: waiting.outputs)
+    """
+    return f"The run is {status}, so it has no outputs yet. run.results has the outputs so far."
+
+
+@CALL_PROBLEMS.problem
+def run_not_complete_ended(*loc: str | int, status: str, reason: str) -> str:
+    """``run.outputs`` is read on a run that ended before it was complete, such as one that failed or was cancelled.
+
+    To fix it, do what the message of ``run.cause`` says, which ``ctx.reason`` repeats. A run that is ``failed``,
+    ``stopped`` or ``timed_out`` goes on with ``resume()``. One that is ``cancelled`` or ``declined`` ended for good,
+    and ``run.again()`` starts a new run from it. Or read ``run.results``, which has every node's outputs so far.
 
     Args:
         loc: ``"outputs"``.
-        status: The run's status.
-        reason: The message of the problem the run stopped on. Empty if the run didn't stop early.
+        status: The run's status: ``failed``, ``stopped``, ``timed_out``, ``cancelled`` or ``declined``.
+        reason: The message of the problem that ended the run, ``run.cause``.
 
     Example:
         stopped = Graph.compile(make_graph(words, upper), registry).run({"text": "a b c"}, max_items=2)
         refused(lambda: stopped.outputs)
     """
-    return f"The run is {status}, so it has no outputs yet. run.results has the outputs so far. {reason}".rstrip()
+    return (
+        f"The run is {status}, so it has no outputs. run.results has the outputs so far. {reason}"
+    )
 
 
 @CALL_PROBLEMS.problem

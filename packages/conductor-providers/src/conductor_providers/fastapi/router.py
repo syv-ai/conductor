@@ -25,11 +25,15 @@ from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from conductor_providers.fastapi.bodies import Cancel, Decline, Resume, StartRun, declared
-from conductor_providers.fastapi.problems import STATUS, no_such_run, run_not_resumable
+from conductor_providers.fastapi.problems import (
+    STATUS,
+    new_item_limit_while_running,
+    no_such_run,
+    run_not_resumable,
+)
 from conductor_providers.fastapi.state import RunView
 from conductor_providers.fastapi.store import M
 from conductor_providers.fastapi.worker import Worker, X
-from conductor_providers.fastapi.writes import cancel_reason
 
 #: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
 #: a client reads every refusal one way.
@@ -53,12 +57,11 @@ def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
     return {STATUS[kind.code]: _REFUSED for kind in kinds}
 
 
-def _body(schema: dict[str, Any], *, required: bool = True) -> dict[str, Any]:
-    """The ``openapi_extra`` of a route that reads its body as text: a JSON body of ``schema``, required unless
-    ``required`` is false, and the 422 a body conductor refuses is answered with, which FastAPI doesn't declare for a
-    body it doesn't read."""
+def _body(schema: dict[str, Any]) -> dict[str, Any]:
+    """The ``openapi_extra`` of a route that reads its body as text: a JSON body of ``schema``, and the 422 a body
+    conductor refuses is answered with, which FastAPI doesn't declare for a body it doesn't read."""
     return {
-        "requestBody": {"required": required, "content": {"application/json": {"schema": schema}}},
+        "requestBody": {"required": True, "content": {"application/json": {"schema": schema}}},
         # FastAPI's own words for the 422 it declares for a parameter, so every 422 reads alike
         "responses": {"422": {"description": "Validation Error", **_REFUSED}},
     }
@@ -69,10 +72,10 @@ class RefusalRoute(APIRoute):
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
-    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``,
-    and 422 for every other code. A request FastAPI refuses, such as a header that isn't a number, is FastAPI's own
-    422, each error without the ``input`` pydantic keeps the refused value in: a refusal never quotes what the
-    request sent (``python -m conductor.about errors``).
+    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``
+    and ``new_item_limit_while_running``, and 422 for every other code. A request FastAPI refuses, such as a
+    header that isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused
+    value in: a refusal never quotes what the request sent (``python -m conductor.about errors``).
 
     ``run_router``'s routes use it. Give it to a router of your own, ``APIRouter(route_class=RefusalRoute)``, and a
     route that calls the ``Worker`` or conductor needs no ``try`` of its own.
@@ -222,7 +225,7 @@ def run_router(
         ],
     ) -> RunView:
         """Answer what waits by its ids, whatever the run's status: the run goes on with them, and an answer it refuses
-        is a 422, such as any answer to a ``declined`` run; while the run is running, the answers are queued until it
+        is a 422, such as any answer to a ``cancelled`` or ``declined`` run; while the run is running, the answers are queued until it
         stops, and one it refuses then is in its ``refused``."""
         return await worker.answer(run_id, answers, allows=allows, start=start)
 
@@ -241,7 +244,7 @@ def run_router(
     @router.post(
         "/runs/{run_id}/resume",
         status_code=202,
-        responses=_refusals(no_such_run, run_not_resumable),
+        responses=_refusals(no_such_run, run_not_resumable, new_item_limit_while_running),
     )
     async def resume_run(
         run_id: str,
@@ -250,7 +253,7 @@ def run_router(
     ) -> RunView:
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
         the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet is
-        started. A ``declined`` run has ended for good, and is refused."""
+        started. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
         return await worker.resume(run_id, body.max_items, allows=allows, start=start)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
@@ -270,25 +273,19 @@ def run_router(
         again = await worker.again(run_id, inputs, requester, allows=allows, start=start)
         return await worker.resume(again.id, allows=allows, start=start)
 
-    @router.post(
-        "/runs/{run_id}/cancel",
-        openapi_extra=_body(declared(Cancel), required=False),
-        responses=_refusals(no_such_run),
-    )
+    @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
     async def cancel_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
-        request: Request,
+        body: Cancel = Cancel(),
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call. A run no worker
-        holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a running one no worker
-        has taken. A run that answers ``running`` ends ``cancelled``, unless it ends early first, even if its calls
-        all finish first. The calls already made are kept, its questions still wait, and an answer or a resume goes
-        on. A run that is complete or ended early is answered as it is. ``{"reason": ...}`` says why, which the run's
-        ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is pending, the first one's reason is kept. A body
-        that gives no ``reason`` cancels with none, whatever else it is, and a ``reason`` that isn't text JSON can
-        write is a 422, ``invalid_argument``."""
-        reason = cancel_reason(Cancel.reason_of(await request.body()))
-        return await worker.cancel(run_id, allows=allows, reason=reason)
+        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
+        waits in it, and an answer, a decline or a resume is refused. The calls already made are kept, for a new run to
+        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
+        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
+        unless it takes a decline sent before the cancel. A run that has already ended is answered as it is.
+        ``{"reason": ...}`` says why, which the run's ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is
+        pending, the first one's reason is kept. The body may be left out."""
+        return await worker.cancel(run_id, allows=allows, reason=body.reason)
 
     return router

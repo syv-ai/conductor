@@ -11,7 +11,8 @@ import dataclasses
 import json
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import wraps
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -32,6 +33,31 @@ PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
 async def test_the_store_in_memory_does_all_the_worker_relies_on() -> None:
     assert await check_run_store(MemoryStore()) == []
+
+
+async def test_every_write_the_checks_end_a_run_with_carries_the_outcome_the_worker_writes_with_it() -> (
+    None
+):
+    """A store or applier that can't take an ``outcome`` beside a ``run_end`` is met by the check, not by a run."""
+    ends: list[RunChanges] = []
+
+    class Recording(MemoryStore):
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if event is not None:
+                ends.append(changes)
+            return await super().update(run_id, rev, changes, event)
+
+    store = Recording()
+    assert await check_run_store(store) == []
+    assert (
+        await check_run_writes(
+            store, lambda run_id, write: store.update(run_id, write.rev, write.changes, write.event)
+        )
+        == []
+    )
+    assert ends and all("outcome" in changes for changes in ends)
 
 
 def _store_section(monkeypatch: MonkeyPatch) -> ModuleType:
@@ -106,7 +132,7 @@ async def test_the_pages_store_keeps_the_time_of_a_question_listed_again_after_a
     asked = RunOutcome.model_validate_json((await store.get(run_id)).outcome)
     [(since,)] = await store.sql("SELECT since FROM waiting_since")
 
-    await _write_outcome(store, run_id, RunOutcome(waiting=[], outputs=None, progress=None))
+    await _write_outcome(store, run_id, RunOutcome(waiting=[], outputs=None))
     await _write_outcome(store, run_id, asked)
 
     assert await store.sql("SELECT since FROM waiting_since") == [(since,)]
@@ -271,6 +297,18 @@ class _ForgetsRunAndState(MemoryStore):
     ) -> bool:
         kept = {name: value for name, value in changes.items() if name not in ("run", "state")}
         return await super().update(run_id, rev, kept, event)  # type: ignore[arg-type]
+
+
+class _ClearsAnOutcomeNotGiven(MemoryStore):
+    """Writes ``NULL`` to ``outcome`` at a checkpoint that gives none, like an ``UPDATE`` that sets the columns of a
+    checkpoint by name."""
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        if "run" in changes:
+            changes = {"outcome": None, **changes}  # type: ignore[typeddict-item]
+        return await super().update(run_id, rev, changes, event)
 
 
 class _GivesAnEmptyRun(MemoryStore):
@@ -450,9 +488,14 @@ class _ExpiredGivesNoMetadata(MemoryStore):
         (_ReadsAReplicaThatLags, "create: get gave None for the run just written"),
         (_SkipsNone, "update: get gave a run whose owner, lease_until are not what was written"),
         (_ForgetsRunAndState, "update: get gave a run whose run, state are not what was written"),
+        (
+            _ClearsAnOutcomeNotGiven,
+            "update: get gave a run whose outcome are not what was written; keep every column as written, and a "
+            "column an update doesn't give as it was",
+        ),
         (_GivesAnEmptyRun, "get: gave a run for an id no run has"),
         (_SaysFalseThoughItWrote, "update: gave False for a run at the rev it was given"),
-        (_ForgetsTheRev, "update: wrote at rev 1 while the run was at rev 2"),
+        (_ForgetsTheRev, "update: wrote at rev 2 while the run was at rev 3"),
         (_ReadsThenWrites, "update: 8 of 8 updates at one rev, sent at once, were written"),
         (_ZeroIsNoLease, "expired: left out a run whose lease_until, 0.0, is before now"),
         (_AnHourOut, "expired: gave a run whose lease_until, "),
@@ -527,6 +570,73 @@ async def test_a_store_whose_update_cant_be_given_an_event_is_refused_at_once_na
         Worker(store(), nodes_for=lambda metadata: NodeRegistry())
     with pytest.raises(TypeError, match=named):
         await check_run_store(store())
+
+
+class _UpdateWrapsOneWithoutAnEvent(MemoryStore):
+    """Adds the event in a wrapper, whose signature Python reports as the one of what it wraps."""
+
+    async def _columns_only(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+    @wraps(_columns_only)
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        return await super().update(run_id, rev, changes, event)
+
+
+class _UpdateWrapsOneWithAnEvent(MemoryStore):
+    """Its own ``update`` takes no event, though the one it wraps does."""
+
+    @wraps(MemoryStore.update)
+    async def update(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+
+def _retried(function: Callable[..., Any]) -> Callable[..., Any]:
+    """A host's ordinary decorator, which hands on whatever it is given."""
+
+    @wraps(function)
+    async def call(*args: Any, **kwargs: Any) -> Any:
+        return await function(*args, **kwargs)
+
+    return call
+
+
+class _RetriedWithoutAnEvent(MemoryStore):
+    @_retried
+    async def update(self, run_id: str, rev: int, changes: RunChanges) -> bool:
+        return await super().update(run_id, rev, changes)
+
+
+class _RetriedWithAnEvent(MemoryStore):
+    @_retried
+    @_retried
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        return await super().update(run_id, rev, changes, event)
+
+
+async def test_an_update_under_a_decorator_that_hands_on_its_arguments_is_judged_by_what_it_wraps() -> (
+    None
+):
+    """The decorator takes anything, so its own parameters say nothing, and the first write would raise."""
+    with pytest.raises(TypeError, match="can't be given an event as its fourth argument"):
+        Worker(_RetriedWithoutAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+
+    Worker(_RetriedWithAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+    assert await check_run_store(_RetriedWithAnEvent()) == []
+
+
+async def test_a_wrapped_update_is_judged_by_the_parameters_it_is_called_with() -> None:
+    """``functools.wraps`` makes Python report the signature of the wrapped function, but the worker calls the
+    wrapper."""
+    Worker(_UpdateWrapsOneWithoutAnEvent(), nodes_for=lambda metadata: NodeRegistry())
+    assert await check_run_store(_UpdateWrapsOneWithoutAnEvent()) == []
+
+    with pytest.raises(TypeError, match="can't be given an event as its fourth argument"):
+        Worker(_UpdateWrapsOneWithAnEvent(), nodes_for=lambda metadata: NodeRegistry())
 
 
 class _KeepsMetadataInColumnsOfItsOwn(MemoryStore):

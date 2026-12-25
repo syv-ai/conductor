@@ -688,7 +688,7 @@ def test_a_run_that_failed_resumes_from_its_json_calling_only_what_had_not_finis
     assert calls.count("a") == 1 and calls.count("b") == 2
 
 
-def test_a_cancelled_run_keeps_the_calls_it_finished_and_resume_calls_none_of_them_again():
+def test_a_run_handed_back_keeps_the_calls_it_finished_and_resume_calls_none_of_them_again():
     calls: list[str] = []
 
     @node("split", title="Split", description="For a test.")
@@ -705,16 +705,16 @@ def test_a_cancelled_run_keeps_the_calls_it_finished_and_resume_calls_none_of_th
         registry_of(split, count_calls),
     )
 
-    async def cancel_after_two() -> Any:
-        cancel = AsyncioEvent()
+    async def hand_back_after_two() -> Any:
+        hand_back = AsyncioEvent()
         last = None
-        async for event in graph.with_inputs().stream(cancel=cancel):
+        async for event in graph.with_inputs().stream(hand_back=hand_back):
             if len(calls) >= 2:
-                cancel.set()
+                hand_back.set()
             last = event
         return last.run  # type: ignore[union-attr]
 
-    stopped = asyncio.run(cancel_after_two())
+    stopped = asyncio.run(hand_back_after_two())
     finished = Run.from_json(stopped.to_json(), graph).resume()
 
     assert finished.results["count-calls"]["result"] == ["a", "b", "c", "d"]
@@ -1379,15 +1379,17 @@ def test_an_again_that_fails_before_it_reaches_the_old_items_still_reuses_them_o
     ]
 
 
-def test_an_again_cancelled_before_the_node_runs_then_resumed_sends_only_the_new_mail():
+def test_an_again_handed_back_before_the_node_runs_then_resumed_sends_only_the_new_mail():
     graph, sent = _mails()
     first = graph.run({"items": ["ida", "bo"]})
     sent.clear()
-    cancel = AsyncioEvent()
-    cancel.set()
+    hand_back = AsyncioEvent()
+    hand_back.set()
 
-    stopped = _events(first.with_inputs({"items": ["ida", "bo", "al"]}), cancel=cancel)[-1].run
-    assert stopped.status == "cancelled"
+    stopped = _events(first.with_inputs({"items": ["ida", "bo", "al"]}), hand_back=hand_back)[
+        -1
+    ].run
+    assert stopped.status == "running"
     resumed = Run.from_json(stopped.to_json(), graph).resume()
 
     assert sent == ["al", "confirm sent al"] and resumed.results["confirm"]["result"] == [
@@ -1448,14 +1450,14 @@ def test_a_third_run_reuses_what_the_second_had_itself_reused():
     ]
 
 
-def test_again_cancelled_and_resumed_reuses_what_again_run_to_the_end_reuses():
+def test_again_handed_back_and_resumed_reuses_what_again_run_to_the_end_reuses():
     rng = Random(7)
     graph, sent = _mails()
     names = ["ida", "bo", "al", "eva", "kim"]
     items = ["ida", "bo"]
     run = graph.run({"items": items})
-    cancel = AsyncioEvent()
-    cancel.set()
+    hand_back = AsyncioEvent()
+    hand_back.set()
     for _ in range(20):
         edited = list(items)
         choice = rng.randrange(3)
@@ -1469,7 +1471,7 @@ def test_again_cancelled_and_resumed_reuses_what_again_run_to_the_end_reuses():
         direct = run.again({"items": edited})
         direct_calls = sorted(sent)
         sent.clear()
-        stopped = _events(run.with_inputs({"items": edited}), cancel=cancel)[-1].run
+        stopped = _events(run.with_inputs({"items": edited}), hand_back=hand_back)[-1].run
         through = Run.from_json(stopped.to_json(), graph).resume()
         assert sorted(sent) == direct_calls and through.results == direct.results
         run, items = direct, edited
@@ -1951,7 +1953,7 @@ def test_a_waiting_call_moves_with_its_item_and_is_not_asked_again():
     ]
 
 
-def test_a_waiting_call_moves_with_its_item_through_a_cancelled_again():
+def test_a_waiting_call_moves_with_its_item_through_an_again_handed_back():
     asked: list[str] = []
 
     @node(
@@ -1970,9 +1972,9 @@ def test_a_waiting_call_moves_with_its_item_through_a_cancelled_again():
         registry_of(_each, approve),
     )
     run = graph.run({"items": ["ida", "bo"]})
-    cancel = AsyncioEvent()
-    cancel.set()
-    stopped = _events(run.with_inputs({"items": ["eva", "ida", "bo"]}), cancel=cancel)[-1].run
+    hand_back = AsyncioEvent()
+    hand_back.set()
+    stopped = _events(run.with_inputs({"items": ["eva", "ida", "bo"]}), hand_back=hand_back)[-1].run
     asked.clear()
 
     resumed = Run.from_json(stopped.to_json(), graph).resume()
@@ -3133,12 +3135,14 @@ def test_a_forgotten_nodes_table_is_not_written_in_the_saved_run():
     assert "s" not in written["outcomes"] and "s" not in written.get("reusable", {})
 
 
-def test_identical_answered_items_keep_their_answers_across_a_cancelled_again_as_across_one_to_the_end():
+def test_identical_answered_items_keep_their_answers_across_an_again_handed_back_as_across_one_to_the_end():
     run = _answered(["bo", "bo", "al"], [True, False, True])
     direct = run.again({"items": ["eva", "bo", "bo", "al"]})
-    cancel = AsyncioEvent()
-    cancel.set()
-    stopped = _events(run.with_inputs({"items": ["eva", "bo", "bo", "al"]}), cancel=cancel)[-1].run
+    hand_back = AsyncioEvent()
+    hand_back.set()
+    stopped = _events(run.with_inputs({"items": ["eva", "bo", "bo", "al"]}), hand_back=hand_back)[
+        -1
+    ].run
 
     through = Run.from_json(stopped.to_json(), run.graph).resume()
 

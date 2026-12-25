@@ -20,7 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
-from tests.test_core.sentences import gives_its_sentence, wrong_fills
+from tests.test_core.sentences import filled, wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -28,18 +28,15 @@ _TEMPLATE = (_PACKAGE / "about" / "problems.md").read_text()
 #: The kinds whose message has no fix of its own. A node's failure, and a hook's ``NodeError``, use the developer's own
 #: words. An outside failure has nothing a person can act on. And an answer's ``reason`` is pydantic's account of what
 #: is wrong with it.
-_NO_FIX = {"node_error", "compute_hook_failed", "external_failed", "invalid_answer"}
+_NO_FIX = {
+    "node_error",
+    "compute_hook_failed",
+    "external_failed",
+    "invalid_answer",
+    "invalid_answer_to_question",
+}
 #: The kinds whose message is the one the node gave its ``NodeError``. So an example's message isn't the kind's own.
 _MESSAGE_IS_THE_NODES = {"node_error"}
-#: The kinds with more than one wording, picked by a key that may be left out or by a value. Their sentence is one of
-#: them, and their docstring gives each.
-_SEVERAL_WORDINGS = {
-    "type_not_named",
-    "invalid_answer",
-    "invalid_record",
-    "run_not_complete",
-    "branches_from_different_loops",
-}
 
 
 def test_every_message_says_what_to_do() -> None:
@@ -103,19 +100,69 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
 ) -> None:
     """A host fills a kind's sentence from ``ctx`` as the reference says, and gets conductor's message.
 
-    A kind with several wordings says so in its docstring, which the problems page prints, and its sentence is the
-    wording with no key that may be left out. A node's failure has the node's own message.
+    That holds for every value of ``ctx``, so a kind has one wording. A node's own failure isn't made by a kind: it has
+    the node's message, and ``node_error``'s sentence is a fallback.
     """
     monkeypatch.chdir(tmp_path)
     made = run_problem_example(kind.code).made
 
     if kind.code in _MESSAGE_IS_THE_NODES:
         assert kind.sentence == kind().msg
-    elif kind.code in _SEVERAL_WORDINGS:
-        assert "wording" in (kind.__doc__ or "")
-        assert all(gives_its_sentence(kind, problem) for problem in made)
     else:
         assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        Problem(
+            type="invalid_answer",
+            loc=("plan",),
+            msg="That isn't a valid answer to 'hours': Input should be a valid integer.",
+            ctx={
+                "waiting_id": "plan~1",
+                "question": "hours",
+                "reason": "Input should be a valid integer",
+                "errors": [],
+            },
+        ),
+        Problem(
+            type="invalid_record",
+            loc=("record", "nodes", "a"),
+            msg="This isn't a valid graph record. At 'nodes.a': It is given twice. Fix make_graph's arguments.",
+            ctx={
+                "where": "nodes.a",
+                "reason": "It is given twice",
+                "errors": [],
+                "written_by": "make_graph's arguments",
+            },
+        ),
+        Problem(
+            type="run_not_complete",
+            loc=("outputs",),
+            msg="The run is failed, so it has no outputs yet. run.results has the outputs so far. No paper.",
+            ctx={"status": "failed", "reason": "No paper."},
+        ),
+        Problem(
+            type="branches_from_different_loops",
+            loc=("u", "text"),
+            msg="'text' has edges from branches inside different loops: a.result, none (not in a loop). One call can "
+            "never get a value from both. Collect the inner loop first, or wire 'text' from one branch only.",
+            ctx={"node_id": "u", "input": "text", "series": ["a.result", None]},
+        ),
+    ],
+    ids=lambda saved: saved.type,
+)
+def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sentence_gives(
+    saved: Problem,
+) -> None:
+    """Conductor 2 made each of these. Its ``ctx`` fills the kind's sentence, which then says less, or something false.
+
+    The fill isn't the ``msg``, and that is how the reference tells a host to show the ``msg`` as it is.
+    """
+    [kind] = [kind for kind in PROBLEMS if kind.code == saved.type]
+
+    assert filled(kind.sentence, saved.ctx) != saved.msg
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

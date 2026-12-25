@@ -35,7 +35,7 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.graph import Graph, LimitsValidator
-from conductor._internal.problem import InvalidCallError, Problem, call_problems
+from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
 from .asked import Asked, asked_of
 from .blueprint import BlueprintFunctionNode, outcome_loc
@@ -56,6 +56,7 @@ from .results import outputs_of, results_of
 from .reuse import ReusableOutcomes
 from .scheduler import Scheduler
 from .state import (
+    RUN_ENDED_FOR_GOOD,
     Declined,
     EndedEarly,
     LastResume,
@@ -89,8 +90,8 @@ class NoneInputCall(ConductorModel):
 class Run[C]:
     """One run of a graph: its inputs and the outcome of every call so far.
 
-    A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_inputs``,
-    ``with_forgotten``, ``with_max_items``) returns a new ``Run`` with that change and calls no node; ``resume`` and
+    A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_cancel``,
+    ``with_inputs``, ``with_forgotten``, ``with_max_items``) returns a new ``Run`` with that change and calls no node; ``resume`` and
     ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep what they return:
     ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs`` can't be changed.
     ``to_json`` saves all of it.
@@ -137,15 +138,16 @@ class Run[C]:
         """How the run stands, such as ``ready``, ``waiting`` or ``complete``.
 
         ``ready`` means a call is left to make, ``waiting`` that a call waits for a person, and ``complete`` that
-        every call has an outcome. A run that a ``resume()`` ended early says how: ``failed``, ``stopped``,
-        ``cancelled`` or ``timed_out``. A run a person ended with ``with_decline`` is ``declined``. A copy made while a
-        ``resume()`` is still going is ``running``. ``state.py`` has the whole rule.
+        every call has an outcome. A run that a ``resume()`` ended early says how: ``failed``, ``stopped`` or
+        ``timed_out``. A run ended for good before it was complete is ``cancelled``, or ``declined`` when a person ended
+        it with ``with_decline``. A copy made while a ``resume()`` is still going is ``running``. ``state.py`` has the
+        whole rule.
         """
         return status_of(self._outcomes, self._last_resume)[0]
 
     @property
     def cause(self) -> Problem | None:
-        """The problem that ended the run early or declined it, with its ``loc`` and code. ``None`` otherwise."""
+        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise."""
         return status_of(self._outcomes, self._last_resume)[1]
 
     # -- running ----------------------------------------------------------------
@@ -175,7 +177,8 @@ class Run[C]:
         """Calls every node that is ready, and returns a new run once it has to stop.
 
         It stops when the run is complete, waits for a person, fails, reaches its item limit or its ``timeout``, or
-        once ``cancel`` is set. A ``declined`` run has ended for good: it calls no node, and stays ``declined``.
+        once ``cancel`` is set. A ``cancelled`` or ``declined`` run has ended for good: it calls no node, and stays as it
+        is.
 
         The context isn't saved with a run, so pass it again on every call. Once ``timeout`` has passed, no new call
         starts. The calls already running on threads are waited for, up to their ``attempt_timeout``, and their
@@ -194,14 +197,15 @@ class Run[C]:
             timeout: The seconds after which no new call starts. ``None`` means no limit.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
             cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, and the run
-                ends ``cancelled`` (provisional).
+                ends ``cancelled``, for good (provisional). To stop a run and go on with it later, use
+                ``stream(hand_back=)``.
 
         Returns:
             A new run, after those calls. The run you called it on is left as it was, so keep this one.
 
         Raises:
-            InvalidCallError: ``invalid_limit_seconds`` if ``timeout`` isn't a number of seconds above 0, and
-                ``invalid_limit`` if ``cancel`` isn't an event. ``invalid_context`` if ``context`` isn't an instance
+            InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
+                ``cancel`` isn't an event. ``invalid_context`` if ``context`` isn't an instance
                 of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
@@ -219,7 +223,7 @@ class Run[C]:
         timeout: float | None = None,
         only_costs_nothing: bool = False,
         cancel: AsyncioEvent | ThreadEvent | None = None,
-        hand_back: AsyncioEvent | None = None,
+        hand_back: AsyncioEvent | ThreadEvent | None = None,
         checkpoint_every: float | None = None,
     ) -> AsyncGenerator[Event]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
@@ -233,15 +237,16 @@ class Run[C]:
 
         It can also stop in three ways a host controls:
 
-        - Set ``cancel`` to stop before the next call. The calls already made finish, and the ``RunEnd`` carries
-          them, so read on to it. Leaving the loop early stops the run too, once the generator is closed. Python only
-          closes an async generator when it is garbage collected, so close it yourself:
+        - Set ``cancel`` to end the run before the next call, for good. The calls already made finish, and the
+          ``RunEnd`` carries them, so read on to it. Leaving the loop early stops the calls too, once the generator is
+          closed. Python only closes an async generator when it is garbage collected, so close it yourself:
           ``async with contextlib.aclosing(run.stream()) as events:``, then loop over ``events``. But a closed stream
-          hands back no run, so a call that finishes after the close is lost, and a resume makes it again. A
-          ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
-        - Set ``hand_back`` to stop the same way but leave the run running. This is for a host that shuts down and lets
-          another process go on. The calls on threads are waited for and kept. The last event is then a
-          ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it wins.
+          hands back no run, so a call that finishes after the close is lost, and resuming the last run you have makes
+          it again. A ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
+        - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
+          process. A host that shuts down does this. The calls on threads are waited for and kept. The last event is
+          then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
+          wins.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often while calls return, and one
           more when the stream stops with calls still on threads. If the process dies, a host that saves each
           checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
@@ -250,9 +255,9 @@ class Run[C]:
           is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:
-            InvalidCallError: Whatever ``resume`` raises, ``invalid_limit_seconds`` if ``checkpoint_every`` isn't a
-                number of seconds of 0 or more, and ``invalid_limit`` if ``hand_back`` isn't an ``asyncio.Event``.
-                All are raised at this call, before any event.
+            InvalidCallError: Whatever ``resume`` raises, ``invalid_limit`` if ``checkpoint_every`` isn't a
+                number of seconds of 0 or more, or ``hand_back`` isn't an ``asyncio.Event``
+                or a ``threading.Event``. All are raised at this call, before any event.
         """
         limits = LimitsValidator()(
             {
@@ -325,7 +330,7 @@ class Run[C]:
                         return False
                     saved = dataclasses.replace(
                         self,
-                        _outcomes=outcomes.copy(),
+                        _outcomes=_left_by(stopped, outcomes),
                         _reusable=reusable.copy(),
                         _last_resume="running" if stopped is None else stopped,
                         _complete_nodes=frozenset(
@@ -336,8 +341,8 @@ class Run[C]:
                     return True
 
         stopped: LastResume
-        if self.status == "declined":
-            # A person ended the run for good, so no node is called and it stays declined.
+        if isinstance(self._last_resume, EndedEarly) and self._last_resume.for_good:
+            # The run was cancelled or declined, so no node is called and it stays so.
             stopped = self._last_resume
         else:
             stopped = Scheduler(
@@ -360,7 +365,7 @@ class Run[C]:
         reusable.drop(complete)
         run = dataclasses.replace(
             self,
-            _outcomes=outcomes.copy(),
+            _outcomes=_left_by(stopped, outcomes),
             _reusable=reusable,
             _last_resume=stopped,
             _complete_nodes=complete,
@@ -398,8 +403,8 @@ class Run[C]:
         ``run.with_answers(waiting, value)`` answers one call, and ``run.with_answers({waiting_id: value, ...})``
         answers several. Each answer is checked against the questions its call asked (``AnswerValidator`` has the
         rules). An answer becomes the call's outputs, and the call's outcome becomes ``Done``. The next ``resume``
-        then calls the nodes that read those outputs. A run that ended early, even a cancelled one, takes answers the
-        same way. A ``declined`` run waits on nothing, so every answer to it is ``not_waiting``. An empty mapping
+        then calls the nodes that read those outputs. A run that ended early takes answers the same way. A
+        ``cancelled`` or ``declined`` run waits on nothing, so every answer to it is ``not_waiting``. An empty mapping
         answers no call, so it changes nothing: the run is returned as it is.
 
         Args:
@@ -415,9 +420,10 @@ class Run[C]:
             TypeError: A call is named without its answer, or a mapping is given with one.
             InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such id in
                 ``ctx.errors``. Else every fault at once, and the run is left as it was. ``answer_given_twice`` for a call
-                answered twice in one ``with_answers``, and ``invalid_answer`` for an answer its question refuses. ``not_waiting`` for an id
-                that names no waiting call. ``answer_stale`` for an id whose call now asks another question, with
-                ``ctx.moved_to`` when that question now waits on another call.
+                answered twice in one ``with_answers``. ``invalid_answer`` for an answer its question refuses, or
+                ``invalid_answer_to_question`` for each question refused of a node that asks several. ``not_waiting``
+                for an id that names no waiting call. ``answer_stale`` for an id whose call now asks another
+                question, with ``ctx.moved_to`` when that question now waits on another call.
         """
         match waiting, value:
             case Mapping(), ():
@@ -465,7 +471,7 @@ class Run[C]:
             answered[(node, item_indexes)] = Done(read, fingerprint=found.fingerprint, asked=found)
         if problems:
             raise InvalidCallError(problems)
-        # A cancel or a timeout is dropped only once a call is answered after it.
+        # A timeout is dropped only once a call is answered after it.
         if not answered:
             return self
         return dataclasses.replace(
@@ -509,13 +515,11 @@ class Run[C]:
             waiting_id, parts[waiting_id], cache(lambda: self.status)
         )
         reason = decline_reason_validator(loc=loc, waiting_id=waiting_id)(reason)
-        # Nothing waits on a run that has ended: the declined question and every other one lose their outcome. The
-        # declined one is kept where the run says how it ended, for run.asked; with no outcome, nothing reads it as
-        # waiting, and again() calls its node afresh.
-        asked = [(node, item_indexes) for node, item_indexes, _ in self._outcomes.calls(Unanswered)]
+        # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
+        # ended, for run.asked.
         return dataclasses.replace(
             self,
-            _outcomes=self._outcomes.replacing(removing=asked),
+            _outcomes=self._outcomes.without_waiting(),
             _last_resume=EndedEarly(
                 status="declined",
                 declined=Declined(
@@ -525,6 +529,27 @@ class Run[C]:
                     reason,
                 ),
             ),
+        )
+
+    def with_cancel(self) -> Run[C]:
+        """Returns a new run that the host cancelled, and so ended for good. No node is called.
+
+        The run is ``cancelled``, with ``run_cancelled`` as its ``cause``, as one a ``resume(cancel=)`` ended. It is for
+        a run no ``resume()`` is going on with, such as one that waits for a person. Every call made before keeps its
+        outcome, and nothing waits any more, as in a run ``with_decline`` ended. A run that has already ended for good,
+        ``complete``, ``cancelled`` or ``declined``, has nothing to cancel, and is returned as it is.
+
+        It is provisional.
+
+        Returns:
+            A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
+        """
+        if self.status in RUN_ENDED_FOR_GOOD:
+            return self
+        return dataclasses.replace(
+            self,
+            _outcomes=self._outcomes.without_waiting(),
+            _last_resume=EndedEarly(status="cancelled", cause=run_problems.run_cancelled()),
         )
 
     @staticmethod
@@ -801,9 +826,14 @@ class Run[C]:
         """
         status, cause = status_of(self._outcomes, self._last_resume)
         if status != "complete":
-            reason = cause.msg if cause is not None else ""
             raise InvalidCallError(
-                [call_problems.run_not_complete("outputs", status=status, reason=reason)]
+                [
+                    call_problems.run_not_complete("outputs", status=status)
+                    if cause is None
+                    else call_problems.run_not_complete_ended(
+                        "outputs", status=status, reason=cause.msg
+                    )
+                ]
             )
         return outputs_of(self.graph, self._outcomes)
 
@@ -814,8 +844,8 @@ class Run[C]:
         columns, ``inf`` and ``nan`` as text, and a host's own type by its own schema.
 
         Raises:
-            InvalidCallError: ``run_not_complete`` if the run isn't complete. ``run_unwritable``, naming the output,
-                if a value can't be written as JSON.
+            InvalidCallError: ``run_not_complete`` or ``run_not_complete_ended`` if the run isn't complete.
+                ``run_unwritable``, naming the output, if a value can't be written as JSON.
         """
         return outputs_to_json(self)
 
@@ -863,6 +893,13 @@ class Run[C]:
             InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
         """
         return run_to_json(self)
+
+
+def _left_by(stopped: LastResume, outcomes: RunOutcomes) -> RunOutcomes:
+    """Returns a copy of ``outcomes`` as a run that stopped so keeps them: nothing waits in one that ended for good."""
+    if isinstance(stopped, EndedEarly) and stopped.for_good:
+        return outcomes.without_waiting()
+    return outcomes.copy()
 
 
 def make_run[C](

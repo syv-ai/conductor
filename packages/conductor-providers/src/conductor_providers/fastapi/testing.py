@@ -46,7 +46,11 @@ from conductor.events import NodeComplete, RunEnd, RunStart
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
-from conductor_providers.fastapi.state import RunOutcome, RunState, RunView
+from conductor_providers.fastapi.state import (
+    RunOutcome,
+    RunState,
+    RunView,
+)
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
     HELD,
@@ -105,16 +109,19 @@ def _node_complete(node: str) -> str:
     return NodeComplete(loc=(node,), count=count).model_dump_json()
 
 
-#: The state of a run a cancel ended at once, as ``HostWrites.cancel`` writes one no worker holds.
-_CANCELLED = RunState.new().cancelled_at_once(None)
+#: What the row of a check's run takes once a cancel ends it at once, as ``HostWrites.cancel`` writes one no worker holds.
+_CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None)
 
 #: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
-_CANCELLED_END = RunEnd(status=_CANCELLED.status, cause=_CANCELLED.cause).model_dump_json()
+_CANCELLED_END = RunEnd(
+    status=_CANCELLED.state.status, cause=_CANCELLED.state.cause
+).model_dump_json()
 
 
 def _cancel(rev: int) -> RunWrite:
-    """The write, at ``rev``, that ends a run no worker holds cancelled at once, with its ``run_end``."""
-    return RunWrite(rev, run_write(rev, state=_CANCELLED).changes, _CANCELLED_END)
+    """The write, at ``rev``, that ends a check's run cancelled at once, with its ``run_end``, as
+    ``HostWrites.cancel`` writes a run no worker holds."""
+    return run_write(rev, state=_CANCELLED.state, outcome=_CANCELLED.outcome)
 
 
 def _new_run(
@@ -132,7 +139,8 @@ def _new_run(
         lease_until: Until when the owner's lease holds.
         text: The run's input.
     """
-    run, state = _echoing(text), RunState.new()
+    run = _echoing(text)
+    state = RunState.new(run.progress)
     written = run_write(
         0,
         state=state,
@@ -153,10 +161,11 @@ def _as_json_value(text: str) -> str:
     """The JSON value ``text`` reads as, written one fixed way (keys sorted, no spaces); text that isn't JSON as itself.
 
     So ``'{"b": 1, "a": 2.0}'`` and the same object read back from a ``jsonb`` column both give ``'{"a":2.0,"b":1}'``.
+    A column a store lost comes back as ``None``, whatever ``StoredRun`` says, and is given back too.
     """
     try:
         return json.dumps(json.loads(text), sort_keys=True, separators=(",", ":"))
-    except ValueError:
+    except (TypeError, ValueError):
         return text
 
 
@@ -223,9 +232,9 @@ def _not_kept(gave: str, columns: list[str]) -> str:
         columns: The columns not as written.
     """
     return (
-        f"{gave} a run whose {', '.join(columns)} are not what was written; keep every column as written (metadata "
-        "may be built from columns of your own, if it reads back as the same JSON value create was given), and add "
-        "one to rev on each update"
+        f"{gave} a run whose {', '.join(columns)} are not what was written; keep every column as written, and a "
+        "column an update doesn't give as it was (metadata may be built from columns of your own, if it reads back "
+        "as the same JSON value create was given), and add one to rev on each update"
     )
 
 
@@ -295,23 +304,25 @@ async def _created_runs_are_kept(store: RunStore, metadata: _Metadata) -> list[s
 
 async def _updates_are_compared_and_set(store: RunStore, metadata: _Metadata) -> list[str]:
     """``update`` writes every column it is given, at the run's ``rev``, and moves the ``rev`` on by one. It leaves the
-    other columns and the other runs alone, and refuses an older ``rev``. Of several updates sent at once at one
-    ``rev``, from tasks of their own, it lets exactly one through, and raises for none."""
+    other columns and the other runs alone, such as the ``outcome`` at a checkpoint that gives none, and refuses an
+    older ``rev``. Of several updates sent at once at one ``rev``, from tasks of their own, it lets exactly one through,
+    and raises for none."""
     created = [_new_run(metadata, owner="worker-a", lease_until=12.5) for _ in range(2)]
     for each in created:
         await guarded("create", store.create(each))
     # each as get gives it, so a column create didn't keep is the check of create's to report
     read = [await guarded("get", store.get(each.id)) for each in created]
     run, beside = [found or each for found, each in zip(read, created, strict=True)]
-    ended = _echoing("ü" * 200_000)
+    checkpoint, ended = _echoing("ö").resume(), _echoing("ü" * 200_000)
     # each write as a function of the rev it is made at
     writes: tuple[Callable[[int], RunWrite], ...] = (
+        # a checkpoint where nothing new waits: the row keeps its outcome
+        lambda rev: run_write(
+            rev, state=RunState.new(checkpoint.progress), run=checkpoint.to_json()
+        ),
         # a run a cancel ends, as the worker writes it, with its run_end
         lambda rev: run_write(
-            rev,
-            state=_CANCELLED,
-            run=ended.to_json(),
-            outcome=RunOutcome.of(ended, _CANCELLED.status),
+            rev, state=_CANCELLED.state, run=ended.to_json(), outcome=_CANCELLED.outcome
         ),
         lambda rev: run_write(rev, lease=("worker-b", 7.75)),
     )
@@ -643,7 +654,9 @@ async def _writes_land_at_the_rows_rev(
     # each write as a function of the rev it is made at
     writes: tuple[Callable[[int], RunWrite], ...] = (
         # a run written held: no owner and no lease at all
-        lambda rev: run_write(rev, state=RunState.new(), run=held.to_json(), lease=HELD),
+        lambda rev: run_write(
+            rev, state=RunState.new(held.progress), run=held.to_json(), lease=HELD
+        ),
         # an admit: a lease already out
         lambda rev: run_write(rev, lease=ANY_WORKER),
     )

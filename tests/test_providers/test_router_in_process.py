@@ -7,13 +7,11 @@ What the worker itself does is tested in ``test_worker.py``.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from threading import Event
 from typing import Annotated, Any
 
 import pytest
@@ -21,7 +19,6 @@ import pytest
 httpx = pytest.importorskip("httpx")
 
 from conductor import (  # noqa: E402
-    Ask,
     Context,
     Graph,
     GraphRecord,
@@ -277,7 +274,10 @@ async def test_a_typed_metadata_model_is_what_nodes_for_and_context_get_on_every
     )
     await store.create(left)
     worker: Worker[_Member, _Member] = Worker(
-        store, metadata_type=_Member, nodes_for=nodes_of, context=lambda member, stop: member
+        store,
+        metadata_type=_Member,
+        nodes_for=nodes_of,
+        context=lambda run_id, member, stop: member,
     )
     async with worker.serving():  # takes over the run a dead worker left
         assert (await store.ended("left")).outputs == {"result": "bo"}
@@ -419,6 +419,49 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
         assert (await store.ended(run_id)).status == "cancelled"
         assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "cancelled")
 
+        # ended for good, so a resume is refused; a new run made from it goes on from its calls
+        final = await client.post(f"/runs/{run_id}/resume")
+        assert (final.status_code, [p["type"] for p in final.json()["detail"]]) == (
+            409,
+            ["run_not_resumable"],
+        )
+        again = await client.post(f"/runs/{run_id}/again", json={})
+        assert _status(again) == (202, "running")
+        run_id = again.json()["id"]
+        waiting = await store.ended(run_id)
+        assert (await client.get(f"/runs/{run_id}")).json() == waiting.model_dump(mode="json")
+        # a waiting run ends at once: the cancel answers with it cancelled, its cause keeping the reason
+        timed_out = {"reason": "The run's time ran out"}
+        assert _status(await client.post(f"/runs/{run_id}/cancel", json=timed_out)) == (
+            200,
+            "cancelled",
+        )
+        view = (await client.get(f"/runs/{run_id}")).json()
+        assert (view["status"], view["cause"]["type"], view["cause"]["ctx"], view["waiting"]) == (
+            "cancelled",
+            "run_cancelled",
+            timed_out,
+            [],
+        )
+        nothing = await client.post(f"/runs/{run_id}/answers", json={})  # changes nothing
+        assert _status(nothing) == (202, "cancelled")
+
+
+async def test_a_resume_refuses_an_item_limit_that_isnt_a_whole_number_of_one_or_more() -> None:
+    registry, graph, gate, inputs, _ = asking(items=True)
+    gate.set()
+    store = MemoryStore()
+    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, max_items=1)
+    app = FastAPI()
+    app.include_router(run_router(worker, metadata=_metadata, run_filter=_own_runs))
+
+    async with _serving(app) as client:
+        started = await client.post(
+            "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
+        )
+        run_id = started.json()["id"]
+        assert (await store.ended(run_id)).status == "stopped"
+
         below_one = await client.post(f"/runs/{run_id}/resume", json={"max_items": 0})
         assert below_one.status_code == 422
         assert [
@@ -450,44 +493,20 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
                 refused.status_code,
                 [problem["type"] for problem in refused.json()["detail"]],
             ) == (422, ["int_type"])
-        assert (await client.get(f"/runs/{run_id}")).json()["status"] == "cancelled"
+        assert (await client.get(f"/runs/{run_id}")).json()["status"] == "stopped"
         assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "running")
 
-        waiting = await store.ended(run_id)
-        assert (await client.get(f"/runs/{run_id}")).json() == waiting.model_dump(mode="json")
-        # a waiting run ends at once: the cancel answers with it cancelled, its cause keeping the reason
-        timed_out = {"reason": "The run's time ran out"}
-        assert _status(await client.post(f"/runs/{run_id}/cancel", json=timed_out)) == (
-            200,
-            "cancelled",
-        )
-        view = (await client.get(f"/runs/{run_id}")).json()
-        assert (view["status"], view["cause"]["type"], view["cause"]["ctx"], view["waiting"]) == (
-            "cancelled",
-            "run_cancelled",
-            timed_out,
-            waiting.model_dump(mode="json")["waiting"],
-        )
-        answered = await client.post(f"/runs/{run_id}/answers", json={waiting_id: True})
-        assert _status(answered) == (202, "running")
-        assert (await store.ended(run_id)).outputs == {"busy": "x", "after": True}
-        nothing = await client.post(f"/runs/{run_id}/answers", json={})  # changes nothing
-        assert _status(nothing) == (202, "complete")
 
-
-async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason_that_is_there() -> (
-    None
-):
-    """``POST /cancel`` reads no more of its body than a ``reason`` key of a JSON object, so every request a route
-    with no body took still cancels: no body, JSON ``null``, a list, other keys, text that isn't JSON, JSON nested
-    too deep to read, another content type. A ``reason`` that is there is checked by the worker, so one of the wrong type and one JSON can't
-    write are refused alike, in the name of ``cancel``, and the run is left as it was."""
+async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at_all() -> None:
+    """Both bodies may be left out, and both routes refuse any other body alike: JSON ``null``, a value that isn't an
+    object, a key the body doesn't have, and text that isn't JSON or doesn't say it is. A refused cancel leaves the run
+    as it was."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
     app = FastAPI()
-    app.include_router(run_router(worker, metadata=_metadata, run_filter=_own_runs))
+    app.include_router(run_router(worker, metadata=_metadata, run_filter=_own_runs, start=False))
     as_json = {"content-type": "application/json"}
 
     async def held() -> str:
@@ -496,46 +515,44 @@ async def test_a_cancel_takes_every_body_it_took_before_and_checks_only_a_reason
         )
         return created.id
 
-    no_reason: list[dict[str, Any]] = [
-        {},
-        {"content": b"null", "headers": as_json},
-        {"json": {}},
-        {"json": {"reason": None}},
-        {"json": ["x"]},
-        {"json": {"other": 1}},
-        {"content": b"{not json", "headers": as_json},
-        {"content": b"stop", "headers": {"content-type": "text/plain"}},
-        # nested deeper than Python's JSON reader goes
-        {"content": b"[" * 200_000 + b"]" * 200_000, "headers": as_json},
+    def refusal(answer: Any) -> tuple[int, list[tuple[str, list[str | int]]]]:
+        return answer.status_code, [(p["type"], p["loc"]) for p in answer.json()["detail"]]
+
+    refused: list[tuple[dict[str, Any], str, list[str | int]]] = [
+        ({"content": b"null", "headers": as_json}, "model_attributes_type", ["body"]),
+        ({"json": ["x"]}, "model_attributes_type", ["body"]),
+        ({"json": "stop"}, "model_attributes_type", ["body"]),
+        ({"json": {"other": 1}}, "extra_forbidden", ["body", "other"]),
+        ({"content": b"{not json", "headers": as_json}, "json_invalid", ["body", 1]),
+        (
+            {"content": b"stop", "headers": {"content-type": "text/plain"}},
+            "model_attributes_type",
+            ["body"],
+        ),
     ]
     async with _serving(app) as client:
-        for request in no_reason:
+        for request, code, loc in refused:
+            run_id = await held()
+            for route in ("cancel", "resume"):
+                answer = await client.post(f"/runs/{run_id}/{route}", **request)
+                assert refusal(answer) == (422, [(code, loc)]), (route, request)
+            assert (await worker.read(run_id, allows=_every_run())).status == "running"
+
+        for body, code, loc in (
+            (b'{"reason": 3}', "string_type", ["body", "reason"]),
+            (b'{"reason": ["x"]}', "string_type", ["body", "reason"]),
+            # text, but none JSON can write: the worker refuses it
+            (b'{"reason": "\\ud800"}', "invalid_argument", ["reason"]),
+        ):
+            run_id = await held()
+            answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
+            assert refusal(answer) == (422, [(code, loc)])
+            assert (await worker.read(run_id, allows=_every_run())).status == "running"
+
+        for request in ({}, {"json": {}}, {"json": {"reason": None}}):
             cancelled = await client.post(f"/runs/{await held()}/cancel", **request)
             assert _status(cancelled) == (200, "cancelled"), request
             assert cancelled.json()["cause"]["ctx"] == {}, request
-
-        refused = []
-        for body in (b'{"reason": 3}', b'{"reason": "\\ud800"}', b'{"reason": ["x"]}'):
-            run_id = await held()
-            answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
-            assert answer.status_code == 422
-            refused.append(
-                [
-                    (
-                        p["type"],
-                        p["loc"],
-                        p["ctx"]["function"],
-                        [e["type"] for e in p["ctx"]["errors"]],
-                    )
-                    for p in answer.json()["detail"]
-                ]
-            )
-            assert (await worker.read(run_id, allows=_every_run())).status == "running"
-        assert refused == [
-            [("invalid_argument", ["reason"], "cancel", ["string_type"])],
-            [("invalid_argument", ["reason"], "cancel", ["no_json_form"])],
-            [("invalid_argument", ["reason"], "cancel", ["string_type"])],
-        ]
 
 
 async def test_a_view_shows_no_queued_answer_nor_a_cancel_asked() -> None:
@@ -638,51 +655,44 @@ async def test_a_decline_body_is_the_waiting_id_and_the_reason_and_nothing_else(
     assert (await store.view(run_id)).status == "waiting"
 
 
-async def test_an_answer_to_a_question_that_waits_in_a_cancelled_run_starts_the_next_resume_call() -> (
-    None
-):
-    registry, asked, gate = NodeRegistry(), Event(), Event()
-
-    @registry.node("busy", title="Busy", description="For a test.")
-    def busy(text: str) -> str:
-        gate.wait(5)
-        return text
-
-    @registry.node("approve", title="Approve", description="For a test.", asks=True)
-    def approve(question: str) -> bool:
-        asked.set()
-        raise Ask("Go on?")
-
-    @registry.node("then", title="Then", description="For a test.")
-    def then(text: str) -> str:
-        return text.upper()
-
-    graph = make_graph(
-        approve,
-        busy,
-        then,
-        edges=[("busy.result", "then.text")],
-        outputs={"then": "then.result", "approve": "approve.result"},
-    ).model_dump(mode="json")
+@pytest.mark.parametrize(
+    ("end", "status"),
+    [("cancel", "cancelled"), ("declines", "declined")],
+)
+async def test_the_routes_refuse_an_answer_a_decline_and_a_resume_to_a_run_cancelled_or_declined_alike(
+    end: str, status: str
+) -> None:
+    """A run that was cancelled and one a person declined have both ended for good, so each route refuses both with
+    the same status and code: 422 ``not_waiting`` for a reply, 409 ``run_not_resumable`` for a resume."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
     store = MemoryStore()
-
     async with _serving(_app(store=store, registry=lambda _: registry)) as client:
-        run_id = (
-            await client.post(
-                "/runs", json={"graph": graph, "inputs": {"text": "x", "question": "y"}}
-            )
-        ).json()["id"]
-        await asyncio.to_thread(asked.wait, 5)
-        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "running")
-        gate.set()
-        cancelled = await store.ended(run_id)
-        assert (cancelled.status, len(cancelled.waiting)) == ("cancelled", 1)
-
-        answered = await client.post(
-            f"/runs/{run_id}/answers", json={cancelled.waiting[0].id: True}
+        started = await client.post(
+            "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
         )
-        assert _status(answered) == (202, "running")
-        assert (await store.ended(run_id)).outputs == {"then": "X", "approve": True}
+        run_id = started.json()["id"]
+        await store.ended(run_id)
+        body = {"waiting_id": waiting_id} if end == "declines" else {}
+        ended = await client.post(f"/runs/{run_id}/{end}", json=body)
+        assert (ended.json()["status"], ended.json()["waiting"]) == (status, [])
+
+        refused = [
+            await client.post(f"/runs/{run_id}/{route}", json=body)
+            for route, body in (
+                ("answers", {waiting_id: True}),
+                ("declines", {"waiting_id": waiting_id}),
+                ("resume", {}),
+            )
+        ]
+    assert [
+        (answer.status_code, [(p["type"], p["ctx"]["status"]) for p in answer.json()["detail"]])
+        for answer in refused
+    ] == [
+        (422, [("not_waiting", status)]),
+        (422, [("not_waiting", status)]),
+        (409, [("run_not_resumable", status)]),
+    ]
 
 
 async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code() -> None:
@@ -711,7 +721,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
             assert _status(queued) == (202, "running")
         assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "running")
         raised = await client.post(f"/runs/{run_id}/resume", json={"max_items": 5})
-        assert refusal(raised) == (409, [("run_not_resumable", {"status": "running"})])
+        assert refusal(raised) == (409, [("new_item_limit_while_running", {})])
         gate.set()
         assert (await store.ended(run_id)).status == "complete"
         late = await client.post(f"/runs/{run_id}/answers", json={waiting_id: True})
@@ -1100,9 +1110,12 @@ def test_the_schema_names_each_operation_and_body_as_a_generated_client_reads_th
     assert "Resume" in schema["components"]["schemas"] and not [
         name for name in schema["components"]["schemas"] if name.startswith("Body_")
     ]
-    assert operations["post", "/runs/{run_id}/resume"]["requestBody"]["content"][
-        "application/json"
-    ]["schema"] == {"$ref": "#/components/schemas/Resume", "default": {}}
+    for route, body in (("resume", "Resume"), ("cancel", "Cancel")):
+        declared = operations["post", f"/runs/{{run_id}}/{route}"]["requestBody"]
+        assert declared["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{body}",
+            "default": {},
+        }
     for key in [
         ("post", "/runs/{run_id}/answers"),
         ("post", "/runs/{run_id}/again"),

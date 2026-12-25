@@ -79,8 +79,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
    was left. If a call before it waits on a person's answer upstream, it waits for that answer too.
 
 4. **Stopping, the item limit and checkpoints.** The first call that fails ends the run as ``failed``. The
-   exception is a run that was cancelled by the time the failure comes back. A node can be told of a cancel, and
-   it stops by raising. So the run ends ``cancelled``, and the failed call is made again on resume.
+   exception is a run the host has asked to stop by the time the failure comes back. A run handed back stays handed
+   back, and the call is made again when the run goes on. A cancelled run ends ``cancelled``, unless the call ran past
+   its ``attempt_timeout`` (``_fail`` says why).
 
    ``stop`` reports a cancel, a hand back, or the run's ``timeout``. The first time it says to stop, the run ends
    with the state it gives, even if it says otherwise later. A series with more items than ``max_items`` ends the
@@ -473,6 +474,18 @@ class Scheduler:
             if timer.kind == "retry":
                 self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
 
+    def _end_early(self, ending: EndedEarly) -> None:
+        """Ends the run as ``ending``, for what a call did, unless the host asked the run to stop by then. Then it stops
+        as the host asked, ``cancelled`` or handed back.
+
+        So a run whose cancel is set never ends in a way a ``resume()`` goes on from. The run's own ``timeout`` doesn't
+        count as asked: no node is told that it passed, so what a call did then stands.
+        """
+        asked = self.stop() if self.stop is not None else None
+        if asked is None or (asked != "running" and not asked.for_good):
+            asked = ending
+        self.end(asked)
+
     @property
     def going(self) -> bool:
         """Whether calls are still being started, which is until ``end`` is called."""
@@ -585,23 +598,24 @@ class Scheduler:
             self._make_downstream_ready(node, item_indexes)
 
     def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
-        """A call of ``node`` failed. The first failure ends the run, and any later one changes nothing.
+        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``.
 
-        The run usually ends as ``failed``. But if it was cancelled by then, it ends ``cancelled``. That's because a
-        node can be told of a cancel: a host can put its cancel event in the context. A node that stops a slow call
-        when told does so by raising, so its failure is the cancel's doing.
+        The first failure ends the run as ``failed``, unless the host asked it to stop by then (``_end_early``). How a
+        run ended stands, so a failure after it changes nothing.
 
-        A node is never told that the ``timeout`` passed, or that the run is being handed back. So a failure then is
-        the node's own, and the run ends ``failed``. Either way the call has no outcome, and a resume makes it again.
+        The listener hears of the failure that ends the run, and of every one in a run being handed back, since nothing
+        else says that those happened.
+
+        Args:
+            node: The node whose call failed.
+            cause: The problem it failed with.
         """
         if self.going:
-            asked = self.stop() if self.stop is not None else None
-            if isinstance(asked, EndedEarly) and asked.status == "cancelled":
-                self.end(asked)
-            else:
-                self.end(EndedEarly(status="failed", cause=cause))
-            if self.node_events is not None:
-                self.node_events.call_failed(node, cause)
+            self._end_early(EndedEarly(status="failed", cause=cause))
+        elif self.stopped != "running":
+            return
+        if self.node_events is not None:
+            self.node_events.call_failed(node, cause)
 
     def _make_downstream_ready(
         self, node: BlueprintFunctionNode, item_indexes: ItemIndexes
@@ -793,7 +807,8 @@ class Scheduler:
 
         ``stop`` isn't asked once the run has ended, so the first reason to stop is the one that counts. A cancel
         set after a call failed, or after a series went over the item limit, leaves the run ``failed`` or
-        ``stopped``. But a call that fails while a cancel is set ends the run ``cancelled`` (see ``_fail``).
+        ``stopped``. But a call that fails, or goes over the item limit, while a cancel or a hand back is set ends the
+        run as the host asked (``_end_early``).
 
         Returns:
             Whether the run has ended.
@@ -1036,10 +1051,7 @@ class Scheduler:
 
     def _time_out(self, attempt: _Attempt) -> None:
         """The ``attempt_timeout`` of ``attempt`` has run out. If the attempt is still the call's, the call fails
-        with the problem ``timeout``, which ends the run ``failed``.
-
-        It does so even when a cancel is asked, or ended the run already. A failure after a cancel is usually the
-        cancel's doing (see ``_fail``), but a timeout never is: the attempt's thread is abandoned, not stopped.
+        with the problem ``timeout``, and ``_fail`` says how that ends the run.
         """
         node, item_indexes = attempt.node, attempt.item_indexes
         if self.running.get((node, item_indexes)) is not attempt:
@@ -1053,14 +1065,7 @@ class Scheduler:
             "only an attempt whose node has an attempt_timeout has a deadline"
         )
         cause = run_problems.timeout(*outcome_loc(node, item_indexes), seconds=seconds)
-        if self.going:
-            self.end(EndedEarly(status="failed", cause=cause))
-        elif isinstance(self.stopped, EndedEarly) and self.stopped.status == "cancelled":
-            self.stopped = EndedEarly(status="failed", cause=cause)
-        else:  # the run ended for another reason first, and that stands
-            return
-        if self.node_events is not None:
-            self.node_events.call_failed(node, cause)
+        self._fail(node, cause)
 
     def _outcome(
         self, attempt: _Attempt, outputs: Any, error: BaseException | Problem | None
@@ -1199,8 +1204,8 @@ class Scheduler:
     ) -> bool:
         """Ends the run as ``stopped`` if a series in ``outcome`` that a loop runs over has too many items.
 
-        Too many is more than ``item_limit``. The run ends with the problem ``item_limit``, unless ``end`` was
-        called before. In that case the first cause stays.
+        Too many is more than ``item_limit``. The run ends with the problem ``item_limit``, unless the host asked it to
+        stop by then (``_end_early``). If ``end`` was called before, the first cause stays.
 
         The problem names the series the way the graph that has the loop names it. ``node.looped_outputs[output]``
         gives that name. It's usually the node and output themselves. But if the loop is outside a subgraph the
@@ -1215,7 +1220,7 @@ class Scheduler:
             if items > item_limit:
                 if self.going:
                     loc = outcome_loc(node, item_indexes)
-                    self.end(
+                    self._end_early(
                         EndedEarly(
                             status="stopped",
                             cause=run_problems.item_limit(

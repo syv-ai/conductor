@@ -1,4 +1,4 @@
-"""The three kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``, and the HTTP status of each.
+"""The kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``, and the HTTP status of each.
 
 Everything else a run or a call can go wrong with is conductor's own, in ``conductor.PROBLEMS``. The exceptions are
 a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole number, which FastAPI refuses with its
@@ -34,28 +34,30 @@ def no_such_run(*loc: str | int) -> str:
 
 @SERVING_PROBLEMS.problem
 def run_not_resumable(*, status: RunStatus) -> str:
-    """A resume was asked of a run that didn't end early or that a person's decline ended for good, or a new item
-    limit was given to a run that hasn't stopped.
+    """A resume was asked of a run that didn't end early, such as one that waits, or was cancelled or declined.
 
     A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. A ``running`` run is taken or
-    left as it is, but it is refused a new item limit, since it hasn't stopped.
-
-    It has two wordings. For a ``running`` run, the message reads "The run is running, and a new item limit is taken
-    only by a run that has stopped; give it again once the run stops at its limit." The kind's ``sentence`` is the
-    wording for any other status.
+    left as it is, but it is refused a new item limit (``new_item_limit_while_running``).
 
     Args:
         status: The run's status.
     """
-    if status == "running":
-        return (
-            "The run is running, and a new item limit is taken only by a run that has stopped; give it again once "
-            "the run stops at its limit."
-        )
     resumable = f"{', '.join(RUN_ENDED_EARLY[:-1])} or {RUN_ENDED_EARLY[-1]}"
     return (
         f"The run is {status}, and only a run that is {resumable} can be resumed; read the run to see what it "
         "needs."
+    )
+
+
+@SERVING_PROBLEMS.problem
+def new_item_limit_while_running() -> str:
+    """A resume of a ``running`` run gives a new item limit, which only a run that has stopped takes.
+
+    Without the new limit, the same resume is no error: the run goes on.
+    """
+    return (
+        "The run is running, and a new item limit is taken only by a run that has stopped; give it again once the "
+        "run stops at its limit."
     )
 
 
@@ -78,4 +80,8 @@ def raised_outside_a_node(*, error: str) -> str:
 
 #: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
 #: conductor's own among them, is a 422.
-STATUS: dict[str, int] = {"no_such_run": 404, "run_not_resumable": 409}
+STATUS: dict[str, int] = {
+    "no_such_run": 404,
+    "run_not_resumable": 409,
+    "new_item_limit_while_running": 409,
+}

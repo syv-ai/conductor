@@ -216,7 +216,7 @@ class NodeEvents:
     def call_failed(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed with ``cause``, and won't be retried.
 
-        The run then fails, or ends ``cancelled`` if it was cancelled by then.
+        The run then fails, or ends as the host asked if it had asked the run to stop by then.
         """
         self.emit(NodeFailed(loc=node.node_path, cause=cause))
 

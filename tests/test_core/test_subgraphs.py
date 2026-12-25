@@ -19,7 +19,7 @@ import threading
 import time
 from asyncio import Event
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -31,11 +31,14 @@ from conductor import (
     Ask,
     ExternalError,
     Graph,
+    GraphDescription,
     GraphInputRecord,
     GraphRecord,
     InvalidCallError,
+    NodeDefinition,
     NodeError,
     NodeRecord,
+    NodeRegistry,
     Param,
     Policy,
     PortDescription,
@@ -500,13 +503,13 @@ def in_one_graph(inner: str, splitter: str = "words"):
     return graph
 
 
-def stream(run, cancel_when=None, **options):
+def stream(run, hand_back_when=None, **options):
     async def go():
-        cancel, events = Event(), []
-        async for event in run.stream(cancel=cancel, **options):
+        hand_back, events = Event(), []
+        async for event in run.stream(hand_back=hand_back, **options):
             events.append(event)
-            if cancel_when is not None and cancel_when(event):
-                cancel.set()
+            if hand_back_when is not None and hand_back_when(event):
+                hand_back.set()
         return events
 
     return asyncio.run(go())
@@ -571,6 +574,189 @@ def test_a_subgraph_that_contains_itself_is_refused_at_the_node_that_closes_the_
     assert problems(compile_graph({"e": "self-a"})) == [
         ("subgraph_contains_itself", ("e", "x", "y"))
     ]
+
+
+def _nested(
+    levels: Sequence[Mapping[str, Mapping[str, str]]], *definitions: NodeDefinition
+) -> NodeRegistry[None]:
+    """A registry of ``definitions`` and a subgraph per name in each of ``levels``, whose nodes, by id, are given as
+    the ids of the definitions they use. Each takes the graph input ``text``."""
+    registry = registry_of(*definitions)
+    for level in levels:
+        for name, nodes in level.items():
+            record = {
+                "inputs": {"text": {}},
+                "nodes": {
+                    node_id: {"node": used, "inputs": {"text": {"graph_input": "text"}}}
+                    for node_id, used in nodes.items()
+                },
+                "outputs": {"result": {"node": next(iter(nodes)), "output": "result"}},
+            }
+            registry.add(subgraph(name, title=name, description="For a test.")(record))
+    return registry
+
+
+def _a_and_b(registry: NodeRegistry[None], a: str, b: str) -> Graph[None]:
+    """A graph of the nodes ``a`` and ``b``, which use the subgraphs with those ids."""
+    record = make_graph(
+        ("a", registry[a]),
+        ("b", registry[b]),
+        edges=[],
+        inputs={"text": ["a.text", "b.text"]},
+        outputs={"a": "a.result", "b": "b.result"},
+    )
+    return Graph.compile(record, registry)
+
+
+@node("question", title="Question", description="For a test.", asks=True)
+def question(text: str) -> str:
+    raise Ask("Go on?")
+
+
+def _counting(calls: list[str]) -> NodeDefinition:
+    """A node whose hook is called each time a record that uses it is compiled."""
+
+    def outputs(kind: str) -> dict[str, type]:
+        calls.append(kind)
+        return {"result": str}
+
+    @node("counted", title="Counted", description="For a test.", compute_outputs=outputs)
+    def counted(text: str, kind: str = "k") -> dict[str, str]:
+        return {"result": text}
+
+    return counted
+
+
+def test_a_subgraph_is_compiled_once_however_many_ways_lead_to_it():
+    """Each of eight levels has two subgraphs that both use both below, so 256 ways lead to the innermost one."""
+    calls: list[str] = []
+    levels = [{"left0": {"in": "counted"}, "right0": {"in": "counted"}}] + [
+        {
+            side: {"l": f"left{level - 1}", "r": f"right{level - 1}"}
+            for side in (f"left{level}", f"right{level}")
+        }
+        for level in range(1, 9)
+    ]
+    registry = _nested(levels, _counting(calls))
+    calls.clear()
+    graph = Graph.compile(make_graph(registry["left8"]), registry)
+
+    assert graph.problems == []
+    assert calls == ["k", "k"]
+
+
+def test_subgraphs_that_all_contain_each_other_are_each_compiled_once():
+    """Nine subgraphs that each name every one of them have a million ways round. Each node that leads back while
+    going through them once is a problem, so there is at most one per node."""
+    calls: list[str] = []
+    names = [f"g{i}" for i in range(9)]
+    level = {name: {"own": "counted"} | {f"to-{to}": to for to in names} for name in names}
+    registry = _nested([level], _counting(calls))
+    calls.clear()
+    graph = Graph.compile(make_graph(registry["g0"]), registry)
+
+    assert calls == ["k"] * 9
+    assert {p.type for p in graph.problems} == {"subgraph_contains_itself"}
+    assert len({p.loc for p in graph.problems}) == len(graph.problems) <= 81
+
+
+def test_each_node_lists_a_subgraphs_problems_once_at_the_first_place_that_uses_it():
+    """The broken subgraph is reached by four ways inside each node of the graph, and mended in one place."""
+    registry = _nested(
+        [
+            {"broken": {"gone": "nowhere", "fine": "upper"}},
+            {"left": {"x": "broken", "y": "broken"}, "right": {"z": "broken"}},
+            {"both": {"l": "left", "r": "right"}},
+        ],
+        upper,
+    )
+    graph = _a_and_b(registry, "both", "both")
+
+    assert problems(graph) == [
+        ("unknown_node", ("a", "l", "x", "gone")),
+        ("unknown_node", ("b", "l", "x", "gone")),
+    ]
+    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("b", "l", "x", "gone")]
+
+
+def test_two_circles_are_each_reported_at_the_node_that_closes_them():
+    registry = _nested(
+        [{"g0": {"p": "g1", "q": "g2"}, "g1": {"back": "g0"}, "g2": {"back": "g0", "on": "g1"}}],
+        upper,
+    )
+    graph = _a_and_b(registry, "g0", "g1")
+
+    assert [p.loc for p in graph.problems] == [
+        ("a", "p", "back"),
+        ("a", "q", "back"),
+        ("b", "back", "p"),
+        ("b", "back", "q", "back"),
+        ("b", "back", "q", "on"),
+    ]
+
+
+def _chain(subgraphs: int, *innermost: str) -> tuple[Graph[None], NodeRegistry[None]]:
+    """A graph with ``subgraphs`` subgraphs inside one another, each with ``upper`` beside the one it uses, and
+    ``innermost`` in the last."""
+    levels = [{"s1": {"in": "upper"} | {each: each for each in innermost}}]
+    levels += [{f"s{n}": {"in": f"s{n - 1}", "own": "upper"}} for n in range(2, subgraphs + 1)]
+    registry = _nested(levels, upper, question)
+    return Graph.compile(make_graph(registry[f"s{subgraphs}"]), registry), registry
+
+
+def _called_deep[T](calls: int, function: Callable[[], T]) -> T:
+    """Calls ``function`` from inside ``calls`` more calls, as a web server's middleware does."""
+    return function() if not calls else _called_deep(calls - 1, function)
+
+
+@pytest.mark.parametrize("subgraphs", [51, 1_500, 5_000])
+def test_a_graph_nested_too_deep_is_a_problem_on_the_node_that_adds_one_too_many(subgraphs: int):
+    """Compiling goes through the records one at a time, so no depth raises. The limit counts from the innermost
+    subgraph, so the subgraph with 50 inside it is refused wherever it is used."""
+    graph, registry = _chain(subgraphs)
+
+    (problem,) = graph.problems
+    assert problem.type == "subgraphs_nested_too_deep"
+    assert problem.loc == ("s" + str(subgraphs), *["in"] * (subgraphs - 51))
+    assert problem.ctx["node"] == "s51" and problem.ctx["limit"] == 50
+    assert len(graph.describe().nodes) == 1
+    assert Graph.compile(make_graph(registry["s50"]), registry).problems == []
+
+
+def test_a_long_circle_of_subgraphs_is_a_problem_and_never_raises():
+    names = [f"c{n}" for n in range(2_000)]
+    following = [*names[1:], names[0]]
+    registry = _nested([{name: {"on": after} for name, after in zip(names, following)}])
+
+    graph = Graph.compile(make_graph(registry["c0"]), registry)
+    assert [(p.type, len(p.loc)) for p in graph.problems] == [("subgraph_contains_itself", 2_001)]
+
+
+def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already():
+    """A host calls from inside a web server, so what is within the limit works with little of the stack left."""
+
+    def ask_everything() -> dict[str, Any]:
+        graph, registry = _chain(50, "question")
+        assert graph.problems == [] and graph.asks
+        assert len(graph.fingerprint) == 16
+        assert GraphRecord.model_validate_json(graph.record.model_dump_json()) == graph.record
+        assert GraphDescription.model_validate_json(graph.describe().model_dump_json())
+        assert len(registry.describe().nodes) == 52
+        assert list(graph.values_of(int, inputs={"text": "a"})) == []
+        waiting = Run.from_json(graph.run({"text": "a"}).to_json(), graph)
+        (call,) = waiting.waiting
+        run = waiting.with_answers({call.id: "yes"}).resume()
+        assert repr(run) and run.progress and run.results["s50"]
+        assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
+        asyncio.run(_streamed(graph))
+        return graph.run({"text": "a"}, previous=run.again()).outputs
+
+    assert _called_deep(600, ask_everything) == {"result": "A"}
+
+
+async def _streamed(graph: Graph[None]) -> None:
+    async for _ in graph.with_inputs({"text": "a"}).stream():
+        pass
 
 
 def test_a_subgraphs_new_version_may_contain_its_previous_version():
@@ -1179,19 +1365,19 @@ def test_an_inner_nodes_concurrency_limit_counts_its_calls_across_every_item_of_
     )
 
 
-def test_a_cancel_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_repeats_none():
+def test_a_hand_back_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_repeats_none():
     graph = inside_a_loop("fetch-inner")
     events = stream(
         graph.with_inputs({"text": "a b c d"}),
-        cancel_when=lambda e: isinstance(e, NodeStart) and e.loc == ("e", "f"),
+        hand_back_when=lambda e: isinstance(e, NodeStart) and e.loc == ("e", "f"),
     )
-    cancelled = events[-1].run
-    assert cancelled.status == "cancelled" and cancelled.cause.type == "run_cancelled"
+    left = events[-1].run
+    assert left.status == "running"
     assert (
         CALLS["fetch"] in (1, 2)
-    )  # the calls that had a thread when the cancel came. Those still waiting for a thread were dropped
-    assert cancelled.results["e"] == {"result": [None, None, None, None]}
-    resumed = Run.from_json(cancelled.to_json(), graph).resume()
+    )  # the calls that had a thread when the hand back came. Those still waiting for a thread were dropped
+    assert left.results["e"] == {"result": [None, None, None, None]}
+    resumed = Run.from_json(left.to_json(), graph).resume()
     assert resumed.status == "complete" and resumed.results["e"]["result"] == [
         "A?",
         "B?",

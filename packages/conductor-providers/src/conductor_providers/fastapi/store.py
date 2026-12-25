@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from types import MethodType
 from typing import Generic, Protocol, TypedDict
 
 from conductor import InvalidCallError, RunStatus
@@ -73,13 +74,15 @@ class StoredRun:
         run: ``run.to_json()``: the last checkpoint while the run is running, the whole run once it stops.
         status: ``running`` while a worker resumes the run or is to, else how the run was left. It is for the host's own
             queries: the router writes it in the same ``update`` as ``state``, from it, and reads only ``state``.
-        state: The run's status and what was asked of it while it was running, as JSON: its status and why it
-            ended early, the answers queued and refused, a cancel that was asked. Small however large the run is.
-        outcome: What a reader gets without loading the run, as JSON: what waits for a person, how far the run is
-            and, once the run is complete, its outputs. Written each time the run stops running, and with each
-            checkpoint while it runs.
+        state: Where the run is and what was asked of it while it was running, as JSON: its status and why it
+            ended early, how far it is, the answers queued and refused, a cancel that was asked. It grows with the
+            graph's nodes, by about 100 bytes each, and not with the run's calls or their values.
+        outcome: What waits for a person and, once the run is complete, its outputs, as JSON, so a reader gets them
+            without loading the run. Written each time the run stops running or takes an answer, and with a checkpoint
+            only when what waits may have changed. It can be megabytes.
         rev: Moved one on by every ``update``.
-        owner: The worker resuming it.
+        owner: Who resumes it: the id of one take, new each time a worker takes the run; ``None`` when no worker holds
+            it.
         lease_until: Until when the owner's lease holds, as seconds since the epoch; a time already past for a run
             handed back for any worker to go on with; ``None`` when the run is not running, and for a held run: one
             that is running, and that no worker takes until the host admits it.
@@ -101,7 +104,7 @@ class StoredRun:
 class RunRow(Generic[M]):
     """A run's row as the worker reads it: the ``StoredRun`` the host's store gave, with its JSON read into types.
 
-    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is small, and every
+    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is far smaller than the run, and every
     action on a run looks at it first. The ``metadata`` is read the first time it is asked for, so that a row whose
     metadata the worker's type refuses can still be taken over, and its resume call then fails it. The ``outcome``
     isn't read here: only a reader's view needs it, and ``RunView.of_row`` reads it from the row, as it does for a
@@ -133,8 +136,9 @@ class RunRow(Generic[M]):
 
     @property
     def queues(self) -> bool:
-        """Whether a reply to the run joins its state's queue, rather than being taken at once: the one rule for who
-        takes an answer, a decline or a cancel.
+        """Whether a reply to the run joins its state's queue, rather than being taken at once: the one rule for an
+        answer, a decline and a cancel, but for a decline sent while a cancel is pending, which is refused
+        (``HostWrites.decline``).
 
         It does while a resume call is to give the run its queue: the run is running and a worker holds it, or it
         already holds replies, as a run handed back with replies queued does. So the first reply to a question wins
@@ -163,7 +167,11 @@ class RunRow(Generic[M]):
 
 
 class RunChanges(TypedDict, total=False):
-    """The columns one ``update`` changes: any of those of a ``StoredRun`` that change after it is created."""
+    """The columns one ``update`` changes: any of those of a ``StoredRun`` that change after it is created.
+
+    A column left out stays as the row has it. A checkpoint gives ``run`` and ``state`` without ``outcome`` when no
+    question has been asked since the last, so a store never takes a missing column for ``NULL``.
+    """
 
     run: str
     status: RunStatus
@@ -236,7 +244,7 @@ def run_write(
         state: The row's new state; ``None`` to leave it and its ``status``.
         run: The row's new ``run``, as JSON; ``None`` to leave it.
         outcome: The row's new outcome; ``None`` to leave it.
-        lease: The row's new ``owner`` and ``lease_until``: a worker's id and until when it holds the run,
+        lease: The row's new ``owner`` and ``lease_until``: a take's id and until when it holds the run,
             ``ANY_WORKER`` or ``HELD``; ``None`` to leave both.
         call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None`` for
             none.
@@ -306,7 +314,7 @@ class RunStore(Protocol):
         Args:
             run_id: The run's id.
             rev: The ``rev`` the writer read.
-            changes: The columns to write.
+            changes: The columns to write. A column that isn't there keeps its value (``RunChanges``).
             event: An event to append with the write, as JSON; ``None`` for none.
 
         Returns:
@@ -334,7 +342,7 @@ class RunStore(Protocol):
 
         Args:
             run_id: The run's id.
-            owner: The worker that appends it.
+            owner: Who appends it: the ``owner`` a worker wrote as it took the run.
             body: The event, as JSON.
 
         Returns:
@@ -389,6 +397,43 @@ async def guarded[T](method: str, answer: Awaitable[T]) -> T:
         raise StoreFailedError(method, error) from error
 
 
+def can_be_called_with(function: object, *arguments: object) -> bool:
+    """Whether a host's ``function`` can be called with ``arguments``, by position, as its signature says.
+
+    One whose signature Python can't read may take them, so the answer is yes. A wrapper made with ``functools.wraps``
+    is judged by its own parameters when it names them, since those are what it is called with. One that takes
+    ``*args`` alone hands them on, as a retry does, so it is judged by what it wraps, and so is a
+    ``functools.lru_cache``.
+
+    It is internal to this package. The worker asks it once, before it uses what a host gave it.
+
+    Args:
+        function: What the host gave. Anything that can't be called takes no arguments.
+        arguments: What it would be called with. Only their number counts.
+    """
+    if not callable(function):
+        return False
+    try:
+        signature = inspect.signature(function, follow_wrapped=False)
+    except (TypeError, ValueError):
+        names_its_own = False
+    else:
+        try:
+            signature.bind(*arguments)
+        except TypeError:
+            return False
+        names_its_own = any(
+            parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+            for parameter in signature.parameters.values()
+        )
+    wrapped = getattr(function, "__wrapped__", None)
+    if names_its_own or wrapped is None:
+        return True
+    # a method's wrapper hands on the object it is called on too
+    owner = (function.__self__,) if isinstance(function, MethodType) else ()
+    return can_be_called_with(wrapped, *owner, *arguments)
+
+
 def refuse_an_update_without_an_event(store: RunStore) -> None:
     """Refuse a store whose ``update`` can't be given ``event`` as its fourth argument.
 
@@ -398,14 +443,12 @@ def refuse_an_update_without_an_event(store: RunStore) -> None:
     Raises:
         TypeError: The store's ``update`` can't be given ``event`` as its fourth argument.
     """
-    try:
-        inspect.signature(store.update).bind("run_id", 0, {}, None)
-    except TypeError:
+    if not can_be_called_with(store.update, "run_id", 0, {}, None):
         raise TypeError(
             f"{type(store).__name__}.update can't be given an event as its fourth argument; add the parameter "
             "`event: str | None = None` after changes, not keyword-only, and "
             "when it is given, append it as add_event does, in the same statement or transaction as the write"
-        ) from None
+        )
 
 
 class GuardedStore(Generic[M]):
@@ -417,13 +460,9 @@ class GuardedStore(Generic[M]):
     tries a write again until it lands. Code that holds a ``GuardedStore`` works on a row's metadata, state and
     outcome as their types, and can tell an outage apart from a fault in its own code by the exception's class alone.
 
-    It acts for one worker: ``update`` writes this worker as the ``owner`` of a run it holds, and it adds events as
-    this worker.
-
     Args:
         store: The host's store.
         metadata: Reads a run's metadata: the worker's ``metadata_type``.
-        worker_id: The worker's id, written as the ``owner`` of the runs it holds.
         lease: The seconds the worker holds a run between renewals.
 
     Attributes:
@@ -433,13 +472,10 @@ class GuardedStore(Generic[M]):
         TypeError: The store's ``update`` can't be given ``event`` as its fourth argument.
     """
 
-    def __init__(
-        self, store: RunStore, metadata: TypeAdapter[M], *, worker_id: str, lease: float
-    ) -> None:
+    def __init__(self, store: RunStore, metadata: TypeAdapter[M], *, lease: float) -> None:
         refuse_an_update_without_an_event(store)
         self._store = store
         self._metadata = metadata
-        self._worker_id = worker_id
         self.lease = lease
 
     async def create(self, stored: StoredRun) -> None:
@@ -455,8 +491,15 @@ class GuardedStore(Generic[M]):
         stored = await guarded("get", self._store.get(run_id))
         return None if stored is None else RunRow.of(stored, self._metadata)
 
-    async def write(self, row: RunRow[M], write: RunWrite) -> RunRow[M] | None:
+    async def write(
+        self, row: RunRow[M], write: RunWrite, state: RunState | None = None
+    ) -> RunRow[M] | None:
         """``RunStore.update`` with ``write``, worked out from ``row``. Of two writers at one ``rev``, one wins.
+
+        Args:
+            row: The run's row as read.
+            write: What to write.
+            state: The state ``write`` writes, when the caller has it; else it is read from ``write``'s JSON.
 
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.
@@ -467,17 +510,15 @@ class GuardedStore(Generic[M]):
         ):
             return None
         written = replace(stored, **write.changes, rev=write.rev + 1)
-        return (
-            RunRow.of(written, self._metadata)
-            if "state" in write.changes
-            else replace(row, stored=written)
-        )
+        if state is None and "state" in write.changes:
+            return RunRow.of(written, self._metadata)
+        return replace(row, stored=written, state=state or row.state)
 
     async def update(
         self,
         row: RunRow[M],
         *,
-        holds: bool | None = None,
+        lease: tuple[str | None, float | None] | None = None,
         state: RunState | None = None,
         run: str | None = None,
         outcome: RunOutcome | None = None,
@@ -487,9 +528,9 @@ class GuardedStore(Generic[M]):
 
         Args:
             row: The run's row as read.
-            holds: Whether this worker holds the run once the write lands: ``True`` takes or renews its lease from
-                now, ``False`` lets the run go for any worker to take, ``None`` leaves the owner and lease as they
-                are. A state that stops the run always writes no owner and no lease.
+            lease: Who holds the run once the write lands: ``lease_of`` a take, ``ANY_WORKER`` to let the run go for
+                any worker to take, or ``None`` to leave the owner and lease as they are. A state that stops the run
+                always writes no owner and no lease.
             state: The row's new state, written as its ``state`` and ``status``; ``None`` to leave both.
             run: The row's new ``run``, as JSON; ``None`` to leave it.
             outcome: The row's new outcome; ``None`` to leave it. It can be megabytes, so the write is worked out on
@@ -500,9 +541,6 @@ class GuardedStore(Generic[M]):
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.
         """
-        lease = None
-        if holds is not None:
-            lease = (self._worker_id, time.time() + self.lease) if holds else ANY_WORKER
         write = await asyncio.to_thread(
             run_write,
             row.stored.rev,
@@ -512,7 +550,7 @@ class GuardedStore(Generic[M]):
             lease=lease,
             call_end=call_end,
         )
-        return await self.write(row, write)
+        return await self.write(row, write, state)
 
     async def change(
         self,
@@ -576,13 +614,13 @@ class GuardedStore(Generic[M]):
                 )
         return rows
 
-    def owns(self, row: RunRow[M]) -> bool:
-        """Whether this worker is the ``owner`` of the run in ``row``."""
-        return row.stored.owner == self._worker_id
+    def lease_of(self, take: str) -> tuple[str, float]:
+        """The ``owner`` and ``lease_until`` of a run the take ``take`` holds, its lease from now."""
+        return take, time.time() + self.lease
 
-    async def add_event(self, run_id: str, body: str) -> bool:
-        """``RunStore.add_event``, as this worker."""
-        return await guarded("add_event", self._store.add_event(run_id, self._worker_id, body))
+    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+        """``RunStore.add_event``."""
+        return await guarded("add_event", self._store.add_event(run_id, owner, body))
 
     async def events(self, run_id: str, after: int) -> list[tuple[int, str]]:
         """``RunStore.events``."""

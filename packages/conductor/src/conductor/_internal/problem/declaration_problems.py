@@ -804,13 +804,11 @@ def invalid_declaration_argument(
     ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A
     type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
-    of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of a registry's
-    ``type_titles`` is the other way round: it is the id of one of conductor's own types, since a host's own type takes
-    its title from its ``@host_type`` (``not_conductors_own_type_id``). A key of the ``titles`` given to
-    ``registry.with_titles`` names a node of the registry, a port that node declares, or one choice of that port, and
-    a key of its ``categories`` names the category of a node of the registry (``not_in_registry``). A title or
-    description is what a person reads in a palette, so it isn't empty or only whitespace (``blank_text``), and so
-    is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
+    of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
+    ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
+    port that node declares or one choice of that port, under ``types`` a type, and under ``categories`` the category
+    of a node. A title or description is what a person reads in a palette, so it isn't empty or only whitespace
+    (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
     (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your
     own. So is ``@host_type`` put above a dataclass that isn't ``frozen=True``, or a pydantic model whose config
     isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
@@ -1197,10 +1195,10 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
     ``extra="allow"``. A ``Series`` of the same rows is a list, and keeps each value as it is.
 
     A column of ``Any`` is let through here, since its type says nothing of its values. Polars picks one type for
-    them when the table is made from rows, and if it would change one, like ``1`` beside ``1.5``, which would become
-    ``1.0``, or a model, which would become a dict, the run fails there, with this code in its ``ctx.errors``. A
-    column of any type fails the same way when polars can't hold its cells as they are, such as a ``datetime`` with a
-    time zone beside one without, or a ``time`` with a time zone.
+    them when the table is made. A cell may change its type then only when its value stays equal, as ``1`` does beside
+    ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with this code in its ``ctx.errors``. A
+    column of any type fails the same way when polars can't hold its cells, such as a ``datetime`` with a time zone
+    beside one without, or a ``time`` with a time zone.
 
     To fix it, give the column a type a table keeps, such as a model whose fields are all required.
 
@@ -1552,10 +1550,8 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def type_not_named(
-    *, cls: str, suggested_id: str, suggested_title: str, parent: str | None = None
-) -> str:
-    """An input's or output's type is a class of the host's that has no ``@host_type``.
+def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
+    """An input's or output's type is a class of the host's that has no ``@host_type`` of its own.
 
     The id that ``@host_type`` gives is what an editor and a saved graph call the type. A subclass doesn't inherit its
     parent's declaration, so it needs one of its own.
@@ -1563,14 +1559,10 @@ def type_not_named(
     To fix it, write ``@host_type`` above the class. The message suggests an id and a title made from the class's
     name, such as ``@host_type("invoice-line", title="Invoice line")`` for ``InvoiceLine``.
 
-    It has two wordings. With ``parent``, the message goes on: "{parent} is declared, but a subclass doesn't inherit
-    its declaration." The kind's ``sentence`` is its wording without ``parent``.
-
     Args:
         cls: The class, by its module and name.
         suggested_id: An id made from the class's name, such as ``"invoice-line"``.
         suggested_title: A title made from the class's name, such as ``"Invoice line"``.
-        parent: A base class that is declared, if there is one.
 
     Example:
         @dataclass
@@ -1584,12 +1576,10 @@ def type_not_named(
 
         declaration_refused(lambda: node("unnamed-type", title="Unnamed type", description="Hands back an empty text.")(unnamed_type))
     """
-    why = (
-        f" {parent} is declared, but a subclass doesn't inherit its declaration." if parent else ""
-    )
     return (
-        f"{cls} is the type of a port, and it has no @host_type. "
-        f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.{why}'
+        f"{cls} is the type of a port, and it has no @host_type of its own. "
+        f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
+        "has one, since a subclass doesn't inherit it."
     )
 
 

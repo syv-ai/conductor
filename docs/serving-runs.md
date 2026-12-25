@@ -16,7 +16,7 @@ The worker keeps each run as one row of ten columns, a `StoredRun`. Your store d
 
 There is one rule that matters. `update(run_id, rev, changes)` writes only while the row is still at the `rev` it was given, and then moves `rev` on by one. That is what lets several workers share one run safely: of two writes made from the same read, the second loses.
 
-Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
+Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `owner` is a new id, 32 hex digits, each time a worker takes the run, so it names that take and not the worker. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
 
 The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
 
@@ -106,7 +106,7 @@ Each method is one statement, at READ COMMITTED, or your database's default wher
 
 A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits `resume_here`, below, but not `check_run_store`.
 
-A run's `run` column can be megabytes. Once a run is `complete` or `declined` (`RUN_ENDED_FOR_GOOD`), nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
+A run's `run` column can be megabytes. Once a run is `complete`, `cancelled` or `declined` (`RUN_ENDED_FOR_GOOD`), nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
 
 `update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
 
@@ -126,7 +126,7 @@ The check creates its runs with the metadata `{"user": "Zoë"}`, under ids the w
 
 ### Reading what waits
 
-Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), `outputs`, the graph's outputs by name once the run is complete and `None` before, and `progress`, how far the run is. The worker writes it each time the run stops and each time a run takes an answer, and with each checkpoint while it runs. Each `Waiting` carries the inputs of the call that asks, so every checkpoint writes the inputs of every question that waits: many parked questions with large inputs make each checkpoint large. `state` is the worker's own, and can change in any release. From conductor 2.1 each `Waiting` in it names the `node` and `version` that asked, and a 2.0.x process refuses those keys: upgrade every process that reads `outcome` before any process writes it with 2.1, or upgrade them all at once. A row 2.0.x wrote reads in 2.1 with `None` for both.
+Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), and `outputs`, the graph's outputs by name once the run is complete and `None` before. Each `Waiting` carries the inputs of the call that asks, so `outcome` can be megabytes, and the worker writes it only when it may have changed: each time the run stops, each time it takes an answer while no worker holds it, at the first checkpoint of each resume call, and at a later checkpoint once another call has asked. Any other `update` leaves `outcome` out of `changes`, and the row must keep the one it has: write the columns `changes` has, and never `NULL` for one it doesn't have. `check_run_store` and `check_run_writes` check that. How far a run is changes with every call, so it isn't in `outcome`: `RunView.of_row(row).progress` gives it, from [a row you read](#reading-a-run-from-your-table). `state` is the worker's own, and can change in any release.
 
 Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. It notes each call once, the first time an outcome lists it, and never deletes a note. A call that was answered never asks again in its run, so its note is never needed again. A waiting id ends in `~` and a hash of the call, which a deploy that changes the node's code changes. So the note is keyed by the call, the part before the `~`, and the question keeps waiting since the same time across the deploy. `overdue` reads the run's current `outcome` too, so an answered question, or one whose run ended, drops out on its own.
 
@@ -176,7 +176,7 @@ from threading import Event
 from typing import Annotated
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import Worker, current_run_id, run_router
+from conductor_providers.fastapi import Worker, run_router
 from fastapi import Depends, FastAPI
 
 
@@ -186,7 +186,7 @@ class HostContext:
 
     user: str
     stop: Event
-    run_id: str | None  # None in an estimate, which is no run
+    run_id: str  # in an estimate, a new id that no stored run has
 
 
 def current_user() -> str:
@@ -205,7 +205,7 @@ registry = NodeRegistry(context_type=HostContext)  # yours: your nodes
 worker = Worker(
     SqliteRunStore("runs.db"),
     nodes_for=lambda metadata: registry,
-    context=lambda metadata, stop: HostContext(metadata["user"], stop, current_run_id()),
+    context=lambda run_id, metadata, stop: HostContext(metadata["user"], stop, run_id),
 )
 app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
@@ -282,7 +282,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is. `{"max_items": n}` raises the item limit of a run that ended early. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
-| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, with its questions still waiting, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, unless it ends early first (`failed`, say), with no answer taken. A pending cancel wins: answers queued beside it, before or after it, are kept on the run, and it ends `cancelled` all the same. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`, with every call's outcome kept, and a resume completes it with no call. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. Any other body, or none, cancels with no reason, as before; a `reason` that isn't text is a 422, `invalid_argument`. While a cancel is pending, a second one keeps the first one's reason. |
+| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer, decline or resume is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422, as on `/resume`. While a cancel is pending, a second one keeps the first one's reason. |
 
 The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
 
@@ -292,26 +292,30 @@ A decline sent while a worker resumes the run is taken when the resume call stop
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
+Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that didn't end early, or one that was cancelled or declined, is a 409, and so is giving a running run a new item limit. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
 
-The worker has three codes of its own, in `SERVING_PROBLEMS`:
+The worker's own codes are in `SERVING_PROBLEMS`:
 
 <!-- problems: conductor_providers.fastapi.SERVING_PROBLEMS -->
 
 If you show people your own text for each code, one test keeps your translations complete when a code is added:
 
 ```python
+import conductor_nodes
 from conductor import PROBLEMS
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
 
 def test_every_code_is_translated(translations: dict[str, str]) -> None:
-    assert PROBLEMS.codes | SERVING_PROBLEMS.codes <= translations.keys()
+    codes = PROBLEMS.codes | SERVING_PROBLEMS.codes | conductor_nodes.PROBLEMS.codes
+    assert codes <= translations.keys()
 ```
+
+Leave out `conductor_nodes` if you don't use the ready-made nodes.
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it with the run's metadata and a stop event each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -354,7 +358,7 @@ Raise when you stop, and never return what you have so far. A value a node retur
 
 ### The run's id
 
-Tracing, a usage record per run and a failure log each need the run's id. While a worker resumes a run, `current_run_id()` gives it: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`. The smallest app above puts it in the context, so a node reads `ctx.run_id`.
+Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run: its `context` is given a new id, which no stored run has. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
 
 To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
 
@@ -382,6 +386,8 @@ While a worker resumes `max_runs` runs, its sweep takes no more, and neither doe
 **What a follower sees.** A run's stored events are a sequence of streams, each opened by `run_start`, one per resume call. So after a takeover a node whose call was going on gets a second `node_start`, and the values that call emitted may come again. A reader that shows the calls going on starts afresh at each `run_start`. A write of yours can add a `run_end` with no `run_start` before it: a decline of a run that isn't running, or a cancel of a run no worker holds, with nothing queued.
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
+
+**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
@@ -443,7 +449,7 @@ app.include_router(own_routes)
 
 Starting a run takes two calls. `worker.create` only stores the run, and `worker.resume` starts it. `POST /runs` makes both. The split is there for a route that stores the run inside a database transaction of its own, with other rows of yours: call `create` inside the transaction and `resume` after it commits. That works only when your store's `create` writes through that same transaction, for example with the session your request keeps in a context variable; a store that opens its own connection commits the row at once. If the transaction is rolled back and tried again, the first try leaves nothing behind and starts nothing. A run you store and never resume still starts: the next sweep of any serving worker picks it up, within a third of the `lease` (10 seconds by default). `worker.again` stores a run the same way, for `resume` to start. Both routes resume with your run filter, so if your filter turns away the run the request has just stored, the request answers 404 `no_such_run`, and the run is stored and started by the sweep all the same.
 
-Answers work the same way. `worker.answer(..., resume=False)` and `worker.admit(..., resume=False)` only write to the run's row: call `resume` after your transaction commits, or leave the run to the sweep. An answer then `resume` does what `answer` alone does, and so does an admit. So a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. `worker.decline` and `worker.cancel(..., resume=False)` fit in a transaction too, but want no `resume` after them: a resume after a decline that ended the run is refused, and after a cancel that ended the run it goes on with the run. `python -m conductor.about serving-runs` has the rule, under "The worker's methods":
+Answers work the same way. `worker.answer(..., resume=False)` and `worker.admit(..., resume=False)` only write to the run's row: call `resume` after your transaction commits, or leave the run to the sweep. An answer then `resume` does what `answer` alone does, and so does an admit. So a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. `worker.decline` and `worker.cancel(..., resume=False)` fit in a transaction too, but want no `resume` after them: a resume after one that ended the run is refused. `python -m conductor.about serving-runs` has the rule, under "The worker's methods":
 
 ```python
 async def approve_in_a_transaction(run_id: str, waiting_id: str) -> RunView:
@@ -611,7 +617,7 @@ async def test_run_writes(tmp_path: Path) -> None:
 
 ### Starting runs when you choose
 
-`create`, `again`, `answer` and `resume` take `start`, and so does `run_router`, which passes it to every route that starts a run. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`, as it ends a waiting run. A `resume` of a run that ended early, such as that cancelled one, starts it with `start=True`, and stores it held again with `start=False`. So a host that gates serves `run_router(worker, ..., start=False)`, and no route starts a run it hasn't admitted.
+`create`, `again`, `answer` and `resume` take `start`, and so does `run_router`, which passes it to every route that starts a run. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`, as it ends a waiting run. A `resume` of a run that ended early, such as one that failed, starts it with `start=True`, and stores it held again with `start=False`. So a host that gates serves `run_router(worker, ..., start=False)`, and no route starts a run it hasn't admitted.
 
 `admit` lets a held run go: it writes the run's lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
 
@@ -668,7 +674,7 @@ A held run is `running`, so a cleanup of old runs must leave it alone, as it lea
 
 ### Reading a run from your table
 
-`RunView.of_row(row)` is the run's view, made from a row you read, with no I/O: what `worker.read` and every route answer with, its `cause` and `admitted` included. So a sync route of yours says why a run failed, or whether it waits to be admitted, from your own table:
+`RunView.of_row(row)` is the run's view, made from a row you read, with no I/O: what `worker.read` and every route answer with, its `cause`, `progress` and `admitted` included. So a sync route of yours says why a run failed, or whether it waits to be admitted, from your own table:
 
 ```python
 from conductor_providers.fastapi import RunView
@@ -680,6 +686,17 @@ def read_ticket(path: str, run_id: str) -> RunView:
     if row is None:
         raise LookupError(run_id)  # yours: your 404
     return RunView.of_row(row)
+```
+
+A list of runs needn't load each run's `graph` and `run`, which can be megabytes. The view is made from `id`, `metadata`, `state`, `outcome` and `lease_until` alone, so select an empty text for those two:
+
+```python
+def list_tickets(path: str, user: str) -> list[RunView]:
+    """The user's runs, each with its status, what waits in it and its progress."""
+    columns = "id, '', metadata, '', status, state, outcome, rev, owner, lease_until"  # no graph and no run
+    with closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute(f"SELECT {columns} FROM runs WHERE requested_by = ?", (user,)).fetchall()
+    return [RunView.of_row(StoredRun(*row)) for row in rows]
 ```
 
 Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which: `RUN_GOING_ON`, a run that hasn't ended; `RUN_ENDED_EARLY`, a run a `resume` goes on from; and `RUN_ENDED_FOR_GOOD`, a run nothing resumes, whose `run` you may move to other storage. `python -m conductor.about serving-runs` says which statuses a stored run can have. Each group is a tuple of statuses, so it binds as the parameters of an `IN`:
