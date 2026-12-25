@@ -301,13 +301,17 @@ The worker's own codes are in `SERVING_PROBLEMS`:
 If you show people your own text for each code, one test keeps your translations complete when a code is added:
 
 ```python
+import conductor_nodes
 from conductor import PROBLEMS
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
 
 def test_every_code_is_translated(translations: dict[str, str]) -> None:
-    assert PROBLEMS.codes | SERVING_PROBLEMS.codes <= translations.keys()
+    codes = PROBLEMS.codes | SERVING_PROBLEMS.codes | conductor_nodes.PROBLEMS.codes
+    assert codes <= translations.keys()
 ```
+
+Leave out `conductor_nodes` if you don't use the ready-made nodes.
 
 ## What a node gets
 
