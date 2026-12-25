@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Any
 
-from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run
+from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunProgress
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
 
 from conductor_providers.fastapi.log import RUN_ID, log
@@ -281,8 +281,8 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
-        # what this call's last checkpoint left as the row's outcome, as ``_write_checkpoint`` returns it
-        listed: tuple[int, str] | None = None
+        # how many calls waited at this call's last checkpoint; none is written yet
+        waiting: int | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
         failures: list[Problem] = []
         try:
@@ -303,7 +303,7 @@ class HeldRun:
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
-                        listed = await self._write_checkpoint(event.run, listed)
+                        waiting = await self._write_checkpoint(event.run, waiting)
                         last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
@@ -354,42 +354,40 @@ class HeldRun:
             cause = raised_outside_a_node(error=type(error).__name__)
         return lambda state: state.failed(cause, last)
 
-    async def _write_checkpoint(
-        self, checkpoint: Run[Any], listed: tuple[int, str] | None
-    ) -> tuple[int, str]:
+    async def _write_checkpoint(self, checkpoint: Run[Any], waiting: int | None) -> int:
         """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what waits may have changed.
 
         The outcome is far larger than the rest of the write when many questions wait, since each carries its call's
         inputs. Within one resume call what waits only grows: a run is given replies only between resume calls, and a
         waiting call waits until then. So while as many calls wait as at the call's last checkpoint, the same ones
-        do, and the outcome is neither built nor written.
+        do. The row still lists them too, since only the take that holds a run writes its ``outcome``: a reply or a
+        cancel sent meanwhile writes ``state`` alone. So the outcome is neither built nor written.
 
-        Two things make the row's outcome another than this call left it, and then it is written. A resume call's
-        first checkpoint always writes it: the row may list a question as the code before a deploy asked it, or none,
-        for a run that couldn't be loaded. And a row read again after a lost write may have the outcome another resume
-        call wrote.
+        A resume call's first checkpoint always writes it. Before that the row may list a question as the code before
+        a deploy asked it, or none, for a run that couldn't be loaded.
 
         Args:
             checkpoint: The run as the checkpoint saves it, still going on.
-            listed: What this returned for the resume call's last checkpoint; ``None`` for its first.
+            waiting: How many calls waited at the resume call's last checkpoint; ``None`` for its first.
 
         Returns:
-            How many calls wait in the checkpoint, and the row's ``outcome`` once it is written, which lists them.
+            How many calls wait in this one.
         """
-        saved, progress = await asyncio.to_thread(
-            lambda: (checkpoint.to_json(), checkpoint.progress)
+
+        def written() -> tuple[str, RunProgress, RunOutcome | None]:
+            saved, progress = checkpoint.to_json(), checkpoint.progress
+            if waiting == progress.waiting:
+                return saved, progress, None
+            # the row stays running, so its outcome is the checkpoint's as a running row shows it
+            return saved, progress, RunOutcome.of(checkpoint, "running")
+
+        saved, progress, outcome = await asyncio.to_thread(written)
+        await self._write(
+            lambda row: self._store.update(
+                row, state=row.state.with_progress(progress), run=saved, outcome=outcome
+            )
         )
-
-        async def save(row: RunRow[Any]) -> RunRow[Any] | None:
-            outcome = None
-            if listed != (progress.waiting, row.stored.outcome):
-                # the row stays running, so its outcome is the checkpoint's as a running row shows it
-                outcome = await asyncio.to_thread(RunOutcome.of, checkpoint, "running")
-            state = row.state.with_progress(progress)
-            return await self._store.update(row, state=state, run=saved, outcome=outcome)
-
-        await self._write(save)
-        return progress.waiting, self._row.stored.outcome
+        return progress.waiting
 
     async def _finish(self, ended: Callable[[RunState], Stopped]) -> None:
         """Write how a resume call ended.

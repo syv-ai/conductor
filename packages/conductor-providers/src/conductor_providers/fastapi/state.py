@@ -1,13 +1,13 @@
 """The two JSON columns the worker keeps in a run's row, and what a reader is shown.
 
 A row's ``state`` is ``RunState``: where the run is, how far it is, the replies queued while it runs, and a cancel
-asked of it, with its reason. It is small however large the run is, since the progress has one count per node. So
-queuing an answer or asking a cancel writes only it and the row's ``status``, though the read before the write fetches
-the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a person, and the outputs. It can be megabytes,
-so it is written only when what waits may have changed, and when the run stops. A checkpoint that finds no new
-question writes ``state``, with the new progress, and leaves ``outcome`` as it is. A store keeps both as text. It
-never reads ``state``, which is the worker's own and may change in any release; it may read ``outcome``, as a
-``RunOutcome``, which is public.
+asked of it, with its reason. It grows with the graph's nodes, since the progress has one count per node, and not with
+the run's calls or their values. So queuing an answer or asking a cancel writes only it and the row's ``status``,
+though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
+person, and the outputs. It can be megabytes, so it is written only when what waits may have changed, and when the run
+stops. A checkpoint that finds no new question writes ``state``, with the new progress, and leaves ``outcome`` as it
+is. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any release; it
+may read ``outcome``, as a ``RunOutcome``, which is public.
 
 The two columns describe one run, the one in the row's ``run``. So whatever writes a new ``outcome`` writes the
 progress of the same run into ``state``, in the same ``update``.
@@ -197,8 +197,8 @@ class RunState(BaseModel):
             ``cancel_asked`` as a required ``bool`` and ignores this key, so a row of either release reads on the
             other. A row whose state has no such key reads as ``None``.
         progress: ``run.progress`` of the run in the row: how many calls of each node have an outcome, and how many
-            there will be. ``None`` for a row conductor 2.x saved, which has it elsewhere, until a worker writes the
-            run again.
+            there will be. ``None`` for a row conductor 2.x saved, which has it elsewhere, until the run's next
+            checkpoint, stop or answer.
     """
 
     status: RunStatus
@@ -535,8 +535,8 @@ class RunView(RunOutcome):
             on from, or how it was ended for good (``cancelled``, or ``declined`` by a person).
         cause: Why the run ended early, was cancelled or was declined; ``None`` while it runs, waits or once complete.
         progress: How many calls of each node have an outcome, and how many there will be, as ``run.progress``
-            says it, as of the same run as ``waiting``. ``None`` for a run conductor 2.x saved that no worker has
-            gone on with since.
+            says it, as of the same run as ``waiting``. ``None`` for a run conductor 2.x saved, until
+            its next checkpoint, stop or answer.
         waiting: What waits for a person, as of when the run last stopped, its last checkpoint while it runs, or an
             answer it took while no worker held it, which drops the answered question at once. An answer queued for a
             worker changes it only when the run stops again. Each ``id`` is what ``Worker.answer`` takes. When the

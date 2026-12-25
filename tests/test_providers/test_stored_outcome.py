@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from conductor import Ask, Graph, GraphRecord, NodeRegistry, Run, Series, make_graph
 from conductor.events import RunCheckpoint
-from conductor_providers.fastapi import RunView, RunWrite, StoredRun, Worker
+from conductor_providers.fastapi import RunChanges, RunView, RunWrite, StoredRun, Worker
 from conductor_providers.fastapi.testing import resume_here
 
 from tests.test_providers.in_memory import (
@@ -248,29 +248,58 @@ async def test_a_resume_calls_first_checkpoint_writes_a_question_as_the_code_ask
     assert store.listed[0] == [asked]
 
 
-async def test_a_checkpoint_writes_the_outcome_again_over_one_another_writer_left() -> None:
-    """Another resume call wrote the row between two checkpoints of this one, so the row's outcome isn't this one's."""
+async def test_replies_queued_while_a_run_goes_on_make_no_checkpoint_write_the_outcome() -> None:
+    """Each reply makes the next checkpoint miss and read the row again. The store gives its JSON back written another
+    way, as a ``jsonb`` column does, so the row's outcome is another text and still the same one."""
     registry, graph, gate = _two_questions_around_a_loop()
     row = await _left_in_the_loop(registry, graph, gate)
+    (asked,) = _ids(row.outcome)
 
-    class WrittenBetween(_KeepsWhatCheckpointsList):
-        """Moves the row on, with another ``outcome``, just before the second checkpoint, which then misses once."""
+    class RepliesBetween(_KeepsWhatCheckpointsList):
+        """Queues an answer to ``a_first`` just before the second checkpoint and the third."""
 
-        moved = False
+        async def get(self, run_id: str) -> StoredRun | None:
+            found = self.rows[run_id]
+            rewritten = json.dumps(json.loads(found.outcome), sort_keys=True, indent=1)
+            return dataclasses.replace(found, outcome=rewritten)
 
-        def apply(self, run_id: str, write: RunWrite) -> bool:
-            if not self.moved and len(self.listed) == 1 and is_checkpoint(write.changes):
-                self.moved = True
-                found, other = self.rows[run_id], json.dumps({"waiting": [], "outputs": None})
-                self.rows[run_id] = dataclasses.replace(found, outcome=other, rev=found.rev + 1)
-            return super().apply(run_id, write)
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            queued = json.loads(self.rows[run_id].state)["queued"]
+            if is_checkpoint(changes) and len(self.listed) == len(queued) + 1 < 4:
+                write = worker.writes.answer(self.rows[run_id], {asked: True})
+                assert write is not None and self.apply(run_id, write)
+            return await super().update(run_id, rev, changes, event)
 
-    store = WrittenBetween()
+    store = RepliesBetween()
+    worker = _worker(store, registry)
     await store.create(row)
 
-    await resume_here(_worker(store, registry), "run")
+    await resume_here(worker, "run")
 
-    assert store.listed[:2] == [_ids(row.outcome)] * 2
+    assert store.listed[:3] == [[asked], None, None]
+
+
+async def test_a_run_cancelled_while_a_worker_holds_it_ends_with_no_question_shown_nor_counted() -> (
+    None
+):
+    registry, graph, gate = _two_questions_around_a_loop()
+    store = _ComparesEachWrite(registry)
+    worker = _worker(store, registry)
+
+    async with worker.serving():
+        created = await worker.create(graph, {"text": "x", "n": 6}, ANNA, allows=EVERY_RUN)
+        await worker.resume(created.id, allows=EVERY_RUN)
+        await store.until(created.id, lambda row: _finished(row, "c_each") >= 3)
+        asked = await worker.cancel(created.id, allows=EVERY_RUN)
+        gate.set()
+        ended = await store.ended(created.id)
+
+    assert asked.progress is not None and ended.progress is not None
+    assert (asked.status, asked.progress.waiting) == ("running", 1)
+    assert (ended.status, ended.waiting, ended.progress.waiting) == ("cancelled", [], 0)
+    assert store.differ == []
 
 
 def _saved_by_2_x(row: StoredRun, run: Run[Any]) -> StoredRun:
@@ -286,7 +315,7 @@ def _saved_by_2_x(row: StoredRun, run: Run[Any]) -> StoredRun:
 
 
 @pytest.mark.parametrize("last", ["answer", "cancel"])
-async def test_a_waiting_run_2_x_saved_shows_its_question_and_no_progress_until_its_run_is_written(
+async def test_a_waiting_run_2_x_saved_shows_its_question_and_no_progress_until_its_run_is_loaded(
     last: str,
 ) -> None:
     """A cancel doesn't load the run, so its progress stays unknown."""

@@ -74,8 +74,8 @@ class StoredRun:
         status: ``running`` while a worker resumes the run or is to, else how the run was left. It is for the host's own
             queries: the router writes it in the same ``update`` as ``state``, from it, and reads only ``state``.
         state: Where the run is and what was asked of it while it was running, as JSON: its status and why it
-            ended early, how far it is, the answers queued and refused, a cancel that was asked. Small however large
-            the run is.
+            ended early, how far it is, the answers queued and refused, a cancel that was asked. It grows with the
+            graph's nodes, by about 100 bytes each, and not with the run's calls or their values.
         outcome: What waits for a person and, once the run is complete, its outputs, as JSON, so a reader gets them
             without loading the run. Written each time the run stops running or takes an answer, and with a checkpoint
             only when what waits may have changed. It can be megabytes.
@@ -103,7 +103,7 @@ class StoredRun:
 class RunRow(Generic[M]):
     """A run's row as the worker reads it: the ``StoredRun`` the host's store gave, with its JSON read into types.
 
-    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is small, and every
+    The worker's store wraps each row in one as it gets it. The ``state`` is read at once: it is far smaller than the run, and every
     action on a run looks at it first. The ``metadata`` is read the first time it is asked for, so that a row whose
     metadata the worker's type refuses can still be taken over, and its resume call then fails it. The ``outcome``
     isn't read here: only a reader's view needs it, and ``RunView.of_row`` reads it from the row, as it does for a
@@ -455,8 +455,15 @@ class GuardedStore(Generic[M]):
         stored = await guarded("get", self._store.get(run_id))
         return None if stored is None else RunRow.of(stored, self._metadata)
 
-    async def write(self, row: RunRow[M], write: RunWrite) -> RunRow[M] | None:
+    async def write(
+        self, row: RunRow[M], write: RunWrite, state: RunState | None = None
+    ) -> RunRow[M] | None:
         """``RunStore.update`` with ``write``, worked out from ``row``. Of two writers at one ``rev``, one wins.
+
+        Args:
+            row: The run's row as read.
+            write: What to write.
+            state: The state ``write`` writes, when the caller has it; else it is read from ``write``'s JSON.
 
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.
@@ -467,11 +474,9 @@ class GuardedStore(Generic[M]):
         ):
             return None
         written = replace(stored, **write.changes, rev=write.rev + 1)
-        return (
-            RunRow.of(written, self._metadata)
-            if "state" in write.changes
-            else replace(row, stored=written)
-        )
+        if state is None and "state" in write.changes:
+            return RunRow.of(written, self._metadata)
+        return replace(row, stored=written, state=state or row.state)
 
     async def update(
         self,
@@ -509,7 +514,7 @@ class GuardedStore(Generic[M]):
             lease=lease,
             call_end=call_end,
         )
-        return await self.write(row, write)
+        return await self.write(row, write, state)
 
     async def change(
         self,
