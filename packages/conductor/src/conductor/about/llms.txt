@@ -488,7 +488,7 @@ Branches and a subgraph.
 - Two `Series` inputs collected from two outputs of a subgraph node that come from different branches of one node inside are `series_from_different_branches`, as they are drawn flat.
 - A `None` arriving at one of its inputs is a `None` input of the inner nodes wired to it, which `run.none_input_calls` lists. A skipped branch arriving there skips them.
 
-A subgraph is compiled on its own, apart from the graph it is used in. So a type variable at one of its graph inputs has no edge to bind it, and reads as its bound, else `Any`.
+A subgraph is compiled on its own, apart from the graph it is used in, and once in each `Graph.compile`, however many nodes use it, at any depth. So a type variable at one of its graph inputs has no edge to bind it, and reads as its bound, else `Any`.
 
 - A subgraph whose first node is `series-split` offers `Table | list`, and gives rows of unknown fields. The same nodes drawn in the outer graph would have the arriving table's fields.
 - A first node whose input has a precise type (`Table[R]`, `R` a `TypedDict`) gives the subgraph that type.
@@ -610,6 +610,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - A `type_mismatch` names its input in its `loc`. A `cycle` and `series_not_nested` name the node.
 - Only a node whose ports aren't known has `found` false, no ports and no `per_item_of`. That is an `unknown_node`, an `unknown_version`, `subgraph_contains_itself`, a hook that failed, a hook that wasn't called for a value it reads (`input_has_no_value` or `input_takes_only_a_constant` on that input), and a subgraph with problems of its own.
 - The inner nodes of such a subgraph are not compiled into the graph. Its problems are the graph's, each `loc` the subgraph node's id and then the place inside it: `("e", "x")`.
+- Each node of the graph lists a subgraph's problems once, at the first place inside it that uses the subgraph. Say the nodes `a` and `b` use the subgraph `outer`, which uses the broken subgraph `inner` at `x` and at `y`. The graph has the problems at `("a", "x", ...)` and at `("b", "x", ...)`, and none at `y`. So the problems don't grow with the number of ways to a subgraph, and mending `inner` mends every place.
 
 **Other codes.**
 

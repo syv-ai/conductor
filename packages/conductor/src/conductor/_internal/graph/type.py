@@ -17,7 +17,7 @@ An edge reads one of its outputs, like ``loud.result``, and never a node inside 
 This module and ``run/`` need each other. ``run/`` sits above this package and imports it when it loads. So this
 module imports from ``run/`` only inside the methods that need it (``with_inputs``, ``_blueprint`` and
 ``_codec``), and under ``TYPE_CHECKING`` for its annotations. The layer contract in ``pyproject.toml`` allows
-that. ``compile.py`` and this module import each other too, so ``Graph.compile`` imports it inside its body.
+that. ``subgraphs.py``, which compiles a record, imports this module, so ``Graph.compile`` imports it inside its body.
 
 Names with an underscore, like ``_nodes`` and ``_inputs``, are for the engine: the compiler, subgraph nodes and
 runs. A host never uses them.
@@ -144,12 +144,10 @@ class Graph[C]:
         Raises:
             InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).
         """
-        # compile.py imports this module when it loads, so this module imports it here, not at the top
-        from .compile import Compiler
+        # subgraphs.py imports this module when it loads, so this module imports it here, not at the top
+        from .subgraphs import compile_record
 
-        return Compiler(
-            RecordValidator()(record), registry, inside_subgraphs=(), compiled_subgraphs={}
-        ).compile()
+        return compile_record(RecordValidator()(record), registry)
 
     def __repr__(self) -> str:
         state = "runnable" if self.is_runnable else plural(len(self.problems), "problem")

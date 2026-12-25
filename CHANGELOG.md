@@ -57,6 +57,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - **Two tables** still can't be compared, and fail with `not_a_single_value`, where it was `invalid_output`.
 
   A changed record has another `fingerprint`, so a run saved from the old one doesn't load into it. Finish those runs first.
+- **Each subgraph is compiled once in a `Graph.compile` (fix).** In 2.x a subgraph was compiled once per way to it through the subgraphs around it, so graphs nested in each other cost far more than there were graphs: five levels that each name ten subgraphs of the level below made 11,111 compiles for 41 graphs. So did subgraphs that contain each other. Now it is 41, and a `compute_added_inputs` or `compute_outputs` hook inside is called once per node of a record. What compiles, and every fingerprint, is unchanged.
+- **A subgraph's problems are listed once for each node of the graph (breaking).** In 2.x they were listed once per place inside that node that used the subgraph, which could be thousands of copies of one problem. Now only the first place is listed. A graph whose own nodes use a broken subgraph directly has the problems it had, and so has any graph where each node leads to the subgraph one way. A host that reads `graph.problems` inside a subgraph to mark each place mends the first, or compiles that subgraph's own record.
 
 ## [2.12.0]
 
