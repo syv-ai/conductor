@@ -794,12 +794,11 @@ def _table_schemas(
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
         names = columns if declared else dict.fromkeys(key for one in rows for key in one)
-        return from_cells({name: [one.get(name) for one in rows] for name in names}), {}
+        return from_cells((name, [one.get(name) for one in rows]) for name in names), {}
 
-    def from_cells(cells: Mapping[str, list[Any]]) -> pl.DataFrame:
+    def from_cells(cells: Iterable[tuple[str, list[Any]]]) -> pl.DataFrame:
         return _frame_of(
-            column_of(name, values, cell_types.get(name, cell_type(Any)))
-            for name, values in cells.items()
+            column_of(name, values, cell_types.get(name, cell_type(Any))) for name, values in cells
         )
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
@@ -853,7 +852,7 @@ def _table_schemas(
             )
         except ValidationError as error:
             raise _by_row(error, list(columns)) from None
-        return from_cells({name: cells[name] for name in columns}), {}
+        return from_cells((name, cells[name]) for name in columns), {}
 
     @functools.cache
     def rows_apart() -> SchemaValidator:
