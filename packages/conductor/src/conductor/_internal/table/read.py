@@ -792,10 +792,10 @@ def _table_schemas(
         # the row's config as a row is. It is a check of its own, since a frame holds a model's fields by their names,
         # and only a call of its own can say that they are read by name, whatever aliases the model has
         hints = {name: list[column.hint] for name, column in columns.items()}  # type: ignore[name-defined]
-        some_columns: Any = TypedDict("Columns", hints, total=False)  # type: ignore[misc]
-        if (config := getattr(origin, "__pydantic_config__", None)) is not None:
-            some_columns = with_config(config)(some_columns)
-        return Type(some_columns).output_validator
+        some_columns = TypedDict("Columns", hints, total=False)  # type: ignore[misc]
+        config = getattr(origin, "__pydantic_config__", None)
+        configured = some_columns if config is None else with_config(config)(some_columns)
+        return Type(configured).output_validator
 
     def from_frame(
         frame: pl.DataFrame, *, given: bool

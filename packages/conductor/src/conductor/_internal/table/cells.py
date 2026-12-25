@@ -425,7 +425,7 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
-    plain = cells if set(map(type, cells)) <= _PLAIN else [cell.plain(one) for one in cells]
+    plain = cells if _are_plain(cells) else [cell.plain(one) for one in cells]
     column = pl.Series(name, plain, strict=False)
     # polars keeps cells it has no one type for as Python objects, which would all compare equal
     if column.dtype == pl.Object:
@@ -444,6 +444,14 @@ _PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime}
 
 #: Python's own classes polars has a type for, but ``bool``, which Python counts equal to a number.
 _NOT_BOOL = frozenset(CELLS) - {bool}
+
+
+def _are_plain(cells: list[Any]) -> bool:
+    """Whether every cell is plain already, as most columns' are, so none needs to be looked into (``_plain``)."""
+    classes = set(map(type, cells)) - {NoneType}
+    if classes == {datetime.datetime}:
+        return all(one is None or one.tzinfo is None for one in cells)
+    return classes <= _PLAIN
 
 
 def _plain(value: Any) -> Any:
