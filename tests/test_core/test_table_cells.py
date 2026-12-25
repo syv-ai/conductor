@@ -1055,6 +1055,18 @@ def test_a_tables_json_given_in_python_may_mix_a_cell_with_its_json(
     assert kept["cell"].to_list() == read
 
 
+@pytest.mark.parametrize("column", [None, float], ids=["bare", "declared"])
+def test_a_float_that_isnt_finite_reads_back_from_the_json_an_adapter_wrote(column: Any):
+    """Conductor's config writes one as text, which a lax reader takes. No other text is a float to it."""
+    row: Any = TypedDict("Row", {"cell": column})  # type: ignore[misc]  # the type is a test's parameter
+    tables = TypeAdapter(Table if column is None else Table[row], config=JSON_CONFIG)
+    written = tables.dump_json(tables.validate_python(_rows(math.nan, math.inf, -math.inf, 1.5)))
+
+    assert json.loads(written) == _written("float", "NaN", "Infinity", "-Infinity", 1.5)
+    for read in (tables.validate_json(written), tables.validate_python(json.loads(written))):
+        assert repr(read["cell"].to_list()) == "[nan, inf, -inf, 1.5]"
+
+
 @pytest.mark.parametrize(
     ("table", "code"),
     [
