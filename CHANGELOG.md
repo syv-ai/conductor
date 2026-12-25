@@ -36,6 +36,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run_not_resumable`, with any other status | `run_not_resumable` | the same |
 
   A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. So a host that finds no sentence for a code, or no value in `ctx` for a field of its sentence, shows the problem's `msg`.
+- **`registry.with_titles(nodes=, types=, categories=)` is the one place to title things (breaking, provisional).** Each is a mapping by id, given by name, and one rule holds for the three: a key names something in the registry, and a title lasts as long as what it titles is there. A host changes:
+  - `with_titles(titles)` and `with_titles(titles=...)` become `with_titles(nodes=...)`. The `loc` of a fault in `ctx.errors` starts with `nodes`, where it was `titles`.
+  - `NodeRegistry(type_titles={"str": "Tekst"})` becomes `registry.with_titles(types={"str": "Tekst"})`, called once the nodes are added, since a key that is no id in `registry.types` is refused. It is `not_in_registry` in `ctx.errors`, and `not_conductors_own_type_id` is gone. A host with one table of titles gives a registry the ones it has: `types={key: title for key, title in danish_types.items() if key in registry.types}`.
+  - `types` titles a host's own type too, in place of its `@host_type`'s title.
+  - `add_subregistry` and `filter` keep type titles as before. The title of a type that no node uses any more goes, by `filter`, `remove` or `replace`, unless the type is named with `NodeRegistry(types=[...])`.
 
 ## [2.12.0]
 

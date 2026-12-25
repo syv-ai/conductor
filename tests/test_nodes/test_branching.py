@@ -762,7 +762,7 @@ def test_the_three_older_nodes_are_deprecated_toward_logic_compare(node_id: str)
 
 def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_registry_as_it_was():
     titled = conductor_nodes.registry.with_titles(
-        {
+        nodes={
             "logic-compare": {
                 "inputs": {
                     "relation": {"title": "Forhold", "choices": {"greater": "Er større end"}}
@@ -789,9 +789,9 @@ def test_the_inputs_a_hook_adds_to_logic_all_and_any_cant_be_titled(node_id):
     """``value_1`` and the rest are made by the node's hook when a graph is compiled, so no title can name them."""
     with pytest.raises(NodeDeclarationError) as refused:
         conductor_nodes.registry.with_titles(
-            {node_id: {"inputs": {"value_1": {"title": "Første"}}}}
+            nodes={node_id: {"inputs": {"value_1": {"title": "Første"}}}}
         )
 
     assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
-        ("not_in_registry", ["titles", node_id, "inputs", "value_1", "[key]"])
+        ("not_in_registry", ["nodes", node_id, "inputs", "value_1", "[key]"])
     ]
