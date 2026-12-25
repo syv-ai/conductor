@@ -79,7 +79,9 @@ A node raises `Ask` when a person has to answer. That call waits, and so does ev
 
 `run.again(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
 
-A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`.
+A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`.
+
+`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream` and `graph.run` take `up_to=` too.
 
 This works after you edit the graph too. `edited_graph.with_inputs(..., previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node.
 

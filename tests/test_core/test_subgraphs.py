@@ -1645,7 +1645,7 @@ def test_reuse_reaches_a_subgraph_inside_a_subgraph_and_forget_forgets_every_inn
     assert longer.status == "waiting" and CALLS == {"words": 1, "upper": 1, "ask": 1}
     assert [w.id.partition("~")[0] for w in longer.waiting] == ["e@2/in/q"]
     CALLS.clear()
-    forgotten = done.with_forgotten("e").resume()
+    forgotten = done.with_inputs(forget=["e"]).resume()
     assert forgotten.status == "waiting" and CALLS == {"upper": 2, "ask": 2}
 
 

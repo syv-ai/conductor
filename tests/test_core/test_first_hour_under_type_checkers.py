@@ -208,7 +208,7 @@ assert isinstance(summed, str)
 assert summed.startswith("2 of 2")
 assert answered.results["approve"]["result"] == [True, True]
 answered.again({"csv": "name,amount\\n"})
-answered.with_inputs({"csv": "name,amount\\n"}, max_items=10)
+answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
 
 for port in registry.describe().nodes[0].inputs:
     assert port.json_schema and port.widget is None

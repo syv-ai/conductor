@@ -624,7 +624,9 @@ def missing_input(*loc: str | int, name: str) -> str:
 
 @CALL_PROBLEMS.problem
 def node_not_in_graph(node_id: str, /, *, nodes: list[str]) -> str:
-    """A call names a node the graph doesn't have.
+    """A call names a node the graph doesn't have, in ``forget=`` or ``up_to=``.
+
+    A node inside a subgraph is named with its subgraph node, so ``"loud"`` is taken and ``"loud/shout"`` isn't.
 
     To fix it, name one of the nodes in ``ctx.nodes``.
 
@@ -634,7 +636,7 @@ def node_not_in_graph(node_id: str, /, *, nodes: list[str]) -> str:
 
     Example:
         done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
-        refused(lambda: done.with_forgotten("lower"))
+        refused(lambda: done.with_inputs(forget=["lower"]))
     """
     return f"'{node_id}' isn't a node of this graph. Its nodes are {comma_separated(nodes)}."
 
@@ -823,7 +825,8 @@ def invalid_argument(
 
     A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline``,
     ``graph.answers_as_json`` and ``Run.declines_as_json``. A reason given alone, to ``Run.reason_as_json`` or a
-    cancel of the server that runs the graph, is text JSON can write, or ``None``. A type checker finds most of these
+    cancel of the server that runs the graph, is text JSON can write, or ``None``. ``forget`` and ``up_to`` are lists of
+    node ids, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or ``False``. A type checker finds most of these
     faults too.
 
     To fix it, give the argument the type the function's signature says. ``ctx.errors`` has every fault in it, each
@@ -834,9 +837,11 @@ def invalid_argument(
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, or a ``reason`` given alone.
-        function: The function the caller called, such as ``make_graph``, ``run.with_decline`` or
-            ``Run.reason_as_json``.
+            waiting ids, a ``reason`` given alone, ``forget``, ``up_to`` or ``only_costs_nothing``.
+        function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
+            ``Run.reason_as_json``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
+            ``only_costs_nothing`` ``run.resume`` or ``run.stream``, also when they were given to ``run.with_inputs``,
+            ``run.again`` or ``graph.run``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 

@@ -170,7 +170,9 @@ class ReusableOutcomes:
         node: BlueprintFunctionNode,
         item_indexes: ItemIndexes,
         fingerprint: str | None,
+        *,
         in_turn: Callable[[], bool],
+        takes: Callable[[Done | Unanswered], bool],
     ) -> Done | Unanswered | Literal[NotReady.NOT_ITS_TURN] | None:
         """Returns the outcome a call reuses instead of calling the function, or ``None`` if there is none.
 
@@ -189,6 +191,8 @@ class ReusableOutcomes:
             item_indexes: The item indexes of the call.
             fingerprint: The call's fingerprint (``call_fingerprint``). A call with none reuses nothing.
             in_turn: Returns whether every earlier call of the node has been tried.
+            takes: Returns whether the call takes the outcome found for it. One it doesn't take stays here, and the
+                result is ``None``.
         """
         path = node.node_path
         freely, in_item_order = self._reused_freely.get(path), self._reused_in_item_order.get(path)
@@ -198,14 +202,18 @@ class ReusableOutcomes:
             of_fingerprint = freely.get(fingerprint)
             if of_fingerprint is None:
                 return None
-            return of_fingerprint.get(item_indexes, next(iter(of_fingerprint.values())))
+            done = of_fingerprint.get(item_indexes, next(iter(of_fingerprint.values())))
+            return done if takes(done) else None
         left = self._reused_in_item_order[path].get(fingerprint)
         if left is None:
             return None
         # An answer or a return goes to the first call in item order with the fingerprint.
         if any(isinstance(outcome, Done) for _, outcome in left) and not in_turn():
             return NotReady.NOT_ITS_TURN
-        _, outcome = left.pop(0)
+        _, outcome = left[0]
+        if not takes(outcome):
+            return None
+        left.pop(0)
         if not left:  # drop empty entries, so a saved run writes nothing for them
             del self._reused_in_item_order[path][fingerprint]
             if not self._reused_in_item_order[path]:

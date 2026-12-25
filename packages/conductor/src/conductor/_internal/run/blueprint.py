@@ -39,7 +39,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import typing
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -189,15 +189,26 @@ def all_upstream(node: BlueprintFunctionNode) -> frozenset[BlueprintFunctionNode
     It is worked out on the first call and stored on the node, since most nodes are never asked.
     """
     if node.all_upstream is None:
-        seen: set[BlueprintFunctionNode] = set()
-        stack = [node]
-        while stack:
-            for upstream_node in stack.pop().upstream:
-                if upstream_node not in seen:
-                    seen.add(upstream_node)
-                    stack.append(upstream_node)
-        node.all_upstream = frozenset(seen)
+        node.all_upstream = with_all_upstream([node]) - {node}
     return node.all_upstream
+
+
+def with_all_upstream(
+    nodes: Iterable[BlueprintFunctionNode],
+) -> frozenset[BlueprintFunctionNode]:
+    """Returns ``nodes`` and every function node upstream of one of them, at any distance.
+
+    That is every node that has to have an outcome before each of ``nodes`` can have one. It is one walk of the
+    graph, however many ``nodes`` there are.
+    """
+    seen = set(nodes)
+    stack = list(seen)
+    while stack:
+        for upstream_node in stack.pop().upstream:
+            if upstream_node not in seen:
+                seen.add(upstream_node)
+                stack.append(upstream_node)
+    return frozenset(seen)
 
 
 def outcome_loc(node: BlueprintNode, item_indexes: ItemIndexes) -> Loc:
@@ -242,6 +253,14 @@ class RunBlueprint:
     function_nodes: dict[NodePath, BlueprintFunctionNode]
     nodes: dict[NodePath, BlueprintNode]
     event_validator: EventValidator | None
+
+    def function_nodes_of(self, node_ids: Collection[str]) -> list[BlueprintFunctionNode]:
+        """Returns the function nodes that the graph's own nodes ``node_ids`` stand for.
+
+        The id of a function node stands for that node, and a subgraph node's for every function node inside it, at
+        any depth. In the example, ``{"loud"}`` gives ``loud/strip`` and ``loud/shout``.
+        """
+        return [node for path, node in self.function_nodes.items() if path[0] in node_ids]
 
     @functools.cached_property
     def threads(self) -> int:

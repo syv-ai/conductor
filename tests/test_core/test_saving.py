@@ -415,7 +415,11 @@ def test_a_float_or_text_field_reads_a_float_that_is_not_finite_back_as_the_text
     read_back = _round_trip(graph.run({"k": 1}))
 
     assert read_back.results["up"]["result"] == ["NaN", "NaN", 1.5]
-    assert read_back.with_forgotten("down").resume().outputs["result"] == ["str", "str", "float"]
+    assert read_back.with_inputs(forget=["down"]).resume().outputs["result"] == [
+        "str",
+        "str",
+        "float",
+    ]
 
 
 @host_type("point", title="Point")

@@ -270,7 +270,9 @@ def test_a_table_split_into_rows_is_written_under_both_outputs_and_reads_back_eq
     assert again.equals(table) and again.schema == table.schema
     assert read_back.results["series-split"]["result"] == run.results["series-split"]["result"]
     assert read_back.to_json() == run.to_json() and read_back.outputs == run.outputs
-    assert read_back.with_forgotten("greet").resume().outputs == {"result": ["hi ida", "hi bo"]}
+    assert read_back.with_inputs(forget=["greet"]).resume().outputs == {
+        "result": ["hi ida", "hi bo"]
+    }
 
 
 def test_stack_puts_the_tables_returned_per_item_into_one_table_of_their_row_type():

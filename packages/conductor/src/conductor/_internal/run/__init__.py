@@ -25,7 +25,8 @@ The files, roughly in the order a run uses them:
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
-  and ``ForgetValidator``, which checks the node ids a host gives ``run.with_forgotten``.
+  ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``; and
+  ``YesOrNoValidator``, which checks ``only_costs_nothing=``.
 - ``json/``: saving a run as JSON and reading it back.
 
 Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's
@@ -57,7 +58,7 @@ from .type import (
     Run,
     make_run,
 )
-from .validator import WaitingIdValidator
+from .validator import NodeIdsValidator, WaitingIdValidator
 from .waiting import Question, Waiting
 
 __all__ = [
@@ -77,6 +78,7 @@ __all__ = [
     "NodeRetry",
     "NodeStart",
     "NodeWaiting",
+    "NodeIdsValidator",
     "NoneInputCall",
     "Question",
     "Run",
