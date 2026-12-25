@@ -36,13 +36,13 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 | `waiting` | A node is waiting for a person to answer. |
 | `failed` | A node raised. |
 | `stopped` | A series had more items than the limit you set with `max_items=`. |
-| `cancelled` | The run was cancelled. |
+| `cancelled` | You cancelled the run, so it ended for good. |
 | `timed_out` | The `timeout=` you gave ran out. |
 | `declined` | A person declined to answer a question, so the run ended for good. |
 | `ready` | There's a call left to make, as before the first call or once the last question is answered. |
 | `running` | Only in a checkpoint taken while nodes were still being called, or in a run handed on to another process. |
 
-`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process.
+`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
 
 A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run (provisional). How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
@@ -88,7 +88,7 @@ This works after you edit the graph too. `edited_graph.with_inputs(..., previous
 Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes and translates by `type`.
 
 - Compiling puts its problems in `graph.problems`.
-- A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead, and the next resume makes the call again.
+- A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed.
 
 Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.

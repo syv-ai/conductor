@@ -142,6 +142,8 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
             raise InvalidCallError([_lists_disagree("ended_early", str(wrong))]) from None
     else:
         ended_early = None
+    if ended_early is not None and ended_early.for_good:
+        outcomes = outcomes.without_waiting()  # nothing waits in a run that ended for good
     return run_type(
         graph,
         read.max_items,

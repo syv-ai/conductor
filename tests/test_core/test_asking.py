@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, dataclass, fields
 from enum import Enum, StrEnum
+from threading import Event as ThreadEvent
 from typing import Annotated, Any, Literal, TypedDict
 
 import polars as pl
@@ -2536,30 +2537,6 @@ def test_an_id_whose_item_index_is_not_a_number_answers_nothing_not_even_a_node_
     }  # Answered, and there is no call left to make.
 
 
-async def test_a_cancelled_run_takes_an_answer_to_what_waits_in_it_as_every_run_that_ended_early_does():
-    from asyncio import Event
-
-    gate, called = _counted()
-    _, run = _waiting_outcomes(gate, text="b1,b2")
-    cancel = Event()
-    cancel.set()
-    async for event in run.stream(cancel=cancel):
-        if event.type == "run_end":
-            cancelled = event.run
-    assert cancelled.status == "cancelled" and [place(w) for w in cancelled.waiting] == [
-        "q@0",
-        "q@1",
-    ]
-
-    answered = cancelled.with_answers("q@0", "B1")
-    assert (answered.status, answered.cause) == (
-        "waiting",
-        None,
-    )  # The cancel ended that stream only, so the answered run has no cause. q@1 still waits.
-    resumed = answered.resume()
-    assert resumed.status == "waiting" and [place(w) for w in resumed.waiting] == ["q@1"]
-
-
 def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_call_says_where_it_is():
     from conductor import make_graph, node
 
@@ -3129,6 +3106,90 @@ def test_a_decline_ends_the_other_questions_too_so_an_answer_or_a_decline_to_the
         ("not_waiting", "declined"),
         ("not_waiting", "declined"),
     ]
+
+
+def _cancelled_by_resume(run: Run) -> Run:
+    cancel = ThreadEvent()
+    cancel.set()
+    return run.resume(cancel=cancel)
+
+
+def _declined(run: Run) -> Run:
+    return run.with_decline(run.waiting[0])
+
+
+@pytest.mark.parametrize(
+    ("end", "status"),
+    [
+        (_declined, "declined"),
+        (_cancelled_by_resume, "cancelled"),
+        (lambda run: run.with_cancel(), "cancelled"),
+        (lambda run: _read_back(_cancelled_by_resume(run), run.graph), "cancelled"),
+        (lambda run: _read_back(run.with_cancel(), run.graph), "cancelled"),
+    ],
+    ids=["declined", "cancel-event", "with-cancel", "cancel-event-saved", "with-cancel-saved"],
+)
+async def test_a_cancelled_run_is_as_final_as_a_declined_one(
+    end: Callable[[Run], Run], status: str
+):
+    """A run a person declined and one the host cancelled have both ended for good, by one rule: what ran is kept,
+    nothing waits, every answer and decline is ``not_waiting``, and neither ``resume`` nor ``stream`` calls a node. A
+    new run made from it reuses what ran and asks again."""
+    run = _approve_then_pay().run({"text": "A:100,B:900,C:900"})
+    first, second = run.waiting
+    calls_made.clear()
+
+    ended = end(run)
+
+    assert (ended.status, ended.waiting, ended.progress.waiting) == (status, [], 0)
+    assert ended.results["pay"]["result"] == ["paid A", None, None]
+    for refused in (
+        lambda: ended.with_answers(second, True),
+        lambda: ended.with_answers({first.id: True, second.id: True}),
+        lambda: ended.with_decline(second),
+    ):
+        assert {(p.type, p.ctx["status"]) for p in _refused(refused)} == {("not_waiting", status)}
+    resumed = ended.resume()
+    assert (resumed.status, resumed.cause) == (status, ended.cause)
+    events = [event async for event in ended.stream()]
+    assert [event.type for event in events] == ["run_start", "run_end"]
+    assert (events[-1].status, events[-1].cause) == (status, ended.cause)
+    assert ended.with_max_items(9).resume().status == status
+    assert calls_made == []
+    again = ended.again()
+    assert [w.id for w in again.waiting] == [first.id, second.id]
+    assert calls_made == [("approval", "B"), ("approval", "C")]
+
+
+def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_nothing():
+    """Conductor 2.x saved a cancelled run with its questions still waiting. It reads back as final as any other."""
+    run = _approve_then_pay().run({"text": "B:900"})
+    saved = json.loads(run.to_json())
+    cause = {"type": "run_cancelled", "loc": [], "msg": "The run was cancelled."}
+    saved["ended_early"] = {"status": "cancelled", "cause": cause}
+
+    read = Run.from_json(json.dumps(saved), run.graph)
+
+    assert (read.status, read.waiting) == ("cancelled", [])
+    (problem,) = _refused(lambda: read.with_answers(run.waiting[0], True))
+    assert (problem.type, problem.ctx["status"]) == ("not_waiting", "cancelled")
+
+
+def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
+    run = _approve_then_pay().run({"text": "B:900"})
+    cancelled = run.with_cancel()
+    assert (cancelled.status, cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
+        "cancelled",
+        "run_cancelled",
+        (),
+        {},
+    )
+    assert run.status == "waiting"  # the run cancelled is left as it was
+
+    declined = run.with_decline(run.waiting[0])
+    complete = run.with_answers(run.waiting[0], True).resume()
+    for ended in (cancelled, declined, complete):
+        assert ended.with_cancel() is ended
 
 
 def test_a_decline_names_its_call_by_the_rules_an_answer_does():
