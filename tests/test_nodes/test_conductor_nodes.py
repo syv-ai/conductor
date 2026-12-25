@@ -280,13 +280,13 @@ def test_a_decisions_branches_take_the_type_that_arrives_on_its_value() -> None:
         ("math-divide", {"a": 1, "b": 0}, "division_by_zero"),
         ("math-max", {"values": []}, "no_numbers"),
         ("json-parse", {"text": "{not json"}, "not_json"),
-        ("json-parse", {"text": "1" * 5_000}, "not_json"),
-        ("json-parse", {"text": "[NaN, 1]"}, "not_json"),
-        ("json-parse", {"text": '{"a": Infinity}'}, "not_json"),
-        ("json-parse", {"text": "-Infinity"}, "not_json"),
-        ("json-parse", {"text": "1e999"}, "not_json"),
-        ("json-parse", {"text": "-1e999"}, "not_json"),
-        ("json-parse", {"text": "[1e400]"}, "not_json"),
+        ("json-parse", {"text": "1" * 5_000}, "number_unreadable"),
+        ("json-parse", {"text": "[NaN, 1]"}, "number_unreadable"),
+        ("json-parse", {"text": '{"a": Infinity}'}, "number_unreadable"),
+        ("json-parse", {"text": "-Infinity"}, "number_unreadable"),
+        ("json-parse", {"text": "1e999"}, "number_unreadable"),
+        ("json-parse", {"text": "-1e999"}, "number_unreadable"),
+        ("json-parse", {"text": "[1e400]"}, "number_unreadable"),
         ("regex-match", {"text": "a", "pattern": "("}, "invalid_pattern"),
     ],
 )
@@ -370,6 +370,24 @@ def test_text_or_parsed_json_can_be_wired_into_a_json_value_and_a_json_null_is_w
         assert graph.run({"text": value}).outputs == {"result": '"X"' if value == "x" else "null"}
 
 
+def test_a_number_read_json_cant_read_is_named_as_the_text_writes_it_and_cut_when_it_is_long() -> (
+    None
+):
+    """A text of digits inside quotes is no number, so it is never the one named."""
+    graph = Graph.compile(make_graph(json_ops.parse), conductor_nodes.registry)
+    digits = "7" * 5_000
+
+    for given, number in (
+        ("[1, NaN]", "NaN"),
+        ('{"a": -1e999}', "-1e999"),
+        (f'["{"8" * 5_000}", 1, {digits}]', f"{digits[:40]}..."),
+        (f"[{digits}.5]", f"{digits[:40]}..."),
+    ):
+        cause = graph.run({"text": given}).cause
+        assert cause is not None
+        assert (cause.type, cause.ctx) == ("number_unreadable", {"number": number})
+
+
 def test_a_number_that_isnt_finite_is_refused_by_write_json_since_json_has_no_way_to_write_it() -> (
     None
 ):
@@ -384,4 +402,7 @@ def test_a_number_that_isnt_finite_is_refused_by_write_json_since_json_has_no_wa
 
     assert graph.run({"a": 2, "b": 3}).outputs == {"result": "6.0"}
     cause = graph.run({"a": 1e308, "b": 10}).cause
-    assert cause is not None and (cause.type, cause.loc) == ("not_json", ("json-stringify",))
+    assert cause is not None and (cause.type, cause.loc) == (
+        "number_unwritable",
+        ("json-stringify",),
+    )

@@ -585,8 +585,7 @@ def test_collect_refuses_a_column_wired_from_another_series_than_its_rows_naming
         expected,
     )
     assert (
-        "'word' has 2 values" in cause.msg
-        and f"{people} row" in cause.msg
+        f"'word' doesn't have one value for each row (values: 2, rows: {people})" in cause.msg
         and "once for each of the same rows" in cause.msg
     )
 

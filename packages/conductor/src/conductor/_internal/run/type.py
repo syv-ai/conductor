@@ -204,8 +204,8 @@ class Run[C]:
             A new run, after those calls. The run you called it on is left as it was, so keep this one.
 
         Raises:
-            InvalidCallError: ``invalid_limit_seconds`` if ``timeout`` isn't a number of seconds above 0, and
-                ``invalid_limit`` if ``cancel`` isn't an event. ``invalid_context`` if ``context`` isn't an instance
+            InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
+                ``cancel`` isn't an event. ``invalid_context`` if ``context`` isn't an instance
                 of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
@@ -255,8 +255,8 @@ class Run[C]:
           is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:
-            InvalidCallError: Whatever ``resume`` raises, ``invalid_limit_seconds`` if ``checkpoint_every`` isn't a
-                number of seconds of 0 or more, and ``invalid_limit`` if ``hand_back`` isn't an ``asyncio.Event``
+            InvalidCallError: Whatever ``resume`` raises, ``invalid_limit`` if ``checkpoint_every`` isn't a
+                number of seconds of 0 or more, or ``hand_back`` isn't an ``asyncio.Event``
                 or a ``threading.Event``. All are raised at this call, before any event.
         """
         limits = LimitsValidator()(
@@ -420,9 +420,10 @@ class Run[C]:
             TypeError: A call is named without its answer, or a mapping is given with one.
             InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such id in
                 ``ctx.errors``. Else every fault at once, and the run is left as it was. ``answer_given_twice`` for a call
-                answered twice in one ``with_answers``, and ``invalid_answer`` for an answer its question refuses. ``not_waiting`` for an id
-                that names no waiting call. ``answer_stale`` for an id whose call now asks another question, with
-                ``ctx.moved_to`` when that question now waits on another call.
+                answered twice in one ``with_answers``. ``invalid_answer`` for an answer its question refuses, or
+                ``invalid_answer_to_question`` for each question refused of a node that asks several. ``not_waiting``
+                for an id that names no waiting call. ``answer_stale`` for an id whose call now asks another
+                question, with ``ctx.moved_to`` when that question now waits on another call.
         """
         match waiting, value:
             case Mapping(), ():
@@ -825,9 +826,14 @@ class Run[C]:
         """
         status, cause = status_of(self._outcomes, self._last_resume)
         if status != "complete":
-            reason = cause.msg if cause is not None else ""
             raise InvalidCallError(
-                [call_problems.run_not_complete("outputs", status=status, reason=reason)]
+                [
+                    call_problems.run_not_complete("outputs", status=status)
+                    if cause is None
+                    else call_problems.run_not_complete_ended(
+                        "outputs", status=status, reason=cause.msg
+                    )
+                ]
             )
         return outputs_of(self.graph, self._outcomes)
 
@@ -838,8 +844,8 @@ class Run[C]:
         columns, ``inf`` and ``nan`` as text, and a host's own type by its own schema.
 
         Raises:
-            InvalidCallError: ``run_not_complete`` if the run isn't complete. ``run_unwritable``, naming the output,
-                if a value can't be written as JSON.
+            InvalidCallError: ``run_not_complete`` or ``run_not_complete_ended`` if the run isn't complete.
+                ``run_unwritable``, naming the output, if a value can't be written as JSON.
         """
         return outputs_to_json(self)
 

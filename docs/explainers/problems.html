@@ -867,7 +867,7 @@ def unknown_shelf(room: str, shelf: str, /) -> str:
   <div class="stack">
     <p class="eyebrow">How a kind of problem is declared</p>
     <h2 id="messages-h">A host that writes its own messages</h2>
-    <p class="muted">The message is in English. A host that shows another language looks up the kind by <code>type</code>, and fills its own sentence from <code>ctx</code>. The kind's <code>sentence</code> is the English template, with a slot for each <code>ctx</code> value it reads. Filled from <code>ctx</code> it gives the message: a list is its items joined by commas, a text before a full stop drops its own, and a few kinds have more than one wording, as the reference's "How a sentence is filled" says. <code>type_mismatch</code> has only texts in its <code>ctx</code>, so <code>str.format</code> fills it.</p>
+    <p class="muted">The message is in English. A host that shows another language looks up the kind by <code>type</code>, and fills its own sentence from <code>ctx</code>. The kind's <code>sentence</code> is the English template, with a slot for each <code>ctx</code> value it reads. Filled from <code>ctx</code> it gives the message: a list is its items joined by commas, and a text before a full stop drops its own, as the reference's "How a sentence is filled" says. <code>type_mismatch</code> has only texts in its <code>ctx</code>, so <code>str.format</code> fills it. A problem saved by an earlier version may say something else than its kind does now: the reference's "When to show <code>msg</code> as it is" says how to tell.</p>
   </div>
   <div class="stack">
     <pre data-lang="py">(problem,) = Graph.compile(record, registry).problems

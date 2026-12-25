@@ -580,7 +580,7 @@ class NodeRegistry[C]:
           constant. A graph input's default belongs to the whole graph, so no step changes it, and an input that
           takes a graph input or edges isn't in the dict: for a node whose inputs all take graph inputs, the rewrite
           gets ``{}``. A key it returns for such an input gives the input two kinds of entry, and the record is
-          refused (``invalid_record``, whose ``ctx.written_by`` names the step).
+          refused (``invalid_record_from_upgrade``, whose ``ctx`` names the step).
         - An input the newer version neither has nor renames, or one in ``dropped_inputs``, is dropped, with
           whatever it got. The rewrite still sees its constant first. If the rewrite returns its key, it stays in
           the record as a constant. When a dropped input took a graph input that no other input takes, that graph
@@ -603,8 +603,8 @@ class NodeRegistry[C]:
             InvalidCallError: The record has no node ``node_id``, this registry doesn't have its node, or it can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
-                ``invalid_value`` if it returns a value that can't be written as JSON, and ``invalid_record`` if it
-                gives a value to an input that edges lead into.
+                ``invalid_value`` if it returns a value that can't be written as JSON, and
+                ``invalid_record_from_upgrade`` if it gives a value to an input that edges lead into.
         """
         return upgraded(self._nodes, record, node_id, to=to)
 
