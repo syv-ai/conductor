@@ -1141,12 +1141,14 @@ class Reshaped(BaseModel, frozen=True, **JSON_CONFIG):
     """A model that takes its table under another name, in rows of its own form."""
 
     table: Table
+    note: Any = None
 
     @model_validator(mode="before")
     @classmethod
     def _from_cells(cls, value: Any) -> Any:
         if isinstance(value, dict) and "cells" in value:
-            return {"table": [{"cell": cell} for cell in value["cells"]]}
+            table = [{"cell": cell} for cell in value["cells"]]
+            return {"table": table, "note": value.get("note")}
         return value
 
 
@@ -1159,6 +1161,17 @@ class Quote:
 
     name: str
     table: Table
+
+
+@host_type("noted", title="Noted")
+class Noted(BaseModel, frozen=True, **JSON_CONFIG):
+    note: Any
+    table: Table
+
+
+@host_type("notes", title="Notes")
+class Notes(RootModel[list[Noted]]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
 
 
 type Tables = list[Table]
@@ -1263,6 +1276,7 @@ GIVEN_BY = pytest.mark.parametrize(
         (_sheet_class(AnyRow), lambda: {"table": _rows(DAY)}),
         (Reshaped, lambda: {"cells": [DAY]}),
         (Reshaped, lambda: {"cells": iter([1])}),
+        (Notes, lambda: [{"note": None, "table": _rows(DAY)}]),
         (Table, lambda: _rows({1: "a"})),
         (Table, lambda: [{1: "a"}]),
         (Table, lambda: {"columns": iter([])}),
@@ -1296,6 +1310,7 @@ GIVEN_BY = pytest.mark.parametrize(
         "in a class with a core schema of its own",
         "in a model that reshapes its input",
         "from an iterator in a model that reshapes its input",
+        "in a model in a root model",
         "an object with a whole number as a key",
         "a row with a whole number as a key",
         "columns that are no list",
@@ -1412,12 +1427,6 @@ def test_each_fault_in_rows_a_caller_gives_is_at_its_row_and_column():
     ]
 
 
-@host_type("noted", title="Noted")
-class Noted(BaseModel, frozen=True, **JSON_CONFIG):
-    note: Any
-    table: Table
-
-
 @GIVEN_BY
 def test_a_value_around_a_table_is_what_a_saved_run_reads_back(given_by: Any):
     """A date where a type names none is its text there, as in any value that enters a graph."""
@@ -1446,24 +1455,39 @@ def test_a_dataclass_with_a_table_is_given_as_itself_or_as_its_fields(
     assert given.table["cell"].to_list() == [1]
 
 
+NOTED = {"note": DAY, "table": _rows("2026-01-01")}
+
+
 @GIVEN_BY
 @pytest.mark.parametrize(
     ("hint", "value"),
     [
-        (Noted, {"note": DAY, "table": _rows("2026-01-01")}),
+        (Noted, NOTED),
+        (Notes, [NOTED]),
+        (Notes, Notes.model_validate([NOTED])),
+        (dict[datetime.date, Noted], {DAY: NOTED}),
         (Noted | None, {"note": [{"cell": DAY}], "table": _rows("2026-01-01")}),
         (Reshaped, {"cells": ["2026-01-02"], "ignored": DAY}),
-        (dict[datetime.date, Table], {DAY: _rows("2026-01-01")}),
+        (Reshaped, {"cells": ["2026-01-01"], "note": DAY}),
     ],
-    ids=["beside it", "in rows beside it", "a table a check made", "as its key"],
+    ids=[
+        "beside it",
+        "in a root model",
+        "in a root model itself",
+        "under a date",
+        "in rows beside it",
+        "a table a check made",
+        "a table a check made, beside a field",
+    ],
 )
 def test_a_text_in_a_table_is_taken_whatever_date_is_given_beside_it(
     hint: Any, value: Any, given_by: Any
 ):
     given = given_by(hint, value)
-    table = given[DAY] if isinstance(given, dict) else given.table
+    given = given[DAY] if isinstance(given, dict) else given
+    given = given.root[0] if isinstance(given, Notes) else given
 
-    assert table["cell"].to_list()[0].startswith("2026-01-0")
+    assert given.table["cell"].to_list()[0].startswith("2026-01-0")
 
 
 def _in_cents(amount: int) -> int:
