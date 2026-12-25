@@ -690,7 +690,7 @@ print("DictStore:", await check_run_store(DictStore()))
 for fault in await check_run_store(ForgetsTheRev()):
     print("ForgetsTheRev:", fault)</pre>
       <pre class="out">DictStore: []
-ForgetsTheRev: update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given, and give False otherwise</pre>
+ForgetsTheRev: update: wrote at rev 2 while the run was at rev 3; write only while the run is at the rev given, and give False otherwise</pre>
       <p class="small"><code>add_event</code> has to check the owner and append in one statement. A worker whose lease ran out may still be adding events while another takes the run over, and its events must not land among the new owner's. <a href="../serving-runs/#writing-a-store">Serving runs over HTTP</a> has a SQLite store that does this in one <code>INSERT ... WHERE EXISTS</code>, and the suite runs that page's store through <code>check_run_store</code>.</p>
     </div>
   </div>
@@ -800,7 +800,25 @@ row.state = {
   "queued": [],
   "refused": {},
   "cancel_asked": false,
-  "cancel_reason": null
+  "cancel_reason": null,
+  "progress": {
+    "finished": 0,
+    "waiting": 1,
+    "skipped": 0,
+    "none_input": 0,
+    "known": 1,
+    "total": 1,
+    "nodes": {
+      "approve": {
+        "finished": 0,
+        "waiting": 1,
+        "skipped": 0,
+        "none_input": 0,
+        "known": 1,
+        "total": 1
+      }
+    }
+  }
 }
 row.owner = None  row.lease_until = None
 answer -&gt; running
@@ -1323,8 +1341,8 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
       <p class="cost"><b>Cost:</b> a compile per load, which <a href="#one-run">sample 1</a> counts.</p>
     </article>
     <article class="choice">
-      <h3>The <code>state</code> column stays small, and <code>outcome</code> may be large.</h3>
-      <p>An answer, a decline or a cancel queued on a running run, one a worker holds or one that already holds replies, writes only <code>state</code> and <code>status</code>; one that ends a run at once also clears <code>owner</code> and <code>lease_until</code>, adds its <code>run_end</code> and writes its <code>outcome</code>, with nothing waiting, and for a decline the declined <code>run</code>. <code>state</code> stays small however large the run is. <code>outcome</code> can be megabytes, so it is written when the run stops and with each checkpoint.</p>
+      <h3>The <code>state</code> column grows only with the graph's nodes, and <code>outcome</code> may be large.</h3>
+      <p>An answer, a decline or a cancel queued on a running run, one a worker holds or one that already holds replies, writes only <code>state</code> and <code>status</code>; one that ends a run at once also clears <code>owner</code> and <code>lease_until</code>, adds its <code>run_end</code> and writes its <code>outcome</code>, with nothing waiting, and for a decline the declined <code>run</code>. <code>state</code> grows with the graph's nodes, by about 100 bytes each, and not with the run's calls or their values. <code>outcome</code> can be megabytes, so a checkpoint writes it only when a question may be new. How far the run is changes with every call, so it is in <code>state</code>, which every checkpoint writes.</p>
       <p class="cost"><b>Cost:</b> the read before that write still fetches the whole row, <code>run</code> and <code>outcome</code> included.</p>
     </article>
     <article class="choice">
@@ -1410,14 +1428,14 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
   const COLS = [
     { id: "id", g: "acts", what: "The run's id, a uuid hex the worker makes in `create` and `again`.", writes: "`create` only.", reads: "Every worker method that acts on a run, by id." },
     { id: "rev", g: "acts", what: "Moved one on by every `update`. A write is made only while the row is still at the rev its writer read.", writes: "The store, on each `update` it lets through.", reads: "Every writer, to write at the rev it read." },
-    { id: "owner", g: "acts", what: "The worker resuming the run. `add_event` appends only while the owner given is the row's owner.", writes: "`create` (`None`: no worker holds a run just created), a claim and each renewal (this worker's id), the end of a resume call (`None`, or this worker's id again when the run goes on at once), a [hand-back](running-and-streaming.html#stream) (`None`), and a decline or a cancel that ends the run with no resume call (`None`).", reads: "`add_event`, and a held run, which stops when it reads another owner." },
+    { id: "owner", g: "acts", what: "The take that holds the run: a new id each time a worker takes it, so a worker that takes a run twice can tell the two apart. `add_event` appends only while the owner given is the row's owner.", writes: "`create` (`None`: no worker holds a run just created), a claim (a new id), each renewal (the same id), the end of a resume call (`None`, or the same id when the run goes on at once), a [hand-back](running-and-streaming.html#stream) (`None`), and a decline or a cancel that ends the run with no resume call (`None`).", reads: "`add_event`, and a held run, which stops when it reads another owner." },
     { id: "lease_until", g: "acts", what: "Until when the owner's lease holds, in seconds since the epoch. `0.0` for a run handed back. `None` when the run isn't running, and for a run held until the host admits it.", writes: "`create` (`0.0`, or `None` with `start=False`), an answer to a run that wasn't running, an `admit` (`0.0`), a claim (now + `lease`), each renewal, a hand-back (`0.0`), the end of a resume call (`None`, or a new lease when the run goes on at once), and a decline or a cancel that ends the run with no resume call (`None`).", reads: "`expired(now)`, which gives the rows whose lease_until is before now, for the sweep." },
     { id: "status", g: "query", what: "`running` while a worker resumes the run or is about to, else how the run was left. Written in the same `update` as `state`, from it.", writes: "With every write of `state`.", reads: "Your own queries only. The worker and the routes read `state`. A test has a store that drops this column, and the worker still works." },
     { id: "metadata", g: "query", what: "What you keep on the run, such as who started it, as JSON written by alias. Written once by `create`.", writes: "`create` only.", reads: "The run filter, `nodes_for` and `context` on every resume, and your own queries." },
     { id: "graph", g: "json", what: "The [`GraphRecord`](graph-record-and-compiling.html#record) the run is of, as JSON. Written once by `create`.", writes: "`create` only.", reads: "Every load, as `Graph.compile(row.graph, nodes)`, [compiling](graph-record-and-compiling.html#compiling) it again." },
     { id: "run", g: "json", what: "[`run.to_json()`](saved-runs-and-reuse.html#saved), the last [checkpoint](running-and-streaming.html#checkpoint) while the run is running and the whole run once it stops.", writes: "`create`, each checkpoint, the end of a resume call that returned a run, a decline given with no resume call, an answer given to a run that wasn't running, and a claim that raised the run's ceiling.", reads: "Every load, as `Run.from_json(row.run, graph)`." },
-    { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked, with its reason. It is small however large the run is.", writes: "`create`, claims, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
-    { id: "outcome", g: "json", what: "A `RunOutcome` with what waits for a person, the outputs once complete, and the [progress](running-and-streaming.html#start). It can be megabytes.", writes: "`create`, then each time the run stops running, and with each checkpoint while it runs.", reads: "`read` and every action's answer, as part of the `RunView`. Your store may read it too, as `RunOutcome.model_validate_json(...)`." },
+    { id: "state", g: "json", int: true, what: "A `RunState` with the status, the cause, the [progress](running-and-streaming.html#start), the answers and [declines](asking-a-person.html#answering) queued (one entry per reply), those refused, and whether a cancel was asked, with its reason. It grows with the graph's nodes, and not with the run's calls or their values.", writes: "`create`, claims, each checkpoint, queued answers and declines, cancels, the end of a resume call, and a decline given with no resume call.", reads: "Every worker method that acts on a run, to know where it is." },
+    { id: "outcome", g: "json", what: "A `RunOutcome` with what waits for a person, and the outputs once complete. It can be megabytes.", writes: "`create`, then each time the run stops running or takes an answer, the first checkpoint of each resume call, and a later checkpoint once another call has asked.", reads: "`read` and every action's answer, as part of the `RunView`. Your store may read it too, as `RunOutcome.model_validate_json(...)`." },
   ];
   const panel = $("#col-panel");
   function pick(id) {

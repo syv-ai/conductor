@@ -782,6 +782,14 @@ def _skips_none(store: MemoryStore) -> Callable[[str, RunWrite], bool]:
     return apply
 
 
+def _clears_an_outcome_not_given(store: MemoryStore) -> Callable[[str, RunWrite], bool]:
+    def apply(run_id: str, write: RunWrite) -> bool:
+        changes = {"outcome": None, **write.changes} if "run" in write.changes else write.changes
+        return store.apply(run_id, dataclasses.replace(write, changes=changes))  # type: ignore[arg-type]
+
+    return apply
+
+
 def _raises(store: MemoryStore) -> Callable[[str, RunWrite], bool]:
     def apply(run_id: str, write: RunWrite) -> bool:
         raise ConnectionError("the database is down")
@@ -799,9 +807,20 @@ def _raises(store: MemoryStore) -> Callable[[str, RunWrite], bool]:
         ),
         (_adds_the_event_on_a_miss, "apply: appended the event of a write that was not written"),
         (_skips_none, "apply: get gave a run whose owner, lease_until are not what was written"),
+        (
+            _clears_an_outcome_not_given,
+            "apply: get gave a run whose outcome are not what was written",
+        ),
         (_raises, "apply: raised ConnectionError: the database is down"),
     ],
-    ids=["ignores the rev", "drops the event", "adds the event on a miss", "skips None", "raises"],
+    ids=[
+        "ignores the rev",
+        "drops the event",
+        "adds the event on a miss",
+        "skips None",
+        "clears an outcome not given",
+        "raises",
+    ],
 )
 async def test_check_run_writes_names_each_fault_of_a_broken_applier(
     broken: Callable[[MemoryStore], Callable[[str, RunWrite], bool]], fault: str
