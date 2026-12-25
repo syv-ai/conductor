@@ -34,7 +34,7 @@ def no_such_run(*loc: str | int) -> str:
 
 @SERVING_PROBLEMS.problem
 def run_not_resumable(*, status: RunStatus) -> str:
-    """A resume was asked of a run that didn't end early or that a person's decline ended for good, or a new item
+    """A resume was asked of a run that didn't end early, such as one that was cancelled or declined, or a new item
     limit was given to a run that hasn't stopped.
 
     A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. A ``running`` run is taken or

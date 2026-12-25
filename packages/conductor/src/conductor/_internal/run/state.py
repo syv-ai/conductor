@@ -6,17 +6,16 @@ person, the run is ``waiting``. Once that call is answered, the run is ``ready``
 is left to call.
 
 The rest comes from how the last ``resume()`` ended, which the run stores beside its outcomes. A resume can end
-early in four ways: a call failed (``failed``), a series had more items than the limit (``stopped``), the host
-cancelled it (``cancelled``), or the timeout passed (``timed_out``). The next ``resume()`` goes on from there. A
-copy of the run made while a resume is still going is ``running``. That copy only exists in memory, and a saved run
-never says ``running``.
+early in three ways: a call failed (``failed``), a series had more items than the limit (``stopped``), or the
+timeout passed (``timed_out``). The next ``resume()`` goes on from there. A copy of the run made while a resume is
+still going is ``running``. That copy only exists in memory, and a saved run never says ``running``.
 
-``run.with_decline`` stores how it left the run in the same place: ``declined``. A person said no, so the run has ended
-for good. Nothing more is called, and nothing waits.
+The run stores in the same place that it was ended for good before it was complete: the host cancelled it
+(``cancelled``), or a person declined to answer (``declined``). Nothing more is called, and nothing waits.
 
 An answer changes some of how a resume ended. A failed call or a series over the limit is still there after an
-answer, so the run stays ``failed`` or ``stopped`` until a ``resume()`` tries again. A cancel or a timeout belonged
-to that one resume, so once a call is answered, the status comes from the outcomes again.
+answer, so the run stays ``failed`` or ``stopped`` until a ``resume()`` tries again. A timeout belonged to that one
+resume, so once a call is answered, the status comes from the outcomes again.
 """
 
 from __future__ import annotations
@@ -42,27 +41,27 @@ from .progress import call_count, is_complete
 _GoingOn = Literal["ready", "running", "waiting"]
 
 #: The ways a ``resume()`` ends a run early. The next ``resume()`` goes on from each.
-_EndedEarly = Literal["failed", "stopped", "cancelled", "timed_out"]
+_EndedEarly = Literal["failed", "stopped", "timed_out"]
 
-#: The statuses of a run that ended for good: every call has an outcome, or a person declined. Nothing resumes it.
-_EndedForGood = Literal["complete", "declined"]
+#: The statuses of a run that ended for good: every call has an outcome, the host cancelled it, or a person declined.
+#: Nothing resumes it.
+_EndedForGood = Literal["complete", "cancelled", "declined"]
 
 #: The status of a run, as ``run.status`` gives it. ``ready``, ``waiting`` and ``complete`` come from its outcomes.
-#: ``running`` is a copy made while a ``resume()`` is still going. ``declined`` is a run a person ended with
-#: ``run.with_decline``. The other four say how the last ``resume()`` ended the run early. Each status is in one of
-#: three groups, which partition it: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and ``RUN_ENDED_FOR_GOOD``.
-#: It names ``complete`` and ``declined`` in place, so its statuses keep the order a host's JSON schema lists them in; a
-#: test checks that the three groups partition it.
-RunStatus = Literal[_GoingOn, "complete", _EndedEarly, "declined"]
+#: ``running`` is a copy made while a ``resume()`` is still going. ``cancelled`` is a run the host cancelled, and
+#: ``declined`` one a person ended with ``run.with_decline``. The other three say how the last ``resume()`` ended the
+#: run early. Each status is in one of three groups: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and
+#: ``RUN_ENDED_FOR_GOOD``.
+RunStatus = Literal[_GoingOn, _EndedEarly, _EndedForGood]
 
 #: The statuses of a run that hasn't ended: ``ready``, ``running`` and ``waiting``.
 RUN_GOING_ON: tuple[RunStatus, ...] = get_args(_GoingOn)
 
-#: The statuses of a run a ``resume()`` ended early: ``failed``, ``stopped``, ``cancelled`` and ``timed_out``. The
-#: next ``resume()`` goes on from where it stopped.
+#: The statuses of a run a ``resume()`` ended early: ``failed``, ``stopped`` and ``timed_out``. The next ``resume()``
+#: goes on from where it stopped.
 RUN_ENDED_EARLY: tuple[RunStatus, ...] = get_args(_EndedEarly)
 
-#: The statuses of a run that ended for good: ``complete`` and ``declined``. Nothing resumes it.
+#: The statuses of a run that ended for good: ``complete``, ``cancelled`` and ``declined``. Nothing resumes it.
 RUN_ENDED_FOR_GOOD: tuple[RunStatus, ...] = get_args(_EndedForGood)
 
 
@@ -104,8 +103,9 @@ _CAUSE_OF_STATUS = {
 class EndedEarly(ConductorModel):
     """How a run ended before it was complete, and why.
 
-    A ``resume()`` ends a run early as ``failed``, ``stopped``, ``cancelled`` or ``timed_out``, and the next
-    ``resume()`` goes on from where it stopped. ``run.with_decline`` ends it as ``declined``, and that is final.
+    A ``resume()`` ends a run early as ``failed``, ``stopped`` or ``timed_out``, and the next ``resume()`` goes on from
+    where it stopped. A cancel ends it as ``cancelled`` and ``run.with_decline`` as ``declined``, and both are final
+    (``for_good``).
 
     A decline keeps the call declined, in ``declined``, and no ``cause``: its ``answer_declined`` is made from the
     call whenever the run's cause is asked for (``cause_of``), so the decline has one source. The call itself has no
@@ -119,15 +119,21 @@ class EndedEarly(ConductorModel):
 
     Attributes:
         status: ``failed`` when a node raised, ``stopped`` when a series had more items than ``max_items``,
-            ``cancelled`` when the run's ``cancel`` (given to ``resume``, ``graph.run`` or ``stream``) was set,
+            ``cancelled`` when the run's ``cancel`` (given to ``resume``, ``graph.run`` or ``stream``) was set, or by
+            ``run.with_cancel``,
             ``timed_out`` when the ``timeout`` passed, and ``declined`` when a person declined to answer a question.
         cause: The problem that ended the run, with its ``loc`` and code. ``None`` for a ``declined`` run.
         declined: For a ``declined`` run, the call declined. ``None`` for any other status.
     """
 
-    status: Literal[_EndedEarly, "declined"]
+    status: Literal[_EndedEarly, "cancelled", "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
+
+    @property
+    def for_good(self) -> bool:
+        """Whether the run ended for good: no ``resume()`` goes on from it, and nothing waits in it."""
+        return self.status in RUN_ENDED_FOR_GOOD
 
     @model_validator(mode="after")
     def _one_a_run_writes(self) -> Self:
@@ -153,8 +159,8 @@ class EndedEarly(ConductorModel):
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a
-#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.with_decline`` ended
-#: it. ``None`` when it made every call that was ready.
+#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.with_cancel`` or
+#: ``run.with_decline`` ended it. ``None`` when it made every call that was ready.
 LastResume = EndedEarly | Literal["running"] | None
 
 
@@ -203,9 +209,9 @@ def cause_of(ended_early: EndedEarly, outcomes: RunOutcomes) -> Problem:
 def kept_by_an_answer(last_resume: LastResume) -> LastResume:
     """Returns what a run still says about its last ``resume()`` once a call is answered.
 
-    A failed call and a series over the item limit stay until a ``resume()`` tries again, so they are kept. A
-    cancel, a timeout or a resume still going belonged to that resume, and the answer comes after it, so they are
-    dropped.
+    A failed call and a series over the item limit stay until a ``resume()`` tries again, so they are kept. A timeout
+    or a resume still going belonged to that resume, and the answer comes after it, so they are dropped. A cancel or a
+    decline never comes here, since nothing waits in the run it ended.
     """
     return (
         last_resume
@@ -217,7 +223,7 @@ def kept_by_an_answer(last_resume: LastResume) -> LastResume:
 def stop_check(
     timeout: float | None,
     *cancels: AsyncioEvent | ThreadEvent | None,
-    hand_back: AsyncioEvent | None = None,
+    hand_back: AsyncioEvent | ThreadEvent | None = None,
 ) -> Callable[[], LastResume] | None:
     """Returns the check the scheduler asks before each call: whether the run must stop now, and how it ends.
 

@@ -438,7 +438,7 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
     """A call gives a limit or a stop event a value it doesn't take.
 
     ``max_items`` is a whole number of at least 1, so ``0``, ``2.5`` and ``True`` are refused: a yes or no isn't a
-    number. ``cancel`` is an ``asyncio.Event`` or a ``threading.Event``, and ``hand_back`` an ``asyncio.Event``.
+    number. ``cancel`` and ``hand_back`` are each an ``asyncio.Event`` or a ``threading.Event``.
     ``ctx.errors`` has pydantic's error, such as ``greater_than_equal`` for ``max_items=0``, ``int_type`` for
     ``max_items=True`` or ``is_instance_of`` for ``cancel=True``, without the value.
 

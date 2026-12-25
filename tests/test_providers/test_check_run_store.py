@@ -34,6 +34,31 @@ async def test_the_store_in_memory_does_all_the_worker_relies_on() -> None:
     assert await check_run_store(MemoryStore()) == []
 
 
+async def test_every_write_the_checks_end_a_run_with_carries_the_outcome_the_worker_writes_with_it() -> (
+    None
+):
+    """A store or applier that can't take an ``outcome`` beside a ``run_end`` is met by the check, not by a run."""
+    ends: list[RunChanges] = []
+
+    class Recording(MemoryStore):
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if event is not None:
+                ends.append(changes)
+            return await super().update(run_id, rev, changes, event)
+
+    store = Recording()
+    assert await check_run_store(store) == []
+    assert (
+        await check_run_writes(
+            store, lambda run_id, write: store.update(run_id, write.rev, write.changes, write.event)
+        )
+        == []
+    )
+    assert ends and all("outcome" in changes for changes in ends)
+
+
 def _store_section(monkeypatch: MonkeyPatch) -> ModuleType:
     """The Python of the page's section on writing a store, run as one module."""
     text = PAGE.read_text()
