@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from asyncio import Event as AsyncioEvent
 from asyncio import Lock
 from collections.abc import Awaitable, Callable
@@ -36,6 +37,32 @@ from conductor_providers.fastapi.state import (
     outcome_at_checkpoint,
 )
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
+
+
+def refuse_a_context_without_a_run_id(context: Callable[..., Any]) -> None:
+    """Refuse a host's ``context`` that can't be called as ``context(run_id, metadata, stop)``.
+
+    Every resume call would raise, and so fail its run. So the function is refused once, before any run is taken. One
+    whose signature Python can't read is let through, since it may take the three.
+
+    Raises:
+        TypeError: ``context`` can't be called with the three arguments.
+    """
+    if callable(context):
+        try:
+            # a wrapper made with functools.wraps is called by its own parameters, not by those of what it wraps
+            signature = inspect.signature(context, follow_wrapped=False)
+        except (TypeError, ValueError):
+            return
+        try:
+            signature.bind("run_id", {}, Event())
+            return
+        except TypeError:
+            pass
+    raise TypeError(
+        "the worker's context can't be called as context(run_id, metadata, stop); give it a function that takes the "
+        "run's id, the run's metadata and a stop event, in that order"
+    )
 
 
 @dataclass(frozen=True)

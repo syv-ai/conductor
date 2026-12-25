@@ -36,7 +36,7 @@ The most likely change comes first. The last column is a pattern to search your 
 | `NodeRegistry(type_titles={...})` | `registry.with_titles(types={...})`, called once the nodes are added | `type_titles` |
 | `logic-equals`, `logic-is-empty` and `text-contains`, also as `logic.equals`, `logic.is_empty` and `text.contains` in `make_graph` | `logic-compare`, or [a copy of your own](#records-that-use-a-removed-node) | `logic.equals`, `logic.is_empty`, `text.contains` |
 
-**Change `context` before anything else.** Nothing checks it when the worker starts. With a function that takes two arguments, every run the worker resumes ends `failed`, with `raised_outside_a_node`. Once it is fixed, a `resume` goes on with those runs. mypy and pyright find it.
+**Change `context` before anything else.** With a function that takes two arguments, `Worker(...)` raises a `TypeError`, so your app doesn't start. mypy and pyright find it too. One that takes `*args`, or has a default for a third argument, isn't refused, so check that by hand: it would get the run's id as its metadata.
 
 **`with_titles` returns a new registry**, and it refuses the title of a type that no node in the registry uses. If you keep one table of titles, give it the ones the registry has: `types={key: title for key, title in titles.items() if key in registry.types}`.
 

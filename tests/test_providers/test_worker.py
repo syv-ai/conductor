@@ -16,7 +16,7 @@ import time
 from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import Awaitable, Callable, Mapping
-from functools import partial
+from functools import partial, wraps
 from threading import Barrier
 from threading import Event as ThreadEvent
 from typing import Any, TypedDict
@@ -104,6 +104,95 @@ async def _again(worker: Worker[Any, Any], store: MemoryStore, run_id: str) -> R
 async def _resume_calls(store: MemoryStore, run_id: str) -> int:
     """Counts the resume calls that have started on the run. Each one stores a ``run_start`` event."""
     return [event["type"] for event in await store.stored_events(run_id)].count("run_start")
+
+
+# -- making a worker ------------------------------------------------------------------------------
+
+
+class _Contexts:
+    """A host's class that makes contexts, by a method and by being called."""
+
+    def context(self, run_id: str, metadata: object, stop: ThreadEvent) -> str:
+        return run_id
+
+    def __call__(self, run_id: str, metadata: object, stop: ThreadEvent) -> str:
+        return run_id
+
+    def without_a_run_id(self, metadata: object, stop: ThreadEvent) -> str:
+        return "no id"
+
+
+class _UnreadableSignature:
+    """A callable whose signature Python can't read, as some written in C are."""
+
+    __signature__ = "not a signature"
+
+    def __call__(self, run_id: str, metadata: object, stop: ThreadEvent) -> str:
+        return run_id
+
+
+def _with_a_database(database: str, run_id: str, metadata: object, stop: ThreadEvent) -> str:
+    return run_id
+
+
+def _without_a_run_id(metadata: object, stop: ThreadEvent) -> str:
+    return "no id"
+
+
+@wraps(_without_a_run_id)
+def _wrapper_that_takes_the_run_id(run_id: str, metadata: object, stop: ThreadEvent) -> str:
+    return _without_a_run_id(metadata, stop) and run_id
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param(lambda run_id, metadata, stop: run_id, id="lambda"),
+        pytest.param(_Contexts().context, id="method"),
+        pytest.param(_Contexts(), id="called object"),
+        pytest.param(partial(_with_a_database, "runs.db"), id="partial"),
+        pytest.param(lambda *args: args[0], id="*args"),
+        pytest.param(lambda run_id, *rest: run_id, id="the rest as *args"),
+        pytest.param(lambda run_id, metadata, stop, database="runs.db": run_id, id="default"),
+        pytest.param(lambda run_id, metadata, stop, *, db="runs.db": run_id, id="keyword default"),
+        pytest.param(_UnreadableSignature(), id="unreadable signature"),
+        pytest.param(_wrapper_that_takes_the_run_id, id="wrapper of one that doesn't"),
+    ],
+)
+async def test_a_context_that_can_be_called_with_the_three_arguments_is_taken_and_gets_the_runs_id(
+    context: Any,
+) -> None:
+    registry, store = NodeRegistry(context_type=str), MemoryStore()
+
+    @registry.node("who", title="Who", description="For a test.")
+    def who(ctx: Context[str], text: str) -> str:
+        return ctx
+
+    worker = _worker(store, registry, context=context)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(who), {"text": ""})
+        ended = await store.ended(run_id)
+
+    assert ended.outputs == {"result": run_id}
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param(lambda metadata, stop: metadata, id="lambda"),
+        pytest.param(_Contexts().without_a_run_id, id="method"),
+        pytest.param(partial(_with_a_database, "runs.db", "r1"), id="partial"),
+        pytest.param(lambda run_id, metadata, stop, database: run_id, id="four arguments"),
+        pytest.param(lambda run_id, metadata, *, stop: run_id, id="stop by keyword only"),
+        pytest.param("a context", id="not a function"),
+    ],
+)
+def test_a_context_that_cant_be_called_with_the_three_arguments_is_refused_as_the_worker_is_made(
+    context: Any,
+) -> None:
+    """Every resume call would raise, and every run the worker takes would end ``failed``."""
+    with pytest.raises(TypeError, match=r"can't be called as context\(run_id, metadata, stop\)"):
+        _worker(MemoryStore(), NodeRegistry(), context=context)
 
 
 # -- creating a run -------------------------------------------------------------------------------
