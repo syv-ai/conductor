@@ -4,6 +4,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **A table with objects of different keys in one column is refused at a cost that follows its size (fix).** Polars gave every object the keys of all the others before the column was refused, so 4,000 objects with a key each, 55 KB of JSON, took 1.3 GB. The keys are now compared before polars has the column, at any depth. A column with two faults, one of them such keys, may name the keys as `ctx.reason` where it named the other, and then has `table_cell_not_kept` in `ctx.errors` where it could have `column_not_saved`.
+- **Rows of a bare `Table` that each have columns of their own take half the memory they took in 3.0.0 (fix)**, as much as in 2.x.
+- **A row that isn't an object is refused in a run with "Input should be an object" again (fix)**, `dict_type`, where 3.0.0 said "Input should be a valid dictionary". A `timedelta` column of a table's JSON given with Python values says "duration" again, not "timedelta". One change of 3.0.0's stays, which its entries left out: a wrong cell in a `json` column of a table's JSON, for a declared column, is refused in the words for JSON everywhere, "an object", "a valid array" and "a valid duration", where 2.x said "a valid dictionary", "a valid list" or "a valid tuple" and "a valid timedelta". The codes are the same.
+- **A `pydantic.TypeAdapter` reads a table's own JSON strictly, whatever its mode, as a run reads it (fix, provisional).** For a bare `Table` and a `Table[R]` it read `true` in an `int` column as 1, `0` in a `date` column as 1970-01-01, and `"1"` in an `int` column as 1. Now each is refused with pydantic's own error for the column's word, such as `int_type`. So is `1.0` in an `int` column, a datetime's text or a `datetime` in a `date` column, a date's text or a `date` in a `datetime` column, `bytes` in a `str` column, and a number of numpy's in an `int` or a `bool` column. A date, a time or a duration given in Python as its text is still taken. The rows of a `Table[R]` are read in the adapter's own mode, as before.
+- **The reference says that a `float` column of a table gives a whole number no float holds as the nearest one**, so its last digits may be lost, as any `float` does.
+
 ## [3.0.0]
 
 [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.

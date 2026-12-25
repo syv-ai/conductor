@@ -21,23 +21,50 @@ from decimal import Decimal
 from typing import Any, cast
 
 import polars as pl
-from pydantic_core import CoreSchema, core_schema
+from pydantic_core import CoreSchema, SchemaValidator, core_schema
 
 from conductor._internal.base import json_hash, json_typed_dict_schema
+
+
+def _date_or_time(strict: CoreSchema) -> CoreSchema:
+    """Returns the schema of a cell JSON writes as text, such as a ``date``, from its type's strict schema.
+
+    A caller that reads laxly may give such a cell in Python as its text too, which pydantic's strict schema refuses
+    there. So the text is read as JSON's text is.
+    """
+    check = SchemaValidator(strict)
+
+    def from_text(cell: Any) -> Any:
+        if not isinstance(cell, str):
+            return cell
+        # it takes a text by itself too, though its type names only a dict of them
+        return check.validate_strings(cell)  # type: ignore[arg-type]
+
+    return core_schema.json_or_python_schema(
+        json_schema=strict,
+        python_schema=core_schema.lax_or_strict_schema(
+            lax_schema=core_schema.no_info_before_validator_function(from_text, strict),
+            strict_schema=strict,
+        ),
+    )
+
 
 #: The cell types a column is written with by name, each with its polars dtype and the schema that converts its
 #: cells back from JSON. A column of any other kind, such as a list or a struct, is written with the word ``json``
 #: and comes back as the JSON it was written as.
+#:
+#: Each schema is strict, whatever mode a caller reads the table in. Read laxly, pydantic takes ``true`` as the
+#: number 1 and ``0`` as the date 1970-01-01. It changes no ``bytes`` and no ``Decimal`` so.
 CELLS: Mapping[type, tuple[Any, CoreSchema]] = {
-    bool: (pl.Boolean, core_schema.bool_schema()),
-    int: (pl.Int64, core_schema.int_schema()),
-    float: (pl.Float64, core_schema.float_schema()),
-    str: (pl.String, core_schema.str_schema()),
+    bool: (pl.Boolean, core_schema.bool_schema(strict=True)),
+    int: (pl.Int64, core_schema.int_schema(strict=True)),
+    float: (pl.Float64, core_schema.float_schema(strict=True)),
+    str: (pl.String, core_schema.str_schema(strict=True)),
     bytes: (pl.Binary, core_schema.bytes_schema()),
-    datetime.date: (pl.Date, core_schema.date_schema()),
-    datetime.datetime: (pl.Datetime, core_schema.datetime_schema()),
-    datetime.time: (pl.Time, core_schema.time_schema()),
-    datetime.timedelta: (pl.Duration, core_schema.timedelta_schema()),
+    datetime.date: (pl.Date, _date_or_time(core_schema.date_schema(strict=True))),
+    datetime.datetime: (pl.Datetime, _date_or_time(core_schema.datetime_schema(strict=True))),
+    datetime.time: (pl.Time, _date_or_time(core_schema.time_schema(strict=True))),
+    datetime.timedelta: (pl.Duration, _date_or_time(core_schema.timedelta_schema(strict=True))),
     Decimal: (pl.Decimal, core_schema.decimal_schema()),
 }
 
