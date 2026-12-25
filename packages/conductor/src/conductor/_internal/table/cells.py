@@ -26,6 +26,10 @@ makes every column from cells, does two things:
 2. It lets polars pick the column's type, and checks that polars gives back each cell equal (``_check_equal``). So
    ``[1, 1.5]`` becomes ``[1.0, 1.5]``, and ``[1, "x"]`` is refused (``table_cell_not_kept`` again).
 
+A cell a caller, a frame or a table's JSON gives for a declared column is also read by the column's type, from the
+cell's JSON, where a date is text. So the same rule holds one step earlier: a value JSON has no kind for must be of the
+class the type says at that place (``CellType.given``), or the column is refused.
+
 A kept cell is written by the fields its column's type declares, as they are, with no host serialization rule: a
 ``field_serializer`` is not applied, a ``computed_field`` is not added, a field marked ``exclude=True`` is kept,
 and an instance of a subclass is written by the declared class's fields. A model or a dataclass is the dict of its
@@ -42,7 +46,8 @@ import contextlib
 import dataclasses
 import datetime
 import functools
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from decimal import Decimal
 from enum import Enum
 from types import NoneType
 from typing import Annotated, Any, Literal, NotRequired, get_args, get_origin
@@ -52,6 +57,7 @@ import polars as pl
 from polars.exceptions import PanicException
 from pydantic import BaseModel, RootModel
 
+from conductor._internal.base import is_json_data
 from conductor._internal.problem import cell_not_kept, conductor_error
 from conductor._internal.types import (
     Type,
@@ -238,13 +244,56 @@ class CellType:
         value = _without_root(value)
         if value is None:
             return None
-        if self.kind == "fields":
+        if self.fields:
             return {
                 name: field.plain(self.field_of(value, name)) for name, field in self.fields.items()
             }
         if self.items:
             return [self.items[0].plain(one) for one in value]
         return _plain(value)
+
+    def given(self, value: Any) -> Any:
+        """Returns ``value``, a cell a caller, a frame or a table's JSON gives for a column of the type, plain, for the
+        type to read from its JSON.
+
+        JSON writes a date, a decimal or bytes as text. So each value inside the cell must be JSON data, or of the one
+        of Python's own classes its type is kept as. A date where the type says ``str``, or says nothing of the value
+        as ``Any`` does, or under a key the type doesn't declare, would be read as a text, so it is refused.
+
+        Raises:
+            _NotEqualError: A value inside the cell would be read as another value.
+        """
+        value = _without_root(value)
+        if self.kind == "fields" and (parts := fields_of(value)) is not None:
+            # a subclass's own fields are left out, as ``plain`` leaves them out
+            declared_only = not self.typed_dict and isinstance(
+                value, get_origin(self.bare) or self.bare
+            )
+            return {
+                name: self.fields.get(name, cell_type(Any)).given(part)
+                for name, part in parts.items()
+                if name in self.fields or not declared_only
+            }
+        if self.items and isinstance(value, list | tuple):
+            return [self.items[0].given(part) for part in value]
+        plain = _plain(value)
+        if self._is_kept_as(type(plain)) or is_json_data(plain):
+            return plain
+        raise _NotEqualError(
+            f"a value of type {type(plain).__name__} in it is of no type the column names there, and would not stay equal"
+        )
+
+    def _is_kept_as(self, kind: type) -> bool:
+        """Whether ``kind`` is the one of Python's own classes a table keeps a value of the type as."""
+        return self.dtype is not None and self.dtype.to_python() is kind
+
+    def all_given(self, cells: list[Any]) -> list[Any]:
+        """Returns each of a column's cells as ``given`` does. Most columns hold only cells that are plain already."""
+        if all(
+            kind in _JSON_LEAVES or self._is_kept_as(kind) for kind in set(map(type, cells))
+        ) and _are_plain(cells):
+            return cells
+        return [self.given(one) for one in cells]
 
     @functools.cached_property
     def dtype(self) -> Any:
@@ -326,6 +375,15 @@ _NO_ONE_TYPE = "polars has no one column type for its cells, such as for a datet
 #: Why a table can't keep a time with a time zone.
 _ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without one"
 
+#: Why a table can't keep an object with a key that isn't text, such as ``{1: "a"}``.
+_KEY_NOT_TEXT = "an object in it has a key that isn't text"
+
+#: Why a table can't keep a value of a subclass that isn't equal to its value as one of Python's own classes.
+_NOT_ITS_OWN_CLASS = "a value in it isn't equal to the same value of Python's own class, such as a pandas time with nanoseconds"
+
+#: Why a table can't keep a duration of numpy's.
+_TOO_LONG = "a duration in it is longer than Python can hold, or in a unit with no fixed length"
+
 #: Why a table can't keep a column with a cell that has no end.
 _TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
 
@@ -358,6 +416,17 @@ def column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     """
     with _refusing(name, cell):
         return _column_of(name, cells, cell)
+
+
+def cells_given(name: str, cells: list[Any], cell: CellType) -> list[Any]:
+    """Returns the cells given for the column ``name``, plain, for its type to read from their JSON (``CellType.given``).
+
+    Raises:
+        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read, or its type would read it as another
+            value. ``column_not_saved`` for a time that is outside the years 1 to 9999 in UTC.
+    """
+    with _refusing(name, cell):
+        return cell.all_given(cells)
 
 
 def object_column(name: str, cells: list[Any], *, plain: bool = False) -> pl.Series:
@@ -408,7 +477,7 @@ def _refusing(name: str, cell: CellType) -> Iterator[None]:
 
 
 class _NotEqualError(Exception):
-    """Raised for a cell polars wouldn't give back equal.
+    """Raised for a cell that can't be made plain, or that polars or JSON wouldn't give back equal.
 
     Attributes:
         fault: What would become of the cell.
@@ -426,7 +495,7 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into the struct
     column ``[{"amount": 1.0}, None]``.
     """
-    if cell.kind == "fields":
+    if cell.fields:
         parts = [
             _column_of(field, [cell.field_of(one, field) for one in cells], field_type)
             for field, field_type in cell.fields.items()
@@ -451,6 +520,9 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
 #: The classes of a cell that is plain already. A ``datetime`` and a ``time`` aren't, since one may have a time zone.
 _PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime, datetime.time}
 
+#: The classes of a cell that is JSON data and holds no other value.
+_JSON_LEAVES = frozenset({str, int, float, bool, NoneType})
+
 #: Python's own classes polars has a type for, but ``bool``, which Python counts equal to a number.
 _NOT_BOOL = frozenset(CELLS) - {bool}
 
@@ -464,51 +536,109 @@ def _are_plain(cells: list[Any]) -> bool:
 
 
 def _plain(value: Any) -> Any:
-    """Returns ``value`` in polars' own kinds: Python's own classes, lists, and dicts.
+    """Returns ``value`` in polars' own kinds: Python's own classes, lists, and dicts with text keys.
 
     A model, a dataclass, a named tuple or a mapping becomes the dict of its fields, a tuple or an array a list, an
-    enum member its value, and a datetime with a time zone the same instant in UTC. Anything else is as it is.
+    enum member its value, a subclass of one of Python's own classes that class, and a datetime with a time zone the
+    same instant in UTC. Anything else is as it is.
 
     It is the one step that runs a host's own code.
 
     Raises:
-        _NotEqualError: A datetime is outside the years 1 to 9999 in UTC, or a ``time`` has a time zone.
+        _NotEqualError: A datetime is outside the years 1 to 9999 in UTC, a ``time`` has a time zone, an object has a
+            key that isn't text, or a value isn't equal to itself as one of Python's own classes.
     """
     kind = type(value)
+    if kind is dict:
+        return {
+            key if type(key) is str else _plain_key(key): _plain(part)
+            for key, part in value.items()
+        }
+    if kind is list:
+        return [_plain(part) for part in value]
     if kind in _PLAIN:
         return value
-    if isinstance(value, datetime.datetime):
+    if kind is datetime.datetime:
         try:
             return value if value.utcoffset() is None else value.astimezone(_utc())
         except OverflowError:
             raise _NotEqualError(OUT_OF_YEARS) from None
-    if isinstance(value, datetime.time) and value.tzinfo is not None:
+    if kind is datetime.time:
+        if value.tzinfo is None:
+            return value
         # Python counts a time in a named zone, which has no offset without a date, equal to one with no zone
         raise _NotEqualError(_ZONE_DROPPED)
     if isinstance(value, Enum):
         return _plain(value.value)
-    # a subclass of one of Python's own classes, such as a host's str
     if isinstance(value, _KEPT_CLASSES):
-        return value
+        return _plain(_as_own_class(value))
     if isinstance(value, RootModel):
         return _plain(_without_root(value))
-    if isinstance(value, BaseModel):
-        fields = {name: getattr(value, name) for name in kind.model_fields}
-        return {
-            name: _plain(part) for name, part in {**fields, **(value.model_extra or {})}.items()
-        }
-    if isinstance(value, Mapping):
-        return {key: _plain(part) for key, part in value.items()}
-    if isinstance(value, tuple) and hasattr(value, "_fields"):
-        return {name: _plain(part) for name, part in zip(value._fields, value, strict=True)}
+    if (fields := fields_of(value)) is not None:
+        return _plain(fields)
     if isinstance(value, list | tuple | range | pl.Series):
         return [_plain(part) for part in value]
-    if dataclasses.is_dataclass(value):
-        return {
-            field.name: _plain(getattr(value, field.name)) for field in dataclasses.fields(value)
-        }
     # numpy is no dependency of conductor's, so its values are known by their module
     return _plain_numpy(value) if kind.__module__ == "numpy" else value
+
+
+def fields_of(value: Any) -> dict[Any, Any] | None:
+    """Returns the fields of a model, a dataclass, a named tuple or a mapping by name, as they are, or ``None`` for any
+    other value."""
+    value = _without_root(value)
+    if isinstance(value, BaseModel):
+        fields = {name: getattr(value, name) for name in type(value).model_fields}
+        return {**fields, **(value.model_extra or {})}
+    if isinstance(value, Mapping):
+        return dict(value.items())
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return dict(zip(value._fields, value, strict=True))
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
+    return None
+
+
+def _plain_key(key: Any) -> str:
+    """Returns a dict's ``key``, an instance of a subclass of ``str``, as a ``str``.
+
+    Raises:
+        _NotEqualError: The key isn't text.
+    """
+    if isinstance(key, Enum):
+        key = key.value
+    if not isinstance(key, str):
+        raise _NotEqualError(_KEY_NOT_TEXT)
+    return str.__str__(key)
+
+
+#: How a value of a subclass of one of Python's own classes is made one of that class, by no method of the subclass.
+#: ``bool`` has no subclass, and a ``datetime`` is a ``date``, so it comes first.
+_OWN_CLASS: Mapping[type, Callable[[Any], Any]] = {
+    str: str.__str__,
+    int: int.__int__,
+    float: float.__float__,
+    bytes: lambda value: bytes.__getitem__(value, slice(None)),
+    Decimal: Decimal,
+    datetime.datetime: lambda value: datetime.datetime(
+        *datetime.datetime.__reduce_ex__(value, 4)[1]
+    ),
+    datetime.date: lambda value: datetime.date(*datetime.date.__reduce_ex__(value, 4)[1]),
+    datetime.time: lambda value: datetime.time(*datetime.time.__reduce_ex__(value, 4)[1]),
+    datetime.timedelta: lambda value: datetime.timedelta(*datetime.timedelta.__reduce__(value)[1]),
+}
+
+
+def _as_own_class(value: Any) -> Any:
+    """Returns ``value``, of a subclass of one of Python's own classes, as a value of that class.
+
+    Raises:
+        _NotEqualError: The value says it isn't equal to it, as a pandas ``Timestamp`` with nanoseconds does.
+    """
+    own = next(make for kind, make in _OWN_CLASS.items() if isinstance(value, kind))(value)
+    # a nan equals nothing, itself included
+    if own != value and own == own:
+        raise _NotEqualError(_NOT_ITS_OWN_CLASS)
+    return own
 
 
 @functools.cache
@@ -519,12 +649,18 @@ def _utc() -> datetime.tzinfo:
 
 
 def _plain_numpy(value: Any) -> Any:
-    """Returns numpy's ``value``, an array as a list and a number or a time as Python's own, ``None`` for a ``NaT``."""
+    """Returns numpy's ``value``, an array as a list and a number or a time as Python's own, ``None`` for a ``NaT``.
+
+    Raises:
+        _NotEqualError: A time or a duration is outside what Python holds.
+    """
     if type(value).__name__ == "ndarray":
         return [_plain(part) for part in value]
     plain = value.item()
     if value.dtype.kind in "mM" and isinstance(plain, int):
-        # numpy gives a count for a time in nanoseconds, which Python holds only in whole microseconds
+        # numpy gives a count for a time in a finer unit than Python's microseconds, and for one Python can't hold
+        if not str(value.dtype).endswith(("[ns]", "[ps]", "[fs]", "[as]")):
+            raise _NotEqualError(OUT_OF_YEARS if value.dtype.kind == "M" else _TOO_LONG)
         whole = value.astype(f"{value.dtype.kind}8[us]")
         return whole.item() if whole == value else value
     return plain

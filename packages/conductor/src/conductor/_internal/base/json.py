@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import math
 from collections.abc import Callable, Iterator
 from json import JSONEncoder
+from types import NoneType
 from typing import Any, Final, Literal, NoReturn, TypedDict
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -268,7 +270,45 @@ def holds_a_set(value: Any) -> bool:
     Pydantic writes a set as an array by itself and never hands it to a ``fallback``, so the set is looked for
     before the value is written.
     """
-    return any(isinstance(part, (set, frozenset)) for part in value_parts(value))
+    return not is_json_data(value) and any(
+        isinstance(part, (set, frozenset)) for part in value_parts(value)
+    )
+
+
+def is_json_data(value: Any) -> bool:
+    """Whether ``value`` is what JSON text itself says: texts, finite numbers, booleans and ``None``, in lists, plain
+    tuples and dicts with text keys.
+
+    Writing such a value as JSON and reading it back changes nothing in it but a tuple, which becomes a list. A
+    ``date`` isn't JSON data, since it comes back as a text. A value that holds itself is counted as JSON data: it is
+    refused where it is written.
+    """
+    try:
+        return _is_json_data(value)
+    except RecursionError:
+        return True
+
+
+#: The classes of JSON's own values that hold no other value, but ``float``, which JSON has only the finite ones of.
+_JSON_LEAVES = frozenset({str, int, bool, NoneType})
+
+
+def _is_json_data(value: Any) -> bool:
+    """``is_json_data``, for a value that ends."""
+    if isinstance(value, dict):
+        if set(map(type, value)) != {str} and not all(isinstance(key, str) for key in value):
+            return False
+        parts: Any = value.values()
+    elif type(value) is tuple or isinstance(value, list):
+        parts = value
+    else:
+        return (
+            value is None
+            or isinstance(value, (str, int))
+            or (isinstance(value, float) and math.isfinite(value))
+        )
+    # most rows hold only leaves, which are looked at once
+    return set(map(type, parts)) <= _JSON_LEAVES or all(map(_is_json_data, parts))
 
 
 def value_parts(value: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]:

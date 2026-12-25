@@ -21,16 +21,20 @@ from __future__ import annotations
 
 import datetime
 import functools
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Set
 from decimal import Decimal
 from typing import Any, NotRequired, TypedDict, TypeVar, get_args, get_origin
 
 import polars as pl
 from polars.exceptions import InvalidOperationError, PolarsError
 from pydantic import (
+    BaseModel,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    RootModel,
     ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
     with_config,
 )
 from pydantic.json_schema import JsonSchemaValue
@@ -52,13 +56,13 @@ from conductor._internal.problem import (
     raised_again,
 )
 from conductor._internal.types import (
+    GIVEN,
     SIZED,
     TABLE_ROW,
     Type,
     field_hints,
     is_typed_dict,
     json_by_its_class,
-    refuse_made_text,
     type_fields,
 )
 
@@ -66,8 +70,10 @@ from .cells import (
     OUT_OF_YEARS,
     TOO_BIG_FOR_INT64,
     cell_type,
+    cells_given,
     column_dtype,
     column_of,
+    fields_of,
     object_column,
 )
 from .write import CELLS, JSON_WORD, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
@@ -496,6 +502,24 @@ def _table_form(value: Any) -> str | None:
     return None
 
 
+def _rows_given(value: Any, info: ValidationInfo) -> Any:
+    """Returns the rows a caller or a person gives (``GIVEN``) as a list of dicts, and any other value as it is.
+
+    JSON has one kind of list and one of object, so a caller may give the rows as any iterable, like a tuple or a
+    generator, and a row as anything with fields, like a model.
+    """
+    if info.context is not GIVEN:
+        return value
+    if isinstance(value, RootModel):
+        value = value.root
+    not_rows = str | bytes | Mapping | Set | BaseModel | pl.DataFrame
+    if isinstance(value, not_rows) or not isinstance(value, Iterable):
+        return value
+    return [
+        row if type(row) is dict or (fields := fields_of(row)) is None else fields for row in value
+    ]
+
+
 def is_bare_table_row(hint: Any) -> bool:
     """Whether ``hint`` is the type of one row of a bare ``Table``: ``Any``, ``dict`` or ``dict[str, Any]``.
 
@@ -541,29 +565,25 @@ def check_table_row(row: Any) -> None:
     )
 
 
-def _columns_as_json(frame: pl.DataFrame, names: list[str]) -> str:
-    """Writes the columns ``names`` of ``frame`` as the JSON text of a dict of lists, each object by its own class.
+def _cells_as_json(cells: Mapping[str, list[Any]], kinds: Mapping[str, str]) -> str:
+    """Writes columns, each the list of its cells by name, as the JSON text their types read.
 
-    A cell is written as the Python value polars gives for it, and Python's ``time``, ``datetime`` and ``timedelta``
-    stop at microseconds and hold no time too far out to count in them. So a column with a time finer than that, or
-    a millisecond time too far out, itself or inside a list or struct, is refused rather than cut or overflowed.
+    Args:
+        cells: The columns' cells, plain.
+        kinds: What a refusal calls each column's type.
 
     Raises:
-        PydanticCustomError: ``column_not_saved`` for a column of Python objects with no JSON form, or with a time
-            finer than a microsecond or too far out to count in microseconds.
+        PydanticCustomError: ``column_not_saved`` for a column with a cell that has no JSON form, such as a text with a
+            lone surrogate.
     """
-    for name in names:
-        _refuse_faults(frame[name], _TIMES_PYTHON_HOLDS)
     try:
-        return json_text(
-            {name: frame[name].to_list() for name in names}, fallback=json_by_its_class
-        )
+        return json_text(cells, fallback=json_by_its_class)
     except PydanticSerializationError:
-        failed = next(name for name in names if not _has_json_form(frame[name].to_list()))
+        failed = next(name for name in cells if not _has_json_form(cells[name]))
         raise conductor_error(
             "column_not_saved",
             "column '{column}' is {type}, which can't be written as JSON",
-            {"column": failed, "type": str(frame.schema[failed])},
+            {"column": failed, "type": kinds[failed]},
         ) from None
 
 
@@ -571,7 +591,7 @@ def _columns_as_cells(frame: pl.DataFrame, names: list[str]) -> dict[str, list[A
     """Returns the columns ``names`` of ``frame`` as each column's cells, as polars gives them in Python.
 
     Python's ``time``, ``datetime`` and ``timedelta`` stop at microseconds, so a column with a time finer than that,
-    or a millisecond time too far out, is refused, as ``_columns_as_json`` refuses it.
+    or a millisecond time too far out, is refused rather than cut or overflowed.
 
     Raises:
         PydanticCustomError: ``column_not_saved`` for a column with a time finer than a microsecond or too far out
@@ -613,6 +633,18 @@ def _read(
             )
             faults.append({"type": named, "loc": loc, "input": fault["input"]})
         raise ValidationError.from_exception_data(error.title, faults) from None
+
+
+def _by_row(error: ValidationError, columns: list[str]) -> ValidationError:
+    """Returns ``error``, raised for a table read column by column, with each fault at its row and then its column, in
+    the order of the rows, as rows read one by one are refused."""
+    faults = [
+        raised_again(fault, (row, column, *rest))
+        for fault in error.errors()
+        for column, row, *rest in [fault["loc"]]
+    ]
+    faults.sort(key=lambda fault: (fault["loc"][0], columns.index(fault["loc"][1])))
+    return ValidationError.from_exception_data(error.title, faults)
 
 
 def _read_as_rows(dtype: Any, kept: Any) -> bool:
@@ -777,11 +809,13 @@ def _table_schemas(
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
         names = columns if declared else dict.fromkeys(key for one in rows for key in one)
-        frame = _frame_of(
-            column_of(name, [one.get(name) for one in rows], cell_types.get(name, cell_type(Any)))
-            for name in names
+        return from_cells({name: [one.get(name) for one in rows] for name in names}), {}
+
+    def from_cells(cells: Mapping[str, list[Any]]) -> pl.DataFrame:
+        return _frame_of(
+            column_of(name, values, cell_types.get(name, cell_type(Any)))
+            for name, values in cells.items()
         )
-        return frame, {}
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
         # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
@@ -804,19 +838,63 @@ def _table_schemas(
         configured = some_columns if config is None else with_config(config)(some_columns)
         return Type(configured).output_validator
 
+    def read_from_json(
+        cells: Mapping[str, list[Any]], kinds: Mapping[str, str]
+    ) -> dict[str, list[Any]]:
+        text = _cells_as_json(cells, kinds)
+        return _read(lambda: columns_check().validate_json(text, strict=True, **READ_BY_NAME))
+
+    def from_given_rows(
+        rows: Any, check: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        # the rows of a caller may mix JSON data and Python's own values, such as an enum's text beside a date, so each
+        # column is read from its JSON once its cells are known to survive it. A column of Any is read as it is
+        if info.context is not GIVEN:
+            return check(rows)  # type: ignore[no-any-return]
+        refuse_not_kept()
+        given = {
+            name: [row[name] for row in rows_apart().validate_python(rows)] for name in columns
+        }
+        as_it_is = {name: given[name] for name in columns if cell_types[name].bare is Any}
+        as_json = {
+            name: cells_given(name, given[name], cell_types[name])
+            for name in columns
+            if name not in as_it_is
+        }
+        try:
+            cells = read_from_json(as_json, {name: cell_types[name].name for name in as_json}) | (
+                _read(
+                    lambda: columns_check().validate_python(as_it_is, strict=True, **READ_BY_NAME)
+                )
+            )
+        except ValidationError as error:
+            raise _by_row(error, list(columns)) from None
+        return from_cells({name: cells[name] for name in columns}), {}
+
+    @functools.cache
+    def rows_apart() -> SchemaValidator:
+        # the rows with each cell unread, so a row that lacks a column, or has one its config forbids, is refused
+        cell = core_schema.any_schema()
+        fields = {name: core_schema.typed_dict_field(cell) for name in columns}
+        return SchemaValidator(
+            core_schema.list_schema(json_typed_dict_schema(fields, cls=row_class))
+        )
+
     def from_frame(
-        frame: pl.DataFrame, *, given: bool, from_text: bool
+        frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         # a table with no rows still has every column, each of its declared type: a column of no rows has no value
-        # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it
+        # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it. One
+        # whose type says no polars type keeps its own, but for Python objects, which a table never holds
         if not frame.height:
             return pl.DataFrame(
                 [
                     frame[name]
                     if name in frame.columns
                     and (
-                        name not in typed
-                        or _converts_exactly(frame.schema[name], kept_schema[name])
+                        _converts_exactly(frame.schema[name], kept_schema[name])
+                        if name in typed
+                        else frame.schema[name] != pl.Object
                     )
                     else pl.Series(name, [], dtype=kept_schema[name])
                     for name in columns
@@ -860,12 +938,14 @@ def _table_schemas(
                 (as_rows if cell_types[name].bare is Any else as_json).append(name)
         cells: dict[str, list[Any]] = {}
         if as_json:
-            text = _columns_as_json(frame, as_json)
-            cells |= _read(lambda: columns_check().validate_json(text, strict=True, **READ_BY_NAME))
+            held = _columns_as_cells(frame, as_json)
             for name in as_json:
-                # a column of a type with Any inside, or of Python objects, may have held what JSON writes as text
-                if not from_text and (name not in typed or frame.schema[name] == pl.Object):
-                    refuse_made_text(name, frame[name].to_list(), cells[name])
+                # a column of the polars type its own type is kept as holds no cell its type would read as another
+                if name not in typed or not _converts_exactly(
+                    frame.schema[name], kept_schema[name]
+                ):
+                    held[name] = cells_given(name, held[name], cell_types[name])
+            cells |= read_from_json(held, {name: str(frame.schema[name]) for name in as_json})
         if as_rows:
             given_cells = _columns_as_cells(frame, as_rows)
             cells |= _read(
@@ -925,11 +1005,9 @@ def _table_schemas(
         else core_schema.dict_schema(core_schema.str_schema())
     )
 
-    def as_frame(given: bool, from_text: bool) -> CoreSchema:
+    def as_frame(given: bool) -> CoreSchema:
         return core_schema.no_info_after_validator_function(
-            functools.partial(from_frame, given=given, from_text=from_text)
-            if declared
-            else lambda frame: (frame, {}),
+            functools.partial(from_frame, given=given) if declared else lambda frame: (frame, {}),
             core_schema.is_instance_schema(pl.DataFrame),
         )
 
@@ -941,11 +1019,9 @@ def _table_schemas(
         )
         any_form = core_schema.tagged_union_schema(
             {
-                "frame": as_frame(given=True, from_text=False),
+                "frame": as_frame(given=True),
                 "rows": rows_form,
-                "written": core_schema.chain_schema(
-                    [written, as_frame(given=False, from_text=from_text)]
-                ),
+                "written": core_schema.chain_schema([written, as_frame(given=False)]),
             },
             discriminator=_table_form,
             custom_error_type="not_a_table",
@@ -957,13 +1033,21 @@ def _table_schemas(
         )
 
     read_rows = core_schema.no_info_after_validator_function(from_rows, rows)
+    python_rows = (
+        core_schema.with_info_wrap_validator_function(from_given_rows, read_rows)
+        if declared
+        else read_rows
+    )
     # Rows already of R's values are only ever given in Python. A list of them is taken as it is, with no check of
     # its rows; JSON keeps the plain schema
     taken_rows = core_schema.no_info_after_validator_function(from_rows, core_schema.list_schema())
     return (
         core_schema.json_or_python_schema(
             json_schema=with_cells(read_rows, from_text=True),
-            python_schema=with_cells(taken_rows if rows_checked else read_rows, from_text=False),
+            python_schema=core_schema.with_info_before_validator_function(
+                _rows_given,
+                with_cells(taken_rows if rows_checked else python_rows, from_text=False),
+            ),
         ),
         json_schema,
     )

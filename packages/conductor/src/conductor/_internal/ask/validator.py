@@ -28,7 +28,6 @@ import functools
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
-import polars as pl
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreSchema,
@@ -43,6 +42,7 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     Loc,
     Validator,
+    is_json_data,
     validate_as_json,
 )
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
@@ -63,7 +63,6 @@ from conductor._internal.types import (
     TypeRefusal,
     check_one_of,
     choices_schema,
-    is_read_as_it_is,
     pick_texts,
     read_as_argument,
     read_as_output,
@@ -444,18 +443,19 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
 
     An answer is read from its JSON form. A host that keeps an answer to give a run later keeps what this returns
     (``graph.answers_as_json``): a ``date`` becomes ``"2026-11-15"``, a dataclass or a pydantic model a mapping of its
-    fields, and a ``polars.DataFrame`` its columns (``json_fallback``), since the question isn't known here to read
-    the frame as it is. ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
+    fields, and a table its columns, each with the type of its cells. Its JSON as rows wouldn't say that a cell is a
+    date, so a table is read by its question's type here. A frame in an answer whose question isn't known is written
+    as its columns too (``json_fallback``). ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
     not chosen is left out, and on an output that isn't a branch it is refused. So a kept answer reads as the answer
-    itself, but for a frame with a column a saved run can't keep, which is refused here even where the question's
-    table doesn't name it. ``inf`` stays a float, so the answer is refused where the run reads it
+    itself. ``inf`` stays a float, so the answer is refused where the run reads it
     (``finite_number``), as the answer itself is.
 
     Raises (when called):
         InvalidCallError: ``SKIPPED`` is on an output that isn't a branch, refused as ``run.with_answers`` refuses
             it, by the rule of ``AnswerValidator``. One ``invalid_answer`` for the whole answer when it can't be
             written as JSON, such as a ``str`` with a lone surrogate, or has a set in it (``set_has_no_order``). Its
-            question isn't read here, so it names none.
+            question isn't read here, so it names none. A table its question's type refuses is refused at the question,
+            as ``run.with_answers`` refuses it.
     """
 
     def __init__(self, outputs: Mapping[str, Port] | None, *, loc: Loc, waiting_id: str) -> None:
@@ -498,11 +498,11 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
 
     def _by_the_outputs(self, outputs: Mapping[str, Port], answer: Any) -> Any:
         """Returns the answer with each branch that is ``SKIPPED`` left out, by the rule the run reads it by, and with
-        rows for a bare ``Table`` as the frame the run reads them as, whose JSON names the type of each column.
+        a table in its own JSON, which names the type of each column (``_table_as_json``).
 
         Raises:
-            InvalidCallError: One problem for each output that is ``SKIPPED`` but isn't a branch, or for rows that
-                don't make a table.
+            InvalidCallError: One problem for each output that is ``SKIPPED`` but isn't a branch, or for a
+                table the output's type refuses.
         """
         given = answer_by_output(outputs, answer)
         if not isinstance(given, Mapping):
@@ -516,22 +516,26 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 self._waiting_id,
             )
         # a node of one output is answered with its value, and a node of none with None
-        read = {name: self._read_as_it_is(outputs, name, value) for name, value in kept.items()}
+        read = {name: self._table_as_json(outputs, name, value) for name, value in kept.items()}
         return next(iter(read.values()), answer) if len(outputs) < 2 else read
 
-    def _read_as_it_is(self, outputs: Mapping[str, Port], name: Any, value: Any) -> Any:
-        """Returns rows for a bare ``Table`` as the frame the run reads them as, and any other value as it is.
+    def _table_as_json(self, outputs: Mapping[str, Port], name: Any, value: Any) -> Any:
+        """Returns ``value`` as the JSON of what its output's type reads it as, if that type has a table in it, and any
+        other value, or one that is JSON data already, as it is.
+
+        A date in a table is text in JSON, and the run couldn't tell it from a text. So the table is read here, and its
+        JSON says that the column holds dates.
 
         Raises:
-            InvalidCallError: ``invalid_answer`` at the question, if the rows don't make a table.
+            InvalidCallError: The output's type refuses the value, as ``run.with_answers`` says it.
         """
-        if isinstance(value, pl.DataFrame) or name not in outputs:
+        if name not in outputs or is_json_data(value):
             return value
         whole = outputs[name].whole
-        if not is_read_as_it_is(whole, value):
+        if not whole.holds_a_table:
             return value
         try:
-            return read_as_output(whole, value)
+            return whole.to_json(read_as_output(whole, value))
         except ValidationError as error:
             faults = [raised_again(fault, (name, *fault["loc"])) for fault in error.errors()]
             raise _refused_answer(

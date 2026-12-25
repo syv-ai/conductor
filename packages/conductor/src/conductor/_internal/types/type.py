@@ -696,6 +696,11 @@ class Type:
         return _holds_any(self.schema)
 
     @functools.cached_property
+    def holds_a_table(self) -> bool:
+        """Whether the type is a table, or has one inside it: a union's member, a list's item or a model's field."""
+        return any(_is_table(part) for part in parts_of(self.schema))
+
+    @functools.cached_property
     def choices(self) -> tuple[Choice, ...] | None:
         """The choices the type takes, if it names any, or ``None``.
 
