@@ -1142,7 +1142,7 @@ print(asyncio.run(emitted_pages()))  # [1, 2]
 - An `event_type` conductor can't check, or can't write inside an event, such as one with no JSON form or a `polars.DataFrame`, is `type_not_supported` at `NodeRegistry(...)`.
 - `node_emitted` is additive and provisional. A host that matches `Event` exhaustively, with `assert_never`, gets a type error until it handles it.
 
-**Saving a stream.** Save the run at each `run_checkpoint` and at the `run_end`, never at a `node_complete`: that may come before the `run_checkpoint` that has the node's outcome.
+**Saving a stream.** Save the run before you stream it, since a process that dies before the first `run_checkpoint` leaves nothing else to read back. Then save it at each `run_checkpoint` and at the `run_end`, never at a `node_complete`: that may come before the `run_checkpoint` that has the node's outcome.
 
 ```python
 from conductor.events import RunCheckpoint, RunEnd
@@ -1151,6 +1151,7 @@ rows: dict[str, str] = {}  # yours: a table of runs in your database
 
 
 async def save_as_it_goes(run_id: str, run: Run) -> None:
+    rows[run_id] = await asyncio.to_thread(run.to_json)
     async for event in run.stream(checkpoint_every=5):
         if isinstance(event, RunCheckpoint | RunEnd):
             rows[run_id] = await asyncio.to_thread(event.run.to_json)

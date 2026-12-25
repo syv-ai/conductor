@@ -1769,6 +1769,50 @@ def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread
     assert max(start - end for start, end in zip(starts[2:], ends)) < 0.1
 
 
+def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
+    """Another run holds ``gate`` until this run's calls of it wait, so they are then made in a burst on the
+    scheduler's own thread. The first two calls of ``work`` return during the burst, and a ``gate`` call sees the
+    third one start."""
+    held, both_working, burst, third_started = (ThreadEvent() for _ in range(4))
+    two = Barrier(2, action=both_working.set)
+
+    @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
+    def gate(x: int) -> bool:
+        if x < 0:
+            held.set()
+            return both_working.wait(BOUND)
+        burst.set()
+        return third_started.wait(0.25)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        if x < 2:
+            two.wait(BOUND)
+            burst.wait(BOUND)
+        else:
+            third_started.set()
+        return x
+
+    registry = registry_of(gate, numbers, work)
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            gate,
+            work,
+            edges=[("numbers.result", "gate.x"), ("numbers.result", "work.x")],
+            outputs={"gate": "gate.result", "work": "work.result"},
+        ),
+        registry,
+    )
+    blocking = Thread(target=Graph.compile(make_graph(gate), registry).run, args=({"x": -1},))
+    blocking.start()
+    assert held.wait(BOUND)
+    run = graph.run({"n": list(range(8))})
+    blocking.join()
+
+    assert run.outputs["work"] == list(range(8)) and any(run.outputs["gate"])
+
+
 def _failed_beside_a_call_that_hangs() -> tuple[Run, float, bool]:
     """Runs two items: one fails and the other hangs past its attempt timeout.
 
@@ -2606,6 +2650,33 @@ def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_lon
         return event.run
 
     assert _bounded(end()).outputs == {"result": [True, True]}
+
+
+def test_an_outcome_is_in_a_checkpoint_while_calls_on_the_runs_own_thread_are_retried():
+    """``paid`` succeeds only once the host has the outcome of ``numbers``. Until then each call is retried at once,
+    and the first call runs out of retries while others are still to be tried, so the run never just waits."""
+    saved = ThreadEvent()
+
+    @node(
+        "paid",
+        title="Paid",
+        description="For a test.",
+        policy=Policy(retries=9, retry_delay=0),
+    )
+    def paid(n: int) -> int:
+        if not saved.wait(0.05):
+            raise ExternalError("not saved yet")
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def end() -> Run[Any]:
+        async for event in graph.with_inputs({"n": list(range(20))}).stream(checkpoint_every=0.3):
+            if event.type == "run_checkpoint":
+                saved.set()
+        return event.run
+
+    assert _bounded(end()).status == "complete"
 
 
 def test_a_stopped_run_waiting_for_a_long_call_hands_over_an_outcome_recorded_after_its_stop_checkpoint():

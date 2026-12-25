@@ -8,7 +8,7 @@ uv add syv-conductor-providers
 
 The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
 
-**When to run your own instead.** The worker calls nodes on threads of its own process, so it can't stop a node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
+**When to run your own instead.** The worker calls nodes on threads of its own process, so it can't stop a node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
 
 ## Writing a store
 

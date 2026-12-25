@@ -249,14 +249,15 @@ class _Checkpoints:
     """When the host is handed a copy of the run.
 
     A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since that copy
-    or since the scheduler was made.
+    or since the scheduler was made. One more is made as the run stops with calls on threads, however short a time has
+    passed.
 
     Attributes:
         save: Copies the run and hands the copy to the host. It is called with why the scheduler stopped, if it did.
             It returns whether it made a copy: while the host hasn't taken the last one, it makes none, unless the
             scheduler has stopped.
-        every: The fewest seconds between two checkpoints.
-        next_at: The ``time.monotonic()`` from which the next checkpoint may be made.
+        every: The fewest seconds between two checkpoints, but for the one made as the run stops.
+        next_at: The ``time.monotonic()`` from which the next checkpoint may be made, but for that one.
         owed: Whether an outcome was recorded since the last checkpoint.
     """
 
@@ -845,11 +846,15 @@ class Scheduler:
     ) -> None:
         """``attempt`` is over. Records its outcome, unless it is retried.
 
+        A retried one records nothing, but a checkpoint may have fallen due while it ran on the scheduler's thread.
+
         The attempt may have run on the scheduler's thread or come back from its own. It is still the call's attempt
         in ``running``.
         """
         node, item_indexes = attempt.node, attempt.item_indexes
-        if not self._retry(attempt, error):
+        if self._retry(attempt, error):
+            self._checkpoint_if_due()
+        else:
             del self.running[(node, item_indexes)]
             self._write_outcome(node, item_indexes, self._outcome(attempt, outputs, error))
 
@@ -1234,7 +1239,8 @@ class Scheduler:
     def _checkpoint_if_due(self) -> None:
         """Hands the host a copy of the run if one is owed and may be made by now.
 
-        It is called at each outcome recorded, and each time before the scheduler waits. Only a stream has
+        It is called at each outcome recorded, after an attempt that is retried, and each time before the scheduler
+        waits. Only a stream has
         checkpoints, and a stream always gives ``stop``, so ``_wait`` returns every ``_SECONDS_BETWEEN_STOP_CHECKS``
         and a checkpoint needs no timer.
         """
