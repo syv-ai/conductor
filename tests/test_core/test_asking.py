@@ -3358,6 +3358,11 @@ def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is()
     assert (problem.type, problem.ctx["column"]) == ("invalid_answer_to_question", "a")
     assert [problem] == _refused(lambda: run.with_answers(waiting, refused))
 
+    both = {**refused, "count": "x"}
+    problems = _refused(lambda: run.graph.answers_as_json({waiting.id: both}))
+    assert problems == _refused(lambda: run.with_answers(waiting, both))
+    assert [problem.ctx["question"] for problem in problems] == ["rows", "count"]
+
 
 def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
     run = Graph.compile(make_graph(_ask_for_a_pair), registry_of(_ask_for_a_pair)).run({"x": 1})

@@ -21,6 +21,7 @@ The files:
 - ``read.py``: the one check of a table, which gives the frame and the cells it read, and which row types a table
   takes.
 - ``cells.py``: which column types a table keeps, and how it keeps a cell of one.
+- ``given.py``: a table a caller or a person gives, where it is written as JSON before its row type reads it.
 - ``write.py``: a table as JSON, its hash, and the copy each run makes of one.
 - ``table_as_a_type_checker_reads_it.pyi``: what a type checker sees for ``Table[R]``, a polars frame.
 

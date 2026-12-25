@@ -46,7 +46,7 @@ import contextlib
 import dataclasses
 import datetime
 import functools
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from decimal import Decimal
 from enum import Enum
 from types import NoneType
@@ -57,8 +57,8 @@ import polars as pl
 from polars.exceptions import PanicException
 from pydantic import BaseModel, RootModel
 
-from conductor._internal.base import is_json_data
-from conductor._internal.problem import cell_not_kept, conductor_error
+from conductor._internal.base import JSON_LEAVES, is_json_data
+from conductor._internal.problem import cell_not_kept, cell_of_another_type, conductor_error
 from conductor._internal.types import (
     Type,
     allows_extra,
@@ -261,7 +261,7 @@ class CellType:
         as ``Any`` does, or under a key the type doesn't declare, would be read as a text, so it is refused.
 
         Raises:
-            _NotEqualError: A value inside the cell would be read as another value.
+            _NotOfItsTypeError: A value inside the cell would be read as another value.
         """
         value = _without_root(value)
         if self.kind == "fields" and (parts := fields_of(value)) is not None:
@@ -279,9 +279,10 @@ class CellType:
         plain = _plain(value)
         if self._is_kept_as(type(plain)) or is_json_data(plain):
             return plain
-        raise _NotEqualError(
-            f"a value of type {type(plain).__name__} in it is of no type the column names there, and would not stay equal"
-        )
+        # a float's own check takes a decimal as the nearest float, as it does in a node's return
+        if type(plain) is Decimal and self._is_kept_as(float):
+            return float(plain)
+        raise _NotOfItsTypeError(type(plain).__name__)
 
     def _is_kept_as(self, kind: type) -> bool:
         """Whether ``kind`` is the one of Python's own classes a table keeps a value of the type as."""
@@ -290,7 +291,7 @@ class CellType:
     def all_given(self, cells: list[Any]) -> list[Any]:
         """Returns each of a column's cells as ``given`` does. Most columns hold only cells that are plain already."""
         if all(
-            kind in _JSON_LEAVES or self._is_kept_as(kind) for kind in set(map(type, cells))
+            kind in JSON_LEAVES or self._is_kept_as(kind) for kind in set(map(type, cells))
         ) and _are_plain(cells):
             return cells
         return [self.given(one) for one in cells]
@@ -459,10 +460,13 @@ def _refusing(name: str, cell: CellType) -> Iterator[None]:
     Raises:
         PydanticCustomError: As ``column_of`` raises it.
     """
+    kind = None
     try:
         yield
     except MemoryError:
         raise
+    except _NotOfItsTypeError as refused:
+        kind = refused.kind
     except _NotEqualError as refused:
         fault = refused.fault
     except RecursionError:
@@ -471,6 +475,8 @@ def _refusing(name: str, cell: CellType) -> Iterator[None]:
         fault = _NO_TYPE
     else:
         return
+    if kind is not None:
+        raise cell_of_another_type(name, cell.name, kind)
     if fault in (TOO_BIG_FOR_INT64, OUT_OF_YEARS):
         raise conductor_error("column_not_saved", "column '{column}' " + fault, {"column": name})
     if cell.dtype is None:
@@ -488,6 +494,18 @@ class _NotEqualError(Exception):
     def __init__(self, fault: str) -> None:
         super().__init__(fault)
         self.fault = fault
+
+
+class _NotOfItsTypeError(Exception):
+    """Raised for a value, inside a cell someone gives, that isn't of the type the column's type names there.
+
+    Attributes:
+        kind: The name of the value's class.
+    """
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
 
 
 def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
@@ -522,8 +540,6 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
 #: The classes of a cell that is plain already. A ``datetime`` and a ``time`` aren't, since one may have a time zone.
 _PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime, datetime.time}
 
-#: The classes of a cell that is JSON data and holds no other value.
-_JSON_LEAVES = frozenset({str, int, float, bool, NoneType})
 
 #: Python's own classes polars has a type for, but ``bool``, which Python counts equal to a number.
 _NOT_BOOL = frozenset(CELLS) - {bool}
@@ -599,6 +615,21 @@ def fields_of(value: Any) -> dict[Any, Any] | None:
     if dataclasses.is_dataclass(value) and not isinstance(value, type | list | tuple):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     return None
+
+
+def rows_of(value: Any) -> Any:
+    """Returns the rows someone gives a table as a list of dicts, and a value that isn't rows as it is.
+
+    JSON has one kind of list and one of object, so the rows may be any iterable but a set, which has no order, and a
+    row anything with fields, like a model.
+    """
+    value = _without_root(value)
+    not_rows = str | bytes | Mapping | Set | BaseModel | pl.DataFrame
+    if isinstance(value, not_rows) or not isinstance(value, Iterable):
+        return value
+    return [
+        row if type(row) is dict or (fields := fields_of(row)) is None else fields for row in value
+    ]
 
 
 def _plain_key(key: Any) -> str:

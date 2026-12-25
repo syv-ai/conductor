@@ -21,17 +21,15 @@ from __future__ import annotations
 
 import datetime
 import functools
-from collections.abc import Callable, Iterable, Mapping, Set
+from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Any, NotRequired, TypedDict, TypeVar, get_args, get_origin
 
 import polars as pl
 from polars.exceptions import InvalidOperationError, PolarsError
 from pydantic import (
-    BaseModel,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
-    RootModel,
     ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
@@ -73,8 +71,8 @@ from .cells import (
     cells_given,
     column_dtype,
     column_of,
-    fields_of,
     object_column,
+    rows_of,
 )
 from .write import CELLS, JSON_WORD, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
 
@@ -503,21 +501,9 @@ def _table_form(value: Any) -> str | None:
 
 
 def _rows_given(value: Any, info: ValidationInfo) -> Any:
-    """Returns the rows a caller or a person gives (``GIVEN``) as a list of dicts, and any other value as it is.
-
-    JSON has one kind of list and one of object, so a caller may give the rows as any iterable, like a tuple or a
-    generator, and a row as anything with fields, like a model.
-    """
-    if info.context is not GIVEN:
-        return value
-    if isinstance(value, RootModel):
-        value = value.root
-    not_rows = str | bytes | Mapping | Set | BaseModel | pl.DataFrame
-    if isinstance(value, not_rows) or not isinstance(value, Iterable):
-        return value
-    return [
-        row if type(row) is dict or (fields := fields_of(row)) is None else fields for row in value
-    ]
+    """Returns the rows a caller or a person gives (``GIVEN``) as a list of dicts (``rows_of``), and any other value,
+    a node's return included, as it is."""
+    return rows_of(value) if info.context is GIVEN else value
 
 
 def is_bare_table_row(hint: Any) -> bool:

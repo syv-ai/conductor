@@ -59,6 +59,7 @@ from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
     GIVEN,
+    check_tables_inside,
     read_as_argument,
     read_as_output,
     written_as_json,
@@ -83,6 +84,7 @@ __all__ = [
     "allows_extra",
     "as_written",
     "check_one_of",
+    "check_tables_inside",
     "choice_key",
     "choice_texts",
     "choices_in_message",

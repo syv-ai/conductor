@@ -30,6 +30,7 @@ from .hashing import json_hash, short_hash
 from .json import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
+    JSON_LEAVES,
     READ_BY_NAME,
     WRITE_BY_NAME,
     canonical_json,
@@ -69,6 +70,7 @@ from .sentinels import REQUIRED, SKIPPED
 from .validator import Validator
 
 __all__ = [
+    "JSON_LEAVES",
     "FIELD_SEPARATOR",
     "HOSTS_OWN_CLASSES",
     "JSON_CONFIG",

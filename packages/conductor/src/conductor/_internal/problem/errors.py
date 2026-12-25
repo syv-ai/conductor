@@ -154,6 +154,36 @@ def cell_not_kept(
     )
 
 
+def cell_of_another_type(column: str, cell: str, kind: str) -> PydanticCustomError:
+    """The refusal of a column of a table someone gives, with a value its type would read as another one.
+
+    Args:
+        column: The column's name.
+        cell: The column's type, such as ``str``, or ``Any`` in a table inside another value, which is given as JSON.
+        kind: The class of the value, such as ``date``.
+    """
+    any_value = cell == "Any"
+    return conductor_error(
+        "table_cell_not_kept",
+        "column '{column}' of type {cell} has {reason}. "
+        + (
+            "Give the table to an input or an output of its own, which keeps such a value, or give the value as text"
+            if any_value
+            else "Give a value the type takes, or give the value as text"
+        ),
+        {
+            "column": column,
+            "cell": cell,
+            "reason": f"a value of type {kind}, which "
+            + (
+                "a table inside another value can't keep, since it is given as JSON"
+                if any_value
+                else "isn't what that type takes there"
+            ),
+        },
+    )
+
+
 def bool_is_not_a_number() -> PydanticCustomError:
     """The refusal of ``True`` or ``False`` where a number is due, as an ``int``, a ``float`` or a ``Literal`` of
     numbers.

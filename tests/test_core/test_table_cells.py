@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum, IntEnum
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Annotated, Any, Literal, NamedTuple, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -34,6 +34,7 @@ from conductor import (
     node,
 )
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
     RootModel,
@@ -1146,6 +1147,17 @@ class Reshaped(BaseModel, frozen=True, **JSON_CONFIG):
         return value
 
 
+@host_type("quote", title="Quote")
+@dataclass(frozen=True)
+class Quote:
+    """A dataclass, which Python makes with no check, so its table may still be rows."""
+
+    __pydantic_config__ = JSON_CONFIG
+
+    name: str
+    table: Table
+
+
 def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
     """What a run keeps as the output of ``hint`` that a person answers with ``value``."""
 
@@ -1188,6 +1200,17 @@ GIVEN_BY = pytest.mark.parametrize(
         (Table[EntryRow], lambda: _rows({"day": DAY, "note": DAY})),
         (Table[EntryRow], lambda: _rows({"day": DAY, "other": DAY})),
         (dict[str, Table[TextRow]], lambda: {"a": _rows(DAY)}),
+        (dict[str, Table], lambda: {"a": _rows(DAY)}),
+        (dict[str, Table[AnyRow]], lambda: {"a": deque(_rows(DAY))}),
+        (dict[str, Table], lambda: {"a": iter(_rows(1))}),
+        (dict[str, Table], lambda: {"a": pl.DataFrame({"cell": [DAY]})}),
+        (list[Table], lambda: [_written("json", DAY)]),
+        (tuple[int, Table], lambda: (1, _rows(DAY))),
+        (Table | str, lambda: _rows(DAY)),
+        (Report, lambda: {"table": _rows(DAY)}),
+        (Quote, lambda: {"name": "a", "table": _rows(DAY)}),
+        (Quote, lambda: Quote("a", _rows(DAY))),
+        (list[Quote | None], lambda: [None, Quote("a", _rows(DAY))]),
         (Reshaped, lambda: {"cells": [DAY]}),
         (Table, lambda: _rows({1: "a"})),
         (Table, lambda: [{1: "a"}]),
@@ -1204,7 +1227,18 @@ GIVEN_BY = pytest.mark.parametrize(
         "a midnight in a date",
         "a date in a model's str",
         "a date under a key a model doesn't declare",
+        "in a dict of tables of a str",
         "in a dict of tables",
+        "in a deque in a dict",
+        "rows from an iterator in a dict",
+        "a frame in a dict",
+        "a table's JSON in a list",
+        "in a tuple",
+        "a table or a text",
+        "in a model's fields",
+        "in a dataclass's fields",
+        "in a dataclass",
+        "in a list of dataclasses",
         "in a model that reshapes its input",
         "an object with a whole number as a key",
         "a row with a whole number as a key",
@@ -1235,10 +1269,7 @@ def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
         (Table[AnyRow], lambda: _rows(DAY)),
         (Table[DayRow], lambda: _rows(DAY)),
         (Table[DayRow], lambda: _rows("2026-01-01")),
-        (dict[str, Table], lambda: {"a": _rows(DAY)}),
-        (dict[str, Table[AnyRow]], lambda: {"a": _rows(DAY)}),
-        (dict[str, Table], lambda: {"a": pl.DataFrame({"cell": [DAY]})}),
-        (Report, lambda: {"table": _rows(DAY)}),
+        (dict[str, Table[DayRow]], lambda: {"a": _rows(DAY)}),
         (Report, lambda: Report(table=_rows(DAY))),
         (Table, lambda: _written("date", DAY)),
         (Table, lambda: _written("json", DAY)),
@@ -1253,10 +1284,7 @@ def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
         "a column of Any",
         "a column of dates",
         "its JSON",
-        "in a dict",
-        "in a dict, a column of Any",
-        "a frame in a dict",
-        "in a model's fields",
+        "a column of dates, in a dict",
         "in a model",
         "a table's JSON",
         "a table's JSON of no named type",
@@ -1325,10 +1353,106 @@ class Noted(BaseModel, frozen=True, **JSON_CONFIG):
 
 @GIVEN_BY
 def test_a_value_around_a_table_is_what_a_saved_run_reads_back(given_by: Any):
-    """A date where a type names none is its text there, as in any value that enters a graph, but not in the table."""
-    given = given_by(Noted, {"note": DAY, "table": _rows(DAY)})
+    """A date where a type names none is its text there, as in any value that enters a graph."""
+    given = given_by(Noted, {"note": DAY, "table": _rows(1)})
 
-    assert (given.note, given.table["cell"].to_list()) == ("2026-01-01", [DAY])
+    assert (given.note, given.table["cell"].to_list()) == ("2026-01-01", [1])
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Quote, Quote("a", _rows(1))),
+        (Quote, {"name": "a", "table": _rows(1)}),
+        (Quote | None, {"name": "a", "table": _rows(1), "ignored": DAY}),
+        (Quote, {"name": "a", "table": _written("int", 1)}),
+    ],
+    ids=["itself", "its fields", "a key it doesn't declare", "a table's JSON"],
+)
+def test_a_dataclass_with_a_table_is_given_as_itself_or_as_its_fields(
+    hint: Any, value: Any, given_by: Any
+):
+    given = given_by(hint, value)
+
+    assert (type(given), given.name) == (Quote, "a")
+    assert given.table["cell"].to_list() == [1]
+
+
+def _in_cents(amount: int) -> int:
+    return amount * 100
+
+
+@host_type("bill", title="Bill")
+class Bill(BaseModel, frozen=True, **JSON_CONFIG):
+    amount: Annotated[int, AfterValidator(_in_cents)]
+    day: datetime.date
+    table: Table
+
+
+class PriceRow(TypedDict):
+    amount: Annotated[int, AfterValidator(_in_cents)]
+    day: datetime.date
+    note: Any
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("day", [DAY, "2026-01-01"], ids=["a date", "its text"])
+def test_a_check_that_changes_a_value_beside_a_table_changes_it_once(day: Any, given_by: Any):
+    given = given_by(Bill, {"amount": 5, "day": day, "table": _rows(1)})
+
+    assert (given.amount, given.day) == (500, DAY)
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("note", [None, "x", DAY], ids=["a blank", "a text", "a date"])
+@pytest.mark.parametrize("day", [DAY, "2026-01-01"], ids=["a date", "its text"])
+def test_a_check_that_changes_a_cell_changes_it_once(day: Any, note: Any, given_by: Any):
+    given = given_by(Table[PriceRow], [{"amount": 5, "day": day, "note": note}])
+
+    assert given.to_dicts() == [{"amount": 500, "day": DAY, "note": note}]
+
+
+def test_a_check_that_changes_a_table_changes_it_once_in_a_queued_answer():
+    def with_a_row_more(table: pl.DataFrame) -> pl.DataFrame:
+        return pl.concat([table, table.head(1)])
+
+    hint = Annotated[Table, AfterValidator(with_a_row_more)]
+
+    for value in (_rows(DAY), pl.DataFrame({"cell": [DAY]})):
+        given = _answered_with(hint, value, queued=True)
+        assert given["cell"].to_list() == [DAY, DAY]
+
+
+@GIVEN_BY
+def test_a_decimal_in_a_float_column_is_the_float_a_nodes_return_of_it_is(given_by: Any):
+    class Amounts(TypedDict):
+        cell: float
+
+    given = given_by(Table[Amounts], _rows(Decimal("1.5"), 2))
+
+    assert given["cell"].to_list() == [1.5, 2.0]
+    assert given.equals(_table_of(float).validate_python(_rows(Decimal("1.5"), 2)))
+
+
+class DatedEntry(Entry, frozen=True):
+    until: datetime.date
+
+
+@GIVEN_BY
+def test_a_subclass_is_given_as_the_class_its_column_names(given_by: Any):
+    """Its own field is left out, so a date there loses nothing."""
+    given = given_by(Table[EntryRow], _rows(DatedEntry(day=DAY, until=DAY)))
+
+    assert given["cell"].to_list() == [{"day": DAY, "note": ""}]
+
+
+def test_rows_a_node_returns_are_a_list():
+    """Only a caller or a person, whose value might have been JSON, may give them as another iterable."""
+    with pytest.raises(ValidationError) as refused:
+        TypeAdapter(Table).validate_python(deque(_rows(1)))
+
+    assert [error["type"] for error in refused.value.errors()] == ["not_a_table"]
 
 
 #: A type of each kind a column may be declared with, and ``None`` for a bare table's column.
