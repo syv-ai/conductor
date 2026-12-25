@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [3.0.0]
+
 [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
 
 - **A worker's `context` is given the run's id: `context(run_id, metadata, stop)` (breaking).** In `conductor-providers`, `Worker(context=...)` is called with the run's id first, as a view's `id` has it, then the metadata and the stop event. An estimate is no stored run, so its `context` gets a new id that no stored run has. `current_run_id()` is unchanged. A host changes its function: `context=lambda metadata, stop: ...` becomes `context=lambda run_id, metadata, stop: ...`. A function that can't be called with the three is refused with a `TypeError` when the `Worker` is made, so a host that hasn't changed its own doesn't start.
@@ -999,7 +1001,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v2.12.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/syv-ai/conductor/compare/v2.12.0...v3.0.0
 [2.12.0]: https://github.com/syv-ai/conductor/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/syv-ai/conductor/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/syv-ai/conductor/compare/v2.9.0...v2.10.0
