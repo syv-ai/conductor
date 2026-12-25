@@ -608,7 +608,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
   - `collected`: every item of a Series.
 - A node with a problem is drawn with its ports all the same, and so is a node that reads it. An input whose edge is refused has the mode `missing`.
 - A `type_mismatch` names its input in its `loc`. A `cycle` and `series_not_nested` name the node.
-- Only a node whose ports aren't known has `found` false, no ports and no `per_item_of`. That is an `unknown_node`, an `unknown_version`, `subgraph_contains_itself`, a hook that failed, a hook that wasn't called for a value it reads (`input_has_no_value` or `input_takes_only_a_constant` on that input), and a subgraph with problems of its own.
+- Only a node whose ports aren't known has `found` false, no ports and no `per_item_of`. That is an `unknown_node`, an `unknown_version`, `subgraph_contains_itself`, `subgraphs_nested_too_deep`, a hook that failed, a hook that wasn't called for a value it reads (`input_has_no_value` or `input_takes_only_a_constant` on that input), and a subgraph with problems of its own.
 - The inner nodes of such a subgraph are not compiled into the graph. Its problems are the graph's, each `loc` the subgraph node's id and then the place inside it: `("e", "x")`.
 - Each node of the graph lists a subgraph's problems once, at the first place inside it that uses the subgraph. Say the nodes `a` and `b` use the subgraph `outer`, which uses the broken subgraph `inner` at `x` and at `y`. The graph has the problems at `("a", "x", ...)` and at `("b", "x", ...)`, and none at `y`. So the problems don't grow with the number of ways to a subgraph, and mending `inner` mends every place.
 
@@ -624,6 +624,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 - `input_has_no_value`, `graph_input_used_two_ways`, `graph_input_not_declared` and `graph_input_not_used`: see "The graph record".
 - `cycle`.
 - `subgraph_contains_itself`, on the node that closes the circle. A circle is the same id and version: a subgraph's new version may use the version it replaces.
+- `subgraphs_nested_too_deep` (`ctx`: `node`, `limit`): more than 50 subgraphs inside one another, on the node that adds one too many, counted from the innermost. The limit is fixed. Everything a graph at the limit is asked, a run of it and its JSON included, works at Python's own recursion limit, from a call that is up to 700 calls deep already. Subgraphs side by side have no limit.
 - `input_takes_only_a_constant`: an edge or a graph input into an input that takes only a constant.
 
 ### What a node returns

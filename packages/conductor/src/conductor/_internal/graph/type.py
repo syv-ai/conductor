@@ -386,6 +386,18 @@ class Graph[C]:
 
     # -- what a subgraph node that uses this graph needs ------------------------
 
+    @functools.cached_property
+    def _nesting(self) -> int:
+        """How many subgraphs are inside one another in this graph, at the deepest: 0 for a graph with none."""
+        return max(
+            (
+                node.inner._nesting + 1
+                for node in self._nodes.values()
+                if isinstance(node, CompiledSubgraphNode)
+            ),
+            default=0,
+        )
+
     def _node_returning(self, output: str) -> tuple[CompiledNode, str]:
         """Returns the node that returns the graph output ``output``, and that output's name on the node.
 

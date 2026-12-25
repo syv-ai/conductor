@@ -83,6 +83,11 @@ from .order import node_order
 from .type import Definitions, Graph
 from .validator import ConstantValidator
 
+#: The most subgraphs that may be inside one another in a graph. What reads a graph calls itself once per subgraph it
+#: goes into, up to four Python calls for each. So 50 take 200 of the 1,000 calls Python allows inside one another, and
+#: leave the rest to the host, such as a web server and its middleware.
+MOST_NESTED = 50
+
 
 @dataclass(frozen=True, slots=True)
 class _InputPlans:
@@ -393,12 +398,20 @@ class Compiler:
 
         A subgraph whose own graph has problems, or that contains itself, isn't in ``compiled_subgraphs``. Then the
         node is left out, since the inputs and outputs of a graph with problems aren't known, and a
-        ``ProblemsInside`` stands for the problems.
+        ``ProblemsInside`` stands for the problems. It is left out too when it would put more than ``MOST_NESTED``
+        subgraphs inside one another.
         """
         key = (definition.id, definition.version)
         inner = self.compiled_subgraphs.get(key)
         if inner is None:
             self.problems.append(ProblemsInside(node_id, key))
+            return
+        if inner._nesting == MOST_NESTED:
+            self.problems.append(
+                compile_problems.subgraphs_nested_too_deep(
+                    node_id, node=definition.id, limit=MOST_NESTED
+                )
+            )
             return
         ports = inner._inputs
         planned = self._plan_inputs(
