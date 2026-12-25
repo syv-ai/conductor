@@ -192,7 +192,7 @@ These change with no change to your code:
 - **To fix it**, give the column's cells one type, declare the column in a row type (`Table[Row]`), or pass the rows as a `Series`.
 - **The check finds the constants and defaults** in your records. It can't see what your callers send or your nodes return, so run your tests on 3.0 with the rows you get in production. A node whose own default is such a table is refused when it is declared.
 - **Tables in stored runs read back as they were.** But a run can hold rows that aren't a table yet, such as the output of a node typed `Any` that leads into a `Table`. The check doesn't see those. If their cells are mixed, the run ends `failed` when it gets there.
-- **Rows given in Python keep their dates, times, decimals and bytes**, where a bare `Table` got them as texts. So a node that parses those texts gets the value itself. In a `str` column, and in a bare `Table` inside another value such as a `dict[str, Table]`, they are refused: give them as texts there. Rows sent as JSON over HTTP hold only texts, as before.
+- **Rows given in Python keep their dates, times, decimals and bytes**, where a bare `Table` got them as texts. So a node that parses those texts gets the value itself. In a `str` column, and in a bare `Table` inside another value such as a `dict[str, Table]`, they are refused: give them as texts there. Rows sent as JSON over HTTP hold a date only as text, as before.
 
 ## What you can take away
 
