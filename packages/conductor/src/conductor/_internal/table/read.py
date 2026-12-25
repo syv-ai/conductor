@@ -912,13 +912,6 @@ def _table_schemas(
         # a frame of R's own values, with exactly the polars types R's own frame has, is kept as it is
         if rows_checked and frame.schema == kept_schema:
             return frame, {}
-        # a column of Python objects, as only a host's frame has, is read by what each object holds
-        if given:
-            frame = frame.with_columns(
-                object_column(name, frame[name].to_list())
-                for name in columns
-                if frame.schema[name] == pl.Object
-            )
         # polars puts a time in a named zone in UTC before Python sees it: polars gives Python its clock time there, and
         # the two may hold different offsets for an old date
         zoned = [name for name in columns if _has_inside(frame.schema[name], _has_zone)]

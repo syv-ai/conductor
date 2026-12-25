@@ -432,6 +432,8 @@ def cells_given(name: str, cells: list[Any], cell: CellType) -> list[Any]:
 def object_column(name: str, cells: list[Any], *, plain: bool = False) -> pl.Series:
     """Makes a column that holds each cell as a Python object, made plain (``_plain``), for a row type to read.
 
+    They are plain since polars can't hold every object so, such as an enum member beside ``None``.
+
     Args:
         name: The name the column gets.
         cells: The cells, ``None`` for a blank one.
