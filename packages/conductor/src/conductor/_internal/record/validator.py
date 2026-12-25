@@ -18,7 +18,7 @@ still show a graph while a person is drawing it.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import JsonValue, ValidationError
@@ -89,22 +89,24 @@ def read_json(text: str | bytes) -> JsonValue:
 def refused_record(
     fault: ErrorDetails | PydanticCustomError | PydanticKnownError,
     *where: str | int,
-    written_by: str | None = None,
+    kind: Callable[..., Problem] = call_problems.invalid_record,
 ) -> Problem:
-    """Returns the ``invalid_record`` problem for one fault in a graph record.
+    """Returns the problem for one fault in a graph record.
 
-    The one place the problem is put together, for ``read_json``, ``RecordValidator`` and ``make_graph``. ``where``
-    is the steps inside the record to the fault, none for the record as a whole. ``written_by`` is what wrote the
-    record, when it isn't JSON a host sent.
+    The one place the problem is put together, for ``read_json``, ``RecordValidator`` and ``make_graph``.
+
+    Args:
+        fault: What is wrong.
+        where: The steps inside the record to the fault, none for the record as a whole.
+        kind: The kind of problem it is, by what wrote the record: ``invalid_record`` for JSON a host sent.
     """
     error = shape_error(fault)
-    return call_problems.invalid_record(
+    return kind(
         "record",
         *where,
         where=".".join(map(str, where)) or "the record",
         reason=error["msg"],
         errors=[error],
-        written_by=written_by,
     )
 
 
@@ -117,19 +119,19 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
     checked as it is.
 
     Raises (when called):
-        InvalidCallError: One ``invalid_record`` problem per fault, each at ``("record", *where)``. The faults
-            include text that isn't JSON, a key written twice, a key a record doesn't have, an id that isn't a
-            name, and an input given more than one kind of entry.
+        InvalidCallError: One problem per fault, ``invalid_record`` or the ``kind`` given, each at
+            ``("record", *where)``. The faults include text that isn't JSON, a key written twice, a key
+            a record doesn't have, an id that isn't a name, and an input given more than one kind of entry.
     """
 
-    def __init__(self, written_by: str | None = None) -> None:
+    def __init__(self, kind: Callable[..., Problem] = call_problems.invalid_record) -> None:
         """Builds the validator.
 
         Args:
-            written_by: What wrote the record, when it isn't JSON a host sent: ``make_graph``'s arguments, or a
-                node's ``Upgrade``. A refusal names it, so the reader knows what to fix.
+            kind: The kind of problem a fault is, which says what to fix. ``invalid_record`` is for JSON a host
+                sent. ``make_graph`` and an ``Upgrade``, which write a record themselves, each give one of their own.
         """
-        self._written_by = written_by
+        self._kind = kind
 
     def __call__(self, record: GraphRecord | str | bytes | Mapping[str, object]) -> GraphRecord:
         """Checks ``record`` and returns it as a ``GraphRecord``.
@@ -144,8 +146,7 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
             return GraphRecord.model_validate(data)
         except ValidationError as invalid:
             raise InvalidCallError(
-                refused_record(error, *error["loc"], written_by=self._written_by)
-                for error in invalid.errors()
+                refused_record(error, *error["loc"], kind=self._kind) for error in invalid.errors()
             ) from None
 
 

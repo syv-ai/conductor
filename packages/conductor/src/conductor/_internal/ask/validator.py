@@ -234,10 +234,11 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
     One validator is built for each answer, from the questions the call asked.
 
     Raises (when called):
-        InvalidCallError: Every fault at once, as one ``invalid_answer`` per question that is wrong, with
-            ``ctx.question`` naming it on a node of several, and one for the answer as a whole: no mapping where
-            there are several questions, or more than one branch answered. A name that isn't a question is its own,
-            named by ``ctx.question``. Each has ``ctx.errors``, with pydantic's codes and no part of the answer.
+        InvalidCallError: Every fault at once. For a node of several questions, one
+            ``invalid_answer_to_question`` per question that is wrong, with ``ctx.question`` naming it, or naming
+            what isn't a question. For a node of one question, and for an answer that is wrong as a whole (no mapping
+            where there are several questions, or more than one branch answered), ``invalid_answer``. Each has
+            ``ctx.errors``, with pydantic's codes and no part of the answer.
     """
 
     def __init__(
@@ -287,7 +288,7 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
 def _refused_answer(
     error: ValidationError, outputs: Mapping[str, Port], loc: Loc, waiting_id: str
 ) -> InvalidCallError:
-    """Turns what an answer's schema refused into one ``invalid_answer`` per place, as ``AnswerValidator`` raises it.
+    """Turns what an answer's schema refused into one problem per place, as ``AnswerValidator`` raises it.
 
     Args:
         error: What the schema raised, each ``loc`` starting with an output's name.
@@ -297,12 +298,11 @@ def _refused_answer(
     """
     several = len(outputs) != 1
     return InvalidCallError(
-        call_problems.invalid_answer(
-            *loc,
-            waiting_id=waiting_id,
-            question=str(place[0]) if place and several else None,
-            **refusal,
+        call_problems.invalid_answer_to_question(
+            *loc, waiting_id=waiting_id, question=str(place[0]), **refusal
         )
+        if place and several
+        else call_problems.invalid_answer(*loc, waiting_id=waiting_id, **refusal)
         for place, refusal in _refusals(error, outputs)
     )
 
@@ -452,10 +452,10 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
     (``finite_number``), as the answer itself is.
 
     Raises (when called):
-        InvalidCallError: ``invalid_answer`` for ``SKIPPED`` on an output that isn't a branch, at its question, as
-            ``run.with_answers`` refuses it. One ``invalid_answer`` for the whole answer when it can't be written as
-            JSON, such as a ``str`` with a lone surrogate, or has a set in it (``set_has_no_order``). Its question
-            isn't read here, so it names none.
+        InvalidCallError: ``SKIPPED`` is on an output that isn't a branch, refused as ``run.with_answers`` refuses
+            it, by the rule of ``AnswerValidator``. One ``invalid_answer`` for the whole answer when it can't be
+            written as JSON, such as a ``str`` with a lone surrogate, or has a set in it (``set_has_no_order``). Its
+            question isn't read here, so it names none.
     """
 
     def __init__(self, outputs: Mapping[str, Port] | None, *, loc: Loc, waiting_id: str) -> None:
@@ -501,8 +501,8 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
         rows for a bare ``Table`` as the frame the run reads them as, whose JSON names the type of each column.
 
         Raises:
-            InvalidCallError: ``invalid_answer`` for each output that is ``SKIPPED`` but isn't a branch, or for rows
-                that don't make a table.
+            InvalidCallError: One problem for each output that is ``SKIPPED`` but isn't a branch, or for rows that
+                don't make a table.
         """
         given = answer_by_output(outputs, answer)
         if not isinstance(given, Mapping):

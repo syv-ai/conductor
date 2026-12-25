@@ -20,17 +20,13 @@ from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
 from pytest import MonkeyPatch
 
-from tests.test_core.sentences import gives_its_sentence, wrong_fills
+from tests.test_core.sentences import wrong_fills
 
 #: The function behind ``NodeError.from_problem`` and ``ExternalError.from_problem``.
 _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 
 #: What a name that isn't in a module's namespace stands for.
 _UNKNOWN = object()
-
-#: The kinds with more than one wording, picked by a key that may be left out or by a value, such as "1 value" or
-#: "2 values". Their sentence is one of them, and their docstring gives each.
-_SEVERAL_WORDINGS = {"columns_not_aligned", "not_json"}
 
 #: Each kind of the catalogue, by its code.
 KINDS = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
@@ -49,6 +45,7 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
     "NaN": lambda: json_ops.parse("[NaN]"),
     "a number too large for a float": lambda: json_ops.parse("1e999"),
     "inf written as JSON": lambda: json_ops.stringify(float("inf")),
+    "a number of too many digits written as JSON": lambda: json_ops.stringify([10**4_300]),
     "a table compared": lambda: logic.compare(ONE_ROW, "greater", 1),
     "a number as a text": lambda: logic.compare(1, "contains", "a"),
     "a number and a text in order": lambda: logic.compare(1, "at_most", "a"),
@@ -119,20 +116,14 @@ def test_a_failure_has_a_declared_code_and_the_message_its_kind_writes_from_its_
 ) -> None:
     """A host that writes its own sentence from ``ctx`` has every value the message was made from.
 
-    The kind's ``sentence``, filled from ``ctx`` as the reference says, is the message itself, but for a kind in
-    ``_SEVERAL_WORDINGS``, whose docstring gives each wording.
+    The kind's ``sentence``, filled from ``ctx`` as the reference says, is the message itself.
     """
     code, message, ctx = failure(name)
 
     kind = KINDS[code]
     assert set(ctx) <= set(kind.ctx_type.__annotations__)
     assert kind(**ctx).msg == message
-    problem = Problem(type=code, msg=message, ctx=ctx)
-    if code in _SEVERAL_WORDINGS:
-        assert "wording" in (kind.__doc__ or "")
-        assert gives_its_sentence(kind, problem)
-    else:
-        assert wrong_fills(kind, problem) == []
+    assert wrong_fills(kind, Problem(type=code, msg=message, ctx=ctx)) == []
 
 
 def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:

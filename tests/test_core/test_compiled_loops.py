@@ -575,6 +575,33 @@ def test_edges_from_two_branches_into_one_input_from_different_loops_are_refused
     assert graph.problems[0].ctx["series"] == ["a.result", "b.result"]
 
 
+def test_edges_from_a_branch_inside_a_loop_and_one_in_no_loop_into_one_input_name_the_one_loop():
+    edges = [("w.yes", "a.folder"), ("a.result", "u.text"), ("w.no", "u.text")]
+    graph = compile_graph({"w": "decide", "a": "documents", "u": "upper"}, edges)
+
+    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert graph.problems[0].ctx["series"] == ["a.result"]
+
+
+def test_edges_from_three_branches_into_one_input_name_every_loop_past_the_one_in_no_loop():
+    """The branch in no loop has nothing to name, and it hides neither the loop before it nor the one after it."""
+    # an input's sources are in the order of their node ids, so `ab` comes between the two loops
+    edges = [
+        ("w.yes", "a.folder"),
+        ("w.no", "ab.text"),
+        ("ab.no", "b.folder"),
+        ("a.result", "u.text"),
+        ("ab.yes", "u.text"),
+        ("b.result", "u.text"),
+    ]
+    graph = compile_graph(
+        {"w": "decide", "ab": "decide", "a": "documents", "b": "documents", "u": "upper"}, edges
+    )
+
+    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert graph.problems[0].ctx["series"] == ["a.result", "b.result"]
+
+
 # -- the graph's inputs ----------------------------------------------------------------------------
 
 

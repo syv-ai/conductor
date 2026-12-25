@@ -931,7 +931,7 @@ def test_a_graph_input_the_record_does_not_declare_is_a_problem_at_the_input_tha
         (
             "graph_input_not_declared",
             ("b", "text"),
-            {"node_id": "b", "input": "text", "graph_input": "x", "declared": ["y"]},
+            {"node_id": "b", "input": "text", "graph_input": "x"},
         )
     ]
     assert list(graph.inputs) == ["y"]
@@ -2508,7 +2508,7 @@ def test_make_graph_takes_a_node_with_an_id_of_its_own_and_refuses_one_id_for_tw
     with pytest.raises(InvalidCallError) as refused:
         make_graph(("a", _hello), ("a", _hello), edges=[])
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "a"), "repeated_key")
+        ("invalid_record_from_make_graph", ("record", "nodes", "a"), "repeated_key")
     ]
 
 
@@ -2522,16 +2522,10 @@ def test_a_record_validator_refusal_of_what_make_graph_wrote_says_to_fix_make_gr
         )
 
     [problem] = refused.value.problems
-    assert (
-        problem.type,
-        problem.loc,
-        problem.ctx["errors"][0]["type"],
-        problem.ctx["written_by"],
-    ) == (
-        "invalid_record",
+    assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
+        "invalid_record_from_make_graph",
         ("record", "nodes", "shout", "inputs", "text", "sources"),
         "repeated_source",
-        "make_graph's arguments",
     )
     assert problem.msg.endswith("Fix make_graph's arguments.")
 
@@ -2580,16 +2574,8 @@ def test_make_graph_refuses_an_output_with_a_field_as_the_record_does():
     with pytest.raises(InvalidCallError) as refused:
         make_graph(_hello, outputs={"r": "hello.result.x"})
 
-    assert [
-        (p.type, p.loc, p.ctx["errors"][0]["type"], p.ctx["written_by"])
-        for p in refused.value.problems
-    ] == [
-        (
-            "invalid_record",
-            ("record", "outputs", "r"),
-            "output_has_field",
-            "make_graph's arguments",
-        ),
+    assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
+        ("invalid_record_from_make_graph", ("record", "outputs", "r"), "output_has_field"),
     ]
 
 

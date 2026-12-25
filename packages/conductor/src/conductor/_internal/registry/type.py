@@ -21,7 +21,7 @@ process, so two registries may each have their own ``text`` type. ``registry.des
 and every type.
 
 A host can give the nodes titles of its own, as in another language: ``registry.with_titles`` returns a new registry
-whose nodes are copies with those titles, so everything that reads them shows them. It can title the nodes'
+whose nodes are copies with those titles, so everything that reads them shows them. It can title the nodes' types and
 categories too, which ``registry.describe()`` shows.
 
 ``Graph.compile(record, registry)`` compiles a graph record against a registry. The graph keeps its own copy of the
@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import copy
 from collections import ChainMap
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Any, Concatenate, overload
 
@@ -102,7 +102,6 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
-        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: None = None,
         event_type: object = None,
     ) -> None: ...
@@ -115,7 +114,6 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
-        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C],
         event_type: object = None,
     ) -> None: ...
@@ -127,7 +125,6 @@ class NodeRegistry[C]:
         tags: list[str] | tuple[str, ...] = (),
         extra: Mapping[str, JsonValue] = MappingProxyType({}),
         types: Iterable[type] = (),
-        type_titles: Mapping[str, str] = MappingProxyType({}),
         context_type: type[C] | None = None,
         event_type: object = None,
     ) -> None:
@@ -138,23 +135,18 @@ class NodeRegistry[C]:
             tags: Tags every node gets, before its own.
             extra: ``extra`` keys every node gets, unless it sets the same key itself.
             types: Host types to offer, whether or not a node uses them.
-            type_titles: A title of the host's own for any of conductor's own types, by the type's id, as in
-                ``{"str": "Tekst", "int": "Heltal"}``. ``describe()`` shows it in place of conductor's. A host's own
-                type keeps the title its ``@host_type`` declares.
             context_type: The class of the object the host passes as ``context=`` to every run of a graph compiled
                 here. Each node's ``Context[X]`` is checked against it when a graph is compiled.
             event_type: The type of the values its nodes hand to ``emit``, such as a model or a union of models. A
                 stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
-                ``type_titles`` isn't of the type the signature says, as ``@node`` holds its own. ``type_not_supported``
-                if pydantic can't check ``event_type``. A key of
-                ``type_titles`` that isn't the id of one of conductor's own types is ``not_conductors_own_type_id``
-                in its ``ctx.errors``, and a blank title ``blank_text``.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags`` or ``extra`` isn't of the
+                type the signature says, as ``@node`` holds its own. ``type_not_supported`` if pydantic can't check
+                ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
         """
         read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra, "type_titles": type_titles}
+            {"category": category, "tags": tags, "extra": extra}
         )
         self._context_type = context_type
         #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is
@@ -163,10 +155,10 @@ class NodeRegistry[C]:
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
-        #: The host's titles for conductor's own types, by id. Never changed in place, so a copy may share it.
-        self._type_titles = dict(read["type_titles"])
-        #: The host's titles for the nodes' categories, by category (``with_titles``). Only for a category a node
-        #: here has: ``_set_contents`` drops the rest. Never changed in place either.
+        #: The host's titles for the types and for the nodes' categories, each by id (``with_titles``). Only for a
+        #: type or category that is here: ``_set_contents`` drops the rest. Never changed in place, so a copy may
+        #: share them.
+        self._type_titles: dict[str, str] = {}
         self._category_titles: dict[str, str] = {}
         #: The nodes, by id, in the order they were added. Never changed in place, so a copy may share it.
         self._nodes: dict[str, NodeDefinition] = {}
@@ -294,9 +286,9 @@ class NodeRegistry[C]:
         nodes does. Its nodes are checked against this registry's class when a graph is compiled. The same goes for
         ``event_type``.
 
-        Its ``type_titles`` and the titles of its categories (``with_titles``) are added too. Where both title one
-        type or category, this registry's title wins, as its defaults do. Its nodes keep their titles
-        (``with_titles``), and a registry made from this one by ``with_titles`` puts its titles on top.
+        The titles ``with_titles`` gave it come along: its nodes keep theirs, and those of its types and categories
+        are added. Where both registries title one type or category, this registry's title wins, as its defaults do.
+        A registry made from this one by ``with_titles`` puts its titles on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
@@ -328,16 +320,17 @@ class NodeRegistry[C]:
 
     def with_titles(
         self,
-        titles: Mapping[str, NodeTitles] = MappingProxyType({}),
         *,
+        nodes: Mapping[str, NodeTitles] = MappingProxyType({}),
+        types: Mapping[str, str] = MappingProxyType({}),
         categories: Mapping[str, str] = MappingProxyType({}),
     ) -> NodeRegistry[C]:
-        """Returns a new registry whose nodes and categories have the host's own titles, as in another language.
+        """Returns a new registry with the host's own titles for what is in it, as in another language.
 
         A host titles nodes by id, rather than declaring each node again: its title and description, and its inputs,
         outputs and choices::
 
-            danish = registry.with_titles({
+            danish = registry.with_titles(nodes={
                 "text-uppercase": {
                     "title": "Store bogstaver",
                     "description": "Skriver teksten med store bogstaver.",
@@ -346,56 +339,63 @@ class NodeRegistry[C]:
                 },
             })
 
-        A category is titled by its id, as ``categories={"logic": "Logik"}``. ``describe().categories`` shows the
-        title, and a category left out shows its id.
+        A type and a category are titled by id too, as ``types={"str": "Tekst"}`` and
+        ``categories={"logic": "Logik"}``. ``describe().types`` and ``describe().categories`` show those titles. A type
+        left out keeps conductor's title or its ``@host_type``'s, and a category left out shows its id.
 
         This registry is left as it is, so one registry can serve several languages, and a module's registry is never
-        retitled for the whole process. The new one has the same defaults, named types, ``type_titles``,
-        ``context_type`` and ``event_type``, as ``filter`` gives.
+        retitled for the whole process. The new one has the same defaults, named types, ``context_type`` and
+        ``event_type``, as ``filter`` gives.
 
         Everywhere a host reads a node of the new registry shows its titles: ``describe()``, and every graph compiled
         against it, in ``graph.describe()``, ``graph.inputs``, ``graph.outputs``, a subgraph node's ports and the
-        questions a waiting call asks. What ``titles`` leaves out keeps the node's own words. A title is only what a
+        questions a waiting call asks. What ``nodes`` leaves out keeps the node's own words. A title is only what a
         person reads, so it changes no fingerprint, no run's results and no saved run.
 
-        It titles the nodes and categories here when it is called, each version of the nodes. A node added to the new
-        registry later has its own titles, so add the nodes first. A title lasts as long as what it titles is here:
-        a node's goes with the node, and a category's when no node here has the category any more, by ``filter``,
-        ``remove`` or ``replace``. Titles given again go on top of earlier ones, so a registry that takes a
-        subregistry's titled nodes, or titles a titled registry, wins.
+        It titles what is here when it is called, each version of the nodes. A node added to the new registry later
+        has its own titles, and so has a type it brings, so add the nodes first. A title lasts as long as what it
+        titles is here: a node's goes with the node, and a type's or a category's when no node here has it any more,
+        by ``filter``, ``remove`` or ``replace``. A type the host named (``NodeRegistry(types=...)``) stays. Titles
+        given again go on top of earlier ones, so a registry that takes a subregistry's titled nodes, or titles a
+        titled registry, wins.
 
         Args:
-            titles: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
+            nodes: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
                 ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices'
                 titles by choice id (``PortTitles``).
-            categories: A title for each category, by the category's id. A category given again replaces the
-                earlier title.
+            types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one the host
+                declared with ``@host_type``.
+            categories: A title for each category, by the category's id.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``titles`` isn't of the shape ``NodeTitles``
-                says, ``categories`` isn't a mapping of text to text, or a title in either is blank (``blank_text``). A
-                key that names no node here, no port the node declares, no one choice of that port or no category of
-                a node here is ``not_in_registry`` in its ``ctx.errors``. A port of a subgraph is its graph's, so it
-                is titled in the subgraph's graph record or by the nodes behind it.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``nodes`` isn't of the shape ``NodeTitles``
+                says, ``types`` or ``categories`` isn't a mapping of text to text, or a title is blank
+                (``blank_text``). A key that names no node here, no port the node declares, no one choice of that
+                port, no type in ``types`` of this registry or no category of a node here is ``not_in_registry`` in
+                its ``ctx.errors``. A port of a subgraph is its graph's, so it is titled in the subgraph's graph
+                record or by the nodes behind it.
         """
-        read = TitlesValidator(self._nodes, self._categories())(
-            {"titles": titles, "categories": categories}
+        given = TitlesValidator(self._nodes, self.types, self._categories())(
+            {"nodes": nodes, "types": types, "categories": categories}
         )
-        given = read.nodes
-        nodes = {
-            node_id: retitled(definition, given[node_id]) if node_id in given else definition
-            for node_id, definition in self._nodes.items()
-        }
         titled = copy.copy(self)
-        titled._set_contents(nodes)
-        titled._category_titles = {**self._category_titles, **read.categories}
+        titled._set_contents(
+            {
+                node_id: retitled(definition, given.nodes[node_id])
+                if node_id in given.nodes
+                else definition
+                for node_id, definition in self._nodes.items()
+            }
+        )
+        titled._type_titles = {**self._type_titles, **given.types}
+        titled._category_titles = {**self._category_titles, **given.categories}
         return titled
 
     def filter(self, predicate: Callable[[NodeDefinition], bool]) -> NodeRegistry[C]:
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
-        It has the same defaults, named types, ``type_titles``, ``context_type`` and ``event_type`` as this one, and
-        its nodes and categories keep their titles (``with_titles``).
+        It has the same defaults, named types, ``context_type`` and ``event_type`` as this one, and what is in it
+        keeps its titles (``with_titles``).
         """
         kept = copy.copy(self)
         nodes = {
@@ -440,8 +440,8 @@ class NodeRegistry[C]:
         """Adds ``added``, from ``_added``, and names the types ``named`` too.
 
         The types are checked before anything changes, so a refused add leaves the registry as it was. Only the types
-        of the nodes added are worked out, not those of the nodes here already. Adding never takes away a category,
-        so the categories' titles all stay.
+        of the nodes added are worked out, not those of the nodes here already. Adding never takes away a type or a
+        category, so their titles all stay.
         """
         used = _types_used(added.values(), self._node_types, self._named_types)
         node_types = {**self._node_types, **used}
@@ -453,20 +453,16 @@ class NodeRegistry[C]:
     def _set_contents(self, nodes: dict[str, NodeDefinition]) -> None:
         """Replaces the registry's nodes with ``nodes``, and works out their types again.
 
-        A category's title is dropped once no node has the category, so a title never outlives what it titles, as a
-        node's titles go with the node.
+        The title of a type or a category is dropped once it is no longer here, so a title never outlives what it
+        titles, as a node's titles go with the node.
         """
         self._node_types = _types_used(nodes.values(), {}, self._named_types)
         self._nodes = nodes
         self._subgraph_graphs = {}
+        self._type_titles = _titles_of(self.types, self._type_titles)
         # only a registry with category titles has any to drop, so filtering or retitling one without stays as cheap
         if self._category_titles:
-            present = set(self._categories())
-            self._category_titles = {
-                category: title
-                for category, title in self._category_titles.items()
-                if category in present
-            }
+            self._category_titles = _titles_of(set(self._categories()), self._category_titles)
 
     def _not_here(self, node_id: str) -> KeyError:
         return KeyError(
@@ -501,7 +497,7 @@ class NodeRegistry[C]:
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
         subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
-        ``type_titles`` gives it, or else conductor's own or its ``@host_type``'s.
+        ``with_titles`` gives it, or else conductor's own or its ``@host_type``'s.
 
         The category of each node it lists is listed with its title: the one ``with_titles`` gives it, or else its
         id. So a subgraph left out adds no category, and an editor never draws an empty group.
@@ -580,7 +576,7 @@ class NodeRegistry[C]:
           constant. A graph input's default belongs to the whole graph, so no step changes it, and an input that
           takes a graph input or edges isn't in the dict: for a node whose inputs all take graph inputs, the rewrite
           gets ``{}``. A key it returns for such an input gives the input two kinds of entry, and the record is
-          refused (``invalid_record``, whose ``ctx.written_by`` names the step).
+          refused (``invalid_record_from_upgrade``, whose ``ctx`` names the step).
         - An input the newer version neither has nor renames, or one in ``dropped_inputs``, is dropped, with
           whatever it got. The rewrite still sees its constant first. If the rewrite returns its key, it stays in
           the record as a constant. When a dropped input took a graph input that no other input takes, that graph
@@ -603,8 +599,8 @@ class NodeRegistry[C]:
             InvalidCallError: The record has no node ``node_id``, this registry doesn't have its node, or it can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
-                ``invalid_value`` if it returns a value that can't be written as JSON, and ``invalid_record`` if it
-                gives a value to an input that edges lead into.
+                ``invalid_value`` if it returns a value that can't be written as JSON, and
+                ``invalid_record_from_upgrade`` if it gives a value to an input that edges lead into.
         """
         return upgraded(self._nodes, record, node_id, to=to)
 
@@ -612,6 +608,11 @@ class NodeRegistry[C]:
 def _distinct_categories(categories: Iterable[str]) -> list[str]:
     """Returns ``categories`` each once, in the order given, without ``""``, which is no category."""
     return list(dict.fromkeys(category for category in categories if category))
+
+
+def _titles_of(present: Container[str], titles: Mapping[str, str]) -> dict[str, str]:
+    """Returns the ``titles`` of the ids that are ``present``."""
+    return {titled_id: title for titled_id, title in titles.items() if titled_id in present}
 
 
 def _types_used(

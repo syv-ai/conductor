@@ -22,6 +22,7 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeError,
     NodeRegistry,
     Param,
     Question,
@@ -732,6 +733,30 @@ def test_a_saved_declined_call_no_decline_could_have_left_is_refused(damage: Any
     ((problem,),) = [refused.value.problems]
     assert problem.type == "saved_run_unreadable"
     assert problem.ctx["where"].startswith("ended_early")
+
+
+def test_a_failed_run_saved_under_a_code_no_kind_has_reads_back_with_it_as_it_was_and_resumes():
+    """A problem in a saved run is the record of what went wrong then, so it is never rewritten. A kind's code or its
+    ``ctx`` may have changed since, as between two major versions, so a host shows the ``msg`` it can't word itself."""
+    broken = [True]
+
+    @node("parse", title="Parse", description="For a test.")
+    def parse(text: str) -> str:
+        if broken:
+            raise NodeError("The text has 1 value.", code="an_older_code", ctx={"values": 1})
+        return text
+
+    graph = Graph.compile(make_graph(parse), registry_of(parse))
+    failed = graph.run({"text": "a"})
+    saved = failed.to_json()
+
+    back = Run.from_json(saved, graph)
+
+    assert back.cause is not None and back.cause == failed.cause
+    assert (back.cause.type, back.cause.msg) == ("an_older_code", "The text has 1 value.")
+    assert back.to_json() == saved
+    broken.clear()
+    assert back.resume().outputs == {"result": "a"}
 
 
 def _a_skipped_call(reply: dict[str, Any]) -> None:

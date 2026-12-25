@@ -24,8 +24,8 @@ COMPILE_PROBLEMS = ProblemCatalogue(
 
 
 @COMPILE_PROBLEMS.problem
-def branches_from_different_loops(node_id: str, input: str, /, *, series: list[str | None]) -> str:
-    """Two edges into one input come from branches whose values are inside different loops.
+def branches_from_different_loops(node_id: str, input: str, /, *, series: list[str]) -> str:
+    """Edges into one input come from branches whose values aren't inside the same loops.
 
     A call of a node inside a loop is for one item of that loop. So it can only take values from the same loop. In the
     example, ``u.text`` has an edge from each branch of ``r``. The long branch gives one value for each item of
@@ -34,15 +34,13 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
 
     To fix it, collect the inner loop first, in a node with a ``Series`` input. Or wire the input from one branch only.
 
-    It has two wordings. A ``None`` in ``series`` is written "none (not in a loop)" in the message, where the kind's
-    ``sentence`` filled from ``ctx`` writes it ``None``.
-
     Args:
         node_id: The node.
         input: The input.
-        series: For each edge, the series its values are items of, as its node's path and output, like
-            ``lines.result``. A node inside the subgraph node ``e`` is written ``e/words.result``. ``None`` for an
-            edge from a node that is in no loop.
+        series: The series each edge's value is an item of, once each and in the order of the edges' node ids, as its
+            node's path and output, like ``lines.result``. For a loop inside a loop it is the inner one. A node inside the subgraph node ``e`` is written
+            ``e/words.result``. An edge from a node that is in no loop adds none. So when there is only one series,
+            another edge is from a node in no loop.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -52,11 +50,9 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
             "u": {"node": "upper", "inputs": {"text": {"sources": [{"node": "letters", "output": "result"}, {"node": "r", "output": "long"}]}}}
         }, "outputs": {"result": {"node": "u", "output": "result"}}})
     """
-    series_text = comma_separated(
-        ["none (not in a loop)" if one is None else one for one in series]
-    )
     return (
-        f"'{input}' has edges from branches inside different loops: {series_text}. One call can never get a value from both. "
+        f"'{input}' has edges from branches that aren't inside the same loops (looping over {comma_separated(series)}). "
+        "One call can never get a value from each of them. "
         f"Collect the inner loop first, or wire '{input}' from one branch only."
     )
 
@@ -359,6 +355,41 @@ def subgraph_contains_itself(*loc: str | int, node: str) -> str:
         problems({"nodes": {"i": {"node": "itself"}}}, looping)
     """
     return f"The subgraph '{node}' contains itself. Remove the node that leads back to it."
+
+
+@COMPILE_PROBLEMS.problem
+def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
+    """More subgraphs are inside one another than a graph may have.
+
+    A subgraph that uses a subgraph that uses a third is three inside one another. Compiling, describing and running a
+    graph go down through them, and Python can go only so deep. A graph with too many is refused here, before any of
+    those fails. How many subgraphs a graph uses side by side has no limit.
+
+    The problem is on the node that adds one too many, counted from the innermost subgraph. Inside a subgraph, its
+    ``loc`` starts with the subgraph node's id. So the length of its ``loc`` says how far over the limit the graph is
+    there: ``("i",)`` is one subgraph too many, and ``("a", "b", "i")`` three.
+
+    To fix it, put the nodes of one of the subgraphs straight into the graph that uses it.
+
+    Args:
+        node_id: The node that uses the subgraph.
+        node: The id of the subgraph it uses.
+        limit: The most subgraphs that may be inside one another.
+
+    Example:
+        deep = NodeRegistry()
+        inside: dict[str, object] = {}
+        for level in range(51):
+            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")(
+                GraphRecord.model_validate({"nodes": inside})
+            ))
+            inside = {"i": {"node": f"level-{level}"}}
+        problems({"nodes": inside}, deep)
+    """
+    return (
+        f"With the subgraph '{node}', more than {limit} subgraphs are inside one another. "
+        "Put the nodes of one of them straight into the graph that uses it."
+    )
 
 
 @COMPILE_PROBLEMS.problem
@@ -916,21 +947,18 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
 
 
 @COMPILE_PROBLEMS.problem
-def graph_input_not_declared(
-    node_id: str, input: str, /, *, graph_input: str, declared: list[str]
-) -> str:
+def graph_input_not_declared(node_id: str, input: str, /, *, graph_input: str) -> str:
     """An input takes a graph input the graph record doesn't declare.
 
     A record declares each graph input once, under ``inputs``, with its default if it has one, as in
     ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` then names it.
 
-    To fix it, declare the graph input under ``inputs``, or name one in ``ctx.declared``.
+    To fix it, declare the graph input under ``inputs``, or name one the record declares there.
 
     Args:
         node_id: The node.
         input: The input.
         graph_input: The name the input gives, which the record doesn't declare.
-        declared: The graph inputs the record declares.
 
     Example:
         problems({"nodes": {

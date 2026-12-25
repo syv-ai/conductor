@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from re import Match
 from typing import Literal
 
-from conductor import Problem, ProblemKind
+from conductor import Problem, ProblemKind, RunStatus
 
 #: A replacement field of a sentence, such as ``{node_id}``.
 _FIELD = re.compile(r"\{(\w+)\}")
@@ -54,25 +54,13 @@ def wrong_fills(kind: ProblemKind[...], problem: Problem) -> list[str]:
     ]
 
 
-def gives_its_sentence(kind: ProblemKind[...], problem: Problem) -> bool:
-    """Whether the sentence of a kind with several wordings is one of them: the one with no key that may be left out.
-
-    One of the problems ``_made_again`` makes from ``problem`` without such a key must be the sentence filled.
-    """
-    optional = kind.ctx_type.__annotations__.keys() - kind.ctx_type.__required_keys__
-    return any(
-        filled(kind.sentence, made.ctx) == made.msg
-        for made in _made_again(kind, problem)
-        if not optional & made.ctx.keys()
-    )
-
-
 def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
     """The problem, and the problem made again by its kind with one change to its ``ctx`` each time.
 
-    The changes meet each case of the rule and each wording: a text with a quote in it, a ``reason`` that ends in a
-    full stop, a whole number as 1 and as 2 more, a list empty, cut to its first item and with a ``None`` item where its
-    type takes one, each key that may be left out given or left out, and all of them left out.
+    The changes meet each case of the rule, and what a second wording could turn on: a text with a quote in it, or
+    empty, each value of a ``Literal``, each ``RunStatus`` for a ``status``, a ``reason`` that ends in a full stop, a
+    whole number as 0, as 1 and as 2 more, a list empty and cut to its first item, each key that may be left out given
+    or left out, and all of them left out.
 
     A kind takes the keys that are parts of ``loc`` first, by position, and the rest by name, and only one split of
     ``ctx`` fits its signature. The parts of ``loc`` that aren't keys aren't in the message, so they are left out.
@@ -94,17 +82,19 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
     for key, hint in hints.items():
         found = ctx.get(key)
         if key in optional:
-            changed.append({key: None} if key in ctx else {key: _a_value(hint)})
-        if isinstance(found, str):
-            changed.append({key: f"{found} isn't"})
+            changed.append({key: None if key in ctx else _a_value(hint)})
+        # conductor's core types a ``status`` as ``str``, since its problems are in a layer below its runs
+        values = RunStatus if key == "status" else hint
+        if typing.get_origin(values) is Literal:
+            changed += [{key: value} for value in typing.get_args(values)]
+        elif isinstance(found, str):
+            changed += [{key: f"{found} isn't"}, {key: ""}]
         if key == "reason" and isinstance(found, str):
             changed.append({key: f"{found.rstrip('.')}."})
         if isinstance(found, int) and not isinstance(found, bool):
-            changed += [{key: 1}, {key: found + 2}]
+            changed += [{key: 0}, {key: 1}, {key: found + 2}]
         if isinstance(found, list) and found and not isinstance(found[0], dict):
             changed += [{key: []}, {key: found[:1]}]
-            if type(None) in typing.get_args(typing.get_args(hint)[0]):
-                changed.append({key: [None, *found]})
     return [problem, *(_made(kind, places, {**ctx, **change}) for change in changed)]
 
 
@@ -117,7 +107,5 @@ def _made(kind: ProblemKind[...], places: list[str], ctx: Mapping[str, object]) 
 
 
 def _a_value(hint: object) -> object:
-    """A value of a key's type that may be left out, to give it: a ``Literal``'s first value, or one of its type."""
-    if typing.get_origin(hint) is Literal:
-        return typing.get_args(hint)[0]
+    """A value of the type of a key that may be left out, to give it."""
     return {str: "it", int: 2, float: 2.5}.get(hint, {})

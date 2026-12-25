@@ -125,7 +125,12 @@ def upgraded(
             if not _from_dropped(source, node_id, upgrade.dropped_outputs)
         }
         checked = RecordValidator(
-            written_by=f"the Upgrade of '{node_record.node}' to version {step.version}"
+            partial(
+                call_problems.invalid_record_from_upgrade,
+                node=step.id,
+                version=older.version,
+                target=step.version,
+            )
         )(written)
         # a graph input that only the inputs this step dropped took goes with them
         dropped = taken - checked.graph_inputs_taken

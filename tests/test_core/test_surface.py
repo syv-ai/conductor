@@ -31,6 +31,7 @@ import polars as pl
 import pytest
 from conductor import (
     SKIPPED,
+    Ask,
     CallCount,
     Deprecation,
     ExternalError,
@@ -40,6 +41,7 @@ from conductor import (
     NodeError,
     NodeRegistry,
     Problem,
+    Run,
     Series,
     Table,
     Waiting,
@@ -313,8 +315,39 @@ def test_the_outputs_of_a_failed_run_are_refused_and_its_results_say_what_it_did
     with pytest.raises(InvalidCallError) as raised:
         run.outputs
     (refused,) = raised.value.problems
-    assert refused.type == "run_not_complete" and refused.ctx["status"] == "failed"
+    assert (refused.type, refused.ctx) == (
+        "run_not_complete_ended",
+        {"status": "failed", "reason": run.cause.msg},
+    )
     assert run.results["e"]["result"][0] == 0
+
+
+def test_the_outputs_of_a_run_that_waits_and_of_one_that_ended_are_refused_under_two_codes() -> (
+    None
+):
+    """A run that waits is answered and resumed. One that ended says why it ended, in the words of its cause."""
+
+    @node("sure", title="Sure", description="For a test.", asks=True)
+    def sure(text: str) -> bool:
+        raise Ask("Sure?")
+
+    registry = NodeRegistry()
+    registry.add(sure)
+    waiting = Graph.compile(make_graph(sure), registry).run({"text": "a"})
+
+    def refused(run: Run) -> tuple[str, dict[str, Any]]:
+        with pytest.raises(InvalidCallError) as raised:
+            run.outputs
+        (problem,) = raised.value.problems
+        return problem.type, dict(problem.ctx)
+
+    assert refused(waiting) == ("run_not_complete", {"status": "waiting"})
+    for ended in (waiting.with_decline(waiting.waiting[0]), waiting.with_cancel()):
+        assert ended.cause is not None
+        assert refused(ended) == (
+            "run_not_complete_ended",
+            {"status": ended.status, "reason": ended.cause.msg},
+        )
 
 
 # --- errors a caller catches ------------------------------------------------

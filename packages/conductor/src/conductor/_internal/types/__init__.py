@@ -54,7 +54,7 @@ from .hint import (
     union_members,
     union_of,
 )
-from .host_type import NAMES, NotBlank, TitledTypeId, host_type, is_declared
+from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
@@ -77,7 +77,6 @@ __all__ = [
     "UnreadableFieldError",
     "NotBlank",
     "Param",
-    "TitledTypeId",
     "Type",
     "TypeRefusal",
     "a_number",

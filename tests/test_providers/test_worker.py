@@ -594,8 +594,18 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
         ] and store.rows[run_id] == unreadable
 
 
-@pytest.mark.parametrize("status", ["running", "waiting", "complete"])
-async def test_only_a_run_whose_last_resume_call_ended_early_is_resumed(status: str) -> None:
+@pytest.mark.parametrize(
+    ("status", "max_items", "refusal"),
+    [
+        ("running", 5, ("new_item_limit_while_running", {})),
+        ("waiting", None, ("run_not_resumable", {"status": "waiting"})),
+        ("waiting", 5, ("run_not_resumable", {"status": "waiting"})),
+        ("complete", None, ("run_not_resumable", {"status": "complete"})),
+    ],
+)
+async def test_only_a_run_whose_last_resume_call_ended_early_is_resumed(
+    status: str, max_items: int | None, refusal: tuple[str, dict[str, str]]
+) -> None:
     """A running run is left as it is, unless no worker holds it, but a higher item limit is refused for it."""
     registry, graph, gate, inputs, waiting_id = asking()
     store = MemoryStore()
@@ -610,11 +620,9 @@ async def test_only_a_run_whose_last_resume_call_ended_early_is_resumed(status: 
             await store.ended(run_id)
 
         with pytest.raises(InvalidCallError) as refused:
-            await worker.resume(run_id, 5 if status == "running" else None, allows=EVERY_RUN)
+            await worker.resume(run_id, max_items, allows=EVERY_RUN)
 
-        assert [(problem.type, problem.ctx) for problem in refused.value.problems] == [
-            ("run_not_resumable", {"status": status})
-        ]
+        assert [(problem.type, problem.ctx) for problem in refused.value.problems] == [refusal]
         gate.set()
 
 
@@ -4559,10 +4567,10 @@ def test_a_max_runs_that_is_not_a_whole_number_of_one_or_more_is_refused_when_th
     ("setting", "value", "problem"),
     [
         ("max_items", 0, ("invalid_limit", "max_items")),
-        ("checkpoint_every", -1, ("invalid_limit_seconds", "checkpoint_every")),
-        ("checkpoint_every", True, ("invalid_limit_seconds", "checkpoint_every")),
-        ("resume_timeout", 0, ("invalid_limit_seconds", "timeout")),
-        ("resume_timeout", float("nan"), ("invalid_limit_seconds", "timeout")),
+        ("checkpoint_every", -1, ("invalid_limit", "checkpoint_every")),
+        ("checkpoint_every", True, ("invalid_limit", "checkpoint_every")),
+        ("resume_timeout", 0, ("invalid_limit", "timeout")),
+        ("resume_timeout", float("nan"), ("invalid_limit", "timeout")),
     ],
 )
 def test_a_limit_a_run_refuses_is_refused_when_the_worker_is_made(

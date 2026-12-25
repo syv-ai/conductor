@@ -87,8 +87,8 @@ class ProblemKind[**Params]:
     Attributes:
         code: The problem's ``type``: the function's name.
         sentence: The message with a placeholder such as ``{node_id}`` where each ``ctx`` value goes. A host can use
-            it as a template. Filled from a problem's ``ctx`` as the reference says ("Problem and error codes"), it
-            is the problem's message, but for a kind whose docstring gives it more than one wording.
+            it as a template. Filled from the ``ctx`` of a problem the kind made, as the reference says ("Problem and error
+            codes"), it is the problem's message.
         ctx_type: The keys of ``ctx`` and their types, as a ``TypedDict``. A key that may be left out is not
             required.
         section: The title of the catalogue the kind was declared on, or empty if it has none.
@@ -111,7 +111,7 @@ class ProblemKind[**Params]:
         keys = [p for p in parameters if p.kind is not p.VAR_POSITIONAL]
         self._ctx_keys = tuple(p.name for p in keys)
         # Build the sentence by calling the function with a placeholder "{key}" for each ctx value. A key that may be
-        # left out isn't passed, so the sentence is the message written when that key is missing.
+        # left out isn't passed, since no message depends on one.
         replacement_fields = {
             p.name: ["{" + p.name + "}"]
             if typing.get_origin(p.annotation) is list
@@ -265,11 +265,12 @@ class ProblemCatalogue:
 
         Use it as a decorator. It returns a ``ProblemKind``, and calling that makes a ``Problem``.
 
-        The function returns the message, made from its parameters and nothing else. Each parameter is one of three
-        things:
+        The function returns the message, made from its parameters and nothing else. It has one wording: a value goes
+        into the message as it is, and none picks another wording, so the kind's ``sentence`` filled from ``ctx`` is
+        the message. Each parameter is one of three things:
 
         - **A keyword-only parameter is a key of** ``ctx``, with its type. If it defaults to ``None``, it may be left
-          out, and is then missing from ``ctx``. No other default is allowed::
+          out, and is then missing from ``ctx``, so the message doesn't use it. No other default is allowed::
 
               def timeout(*loc: str | int, seconds: float) -> str: ...
               timeout("fetch", 2, seconds=30.0)                    # ctx == {"seconds": 30.0}
