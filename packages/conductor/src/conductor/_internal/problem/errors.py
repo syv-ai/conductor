@@ -134,6 +134,26 @@ def no_json_form(reason: str = "the value can't be written as JSON") -> Pydantic
     return conductor_error("no_json_form", reason)
 
 
+def cell_not_kept(
+    column: str, cell: str, reason: str, fix: str = "Give the column a type a table keeps"
+) -> PydanticCustomError:
+    """The refusal of a table's column of a type a table doesn't keep, or with a cell that wouldn't stay equal.
+
+    Args:
+        column: The column's name.
+        cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
+        reason: Why a table doesn't keep it.
+        fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
+    """
+    return conductor_error(
+        "table_cell_not_kept",
+        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
+        + fix
+        + ", or pass the rows as a Series, a list that keeps each value as it is",
+        {"column": column, "cell": cell, "reason": reason},
+    )
+
+
 def bool_is_not_a_number() -> PydanticCustomError:
     """The refusal of ``True`` or ``False`` where a number is due, as an ``int``, a ``float`` or a ``Literal`` of
     numbers.

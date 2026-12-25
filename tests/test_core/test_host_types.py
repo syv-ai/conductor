@@ -1202,43 +1202,61 @@ def _any_table(cells: list[Any]) -> Any:
         [[1, 2], [3]],
         [{"x": 1, "y": None}, {"y": 2, "x": 3}],
         [datetime.date(2026, 1, 1)],
+        [1, 1.5],
+        [[1], [1.5]],
     ],
-    ids=["whole numbers", "texts", "lists of one type", "dicts of the same keys", "dates"],
+    ids=[
+        "whole numbers",
+        "texts",
+        "lists of one type",
+        "dicts of the same keys",
+        "dates",
+        "a whole number and a float",
+        "lists of such numbers",
+    ],
 )
-def test_an_any_cell_polars_gives_back_as_it_was_is_kept(cells: list[Any]) -> None:
+def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
     run = _any_table(cells).run({})
 
     assert run.outputs["result"]["cell"].to_list() == cells
 
 
 @pytest.mark.parametrize(
+    ("cells", "read"),
+    [
+        ([Money(amount=1)], [{"amount": 1.0}]),
+        ([[Money(amount=1)]], [[{"amount": 1.0}]]),
+        ([{"colour": Colour.RED}], [{"colour": Colour.RED.value}]),
+        ([(1, 2)], [[1, 2]]),
+    ],
+    ids=["a model", "a list of models", "an enum in a dict", "a tuple"],
+)
+def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
+    cells: list[Any], read: list[Any]
+) -> None:
+    run = _any_table(cells).run({})
+
+    assert run.outputs["result"]["cell"].to_list() == read
+
+
+@pytest.mark.parametrize(
     "cells",
     [
-        [1, 1.5],
         [1, "x"],
         [True, 2],
-        [[1], [1.5]],
+        [2**53 + 1, 1.5],
         [{"x": 1}, {"y": 2}],
-        [Money(amount=1)],
-        [[Money(amount=1)]],
-        [{"colour": Colour.RED}],
-        [(1, 2)],
     ],
     ids=[
-        "a whole number and a float",
         "a number and a text",
         "a yes or no and a number",
-        "lists of different items",
+        "a whole number no float holds and a float",
         "dicts of different keys",
-        "a model",
-        "a list of models",
-        "an enum in a dict",
-        "a tuple",
     ],
 )
 def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(cells: list[Any]) -> None:
     """A column of ``Any`` gets the type polars picks for its values, so it is kept only if polars gives each value
-    back as it was, of the same class: ``1`` beside ``1.5`` would come back as ``1.0``."""
+    back equal: ``1`` beside ``"x"`` would come back as ``"1"``."""
     run = _any_table(cells).run({})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("table",))

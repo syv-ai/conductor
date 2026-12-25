@@ -23,7 +23,7 @@ import datetime
 import functools
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
-from typing import Any, NotRequired, TypeVar, get_args, get_origin
+from typing import Any, NotRequired, TypedDict, TypeVar, get_args, get_origin
 
 import polars as pl
 from polars.exceptions import InvalidOperationError, PolarsError
@@ -31,15 +31,22 @@ from pydantic import (
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
     ValidationError,
-    ValidatorFunctionWrapHandler,
+    with_config,
 )
 from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import CoreSchema, PydanticCustomError, PydanticSerializationError, core_schema
+from pydantic_core import (
+    CoreSchema,
+    PydanticCustomError,
+    PydanticSerializationError,
+    SchemaValidator,
+    core_schema,
+)
 
-from conductor._internal.base import json_text, json_typed_dict_schema
+from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
 from conductor._internal.problem import (
     OWN_MESSAGE,
     NodeDeclarationError,
+    cell_not_kept,
     conductor_error,
     declaration_problems,
     raised_again,
@@ -51,20 +58,19 @@ from conductor._internal.types import (
     field_hints,
     is_typed_dict,
     json_by_its_class,
+    refuse_made_text,
     type_fields,
 )
 
 from .cells import (
     OUT_OF_YEARS,
     TOO_BIG_FOR_INT64,
-    cell_not_kept,
     cell_type,
     column_dtype,
     column_of,
-    kept_column,
-    polars_column,
+    object_column,
 )
-from .write import CELLS, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
+from .write import CELLS, JSON_WORD, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
 
 
 def column_missing(column: str) -> PydanticCustomError:
@@ -96,22 +102,17 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
         ) from None
 
 
-def _frame_written(
-    table: Mapping[str, list[dict[str, Any]]], make: Callable[..., pl.Series]
-) -> pl.DataFrame:
+def _frame_written(table: Mapping[str, list[dict[str, Any]]], *, declared: bool) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
-    Each column is made as a column of rows is (``column_of``), of cells of the type its ``type`` word names. A
-    column written as ``json`` says nothing of its cells, so it gets the type polars picks for them: ``1`` and
-    ``2.5`` become floats.
-
-    Args:
-        table: The table's JSON.
-        make: What makes each column: ``column_of`` where a row type reads the columns, which can read a column of
-            Python objects by each object's class, and ``polars_column`` for a bare table.
+    Each column is made as a column of rows is (``column_of``), of cells of the type its ``type`` word names. The
+    word ``json`` says nothing of its cells. Where a row type reads the columns (``declared``), such cells are held
+    as the Python objects they are, for the row type to read. In a bare table they get the type polars picks.
     """
     return _frame_of(
-        make(column["name"], column["values"], cell_type(WORDS[column["type"]]))
+        object_column(column["name"], column["values"])
+        if declared and column["type"] == JSON_WORD
+        else column_of(column["name"], column["values"], cell_type(WORDS[column["type"]]))
         for column in table["columns"]
     )
 
@@ -191,8 +192,9 @@ def _converts_exactly(dtype: Any, saved: Any) -> bool:
     - a ``Decimal`` of a smaller precision, and a fixed-size ``Array`` to a list.
     - a list or struct whose cells all convert exactly.
 
-    A ``Datetime`` in a time zone other than UTC would change, since it comes back in UTC. So would a date, time
-    or decimal inside a list no row type declares, since it comes back as text.
+    - a ``Datetime`` in any time zone to UTC, since it is the same instant.
+
+    A date, time or decimal inside a list no row type declares would change, since it comes back as text.
     """
     if isinstance(dtype, pl.List | pl.Array):
         return isinstance(saved, pl.List) and _converts_exactly(dtype.inner, saved.inner)
@@ -208,7 +210,9 @@ def _converts_exactly(dtype: Any, saved: Any) -> bool:
     if dtype == saved:
         return True
     if isinstance(dtype, pl.Datetime):
-        return isinstance(saved, pl.Datetime) and dtype.time_zone in (None, "UTC")
+        return isinstance(saved, pl.Datetime) and (dtype.time_zone is None) == (
+            saved.time_zone is None
+        )
     if isinstance(dtype, pl.Duration | pl.Decimal):
         return isinstance(saved, type(dtype))
     if dtype.is_integer():
@@ -303,6 +307,11 @@ def _in_nanoseconds(dtype: Any) -> bool:
 def _in_milliseconds(dtype: Any) -> bool:
     """Says whether a column of ``dtype`` is a ``Datetime`` or ``Duration`` in milliseconds."""
     return getattr(dtype, "time_unit", None) == "ms"
+
+
+def _has_zone(dtype: Any) -> bool:
+    """Says whether a column of ``dtype`` is a ``Datetime`` in a time zone other than UTC."""
+    return getattr(dtype, "time_zone", None) not in (None, "UTC")
 
 
 def _is_float(dtype: Any) -> bool:
@@ -420,7 +429,7 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
     - an ``Int32`` or ``UInt32`` column becomes ``Int64``, and a ``Categorical`` becomes ``String``.
     - a ``UInt64`` column becomes ``Int64`` if every cell fits.
     - a ``Datetime`` in nanoseconds becomes microseconds if every cell is a whole microsecond.
-    - a ``Datetime`` in ``"Europe/Copenhagen"`` is refused, since it would come back in UTC.
+    - a ``Datetime`` in ``"Europe/Copenhagen"`` becomes UTC, the same instants.
     - a ``nan`` inside a list is refused.
     - a ``Datetime`` or ``Date`` in the year 0 or 10000 is refused, since Python has no such date.
     - a date inside a list is kept in a column ``typed`` names, which a saved table reads back by its row type, and
@@ -525,19 +534,6 @@ def check_table_row(row: Any) -> None:
     )
 
 
-def _read_from_json(column: Type, dtype: Any) -> bool:
-    """Says whether a frame's column of ``dtype`` must be read from its JSON to give values of ``column``, its
-    declared type.
-
-    Polars gives each cell as a plain Python value: a ``String`` column's cell is a ``str``, and a ``Struct``
-    column's a ``dict``. Where that already is a value of the type, as a ``str`` is of a ``str`` column, the column
-    isn't read, and most of a table is like that. Any other column is read from its JSON, the way a saved table is
-    read: a struct as the host's model or dataclass, a text as the enum's member or a date, an ``int`` against a
-    limit like ``Param(ge=0)``, and a column of Python objects (``Object``) by each object's own class.
-    """
-    return not column.holds(Type(dtype.to_python()))
-
-
 def _columns_as_json(frame: pl.DataFrame, names: list[str]) -> str:
     """Writes the columns ``names`` of ``frame`` as the JSON text of a dict of lists, each object by its own class.
 
@@ -580,26 +576,23 @@ def _columns_as_cells(frame: pl.DataFrame, names: list[str]) -> dict[str, list[A
 
 
 def _read(
-    read_columns: ValidatorFunctionWrapHandler,
-    given: str | dict[str, list[Any]],
+    check: Callable[[], dict[str, list[Any]]],
     dtypes: Mapping[str, tuple[Any, Any]] | None = None,
 ) -> dict[str, list[Any]]:
-    """Reads columns given as JSON text or as cells by the table's check of them, each fault at its place in the
-    columns, without the form they were given in.
+    """Reads columns by calling ``check``, the table's check of them, each fault at its place in the columns.
 
     Args:
-        read_columns: The table's check of its columns.
-        given: The columns.
+        check: Checks the columns, and returns the cells it read.
         dtypes: For columns read as their rows (``_read_as_rows``), each one's polars type and the polars type its
             declared type is kept as, which a fault in it names, in its message and its ``ctx`` (``column_type``,
             ``kept_type``): ``(the column is String, where a Date column is taken as it is)``.
     """
     try:
-        read: dict[str, list[Any]] = read_columns(given)
+        return check()
     except ValidationError as error:
         faults = []
         for fault in error.errors():
-            loc = tuple(fault["loc"][1:])
+            loc = fault["loc"]
             if dtypes is None or not loc or (column := str(loc[0])) not in dtypes:
                 faults.append(raised_again(fault, loc))
                 continue
@@ -613,7 +606,6 @@ def _read(
             )
             faults.append({"type": named, "loc": loc, "input": fault["input"]})
         raise ValidationError.from_exception_data(error.title, faults) from None
-    return read
 
 
 def _read_as_rows(dtype: Any, kept: Any) -> bool:
@@ -778,11 +770,8 @@ def _table_schemas(
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
         names = columns if declared else dict.fromkeys(key for one in rows for key in one)
-        # a bare table's column gets the type polars picks for its cells, every cell converted to it
         frame = _frame_of(
-            kept_column(name, [one.get(name) for one in rows], cell_types[name])
-            if declared
-            else polars_column(name, [one.get(name) for one in rows], cell_type(Any))
+            column_of(name, [one.get(name) for one in rows], cell_types.get(name, cell_type(Any)))
             for name in names
         )
         return frame, {}
@@ -797,8 +786,19 @@ def _table_schemas(
         }
         return frame.cast(casts) if casts else frame
 
+    @functools.cache
+    def columns_check() -> SchemaValidator:
+        # some of the columns, each a list of cells by name, checked by the row's own type of each field, and read by
+        # the row's config as a row is. It is a check of its own, since a frame holds a model's fields by their names,
+        # and only a call of its own can say that they are read by name, whatever aliases the model has
+        hints = {name: list[column.hint] for name, column in columns.items()}  # type: ignore[name-defined]
+        some_columns: Any = TypedDict("Columns", hints, total=False)  # type: ignore[misc]
+        if (config := getattr(origin, "__pydantic_config__", None)) is not None:
+            some_columns = with_config(config)(some_columns)
+        return Type(some_columns).output_validator
+
     def from_frame(
-        frame: pl.DataFrame, read_columns: ValidatorFunctionWrapHandler, *, given: bool = True
+        frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         # a table with no rows still has every column, each of its declared type: a column of no rows has no value
         # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it
@@ -828,29 +828,54 @@ def _table_schemas(
         # a frame of R's own values, with exactly the polars types R's own frame has, is kept as it is
         if rows_checked and frame.schema == kept_schema:
             return frame, {}
+        # a column of Python objects, as only a host's frame has, is read by what each object holds
+        if given:
+            frame = frame.with_columns(
+                object_column(name, frame[name].to_list())
+                for name in columns
+                if frame.schema[name] == pl.Object
+            )
+        # a datetime is read in UTC, as a saved run reads one: JSON has no named time zone, and drops an offset's seconds
+        zoned = [name for name in columns if _has_inside(frame.schema[name], _has_zone)]
+        if zoned:
+            in_utc = as_saved(frame.select(zoned), frozenset(zoned))
+            frame = frame.with_columns(in_utc.get_columns())
         # a frame a host gave is read as its rows would be, unless its column is of its kept type; a saved table's
-        # frame is read from its JSON, as it was saved
-        as_json, as_rows = [], []
+        # frame is read from its JSON, as it was saved. A column of Any is never written as JSON, where a time is text
+        as_json: list[str] = []
+        as_rows: list[str] = []
         for name, column in columns.items():
-            if given and _read_as_rows(frame.schema[name], kept_schema[name]):
+            dtype = frame.schema[name]
+            if given and _read_as_rows(dtype, kept_schema[name]):
                 as_rows.append(name)
-            elif _read_from_json(column, frame.schema[name]):
-                as_json.append(name)
+            elif dtype == pl.Object or not column.holds(Type(dtype.to_python())):
+                (as_rows if cell_types[name].bare is Any else as_json).append(name)
         cells: dict[str, list[Any]] = {}
         if as_json:
-            cells |= _read(read_columns, _columns_as_json(frame, as_json))
+            text = _columns_as_json(frame, as_json)
+            cells |= _read(lambda: columns_check().validate_json(text, strict=True, **READ_BY_NAME))
+            for name in as_json:
+                # a column of a type with Any inside, or of Python objects, may have held what JSON writes as text
+                if name not in typed or frame.schema[name] == pl.Object:
+                    refuse_made_text(name, frame[name].to_list(), cells[name])
         if as_rows:
+            given_cells = _columns_as_cells(frame, as_rows)
             cells |= _read(
-                read_columns,
-                _columns_as_cells(frame, as_rows),
-                {name: (frame.schema[name], kept_schema[name]) for name in as_rows},
+                lambda: columns_check().validate_python(given_cells, strict=True, **READ_BY_NAME),
+                {
+                    name: (frame.schema[name], kept_schema[name])
+                    for name in as_rows
+                    if name in typed
+                },
             )
         # the frame keeps each cell as it was read, so a value its type changes, like a text a model strips, is
         # the same in the table, in a Series of its rows and in a saved run
         if cells:
             frame = frame.with_columns(
-                kept_column(name, values, cell_types[name]) for name, values in cells.items()
+                column_of(name, values, cell_types[name]) for name, values in cells.items()
             )
+            # a cell of Any is what the frame holds, as it is once it is saved and read back
+            cells = {name: read for name, read in cells.items() if cell_types[name].bare is not Any}
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
@@ -891,36 +916,15 @@ def _table_schemas(
         if declared
         else core_schema.dict_schema(core_schema.str_schema())
     )
-    # some of a frame's columns, each a list of cells by name, checked by the row's own schema of each field, and
-    # read by the row's config as a row is, so bytes inside a list read from the base64 they are written as. They
-    # are read strictly, as any saved value is: a saved table's "Yes" is never a bool, after a deploy that made the
-    # column one
-    by_column = json_typed_dict_schema(
-        {
-            name: core_schema.typed_dict_field(core_schema.list_schema(cell), required=False)
-            for name, cell in cells.items()
-        },
-        cls=row_class,
-    )
-    by_column["config"] = {**by_column.get("config", {}), "strict": True}
-    # the columns are given as JSON text, or as each column's cells in Python; the form is not part of a fault's
-    # place (``_read``)
-    columns_given = core_schema.tagged_union_schema(
-        {"json": core_schema.json_schema(by_column), "cells": by_column},
-        discriminator=lambda given: "json" if isinstance(given, str) else "cells",
-    )
 
     def as_frame(given: bool) -> CoreSchema:
-        if not declared:
-            return core_schema.no_info_after_validator_function(
-                lambda frame: (frame, {}), core_schema.is_instance_schema(pl.DataFrame)
-            )
-        return core_schema.no_info_wrap_validator_function(
-            functools.partial(from_frame, given=given), columns_given
+        return core_schema.no_info_after_validator_function(
+            functools.partial(from_frame, given=given) if declared else lambda frame: (frame, {}),
+            core_schema.is_instance_schema(pl.DataFrame),
         )
 
     written = core_schema.no_info_after_validator_function(
-        functools.partial(_frame_written, make=column_of if declared else polars_column),
+        functools.partial(_frame_written, declared=declared),
         WRITTEN_TABLE,
     )
     rows = core_schema.list_schema(one_row)

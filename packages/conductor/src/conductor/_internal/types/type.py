@@ -1355,7 +1355,8 @@ def _member(schema: Any, definitions: dict[str, Any], walked: frozenset[str]) ->
     kinds = {"number" if one == "integer" else one for one in _json_types(written)}
     if schema.get("metadata", {}).get(SIZED):
         # a table, which is sized by its rows
-        row = _class_of(schema)
+        row = schema["metadata"][TABLE_ROW]
+        row = (get_origin(row) or row) if is_typed_dict(row) else None
         name = f"Table[{row.__name__}]" if row is not None else "Table"
         return _Member(name, whole, frozenset(kinds), ("Table", row), rows=True)
     if kind in ("list", "tuple", "dict"):
@@ -1379,8 +1380,8 @@ _PYTHON_NAME = {"decimal": "Decimal", "uuid": "UUID"}
 
 def _class_of(schema: Mapping[str, Any]) -> type | None:
     """Returns the class a member's schema names: a model's, dataclass's, ``TypedDict``'s or enum's own, or else the
-    first class inside it, such as the class a ``Path``'s check asks a Python value to be an instance of, or a
-    table's row, or ``None``.
+    first class inside it, such as the class a ``Path``'s check asks a Python value to be an instance of, or
+    ``None``.
 
     The walk (``parts_of``) follows a reference into the definitions written inside ``schema``. A member's schema has
     none: ``_member`` looks a reference up before it asks, and pydantic writes a type's definitions around the whole

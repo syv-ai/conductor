@@ -28,6 +28,7 @@ import functools
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
+import polars as pl
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreSchema,
@@ -50,6 +51,7 @@ from conductor._internal.problem import (
     Problem,
     call_problems,
     conductor_error,
+    raised_again,
     run_problems,
 )
 from conductor._internal.table import json_fallback
@@ -61,6 +63,7 @@ from conductor._internal.types import (
     TypeRefusal,
     check_one_of,
     choices_schema,
+    is_read_as_it_is,
     pick_texts,
     read_as_argument,
     read_as_output,
@@ -475,7 +478,7 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             InvalidCallError: See the class.
         """
         if self._outputs is not None:
-            answer = self._without_skipped(self._outputs, answer)
+            answer = self._by_the_outputs(self._outputs, answer)
         try:
             return written_as_json(
                 UNTYPED.id,
@@ -493,11 +496,13 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 ]
             ) from None
 
-    def _without_skipped(self, outputs: Mapping[str, Port], answer: Any) -> Any:
-        """Returns the answer with each branch that is ``SKIPPED`` left out, by the rule the run reads it by.
+    def _by_the_outputs(self, outputs: Mapping[str, Port], answer: Any) -> Any:
+        """Returns the answer with each branch that is ``SKIPPED`` left out, by the rule the run reads it by, and with
+        rows for a bare ``Table`` as the frame the run reads them as, whose JSON names the type of each column.
 
         Raises:
-            InvalidCallError: ``invalid_answer`` for each output that is ``SKIPPED`` but isn't a branch.
+            InvalidCallError: ``invalid_answer`` for each output that is ``SKIPPED`` but isn't a branch, or for rows
+                that don't make a table.
         """
         given = answer_by_output(outputs, answer)
         if not isinstance(given, Mapping):
@@ -511,7 +516,30 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 self._waiting_id,
             )
         # a node of one output is answered with its value, and a node of none with None
-        return answer if len(outputs) < 2 else kept
+        read = {name: self._read_as_it_is(outputs, name, value) for name, value in kept.items()}
+        return next(iter(read.values()), answer) if len(outputs) < 2 else read
+
+    def _read_as_it_is(self, outputs: Mapping[str, Port], name: Any, value: Any) -> Any:
+        """Returns rows for a bare ``Table`` as the frame the run reads them as, and any other value as it is.
+
+        Raises:
+            InvalidCallError: ``invalid_answer`` at the question, if the rows don't make a table.
+        """
+        if isinstance(value, pl.DataFrame) or name not in outputs:
+            return value
+        whole = outputs[name].whole
+        if not is_read_as_it_is(whole, value):
+            return value
+        try:
+            return read_as_output(whole, value)
+        except ValidationError as error:
+            faults = [raised_again(fault, (name, *fault["loc"])) for fault in error.errors()]
+            raise _refused_answer(
+                ValidationError.from_exception_data("answer", faults),
+                outputs,
+                self._loc,
+                self._waiting_id,
+            ) from None
 
 
 #: The type of a host's reason, for a decline or a cancel: a ``str``, or ``None``.

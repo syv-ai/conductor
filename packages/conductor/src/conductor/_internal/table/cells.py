@@ -9,6 +9,7 @@ cell as it is only if its type is one of these, at any depth:
 - ``list[C]``, or a tuple whose items are all ``C``, for such a ``C``;
 - a model, a dataclass or a ``TypedDict`` whose fields are each such a type, that declares every key a value has:
   no ``NotRequired`` field, and no config that allows extra keys;
+- a pydantic ``RootModel`` of such a type, kept as its root;
 - ``C | None`` for such a ``C``;
 - ``Any``, which says nothing of its values, as a column a hook gives a type it doesn't know yet does.
 
@@ -16,14 +17,14 @@ A table's row declaring any other column type is refused when its node is declar
 so is a frame returned for a ``Series`` of such rows. A union of two types, a dict, a tuple of different items or a
 value that may leave out a key would come back from polars changed.
 
-A column whose type doesn't say its polars type, like ``Any``, is made from its values, and polars picks one type
-for them all. So ``[1, 1.5]`` would become ``[1.0, 1.5]``, and a model would become the dict of its fields. Such a
-column is kept only if polars gives back every value as it was given, and refused when the table is made
-otherwise (``table_cell_not_kept`` again): ``[1, 2]`` is kept, ``[1, 1.5]`` is not.
+One rule says what a table keeps, wherever its cells come from: a cell may change its type only when its value stays
+equal. Polars has one type per column, and reads a host's own objects by rules of its own. So ``column_of``, which
+makes every column from cells, does two things:
 
-Every column conductor makes from cells is made by ``column_of``, whether the cells came as rows or as a table's
-JSON. So what polars can't hold, or would drop without a word, is refused there, for all of them. A datetime with a
-time zone is given to polars in UTC, so times of any zones share one column.
+1. It makes each cell plain (``_plain``): a model the dict of its fields, a tuple a list, a datetime with a time zone
+   the same instant in UTC. A host's own code runs in this step only.
+2. It lets polars pick the column's type, and checks that polars gives back each cell equal (``_check_equal``). So
+   ``[1, 1.5]`` becomes ``[1.0, 1.5]``, and ``[1, "x"]`` is refused (``table_cell_not_kept`` again).
 
 A kept cell is written by the fields its column's type declares, as they are, with no host serialization rule: a
 ``field_serializer`` is not applied, a ``computed_field`` is not added, a field marked ``exclude=True`` is kept,
@@ -37,22 +38,21 @@ the rule above all read.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime
 import functools
-import itertools
-from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterator, Mapping
 from enum import Enum
 from types import NoneType
 from typing import Annotated, Any, Literal, NotRequired, get_args, get_origin
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from polars.exceptions import PanicException
-from pydantic import BaseModel
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, RootModel
 
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import cell_not_kept, conductor_error
 from conductor._internal.types import (
     Type,
     allows_extra,
@@ -106,7 +106,8 @@ def _kind_of(bare: Any, members: int) -> str:
 class CellType:
     """A column's type, as a table keeps its cells.
 
-    It is one of five kinds, read from the hint with a type alias, ``Annotated`` and ``None`` taken off:
+    It is one of five kinds, read from the hint with a type alias, ``Annotated`` and ``None`` taken off, and with
+    the root's type in place of a pydantic ``RootModel``:
 
     - ``"fields"``: a model, a dataclass or a ``TypedDict``, kept as a struct of its declared fields;
     - ``"items"``: a list or a tuple, kept as a list of its items' type;
@@ -119,7 +120,8 @@ class CellType:
 
     Attributes:
         alias: The name of the type alias the hint was written as, such as ``JsonValue``, or ``None``.
-        bare: The one type left once the alias, ``Annotated`` and ``None`` are taken off, or the union.
+        bare: The one type left once the alias, ``Annotated``, ``None`` and a ``RootModel`` are taken off, or the
+            union.
         kind: What the type is, as above.
     """
 
@@ -195,6 +197,8 @@ class CellType:
         """Why this type itself isn't one a table keeps, leaving out what it holds, or ``None``."""
         if self.kind == "union":
             return "a value of a union may be of either type"
+        if _is_root_model(self.bare):
+            return "its root may be None, which a table can't tell from a blank cell"
         if self.kind == "fields":
             left_out = [
                 name for name, hint in self._declared.items() if get_origin(hint) is NotRequired
@@ -218,33 +222,29 @@ class CellType:
             return None
         return "a table has no column type for it"
 
-    def write(self, value: Any) -> Any:
-        """Returns ``value``, a value of a type a table keeps, as a table keeps it.
-
-        A model or a dataclass is the dict of the fields the type declares, each written by its own type, an enum
-        member is its value, a tuple is a list, and anything else is as it is. A value of ``Any`` is as it is too,
-        and polars makes what it can of it (``kept_column``). A ``None`` stays ``None``.
-        """
+    def field_of(self, value: Any, name: str) -> Any:
+        """Returns the field ``name`` of ``value``, a value of the type or ``None``, or ``None`` where ``value`` is."""
+        value = _without_root(value)
         if value is None:
             return None
-        if self.typed_dict:
-            return {name: field.write(value[name]) for name, field in self.fields.items()}
-        if self.kind == "fields":
-            return {name: field.write(getattr(value, name)) for name, field in self.fields.items()}
-        if self.items:
-            return [self.items[0].write(one) for one in value]
-        return value.value if isinstance(value, Enum) and self.bare is not Any else value
+        return value[name] if self.typed_dict else getattr(value, name)
 
-    @functools.cached_property
-    def has_times(self) -> bool:
-        """Whether a cell of the type may hold a time or a datetime, at any depth. A type whose cells decide its
-        polars type, like ``Any``, may hold anything."""
-        if self.dtype is None:
-            return True
+    def plain(self, value: Any) -> Any:
+        """Returns ``value``, a value of the type or ``None``, in polars' own kinds (``_plain``).
+
+        A model or a dataclass is the dict of the fields the type declares, so a subclass is written as the declared
+        class. A value of a type that says nothing of it, like ``Any``, is written by its own class.
+        """
+        value = _without_root(value)
+        if value is None:
+            return None
+        if self.kind == "fields":
+            return {
+                name: field.plain(self.field_of(value, name)) for name, field in self.fields.items()
+            }
         if self.items:
-            return self.items[0].has_times
-        parts = self.fields.values()
-        return self.dtype in (pl.Datetime, pl.Time) or any(part.has_times for part in parts)
+            return [self.items[0].plain(one) for one in value]
+        return _plain(value)
 
     @functools.cached_property
     def dtype(self) -> Any:
@@ -274,15 +274,36 @@ class CellType:
 
 
 def _stripped(hint: Any) -> tuple[Any, str | None]:
-    """Returns ``hint`` with ``Annotated`` and any type alias taken off, and the name of the first alias, if any."""
+    """Returns ``hint`` with ``Annotated`` and any type alias taken off, and the name of the first alias, if any.
+
+    A pydantic ``RootModel`` is its root's type, since pydantic writes and reads one as its root alone. One whose
+    root may be ``None`` is left as it is, and refused (``CellType.refusal``).
+    """
     alias = None
-    while get_origin(hint) is Annotated or is_alias(hint):
+    while True:
         if is_alias(hint):
             alias = alias or str(hint.__name__)
             hint = hint.__value__
-        else:
+        elif get_origin(hint) is Annotated:
             hint = get_args(hint)[0]
-    return hint, alias
+        elif _is_root_model(hint) and NoneType not in union_members(
+            _stripped(type_fields(hint)["root"])[0]
+        ):
+            hint = type_fields(hint)["root"]
+        else:
+            return hint, alias
+
+
+def _is_root_model(hint: Any) -> bool:
+    """Whether ``hint`` is a pydantic ``RootModel``, whose value is written as its root alone."""
+    return isinstance(hint, type) and issubclass(hint, RootModel)
+
+
+def _without_root(value: Any) -> Any:
+    """Returns ``value``, or the value a pydantic ``RootModel`` holds, which is what pydantic writes one as."""
+    while isinstance(value, RootModel):
+        value = value.root
+    return value
 
 
 def _one_dtype(values: Any) -> Any:
@@ -293,48 +314,14 @@ def _one_dtype(values: Any) -> Any:
     return _DTYPES.get(first) if all(type(value) is first for value in values) else None
 
 
-#: What to do about a column of a type a table doesn't keep as it is.
-GIVE_A_KEPT_TYPE = "Give the column a type a table keeps"
-
 #: What to do about a column of a type a table keeps, whose cells polars has no one column type for.
-GIVE_ONE_TYPE = "Give its cells values polars holds in one column type"
+_GIVE_ONE_TYPE = "Give its cells values polars holds in one column type"
 
-
-def cell_not_kept(
-    column: str, cell: str, reason: str, fix: str = GIVE_A_KEPT_TYPE
-) -> PydanticCustomError:
-    """The error for a column of a type a table doesn't keep as it is, or of values polars would change or has no
-    one column type for.
-
-    Args:
-        column: The column's name.
-        cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
-        reason: Why a table doesn't keep it.
-        fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
-    """
-    return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
-        + fix
-        + ", or pass the rows as a Series, a list that keeps each value as it is",
-        {"column": column, "cell": cell, "reason": reason},
-    )
-
+#: Why a table can't keep a column whose cells raise as they are read, or that polars raises for.
+_NO_TYPE = "a cell in it can't be read, or polars has no column type for it"
 
 #: Why a table can't keep a column of cells polars has no one type for.
-_NO_ONE_TYPE = "polars has no one column type for its cells, such as for a datetime with a time zone beside one without, a number beside a list, a set, or a decimal of more than 38 digits"
-
-#: Why a table can't keep a column with a value polars can't hold, or puts a null in place of.
-_NO_TYPE_FOR_A_VALUE = "polars has no column type for a value in it"
-
-#: Why a table can't keep a time with a time zone.
-_ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without one"
-
-#: Why a table can't keep a column of values of two classes with different fields, such as two models.
-_FIELDS_DIFFER = "it has values of two classes whose fields differ, and polars reads each by the fields of the first"
-
-#: Why a table can't keep a column where polars reads a dataclass as a list.
-_NAMES_LOST = "polars would keep a dataclass in it as a list of its values, without their names"
+_NO_ONE_TYPE = "polars has no one column type for its cells, such as for a datetime with a time zone beside one without, a set, or an object of a class it doesn't know"
 
 #: Why a table can't keep a column with a cell that has no end.
 _TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
@@ -346,54 +333,15 @@ OUT_OF_YEARS = "has a date outside the years 1 to 9999 (a time with a time zone 
 TOO_BIG_FOR_INT64 = "has a whole number too big for an Int64, which is what a saved run reads its whole numbers back as"
 
 
-def kept_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
-    """Returns the cells of the column ``name``, each a value of ``cell``, a type a table keeps, as a table keeps
-    them.
-
-    It is the column ``polars_column`` makes, with one more check for a type that doesn't say its polars type
-    (``CellType.dtype`` is ``None``), like ``Any``. Such a column gets the type polars picks for its values. It is
-    kept only if polars gives back each value as it was written, of the same class: ``[1, 2]`` is kept, but
-    ``[1, 1.5]`` would come back as ``[1.0, 1.5]``, a model as a dict, and two dicts with different keys each with
-    the other's keys added.
-
-    Raises:
-        PydanticCustomError: ``table_cell_not_kept`` or ``column_not_saved``, as ``column_of`` raises them, or
-            ``table_cell_not_kept`` if polars would change a cell of a type that doesn't say its polars type.
-    """
-    column = polars_column(name, cells, cell)
-    if cell.dtype is None and not _gives_back(_written(cells, cell), column):
-        raise cell_not_kept(
-            name, cell.name, "polars has no column type for a value in it, or would change one"
-        )
-    return column
-
-
-def polars_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
-    """Makes the column ``column_of`` makes, and refuses one polars can only keep as Python objects.
-
-    Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if polars has no one column type for the cells, such as for a
-            ``datetime`` with a time zone beside one without; and what ``column_of`` raises.
-    """
-    column = column_of(name, cells, cell)
-    if column.dtype == pl.Object:
-        raise _refused(name, cell, _NO_ONE_TYPE)
-    return column
-
-
 def column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
-    """Makes the polars column ``name`` from its cells, each a value of the type ``cell``.
+    """Makes the polars column ``name`` from its cells, and refuses it unless polars gives back each cell equal.
 
-    A column of a model, a dataclass or a ``TypedDict`` is built field by field, each field a column of its own, so
-    no dict is made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into
-    the struct column ``[{"amount": 1.0}, None]``. Any other column is written cell by cell (``CellType.write``).
+    Each cell is made plain first (``CellType.plain``). Polars then picks one type for them all and converts each
+    cell to it. That is fine where the value stays equal, as ``1`` does in ``[1, 2.5]``, and refused where it
+    doesn't, as in ``[1, "x"]``. The reference says what is equal (``python -m conductor.about types``).
 
-    Polars picks one type for the cells and converts each cell to it, so ``[1, 2.5]`` becomes floats. Where the
-    cells give no type, the column is of its type's own (``CellType.dtype``). So a ``Money`` column of no cells, or
-    of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell is (``column_dtype``).
-
-    Cells polars has no one type for give a column of Python objects (``Object``). A saved table's row type may
-    still read each of those by its class. Anywhere else such a column is refused (``polars_column``).
+    Where the cells give no type, the column is of its type's own (``CellType.dtype``). So a ``Money`` column of no
+    cells, or of only ``None``, is ``Struct({"amount": Float64})``, as one of one cell is (``column_dtype``).
 
     Args:
         name: The name the column gets.
@@ -401,233 +349,197 @@ def column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
         cell: The type of the cells, ``Any`` where nothing is known of them.
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read or polars can't take it, or would drop
-            a value or a part of one: a ``time`` with a time zone, or a ``timedelta`` too long for the column.
+        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read, or polars wouldn't give it back equal.
             ``column_not_saved`` for a whole number so big that polars has no type for it, or a time that is
             outside the years 1 to 9999 in UTC.
     """
-    try:
-        return _checked_column(name, cells, cell)
-    except _CellLostError as lost:
-        raise _refused(name, lost.cell or cell, lost.fault) from None
+    with _refusing(name, cell):
+        return _column_of(name, cells, cell)
 
 
-def _checked_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
-    """Makes the column ``column_of`` returns, or one of its fields, and checks that it lost nothing.
-
-    Polars raises many classes for cells it can't take, a Rust panic too, and a cell of a host's own class may raise
-    anything as it is read. So whatever is raised here says that the cells can't be kept. Its message may quote a
-    cell, so it isn't passed on. Running out of memory says nothing of the cells, so that is raised as it is.
+def object_column(name: str, cells: list[Any]) -> pl.Series:
+    """Makes a column that holds each cell as a Python object, made plain (``_plain``), for a row type to read.
 
     Raises:
-        _CellLostError: The cells can't be kept.
+        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read, or ``column_not_saved`` for a time that
+            is outside the years 1 to 9999 in UTC.
+    """
+    with _refusing(name, cell_type(Any)):
+        return pl.Series(name, [_plain(one) for one in cells], dtype=pl.Object)
+
+
+@contextlib.contextmanager
+def _refusing(name: str, cell: CellType) -> Iterator[None]:
+    """Refuses the column ``name``, of cells of the type ``cell``, for whatever is raised as it is made.
+
+    Polars raises many classes for cells it can't take, a Rust panic too, and a cell of a host's own class may raise
+    anything as it is read. So whatever is raised says that the column can't be kept. Its message may quote a cell, so
+    it isn't passed on. Running out of memory says nothing of the cells, so that is raised as it is.
+
+    Raises:
+        PydanticCustomError: As ``column_of`` raises it.
     """
     try:
-        return _made_column(name, cells, cell)
+        yield
     except MemoryError:
         raise
-    except _CellLostError as lost:
-        lost.cell = lost.cell or cell
-        raise
+    except _NotEqualError as refused:
+        fault = refused.fault
     except RecursionError:
-        raise _CellLostError(_TOO_DEEP, cell) from None
+        fault = _TOO_DEEP
     except (Exception, PanicException):
-        raise _CellLostError(_NO_TYPE_FOR_A_VALUE, cell) from None
+        fault = _NO_TYPE
+    else:
+        return
+    if fault in (TOO_BIG_FOR_INT64, OUT_OF_YEARS):
+        raise conductor_error("column_not_saved", "column '{column}' " + fault, {"column": name})
+    if cell.dtype is None:
+        raise cell_not_kept(name, cell.name, fault)
+    raise cell_not_kept(name, cell.name, fault, _GIVE_ONE_TYPE)
 
 
-def _made_column(name: str, cells: list[Any], cell: CellType) -> pl.Series:
-    """Makes and checks the column for ``_checked_column``, which refuses it for whatever is raised here."""
+class _NotEqualError(Exception):
+    """Raised for a cell polars wouldn't give back equal.
+
+    Attributes:
+        fault: What would become of the cell.
+    """
+
+    def __init__(self, fault: str) -> None:
+        super().__init__(fault)
+        self.fault = fault
+
+
+def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
+    """Makes the column for ``column_of``, which refuses it for whatever is raised here (``_refusing``).
+
+    A column of a type that declares fields is built field by field, each field a column of its own, so no dict is
+    made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into the struct
+    column ``[{"amount": 1.0}, None]``.
+    """
     if cell.kind == "fields":
-        typed_dict = cell.typed_dict
-        parts = []
-        for field, field_type in cell.fields.items():
-            part = _checked_column(
-                field, [_field_of(one, field, typed_dict) for one in cells], field_type
-            )
-            # polars has no struct of Python objects
-            if part.dtype == pl.Object:
-                raise _CellLostError(_NO_ONE_TYPE, field_type)
-            parts.append(part)
+        parts = [
+            _column_of(field, [cell.field_of(one, field) for one in cells], field_type)
+            for field, field_type in cell.fields.items()
+        ]
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
-    written = _written(cells, cell)
-    given = _in_utc(written) if cell.has_times else written
-    column = pl.Series(name, given, strict=False)
-    _check_nothing_lost(column, given)
-    if cell.dtype is None:
-        return column
-    dtype = column_dtype(column.dtype, cell.dtype)
+    plain = cells if set(map(type, cells)) <= _PLAIN else [cell.plain(one) for one in cells]
+    column = pl.Series(name, plain, strict=False)
+    # polars keeps cells it has no one type for as Python objects, which would all compare equal
+    if column.dtype == pl.Object:
+        raise _NotEqualError(_NO_ONE_TYPE)
+    kept = column.to_list()
+    # Python compares two whole lists much faster, and it is the same check unless a bool is among the numbers
+    classes = set(map(type, plain)) - {NoneType}
+    if not ((classes == {bool} or classes <= _NOT_BOOL) and plain == kept):
+        _check_equal(plain, kept)
+    dtype = column.dtype if cell.dtype is None else column_dtype(column.dtype, cell.dtype)
     return column if dtype == column.dtype else column.cast(dtype)
 
 
-class _CellLostError(Exception):
-    """A column's cell, or a part of one, that can't be kept.
+#: The classes of a cell that is plain already. A ``datetime`` isn't one, since it may have a time zone.
+_PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime}
 
-    Attributes:
-        fault: What is wrong with the column, one of the texts above.
-        cell: The type of the cells it is about, or ``None`` where that isn't known yet.
-    """
-
-    def __init__(self, fault: str, cell: CellType | None = None) -> None:
-        super().__init__(fault)
-        self.fault = fault
-        self.cell = cell
+#: Python's own classes polars has a type for, but ``bool``, which Python counts equal to a number.
+_NOT_BOOL = frozenset(CELLS) - {bool}
 
 
-def _refused(column: str, cell: CellType, fault: str) -> PydanticCustomError:
-    """The error for the table's column ``column``, with cells of the type ``cell``, for what is wrong with it."""
-    if fault in (TOO_BIG_FOR_INT64, OUT_OF_YEARS):
-        return conductor_error("column_not_saved", "column '{column}' " + fault, {"column": column})
-    fix = GIVE_A_KEPT_TYPE if cell.dtype is None else GIVE_ONE_TYPE
-    return cell_not_kept(column, cell.name, fault, fix)
+def _plain(value: Any) -> Any:
+    """Returns ``value`` in polars' own kinds: Python's own classes, lists, and dicts.
 
+    A model, a dataclass, a named tuple or a mapping becomes the dict of its fields, a tuple or an array a list, an
+    enum member its value, and a datetime with a time zone the same instant in UTC. Anything else is as it is.
 
-def _written(cells: list[Any], cell: CellType) -> list[Any]:
-    """Returns the cells, each written as a table keeps it (``CellType.write``)."""
-    # a value of a type with no items or fields, Any's too, is written as it is
-    return cells if cell.kind == "value" else [cell.write(one) for one in cells]
-
-
-def _in_utc(cells: list[Any]) -> list[Any]:
-    """Returns the cells with each datetime that has a time zone in UTC, at any depth, as polars is given them.
-
-    Polars has one time zone per column, and a saved run keeps UTC. So a time in Copenhagen beside one in New York
-    would have no column type, though both are instants. A datetime with no zone stays as it is, and so does one
-    inside a model or a dataclass, which is no list or dict to make again.
+    It is the one step that runs a host's own code.
 
     Raises:
-        _CellLostError: A ``time`` has a time zone, which polars drops, or a datetime is outside the years 1 to 9999
-            in UTC.
+        _NotEqualError: A datetime is outside the years 1 to 9999 in UTC.
     """
-    return [_with_utc(one) for one in cells] if _has_zoned_datetime(cells) else cells
-
-
-def _has_zoned_datetime(cells: list[Any]) -> bool:
-    """Says whether a datetime in the cells, or inside them, has a time zone other than UTC.
-
-    The cells of each depth are looked at together, so a long list is checked at once. An object that is there
-    twice at one depth is looked into once, so lists that share their items cost no more than what they hold.
-
-    Raises:
-        _CellLostError: A ``time`` in or inside the cells has a time zone.
-        RecursionError: A cell holds itself, or is nested about as deep as Python can call.
-    """
-    found = False
-    parts: list[Any] = []
-    kinds = set(map(type, cells))
-    for kind in kinds:
-        given: list[Any] = cells if len(kinds) == 1 else [one for one in cells if type(one) is kind]
-        if issubclass(kind, datetime.datetime):
-            # not a set of the zones: a host's own tzinfo may have no hash
-            found = found or any(
-                one.tzinfo is not None and one.tzinfo is not datetime.UTC for one in given
-            )
-        elif issubclass(kind, datetime.time):
-            if any(one.tzinfo is not None for one in given):
-                raise _CellLostError(_ZONE_DROPPED)
-        elif issubclass(kind, Mapping):
-            parts.extend(part for one in _each_once(given) for part in one.values())
-        elif issubclass(kind, list | tuple):
-            parts.extend(itertools.chain.from_iterable(_each_once(given)))
-        elif names := _field_names(kind):
-            parts.extend(getattr(one, name, None) for one in _each_once(given) for name in names)
-    return (bool(parts) and _has_zoned_datetime(parts)) or found
-
-
-def _each_once(cells: list[Any]) -> Iterable[Any]:
-    """Returns the cells with an object that is there more than once given once."""
-    return {id(one): one for one in cells}.values()
-
-
-def _with_utc(value: Any) -> Any:
-    """Returns ``value`` with each datetime in it that has a time zone in UTC, in its lists and dicts too.
-
-    Raises:
-        _CellLostError: Such a datetime is outside the years 1 to 9999 in UTC.
-    """
+    kind = type(value)
+    if kind in _PLAIN:
+        return value
     if isinstance(value, datetime.datetime):
         try:
-            # a tzinfo may know no offset, and Python counts such a datetime as one with no time zone
-            return value if value.utcoffset() is None else value.astimezone(datetime.UTC)
+            return value if value.utcoffset() is None else value.astimezone(_utc())
         except OverflowError:
-            raise _CellLostError(OUT_OF_YEARS) from None
+            raise _NotEqualError(OUT_OF_YEARS) from None
+    if isinstance(value, Enum):
+        return _plain(value.value)
+    # a subclass of one of Python's own classes, such as a host's str
+    if isinstance(value, _KEPT_CLASSES):
+        return value
+    if isinstance(value, RootModel):
+        return _plain(_without_root(value))
+    if isinstance(value, BaseModel):
+        fields = {name: getattr(value, name) for name in kind.model_fields}
+        return {
+            name: _plain(part) for name, part in {**fields, **(value.model_extra or {})}.items()
+        }
     if isinstance(value, Mapping):
-        return {key: _with_utc(part) for key, part in value.items()}
-    if isinstance(value, tuple) and hasattr(value, "_make"):
-        return value._make(map(_with_utc, value))
-    if isinstance(value, list | tuple):
-        return [_with_utc(part) for part in value]
-    return value
+        return {key: _plain(part) for key, part in value.items()}
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return {name: _plain(part) for name, part in zip(value._fields, value, strict=True)}
+    if isinstance(value, list | tuple | range | pl.Series):
+        return [_plain(part) for part in value]
+    if dataclasses.is_dataclass(value):
+        return {
+            field.name: _plain(getattr(value, field.name)) for field in dataclasses.fields(value)
+        }
+    # numpy is no dependency of conductor's, so its values are known by their module
+    return _plain_numpy(value) if kind.__module__ == "numpy" else value
 
 
-def _field_names(kind: type) -> list[str]:
-    """Returns the names of the fields of a model, a dataclass or a named tuple, and none for any other class."""
-    if issubclass(kind, BaseModel):
-        return list(kind.model_fields)
-    if dataclasses.is_dataclass(kind):
-        return [field.name for field in dataclasses.fields(kind)]
-    # any other class may have a ``_fields`` that means something else
-    return list(getattr(kind, "_fields", ())) if issubclass(kind, tuple) else []
+@functools.cache
+def _utc() -> datetime.tzinfo:
+    """The UTC polars gives a datetime in. Two datetimes of one ``tzinfo`` object are compared at once, and of two they
+    are each converted first, though both are UTC."""
+    return ZoneInfo("UTC")
 
 
-def _check_nothing_lost(column: pl.Series, cells: Iterable[Any]) -> None:
-    """Checks that ``column``, which polars made from ``cells``, has a value for each of theirs, at any depth.
+def _plain_numpy(value: Any) -> Any:
+    """Returns numpy's ``value``, an array as a list and a number or a time as Python's own, ``None`` for a ``NaT``."""
+    if type(value).__name__ == "ndarray":
+        return [_plain(part) for part in value]
+    plain = value.item()
+    if value.dtype.kind in "mM" and isinstance(plain, int):
+        # numpy gives a count for a time in nanoseconds, which Python holds only in whole microseconds
+        whole = value.astype(f"{value.dtype.kind}8[us]")
+        return whole.item() if whole == value else value
+    return plain
 
-    Polars puts a null in place of a value it has no room for, such as ``10**400`` or a very long ``timedelta``. So
-    a column with fewer values than its cells has lost one.
+
+def _check_equal(given: Any, kept: Any) -> None:
+    """Checks that ``kept``, what polars gave back, is ``given``, a plain value, at any depth.
+
+    It is the rule of what a table's cell may become. A number may change its class where Python says that the two are
+    equal, so ``1`` may become ``1.0``. But a ``bool`` is no number, though ``True == 1`` in Python, and a dict must
+    keep its keys, in any order. A ``nan`` is a ``nan``, though it equals nothing.
 
     Raises:
-        _CellLostError: A value was lost, or the values are of classes whose fields differ, which polars mixes up.
+        _NotEqualError: It isn't, naming the class of the value and what it became, and no value.
     """
-    given = [one for one in cells if one is not None]
-    kept = len(column) - column.null_count()
-    if kept < len(given):
-        values = [one for one in given if not _is_numpy_nat(one)]
-        if kept < len(values):
-            too_big = any(map(_past_int64, values))
-            raise _CellLostError(TOO_BIG_FOR_INT64 if too_big else _NO_TYPE_FOR_A_VALUE)
-    dtype = column.dtype
-    if isinstance(dtype, pl.List):
-        # polars reads a dataclass as the list of its values, with no names, where the first cell of the column is a
-        # list or is blank inside another dataclass
-        if any(
-            dataclasses.is_dataclass(kind) and not issubclass(kind, list | tuple)
-            for kind in set(map(type, given))
-        ):
-            raise _CellLostError(_NAMES_LOST)
-        # polars takes a model as pydantic writes it, and one it writes as a list has no items here to compare
-        items = [one for one in given if not isinstance(one, BaseModel)]
-        _check_nothing_lost(column.explode(), itertools.chain.from_iterable(items))
-    if isinstance(dtype, pl.Struct):
-        kinds = {type(one) for one in given if not isinstance(one, Mapping)}
-        if len({tuple(_field_names(kind)) for kind in kinds}) > 1:
-            raise _CellLostError(_FIELDS_DIFFER)
-        # only the keys each value has, so many dicts with few keys in common cost no more than what is in them
-        by_field: defaultdict[str, list[Any]] = defaultdict(list)
-        for one in given:
-            # polars makes a struct of a model and of a named tuple too, by their attributes
-            fields = (
-                one
-                if isinstance(one, Mapping)
-                else {field.name: getattr(one, field.name, None) for field in dtype.fields}
-            )
-            for name, value in fields.items():
-                by_field[name].append(value)
-        # taken apart once: polars walks every field to give one of them
-        columns = column.struct.unnest()
-        for name, parts in by_field.items():
-            _check_nothing_lost(columns[name], parts)
-
-
-def _is_numpy_nat(value: Any) -> bool:
-    """Says whether ``value`` is numpy's "not a time", a blank that isn't ``None``. It equals nothing, itself too."""
-    return type(value).__name__ in ("datetime64", "timedelta64") and bool(value != value)
-
-
-def _past_int64(value: Any) -> bool:
-    """Says whether ``value`` is a whole number an ``Int64`` can't hold."""
-    return isinstance(value, int) and not -(2**63) <= value < 2**63
+    if type(given) is dict and type(kept) is dict:
+        if given.keys() != kept.keys():
+            raise _NotEqualError("two objects in it have different keys")
+        for key, part in given.items():
+            _check_equal(part, kept[key])
+    elif type(given) is list and type(kept) is list:
+        for part, kept_part in zip(given, kept, strict=True):
+            _check_equal(part, kept_part)
+    elif (type(given) is bool) is not (type(kept) is bool) or not (
+        given == kept or (given != given and kept != kept)
+    ):
+        if kept is None and isinstance(given, int) and not -(2**63) <= given < 2**63:
+            raise _NotEqualError(TOO_BIG_FOR_INT64)
+        kind = type(given).__name__
+        if getattr(given, "tzinfo", None) is not None:
+            kind += " with a time zone"
+        became = "a blank" if kept is None else f"a value of type {type(kept).__name__}"
+        raise _NotEqualError(
+            f"a value of type {kind} in it would become {became}, and not stay equal"
+        )
 
 
 def column_dtype(read: Any, declared: Any) -> Any:
@@ -653,36 +565,3 @@ def column_dtype(read: Any, declared: Any) -> Any:
             }
         )
     return read
-
-
-def _gives_back(written: list[Any], column: pl.Series) -> bool:
-    """Says whether ``column``, built from the cells ``written``, gives back each of them, of the same class.
-
-    A column whose cells are all of one of Python's own classes polars has a type for, or ``None``, is kept as it
-    is, which the classes of its cells say without comparing each cell.
-    """
-    classes = {type(one) for one in written} - {NoneType}
-    if len(classes) <= 1 and classes <= set(CELLS):
-        return True
-    return all(map(_same, written, column.to_list()))
-
-
-def _same(given: Any, kept: Any) -> bool:
-    """Says whether ``kept``, a value polars gave back, is ``given``: of the same class, with the same keys, and
-    equal, at any depth. ``1`` and ``1.0`` are equal in Python, but not the same here."""
-    if type(given) is not type(kept):
-        return False
-    if isinstance(given, list):
-        return len(given) == len(kept) and all(map(_same, given, kept))
-    if isinstance(given, dict):
-        return given.keys() == kept.keys() and all(
-            _same(one, kept[key]) for key, one in given.items()
-        )
-    return bool(given == kept)
-
-
-def _field_of(cell: Any, field: str, typed_dict: bool) -> Any:
-    """Returns the field ``field`` of ``cell``, or ``None`` for a cell that is."""
-    if cell is None:
-        return None
-    return cell[field] if typed_dict else getattr(cell, field)

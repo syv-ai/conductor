@@ -1165,7 +1165,7 @@ as-list SeriesItems ['hi Ida', 'hi Bo']</pre>
       <text class="d-sub" x="554" y="216">save for a column with no value at all.</text>
     </svg></div>
     <div class="aside">
-      <figcaption>A run <a href="saved-runs-and-reuse.html#saved">saves its values as JSON</a>, and some polars types don't come back the same. So each column is converted to the type it will come back as, when that changes no cell, and refused otherwise. In a bare <code>Table</code>, a frame's <code>Datetime</code> column in a time zone other than UTC is refused, since it would come back in UTC. So is, in any table, a column that mixes times with and without a time zone, and one with a date outside the years 1 to 9999.</figcaption>
+      <figcaption>A run <a href="saved-runs-and-reuse.html#saved">saves its values as JSON</a>, and some polars types don't come back the same. So each column is converted to the type it will come back as, when that changes no cell, and refused otherwise. A <code>Datetime</code> column in any time zone is kept as the same instants in UTC. A cell may change its type only when its value stays equal, so <code>1</code> beside <code>2.5</code> becomes <code>1.0</code>, and <code>1</code> beside <code>"x"</code> is refused.</figcaption>
       <p class="small">A <code>Table[R]</code> input wired to rows inside a loop collects them into one table, the way a <code>Series</code> input collects items. What a row type may declare is in <code>python -m conductor.about one-or-many</code>, under "A table is one value".</p>
       <p class="small">A solid outline is public and a dashed one is internal.</p>
     </div>
@@ -1348,7 +1348,7 @@ True [('invalid_limit', ('max_items',))]</pre>
     <article class="choice">
       <h3>A table is kept the way a saved run reads it back.<span class="lvl pub">Public</span></h3>
       <p>Each column is converted to the type it comes back as from JSON, or refused. So a run behaves the same before and after it is saved and resumed in another process, save for a column with no value at all, whose type may not come back.</p>
-      <p class="cost"><b>Cost:</b> some frames are refused that polars itself holds fine, such as a <code>Datetime</code> in Copenhagen time. The node converts it first.</p>
+      <p class="cost"><b>Cost:</b> some frames are refused that polars itself holds fine, such as a list of dates in a bare <code>Table</code>. The node names the column's type in a row type instead.</p>
     </article>
     <article class="choice">
       <h3>Progress is worked out from the outcomes.<span class="lvl pub">Public</span></h3>

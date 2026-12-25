@@ -17,21 +17,29 @@ memory, is ``no_json_form``. And a number that enters is finite: ``inf`` and ``n
 pydantic's ``finite_number``, though what a node computes may hold them. Every refusal here is pydantic's
 ``ValidationError``, as a type's own is, so a caller handles one kind of error.
 
+A table's cells are held to one more rule. A caller's rows are written as JSON too, where a ``datetime`` is text. The
+row type reads it back as a ``datetime``, but a column that names no type would keep the text. A cell never becomes
+another value without a word, so such a column is refused (``refuse_made_text``). Rows for a bare ``Table``, which names
+no type at all, are read as they are, as a frame is.
+
 The reader walks a value with ``value_parts``, the one walk over a value and everything inside it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from enum import Enum
+from types import NoneType
 from typing import Any
 
 import polars as pl
-from pydantic import ValidationError
+from pydantic import RootModel, ValidationError
 from pydantic_core import PydanticCustomError, PydanticSerializationError, SchemaValidator
 
 from conductor._internal.base import READ_BY_NAME, finite_json_text, holds_a_set, value_parts
-from conductor._internal.problem import no_json_form, set_has_no_order
+from conductor._internal.problem import cell_not_kept, no_json_form, set_has_no_order
 
+from .hint import declares_fields, type_fields
 from .type import Type, json_by_its_class
 
 
@@ -61,9 +69,10 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
 
     A frame given where the type is a table, or a union with one (a type with a ``row``), is read as it is,
     strictly, as a node's return is: the table's own rules make it read as its JSON would, and it keeps only the
-    columns it names, so a column it doesn't name is never written. A float column of it with a ``NaN`` or an
-    infinite cell is refused with ``finite_number`` too, at the column. The table type itself takes them, since it
-    also reads what a node returns.
+    columns it names, so a column it doesn't name is never written. So are rows given for a bare ``Table``, which has
+    no type to read a cell back from its JSON by. A float column of either with a ``NaN`` or an infinite cell is
+    refused with ``finite_number`` too, at the column. The table type itself takes them, since it also reads what a
+    node returns.
 
     Args:
         value_type: The type the value is read by.
@@ -72,21 +81,33 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
 
     Raises:
         ValidationError: As ``read_entering_value`` raises it, with the type's id as its title, or ``finite_number``
-            for a float cell of a frame that isn't finite.
+            for a float cell of a table that isn't finite.
     """
-    if isinstance(value, pl.DataFrame) and any(
-        Type(option).row is not None for option in value_type.options
-    ):
-        if (column := _column_not_finite(value)) is not None:
+    if not is_read_as_it_is(value_type, value):
+        return read_entering_value(validator, value, title=value_type.id)
+    read = _checked(
+        value_type.id, value, lambda: validator.validate_python(value, strict=True, **READ_BY_NAME)
+    )
+    for frame in (value, read):
+        if isinstance(frame, pl.DataFrame) and (column := _column_not_finite(frame)) is not None:
             raise ValidationError.from_exception_data(
                 value_type.id, [{"type": "finite_number", "loc": (column,), "input": value}]
             )
-        return _checked(
-            value_type.id,
-            value,
-            lambda: validator.validate_python(value, strict=True, **READ_BY_NAME),
-        )
-    return read_entering_value(validator, value, title=value_type.id)
+    return read
+
+
+def is_read_as_it_is(value_type: Type, value: Any) -> bool:
+    """Whether ``value`` is a table that isn't written as JSON first: a frame where the type is a table or a union with
+    one, or a list of dicts where it is a bare ``Table``."""
+    tables = [table for option in value_type.options if (table := Type(option)).row is not None]
+    if isinstance(value, pl.DataFrame):
+        return bool(tables)
+    return (
+        isinstance(value, list)
+        and len(tables) == len(value_type.options)
+        and not any(table.fields for table in tables)
+        and all(isinstance(row, dict) for row in value)
+    )
 
 
 def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -> Any:
@@ -125,10 +146,97 @@ def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -
     )
     # A dict's key is text in the JSON, so the text can't show a key that isn't finite, like dict[float, str]'s
     # "Infinity", until the validator has read it. A saved run is read by its own reader, so it may keep such keys.
-    finite_json_text(
-        [key for part in value_parts(read) if isinstance(part, dict) for key in part], title
-    )
+    parts = list(value_parts(read))
+    finite_json_text([key for part in parts if isinstance(part, dict) for key in part], title)
+    if any(isinstance(part, pl.DataFrame) for part in parts):
+        _refuse_texts_in_tables(title, value, read)
     return read
+
+
+def _refuse_texts_in_tables(
+    title: str, given: Any, read: Any, loc: tuple[int | str, ...] = ()
+) -> None:
+    """Refuses each table in ``read``, at any depth, with a cell that is text only because ``given`` was written as
+    JSON (``refuse_made_text``).
+
+    Raises:
+        ValidationError: ``table_cell_not_kept`` at the first such table, titled ``title``.
+    """
+    if not isinstance(read, pl.DataFrame):
+        for step, part, read_part in _parts_beside(given, read):
+            _refuse_texts_in_tables(title, part, read_part, (*loc, step))
+        return
+    # a table is given as its rows or as its JSON; a frame inside another value is written by that value's own schema
+    cells: dict[str, list[Any]] = {}
+    if isinstance(given, list | tuple):
+        cells = {name: [_part_of(row, name) for row in given] for name in read.columns}
+    elif isinstance(given, Mapping):
+        cells = {column["name"]: column["values"] for column in given["columns"]}
+    for name in read.columns:
+        try:
+            refuse_made_text(name, cells.get(name, []), read[name].to_list())
+        except PydanticCustomError as refused:
+            raise ValidationError.from_exception_data(
+                title, [{"type": refused, "loc": loc, "input": given}]
+            ) from None
+
+
+def refuse_made_text(column: str, given: list[Any], read: list[Any]) -> None:
+    """Refuses a table's column with a cell that is no text, or has one inside, and became text as it was written as
+    JSON and read back.
+
+    Args:
+        column: The column's name.
+        given: Its cells before they were written as JSON.
+        read: The same cells, as they were read back.
+
+    Raises:
+        PydanticCustomError: ``table_cell_not_kept``, naming the class of the first such cell.
+    """
+    # none of JSON's own classes becomes a text, so most columns are looked at once
+    if set(map(type, given)) <= {str, int, float, bool, NoneType}:
+        return
+    for part, read_part in zip(given, read, strict=True):
+        if (kind := _made_text(part, read_part)) is not None:
+            raise cell_not_kept(
+                column, kind, "it was written as JSON on its way here, where it is text"
+            )
+
+
+def _made_text(given: Any, read: Any) -> str | None:
+    """Returns the name of the class of ``given``, or of the first value inside it, that is no text and is one in
+    ``read``, or ``None``."""
+    if isinstance(read, str):
+        while isinstance(given, Enum | RootModel):
+            given = given.value if isinstance(given, Enum) else given.root
+        # a field left out of ``given`` has its default
+        return None if given is None or isinstance(given, str) else type(given).__name__
+    return next(
+        (
+            kind
+            for _, part, read_part in _parts_beside(given, read)
+            if (kind := _made_text(part, read_part)) is not None
+        ),
+        None,
+    )
+
+
+def _parts_beside(given: Any, read: Any) -> Iterable[tuple[int | str, Any, Any]]:
+    """Returns each value inside ``read``, an item or a field, with the one it was read from in ``given``, and its
+    index or name."""
+    if isinstance(read, list | tuple) and isinstance(given, list | tuple):
+        return ((i, *parts) for i, parts in enumerate(zip(given, read, strict=False)))
+    if isinstance(read, dict):
+        return ((key, _part_of(given, key), part) for key, part in read.items())
+    if declares_fields(type(read)):
+        names = type_fields(type(read))
+        return ((name, _part_of(given, name), getattr(read, name)) for name in names)
+    return ()
+
+
+def _part_of(value: Any, name: Any) -> Any:
+    """Returns the field ``name`` of a mapping, a model or a dataclass, or ``None`` where it has none."""
+    return value.get(name) if isinstance(value, Mapping) else getattr(value, str(name), None)
 
 
 def _checked(title: str, value: Any, check: Callable[[], Any]) -> Any:
