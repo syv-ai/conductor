@@ -379,7 +379,9 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
         deep = NodeRegistry()
         inside: dict[str, object] = {}
         for level in range(51):
-            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")({"nodes": inside}))
+            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")(
+                GraphRecord.model_validate({"nodes": inside})
+            ))
             inside = {"i": {"node": f"level-{level}"}}
         problems({"nodes": inside}, deep)
     """
