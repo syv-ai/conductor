@@ -37,8 +37,8 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
     Args:
         node_id: The node.
         input: The input.
-        series: Every series the edges' values are items of, once each and in the order of the edges, as its node's
-            path and output, like ``lines.result``. A node inside the subgraph node ``e`` is written
+        series: The series each edge's value is an item of, once each and in the order of the edges' node ids, as its
+            node's path and output, like ``lines.result``. For a loop inside a loop it is the inner one. A node inside the subgraph node ``e`` is written
             ``e/words.result``. An edge from a node that is in no loop adds none. So when there is only one series,
             another edge is from a node in no loop.
 

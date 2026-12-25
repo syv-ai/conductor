@@ -35,7 +35,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run_not_resumable`, with `ctx.status` `running` (`conductor-providers`) | `new_item_limit_while_running`, a 409 too | empty |
   | `run_not_resumable`, with any other status | `run_not_resumable`, reworded: it no longer lists `cancelled` | the same |
 
-  A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. Some of them fill 3.0's sentence for the code without a gap and then say less, or something false: an `invalid_answer` with `ctx.question` loses the question. So a host uses its own sentence for a problem only when conductor's `sentence` for the code, filled from the problem's `ctx`, is the problem's `msg`. Otherwise, and where the code has no kind or `ctx` no value for a field, it shows `msg`. The reference says so under "When to show `msg` as it is", and it holds for a problem of any version.
+  A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. Some of them fill 3.0's sentence for the code without a gap and then say less, or something false: an `invalid_answer` with `ctx.question` loses the question. So a host uses its own sentence for a problem only when conductor's `sentence` for the code, filled from the problem's `ctx`, is the problem's `msg`. Otherwise, and where the code has no kind or `ctx` no value for a field, it shows `msg`. The reference says so under "When to show `msg` as it is", and it holds for a problem of any version. One 2.x message is out of date: `run_cancelled` says to resume the run, which 3.0 refuses, so a host may word that code itself for every run.
 
 ## [2.12.0]
 

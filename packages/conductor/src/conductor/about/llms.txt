@@ -1347,7 +1347,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 ### Problem and error codes
 
-A `Problem`'s `type` is a stable code. A host translates by it, filling its sentence from `ctx`.
+A `Problem`'s `type` is a stable code. A host translates by it, filling its sentence from `ctx`, or shows `msg` where "When to show `msg` as it is" below says so.
 
 - `PROBLEMS` holds every kind of problem a graph or a run reports, in `graph.problems`, an `InvalidCallError` or `run.cause`, so a host meets them. `PROBLEMS.codes` is every code, for a test that pins your translations to it.
 - `DECLARATION_PROBLEMS` holds the kinds a `NodeDeclarationError` carries, which only a node's developer meets, when the module that declares the node is imported.
