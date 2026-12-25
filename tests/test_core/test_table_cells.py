@@ -1213,6 +1213,11 @@ class RootOfTables(RootModel[list[Table[DayRow]]]):
     model_config = ConfigDict(**JSON_CONFIG, frozen=True)
 
 
+@host_type("root-of-table", title="Root of a table")
+class RootOfTable(RootModel[Table]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+
 def _sheet_class(row: Any) -> Any:
     """A class of a host's with a core schema of its own, which keeps the table it was given."""
 
@@ -1293,6 +1298,7 @@ GIVEN_BY = pytest.mark.parametrize(
         (list[Table], lambda: [_rows(Numbered(1, DAY))]),
         (dict[datetime.date, Table], lambda: {DAY: _rows(DAY)}),
         (Notes, lambda: [{"note": None, "table": _rows(DAY)}]),
+        (RootOfTable, lambda: _rows(DAY)),
         (Table, lambda: _rows({1: "a"})),
         (Table, lambda: [{1: "a"}]),
         (Table, lambda: {"columns": iter([])}),
@@ -1329,6 +1335,7 @@ GIVEN_BY = pytest.mark.parametrize(
         "in a named tuple in a cell",
         "under a date",
         "in a model in a root model",
+        "as a root model's root",
         "an object with a whole number as a key",
         "a row with a whole number as a key",
         "columns that are no list",

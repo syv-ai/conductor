@@ -41,6 +41,7 @@ def check_tables_inside(title: str, given: Any, read: Any) -> None:
 
 def _tables_beside(read: Any, given: Any) -> Iterator[tuple[Loc, pl.DataFrame, Any]]:
     """Yields each table in ``read``, at any depth, with its place and what was given in that place."""
+    read = without_root(read)
     if isinstance(read, pl.DataFrame):
         yield (), read, given
         return
