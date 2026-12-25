@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from conductor import Deprecation, NodeRegistry, Param, Policy, ProblemCatalogue, Series
+from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, Series
 from conductor.widgets import Textarea
 
 registry = NodeRegistry(category="text")
@@ -83,28 +83,6 @@ def replace(
 ) -> str:
     """Replaces every place ``needle`` appears in the text with ``replacement``."""
     return text.replace(needle, replacement)
-
-
-@registry.node(
-    "text-contains",
-    title="Contains",
-    description="Tells whether the text contains another piece of text.",
-    policy=Policy(costs_nothing=True),
-    deprecation=Deprecation(
-        header="Use Compare",
-        description="It refuses an empty text to find, where Compare's contains is true for one.",
-        alternative="logic-compare",
-    ),
-)
-def contains(
-    text: Annotated[str, Param(widget=Textarea())],
-    needle: Annotated[str, Param(min_length=1)],
-    case_sensitive: bool = True,
-) -> Annotated[bool, Param(title="Contains")]:
-    """Whether ``needle`` appears in the text. Set ``case_sensitive`` to false to ignore upper and lower case."""
-    if case_sensitive:
-        return needle in text
-    return needle.lower() in text.lower()
 
 
 @registry.node(
