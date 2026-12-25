@@ -898,7 +898,7 @@ def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> No
     assert refused.cause is not None
     assert refused.cause.type == "invalid_output"
     assert refused.cause.ctx["reason"].startswith(
-        "column 'money' holds money, which a table doesn't"
+        "column 'money' holds Money, which a table doesn't"
     )
 
 
@@ -1463,7 +1463,7 @@ def test_a_frame_with_two_columns_of_python_objects_names_the_one_with_no_json_f
 
     assert refused.cause is not None
     assert refused.cause.ctx["reason"].startswith(
-        "column 'owed' holds money, which a table doesn't"
+        "column 'owed' holds Money, which a table doesn't"
     )
 
 
