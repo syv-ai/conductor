@@ -390,6 +390,31 @@ async def guarded[T](method: str, answer: Awaitable[T]) -> T:
         raise StoreFailedError(method, error) from error
 
 
+def can_be_called_with(function: object, *arguments: object) -> bool:
+    """Whether a host's ``function`` can be called with ``arguments``, by position, as its signature says.
+
+    One whose signature Python can't read may take them, so the answer is yes. A wrapper made with ``functools.wraps``
+    is judged by its own parameters, since those are what it is called with, and not by those of what it wraps.
+
+    It is internal to this package. The worker asks it once, before it uses what a host gave it.
+
+    Args:
+        function: What the host gave. Anything that can't be called takes no arguments.
+        arguments: What it would be called with. Only their number counts.
+    """
+    if not callable(function):
+        return False
+    try:
+        signature = inspect.signature(function, follow_wrapped=False)
+    except (TypeError, ValueError):
+        return True
+    try:
+        signature.bind(*arguments)
+    except TypeError:
+        return False
+    return True
+
+
 def refuse_an_update_without_an_event(store: RunStore) -> None:
     """Refuse a store whose ``update`` can't be given ``event`` as its fourth argument.
 
@@ -399,14 +424,12 @@ def refuse_an_update_without_an_event(store: RunStore) -> None:
     Raises:
         TypeError: The store's ``update`` can't be given ``event`` as its fourth argument.
     """
-    try:
-        inspect.signature(store.update).bind("run_id", 0, {}, None)
-    except TypeError:
+    if not can_be_called_with(store.update, "run_id", 0, {}, None):
         raise TypeError(
             f"{type(store).__name__}.update can't be given an event as its fourth argument; add the parameter "
             "`event: str | None = None` after changes, not keyword-only, and "
             "when it is given, append it as add_event does, in the same statement or transaction as the write"
-        ) from None
+        )
 
 
 class GuardedStore(Generic[M]):
