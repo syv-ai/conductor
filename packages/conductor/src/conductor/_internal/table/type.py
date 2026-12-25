@@ -22,11 +22,10 @@ from conductor._internal.types import (
     json_by_its_class,
 )
 
-from .cells import CellType
+from .cells import CellType, cell_type
 from .queued import given_as_json
 from .read import (
     as_saved,
-    cell_types,
     check_table_row,
     column_missing,
     row_of,
@@ -160,7 +159,7 @@ class TableType(Type, of=_Table, value_class=pl.DataFrame):
     @functools.cached_property
     def _cell_types(self) -> dict[str, CellType]:
         """The type of each column the row type names, as a table keeps its cells. Empty for a bare ``Table``."""
-        return cell_types(self._row)
+        return {name: cell_type(hint) for name, hint in self.fields.items()}
 
     def _check_own_arguments(self) -> None:
         """Refuses a row type that names no columns, as ``Type._check_own_arguments`` says (``check_table_row``).

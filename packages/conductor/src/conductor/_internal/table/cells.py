@@ -43,7 +43,6 @@ the rule above all read.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import datetime
 import functools
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
@@ -57,7 +56,7 @@ import polars as pl
 from polars.exceptions import PanicException
 from pydantic import BaseModel, RootModel
 
-from conductor._internal.base import JSON_LEAVES, is_json_data
+from conductor._internal.base import JSON_LEAVES, fields_of, is_json_data, without_root
 from conductor._internal.problem import cell_not_kept, cell_of_another_type, conductor_error
 from conductor._internal.types import (
     Type,
@@ -230,7 +229,7 @@ class CellType:
 
     def field_of(self, value: Any, name: str) -> Any:
         """Returns the field ``name`` of ``value``, a value of the type or ``None``, or ``None`` where ``value`` is."""
-        value = _without_root(value)
+        value = without_root(value)
         if value is None:
             return None
         return value[name] if self.typed_dict else getattr(value, name)
@@ -241,7 +240,7 @@ class CellType:
         A model or a dataclass is the dict of the fields the type declares, so a subclass is written as the declared
         class. A value of a type that says nothing of it, like ``Any``, is written by its own class.
         """
-        value = _without_root(value)
+        value = without_root(value)
         if value is None:
             return None
         if self.fields:
@@ -263,7 +262,7 @@ class CellType:
         Raises:
             _NotOfItsTypeError: A value inside the cell would be read as another value.
         """
-        value = _without_root(value)
+        value = without_root(value)
         if self.kind == "fields" and (parts := fields_of(value)) is not None:
             # a subclass's own fields are left out, as ``plain`` leaves them out
             declared_only = not self.typed_dict and isinstance(
@@ -347,13 +346,6 @@ def _stripped(hint: Any) -> tuple[Any, str | None]:
 def _is_root_model(hint: Any) -> bool:
     """Whether ``hint`` is a pydantic ``RootModel``, whose value is written as its root alone."""
     return isinstance(hint, type) and issubclass(hint, RootModel)
-
-
-def _without_root(value: Any) -> Any:
-    """Returns ``value``, or the value a pydantic ``RootModel`` holds, which is what pydantic writes one as."""
-    while isinstance(value, RootModel):
-        value = value.root
-    return value
 
 
 def _one_dtype(values: Any) -> Any:
@@ -591,7 +583,7 @@ def _plain(value: Any) -> Any:
     if isinstance(value, _KEPT_CLASSES):
         return _plain(_as_own_class(value))
     if isinstance(value, RootModel):
-        return _plain(_without_root(value))
+        return _plain(without_root(value))
     if (fields := fields_of(value)) is not None:
         return _plain(fields)
     if isinstance(value, list | tuple | range | pl.Series):
@@ -600,30 +592,13 @@ def _plain(value: Any) -> Any:
     return _plain_numpy(value) if kind.__module__ == "numpy" else value
 
 
-def fields_of(value: Any) -> dict[Any, Any] | None:
-    """Returns the fields of a model, a dataclass, a named tuple or a mapping by name, as they are, or ``None`` for any
-    other value."""
-    value = _without_root(value)
-    if isinstance(value, BaseModel):
-        fields = {name: getattr(value, name) for name in type(value).model_fields}
-        return {**fields, **(value.model_extra or {})}
-    if isinstance(value, Mapping):
-        return dict(value.items())
-    if isinstance(value, tuple) and hasattr(value, "_fields"):
-        return dict(zip(value._fields, value, strict=True))
-    # a list that is a dataclass too is its items
-    if dataclasses.is_dataclass(value) and not isinstance(value, type | list | tuple):
-        return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
-    return None
-
-
 def rows_of(value: Any) -> Any:
     """Returns the rows someone gives a table as a list of dicts, and a value that isn't rows as it is.
 
     JSON has one kind of list and one of object, so the rows may be any iterable but a set, which has no order, and a
     row anything with fields, like a model.
     """
-    value = _without_root(value)
+    value = without_root(value)
     not_rows = str | bytes | Mapping | Set | BaseModel | pl.DataFrame
     if isinstance(value, not_rows) or not isinstance(value, Iterable):
         return value

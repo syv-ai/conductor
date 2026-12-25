@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from json import JSONEncoder
 from types import NoneType
 from typing import Any, Final, Literal, NoReturn, TypedDict
 
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue, RootModel, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreConfig,
     PydanticCustomError,
@@ -327,6 +327,30 @@ def value_parts(value: Any, walked: frozenset[int] = frozenset()) -> Iterator[An
     inside = walked | {id(value)}
     for part in parts:
         yield from value_parts(part, inside)
+
+
+def without_root(value: Any) -> Any:
+    """Returns ``value``, or the value a pydantic ``RootModel`` holds, which is what pydantic writes one as."""
+    while isinstance(value, RootModel):
+        value = value.root
+    return value
+
+
+def fields_of(value: Any) -> dict[Any, Any] | None:
+    """Returns the fields of a model, a dataclass, a named tuple or a mapping by name, as they are, or ``None`` for any
+    other value."""
+    value = without_root(value)
+    if isinstance(value, BaseModel):
+        fields = {name: getattr(value, name) for name in type(value).model_fields}
+        return {**fields, **(value.model_extra or {})}
+    if isinstance(value, Mapping):
+        return dict(value.items())
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return dict(zip(value._fields, value, strict=True))
+    # a list that is a dataclass too is its items
+    if dataclasses.is_dataclass(value) and not isinstance(value, type | list | tuple):
+        return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
+    return None
 
 
 def _written(

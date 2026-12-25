@@ -20,19 +20,24 @@ pydantic's ``finite_number``, though what a node computes may hold them. Every r
 A table is the one type that is read as it is. In JSON a ``datetime`` is text, and a column that names no type would
 keep the text, where a table's cell never becomes another value. So a frame and rows are read from Python, once, and the
 table is told that someone gives them (``GIVEN``), since a cell of theirs may be its type's JSON, as an enum's text is. A
-table inside another value goes through JSON with it, and is refused if a cell of it didn't survive that
+table inside another value goes through JSON with it, and is refused if a cell of it became its text
 (``check_tables_inside``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from typing import Any, Final
 
 import polars as pl
 from pydantic import ValidationError
-from pydantic_core import PydanticCustomError, PydanticSerializationError, SchemaValidator
+from pydantic_core import (
+    PydanticCustomError,
+    PydanticSerializationError,
+    SchemaValidator,
+    from_json,
+)
 
 from conductor._internal.base import (
     READ_BY_NAME,
@@ -43,12 +48,12 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import no_json_form, set_has_no_order
 
-from .tables_inside import TablesRead, check_tables_inside
+from .tables_inside import check_tables_inside
 from .type import Type, json_by_its_class
 
-#: The pydantic context of a value a caller or a person gives in Python and that is read as it is. A table reads its
-#: rows by it (``table/read.py``). It is empty, so a host's own check that asks for its context finds none.
-GIVEN: Final[Mapping[str, Any]] = MappingProxyType({})
+#: Whether the value being read is one a caller or a person gives in Python, read as it is. A table reads its rows by it
+#: (``table/read.py``). It isn't pydantic's context, which a host's own check may look at and finds to be ``None``.
+GIVEN: Final[ContextVar[bool]] = ContextVar("conductor_given", default=False)
 
 
 def read_as_argument(value_type: Type, value: Any) -> Any:
@@ -82,22 +87,42 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
     """
     title = value_type.id
     if not _is_read_as_it_is(value_type, value):
-        if not value_type.holds_a_table or is_json_data(value):
-            return read_entering_value(validator, value, title=title)
-        tables = TablesRead()
-        read = read_entering_value(validator, value, title=title, context=tables)
-        check_tables_inside(title, value, read, tables)
-        return read
-    read = _checked(
-        title,
-        value,
-        lambda: validator.validate_python(value, strict=True, context=GIVEN, **READ_BY_NAME),
-    )
+        return _read_from_its_json(value_type, validator, value)[1]
+    given = GIVEN.set(True)
+    try:
+        read = _checked(
+            title,
+            value,
+            lambda: validator.validate_python(value, strict=True, **READ_BY_NAME),
+        )
+    finally:
+        GIVEN.reset(given)
     if isinstance(read, pl.DataFrame) and (column := _column_not_finite(read)) is not None:
         raise ValidationError.from_exception_data(
             title, [{"type": "finite_number", "loc": (column,), "input": value}]
         )
     return read
+
+
+def output_as_json(value_type: Type, value: Any) -> Any:
+    """Returns ``value`` as JSON data that ``value_type`` reads as ``value`` itself, once it takes ``value``.
+
+    It is for an answer a host keeps. What was read is let go, so a check of the host's that changes a value changes it
+    once, where the run reads the answer. The value is written once, and the JSON that was read is what is returned: an
+    iterator in it gives its items only once.
+
+    Raises:
+        ValidationError: As ``read_as_output`` raises it.
+        PydanticCustomError: ``Type.given_as_json`` can't write a table.
+    """
+    if is_json_data(value):
+        read_as_output(value_type, value)
+        return value
+    if _is_read_as_it_is(value_type, value):
+        value = list(value) if isinstance(value, Iterator) else value
+        read_as_output(value_type, value)
+        return value_type.given_as_json(value)
+    return from_json(_read_from_its_json(value_type, value_type.output_validator, value)[0])
 
 
 def _is_read_as_it_is(value_type: Type, value: Any) -> bool:
@@ -107,9 +132,22 @@ def _is_read_as_it_is(value_type: Type, value: Any) -> bool:
     return value_type.row is not None and not (isinstance(value, Mapping) and is_json_data(value))
 
 
-def read_entering_value(
-    validator: SchemaValidator, value: Any, *, title: str, context: TablesRead | None = None
-) -> Any:
+def _read_from_its_json(
+    value_type: Type, validator: SchemaValidator, value: Any
+) -> tuple[str, Any]:
+    """Returns the JSON text of ``value``, and what ``validator``, a check of ``value_type``, reads from it.
+
+    Raises:
+        ValidationError: As ``read_entering_value`` raises it, or ``table_cell_not_kept`` for a table inside ``value``
+            with a cell that became its text.
+    """
+    text, read = _written_and_read(validator, value, title=value_type.id)
+    if value_type.holds_a_table and not is_json_data(value):
+        check_tables_inside(value_type.id, value, read)
+    return text, read
+
+
+def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -> Any:
     """Reads a value that enters a graph strictly by a bare validator, held to the rules of such a value.
 
     It reads ``value`` the way ``validator`` reads the same value sent as JSON text, with every rule this module
@@ -133,25 +171,29 @@ def read_entering_value(
         validator: The check the value is read by.
         value: The value given.
         title: The title of a refusal, such as the type's id.
-        context: Where each table in the value leaves its check (``check_tables_inside``).
 
     Raises:
         ValidationError: The validator refuses the value, ``finite_number`` for a number in it that isn't finite,
             ``set_has_no_order`` if the value has a set in it, or ``no_json_form`` if it can't be written as JSON,
             a frame among them.
     """
+    return _written_and_read(validator, value, title=title)[1]
+
+
+def _written_and_read(validator: SchemaValidator, value: Any, *, title: str) -> tuple[str, Any]:
+    """Returns the JSON text of ``value``, and what ``validator`` reads from it, as ``read_entering_value`` says."""
     text = written_as_json(title, value, lambda: finite_json_text(value, title, fallback=_written))
     read = _checked(
         title,
         value,
-        lambda: validator.validate_json(text, strict=True, context=context, **READ_BY_NAME),
+        lambda: validator.validate_json(text, strict=True, **READ_BY_NAME),
     )
     # A dict's key is text in the JSON, so the text can't show a key that isn't finite, like dict[float, str]'s
     # "Infinity", until the validator has read it. A saved run is read by its own reader, so it may keep such keys.
     finite_json_text(
         [key for part in value_parts(read) if isinstance(part, dict) for key in part], title
     )
-    return read
+    return text, read
 
 
 def _checked(title: str, value: Any, check: Callable[[], Any]) -> Any:

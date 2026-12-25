@@ -34,6 +34,7 @@ from .json import (
     READ_BY_NAME,
     WRITE_BY_NAME,
     canonical_json,
+    fields_of,
     finite_json_text,
     holds_a_set,
     is_json_data,
@@ -42,6 +43,7 @@ from .json import (
     plain_json,
     validate_as_json,
     value_parts,
+    without_root,
 )
 from .model import ConductorModel
 from .place import (
@@ -88,6 +90,7 @@ __all__ = [
     "Validator",
     "WRITE_BY_NAME",
     "canonical_json",
+    "fields_of",
     "finite_json_text",
     "guessed_limit",
     "holds_a_set",
@@ -112,6 +115,7 @@ __all__ = [
     "validate_as_json",
     "validated_field_by_field",
     "value_parts",
+    "without_root",
     "with_definitions",
     "with_schemas_in",
     "without_guessed_key",

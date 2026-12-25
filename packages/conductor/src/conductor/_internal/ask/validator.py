@@ -25,7 +25,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -65,6 +65,7 @@ from conductor._internal.types import (
     TypeRefusal,
     check_one_of,
     choices_schema,
+    output_as_json,
     pick_texts,
     read_as_argument,
     read_as_output,
@@ -524,36 +525,26 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
     def _tables_as_json(
         self, outputs: Mapping[str, Port], given: Mapping[Any, Any]
     ) -> dict[str, Any]:
-        """Returns each table in ``given`` that isn't JSON data in its own JSON, by output name.
+        """Returns each output of an answer with a table that isn't JSON data as JSON data, by name.
 
-        A date in a table is text in JSON, and the run couldn't tell it from a text. So a table is read here as the run
-        will read it, to be refused as the run would refuse it. What was read is let go, and the table is written as it
-        was given, with the type of each column (``Type.given_as_json``). So a check of the host's that changes a value
-        changes it once, where the run reads the answer. A table inside another value is written with it.
+        A date in a table is text in JSON, and the run couldn't tell it from a text. So each output is read here as the
+        run will read it, to be refused as the run would refuse it, and a table is written with the type of each column
+        (``output_as_json``).
 
         Raises:
             InvalidCallError: Every fault of the answer, at its question.
         """
-        # rows from an iterator can be read only once, and are read twice here
-        tables = {
-            name: list(value)
-            if isinstance(value, Iterator) and port.whole.row is not None
-            else value
-            for name, port in outputs.items()
-            if port.whole.holds_a_table and name in given and not is_json_data(value := given[name])
-        }
-        if not tables:
+        named = {name: value for name, value in given.items() if name in outputs}
+        if all(
+            is_json_data(value) or not outputs[name].whole.holds_a_table
+            for name, value in named.items()
+        ):
             return {}
         written: dict[str, Any] = {}
         faults: list[InitErrorDetails] = []
-        for name, value in {**given, **tables}.items():
-            if name not in outputs:
-                continue
-            whole = outputs[name].whole
+        for name, value in named.items():
             try:
-                read_as_output(whole, value)
-                if name in tables:
-                    written[name] = whole.given_as_json(value)
+                written[name] = output_as_json(outputs[name].whole, value)
             except PydanticCustomError as refused:
                 faults.append({"type": refused, "loc": (name,), "input": value})
             except ValidationError as error:

@@ -13,6 +13,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum, IntEnum
+from ipaddress import IPv6Network
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, NamedTuple, TypedDict
 from uuid import UUID
@@ -36,12 +37,14 @@ from conductor import (
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
     RootModel,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     field_serializer,
     model_serializer,
     model_validator,
@@ -1174,6 +1177,17 @@ class Notes(RootModel[list[Noted]]):
     model_config = ConfigDict(**JSON_CONFIG, frozen=True)
 
 
+@host_type("urgency", title="Urgency")
+class Urgency(Enum):
+    HIGH = "high"
+
+
+@host_type("numbered", title="Numbered")
+class Numbered(NamedTuple):
+    first: int
+    table: Table
+
+
 type Tables = list[Table]
 type DayTables = list[Table[DayRow]]
 type Books = dict[str, Tables]
@@ -1261,7 +1275,6 @@ GIVEN_BY = pytest.mark.parametrize(
         (dict[str, Table[TextRow]], lambda: {"a": _rows(DAY)}),
         (dict[str, Table], lambda: {"a": _rows(DAY)}),
         (dict[str, Table[AnyRow]], lambda: {"a": deque(_rows(DAY))}),
-        (dict[str, Table], lambda: {"a": iter(_rows(1))}),
         (dict[str, Table], lambda: {"a": pl.DataFrame({"cell": [DAY]})}),
         (list[Table], lambda: [_written("json", DAY)]),
         (tuple[int, Table], lambda: (1, _rows(DAY))),
@@ -1273,9 +1286,12 @@ GIVEN_BY = pytest.mark.parametrize(
         (Tables, lambda: [_rows(DAY)]),
         (Books, lambda: {"a": [_rows(DAY)]}),
         (Book, lambda: {"kind": "any", "table": _rows(DAY)}),
-        (_sheet_class(AnyRow), lambda: {"table": _rows(DAY)}),
-        (Reshaped, lambda: {"cells": [DAY]}),
-        (Reshaped, lambda: {"cells": iter([1])}),
+        (Numbered, lambda: Numbered(1, _rows(DAY))),
+        (Numbered, lambda: [1, _rows(DAY)]),
+        (Numbered, lambda: {"first": 1, "table": _rows(DAY)}),
+        (list[Table], lambda: [_rows([Entry(day=DAY)])]),
+        (list[Table], lambda: [_rows(Numbered(1, DAY))]),
+        (dict[datetime.date, Table], lambda: {DAY: _rows(DAY)}),
         (Notes, lambda: [{"note": None, "table": _rows(DAY)}]),
         (Table, lambda: _rows({1: "a"})),
         (Table, lambda: [{1: "a"}]),
@@ -1295,7 +1311,6 @@ GIVEN_BY = pytest.mark.parametrize(
         "in a dict of tables of a str",
         "in a dict of tables",
         "in a deque in a dict",
-        "rows from an iterator in a dict",
         "a frame in a dict",
         "a table's JSON in a list",
         "in a tuple",
@@ -1307,9 +1322,12 @@ GIVEN_BY = pytest.mark.parametrize(
         "in a type alias",
         "in a type alias in another",
         "in a union with a member that names the date",
-        "in a class with a core schema of its own",
-        "in a model that reshapes its input",
-        "from an iterator in a model that reshapes its input",
+        "in a named tuple",
+        "in a named tuple given as a list",
+        "in a named tuple given as an object",
+        "in a model in a cell",
+        "in a named tuple in a cell",
+        "under a date",
         "in a model in a root model",
         "an object with a whole number as a key",
         "a row with a whole number as a key",
@@ -1387,11 +1405,6 @@ def test_a_date_in_a_table_a_caller_or_a_person_gives_stays_a_date(
     assert table["cell"].to_list() == [DAY]
 
 
-@host_type("urgency", title="Urgency")
-class Urgency(Enum):
-    HIGH = "high"
-
-
 class TaskRow(TypedDict):
     urgency: Urgency
     cost: Decimal
@@ -1453,6 +1466,134 @@ def test_a_dataclass_with_a_table_is_given_as_itself_or_as_its_fields(
 
     assert (type(given), given.name) == (Quote, "a")
     assert given.table["cell"].to_list() == [1]
+
+
+def _in_order(table: pl.DataFrame) -> pl.DataFrame:
+    return table.sort("cell")
+
+
+def _with_small_names(rows: Any) -> Any:
+    return [{name.lower(): cell for name, cell in row.items()} for row in rows]
+
+
+def _with_dates(rows: Any) -> Any:
+    return [{"cell": datetime.date.fromisoformat(row["cell"])} for row in rows]
+
+
+def _first_only(rows: Any) -> Any:
+    return rows[:1]
+
+
+def _only_the_year(rows: Any) -> Any:
+    return [{"cell": row["cell"][:4]} for row in rows]
+
+
+def _without_empty(tables: list[pl.DataFrame]) -> list[pl.DataFrame]:
+    return [table for table in tables if table.height]
+
+
+class DayAndTextRow(TypedDict):
+    cell: datetime.date
+    text: str
+
+
+LATER = datetime.date(2026, 2, 3)
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value", "cells"),
+    [
+        (list[Table[DayAndTextRow]], lambda: [[{"cell": DAY, "text": str(DAY)}]], [DAY]),
+        (
+            list[Annotated[Table[DayAndTextRow], AfterValidator(_in_order)]],
+            lambda: [[{"cell": day, "text": str(DAY)} for day in (LATER, DAY)]],
+            [DAY, LATER],
+        ),
+        (
+            list[Annotated[Table, BeforeValidator(_with_small_names)]],
+            lambda: [[{"CELL": DAY}]],
+            [str(DAY)],
+        ),
+        (list[Annotated[Table, BeforeValidator(_with_dates)]], lambda: [_rows(DAY)], [DAY]),
+        (
+            Annotated[list[Table], AfterValidator(_without_empty)],
+            lambda: [[], _rows(DAY)],
+            [str(DAY)],
+        ),
+        (
+            list[Annotated[Table, BeforeValidator(_first_only)]],
+            lambda: [_rows(DAY, "x")],
+            [str(DAY)],
+        ),
+        (list[Annotated[Table, BeforeValidator(_only_the_year)]], lambda: [_rows(DAY)], ["2026"]),
+        (list[Table], lambda: [_rows(Urgency.HIGH)], ["high"]),
+        (list[Table], lambda: [_rows(Entry.model_construct(note="a"))], [{"note": "a"}]),
+        (list[Table], lambda: (_rows(cell) for cell in (1,)), [1]),
+        (list[Table], lambda: [iter(_rows(1))], [1]),
+        (Reshaped, lambda: {"cells": [DAY]}, [str(DAY)]),
+        (_sheet_class(AnyRow), lambda: {"table": _rows(DAY)}, [str(DAY)]),
+    ],
+    ids=[
+        "a date beside a text that is equal to its own",
+        "rows a check sorts",
+        "columns a check renames",
+        "texts a check makes dates of",
+        "a list a check makes shorter",
+        "rows a check leaves out",
+        "texts a check changes",
+        "an enum's text",
+        "a model that lacks a field",
+        "from a generator",
+        "with rows from an iterator",
+        "from a check",
+        "in a class with a core schema of its own",
+    ],
+)
+def test_a_table_is_taken_as_its_json_is_read_where_no_cell_is_known_to_have_changed(
+    hint: Any, value: Any, cells: list[Any], given_by: Any
+):
+    given = given_by(hint, value())
+    table = getattr(given[0] if isinstance(given, list) else given, "table", None)
+    table = given[0] if table is None else table
+
+    assert table["cell"].to_list() == cells
+
+
+@host_type("counted", title="Counted")
+class Counted(BaseModel, frozen=True, **JSON_CONFIG):
+    numbers: list[int]
+    network: IPv6Network
+    table: Table
+
+
+@GIVEN_BY
+def test_what_is_beside_a_table_is_written_and_read_once(given_by: Any):
+    """An iterator gives its items once, and a network would list each of its addresses."""
+    value = {
+        "numbers": iter([1, 2]),
+        "network": IPv6Network("fd00::/64"),
+        "table": [{"cell": 1}],
+    }
+
+    given = given_by(Counted, value)
+
+    assert (given.numbers, str(given.network)) == ([1, 2], "fd00::/64")
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("nested", [False, True], ids=["by itself", "inside another value"])
+def test_a_check_finds_no_context_in_a_table_that_is_given(nested: bool, given_by: Any):
+    contexts: list[Any] = []
+
+    def look(table: pl.DataFrame, info: ValidationInfo) -> pl.DataFrame:
+        contexts.append(info.context)
+        return table
+
+    hint = Annotated[Table, AfterValidator(look)]
+    given_by(list[hint] if nested else hint, [_rows(1)] if nested else _rows(1))
+
+    assert contexts and set(contexts) == {None}
 
 
 NOTED = {"note": DAY, "table": _rows("2026-01-01")}
