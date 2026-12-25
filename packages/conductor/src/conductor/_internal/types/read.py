@@ -27,6 +27,7 @@ The reader walks a value with ``value_parts``, the one walk over a value and eve
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 from types import NoneType
@@ -228,10 +229,16 @@ def _parts_beside(given: Any, read: Any) -> Iterable[tuple[int | str, Any, Any]]
         return ((i, *parts) for i, parts in enumerate(zip(given, read, strict=False)))
     if isinstance(read, dict):
         return ((key, _part_of(given, key), part) for key, part in read.items())
-    if declares_fields(type(read)):
-        names = type_fields(type(read))
-        return ((name, _part_of(given, name), getattr(read, name)) for name in names)
-    return ()
+    names = _field_names(type(read))
+    return ((name, _part_of(given, name), getattr(read, name)) for name in names)
+
+
+@functools.lru_cache(
+    maxsize=1024
+)  # asked for each cell of a column, whose cells are of few classes
+def _field_names(kind: type) -> tuple[str, ...]:
+    """Returns the names of the fields a model or a dataclass declares, and none for any other class."""
+    return tuple(type_fields(kind)) if declares_fields(kind) else ()
 
 
 def _part_of(value: Any, name: Any) -> Any:

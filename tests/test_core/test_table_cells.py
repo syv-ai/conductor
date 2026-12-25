@@ -50,6 +50,7 @@ AFTER_YEAR_9999 = datetime.datetime(
     9999, 12, 31, 23, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))
 )
 ZONED_TIME = datetime.time(10, tzinfo=datetime.UTC)
+NEW_YORK_TIME = datetime.time(10, tzinfo=ZoneInfo("America/New_York"))
 
 
 @host_type("when", title="When")
@@ -156,6 +157,9 @@ def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
         pytest.param(None, _written("time", "10:00:00Z"), id="JSON"),
         pytest.param(None, _written("time", "10:00:00", "10:00:00+02:00"), id="JSON-mixed"),
         pytest.param(None, _rows(ZONED_TIME), id="rows"),
+        # Python counts it equal to 10:00 with no zone, since New York has no one offset without a date
+        pytest.param(None, _rows(NEW_YORK_TIME), id="rows-named-zone"),
+        pytest.param(datetime.time, _rows(NEW_YORK_TIME), id="rows-named-zone-declared"),
         pytest.param(None, _rows("x", ZONED_TIME), id="rows-with-a-text"),
         pytest.param(None, _rows(ZONED_TIME, 5), id="rows-with-a-number"),
         pytest.param(None, _rows(["x", ZONED_TIME]), id="rows-in-a-list-with-a-text"),
@@ -171,7 +175,7 @@ def test_a_time_with_a_time_zone_is_refused(column: Any, table: Any):
     """Polars keeps no time zone for a time, so the zone would be lost."""
     error = _refusal(column, table)
 
-    assert error["type"] == "table_cell_not_kept" and "time with a time zone" in error["msg"]
+    assert error["type"] == "table_cell_not_kept" and "a time in it has a time zone" in error["msg"]
 
 
 @pytest.mark.parametrize("moment", [BEFORE_YEAR_1, AFTER_YEAR_9999])

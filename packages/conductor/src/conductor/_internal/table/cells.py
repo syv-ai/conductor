@@ -323,6 +323,9 @@ _NO_TYPE = "a cell in it can't be read, or polars has no column type for it"
 #: Why a table can't keep a column of cells polars has no one type for.
 _NO_ONE_TYPE = "polars has no one column type for its cells, such as for a datetime with a time zone beside one without, a set, or an object of a class it doesn't know"
 
+#: Why a table can't keep a time with a time zone.
+_ZONE_DROPPED = "a time in it has a time zone, and polars keeps a time without one"
+
 #: Why a table can't keep a column with a cell that has no end.
 _TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
 
@@ -357,15 +360,21 @@ def column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
         return _column_of(name, cells, cell)
 
 
-def object_column(name: str, cells: list[Any]) -> pl.Series:
+def object_column(name: str, cells: list[Any], *, plain: bool = False) -> pl.Series:
     """Makes a column that holds each cell as a Python object, made plain (``_plain``), for a row type to read.
+
+    Args:
+        name: The name the column gets.
+        cells: The cells, ``None`` for a blank one.
+        plain: Whether the cells are plain already, as those of JSON text are.
 
     Raises:
         PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read, or ``column_not_saved`` for a time that
             is outside the years 1 to 9999 in UTC.
     """
     with _refusing(name, cell_type(Any)):
-        return pl.Series(name, [_plain(one) for one in cells], dtype=pl.Object)
+        given = cells if plain else [_plain(one) for one in cells]
+        return pl.Series(name, given, dtype=pl.Object)
 
 
 @contextlib.contextmanager
@@ -439,8 +448,8 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
     return column if dtype == column.dtype else column.cast(dtype)
 
 
-#: The classes of a cell that is plain already. A ``datetime`` isn't one, since it may have a time zone.
-_PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime}
+#: The classes of a cell that is plain already. A ``datetime`` and a ``time`` aren't, since one may have a time zone.
+_PLAIN = frozenset({*CELLS, NoneType}) - {datetime.datetime, datetime.time}
 
 #: Python's own classes polars has a type for, but ``bool``, which Python counts equal to a number.
 _NOT_BOOL = frozenset(CELLS) - {bool}
@@ -449,7 +458,7 @@ _NOT_BOOL = frozenset(CELLS) - {bool}
 def _are_plain(cells: list[Any]) -> bool:
     """Whether every cell is plain already, as most columns' are, so none needs to be looked into (``_plain``)."""
     classes = set(map(type, cells)) - {NoneType}
-    if classes == {datetime.datetime}:
+    if classes in ({datetime.datetime}, {datetime.time}):
         return all(one is None or one.tzinfo is None for one in cells)
     return classes <= _PLAIN
 
@@ -463,7 +472,7 @@ def _plain(value: Any) -> Any:
     It is the one step that runs a host's own code.
 
     Raises:
-        _NotEqualError: A datetime is outside the years 1 to 9999 in UTC.
+        _NotEqualError: A datetime is outside the years 1 to 9999 in UTC, or a ``time`` has a time zone.
     """
     kind = type(value)
     if kind in _PLAIN:
@@ -473,6 +482,9 @@ def _plain(value: Any) -> Any:
             return value if value.utcoffset() is None else value.astimezone(_utc())
         except OverflowError:
             raise _NotEqualError(OUT_OF_YEARS) from None
+    if isinstance(value, datetime.time) and value.tzinfo is not None:
+        # Python counts a time in a named zone, which has no offset without a date, equal to one with no zone
+        raise _NotEqualError(_ZONE_DROPPED)
     if isinstance(value, Enum):
         return _plain(value.value)
     # a subclass of one of Python's own classes, such as a host's str
@@ -541,12 +553,9 @@ def _check_equal(given: Any, kept: Any) -> None:
     ):
         if kept is None and isinstance(given, int) and not -(2**63) <= given < 2**63:
             raise _NotEqualError(TOO_BIG_FOR_INT64)
-        kind = type(given).__name__
-        if getattr(given, "tzinfo", None) is not None:
-            kind += " with a time zone"
         became = "a blank" if kept is None else f"a value of type {type(kept).__name__}"
         raise _NotEqualError(
-            f"a value of type {kind} in it would become {became}, and not stay equal"
+            f"a value of type {type(given).__name__} in it would become {became}, and not stay equal"
         )
 
 

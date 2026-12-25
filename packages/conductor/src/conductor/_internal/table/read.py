@@ -102,15 +102,22 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
         ) from None
 
 
-def _frame_written(table: Mapping[str, list[dict[str, Any]]], *, declared: bool) -> pl.DataFrame:
+def _frame_written(
+    table: Mapping[str, list[dict[str, Any]]], *, declared: bool, from_text: bool
+) -> pl.DataFrame:
     """Makes a frame from a table's JSON, once pydantic has checked its cells.
 
     Each column is made as a column of rows is (``column_of``), of cells of the type its ``type`` word names. The
     word ``json`` says nothing of its cells. Where a row type reads the columns (``declared``), such cells are held
-    as the Python objects they are, for the row type to read. In a bare table they get the type polars picks.
+    as Python objects, for the row type to read. In a bare table they get the type polars picks.
+
+    Args:
+        table: The table's JSON.
+        declared: Whether a row type reads the columns.
+        from_text: Whether the table came as JSON text, so its ``json`` cells are plain already.
     """
     return _frame_of(
-        object_column(column["name"], column["values"])
+        object_column(column["name"], column["values"], plain=from_text)
         if declared and column["type"] == JSON_WORD
         else column_of(column["name"], column["values"], cell_type(WORDS[column["type"]]))
         for column in table["columns"]
@@ -798,7 +805,7 @@ def _table_schemas(
         return Type(configured).output_validator
 
     def from_frame(
-        frame: pl.DataFrame, *, given: bool
+        frame: pl.DataFrame, *, given: bool, from_text: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         # a table with no rows still has every column, each of its declared type: a column of no rows has no value
         # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it
@@ -856,7 +863,7 @@ def _table_schemas(
             cells |= _read(lambda: columns_check().validate_json(text, strict=True, **READ_BY_NAME))
             for name in as_json:
                 # a column of a type with Any inside, or of Python objects, may have held what JSON writes as text
-                if name not in typed or frame.schema[name] == pl.Object:
+                if not from_text and (name not in typed or frame.schema[name] == pl.Object):
                     refuse_made_text(name, frame[name].to_list(), cells[name])
         if as_rows:
             given_cells = _columns_as_cells(frame, as_rows)
@@ -917,24 +924,27 @@ def _table_schemas(
         else core_schema.dict_schema(core_schema.str_schema())
     )
 
-    def as_frame(given: bool) -> CoreSchema:
+    def as_frame(given: bool, from_text: bool) -> CoreSchema:
         return core_schema.no_info_after_validator_function(
-            functools.partial(from_frame, given=given) if declared else lambda frame: (frame, {}),
+            functools.partial(from_frame, given=given, from_text=from_text)
+            if declared
+            else lambda frame: (frame, {}),
             core_schema.is_instance_schema(pl.DataFrame),
         )
 
-    written = core_schema.no_info_after_validator_function(
-        functools.partial(_frame_written, declared=declared),
-        WRITTEN_TABLE,
-    )
     rows = core_schema.list_schema(one_row)
 
-    def with_cells(rows_form: CoreSchema) -> CoreSchema:
+    def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
+        written = core_schema.no_info_after_validator_function(
+            functools.partial(_frame_written, declared=declared, from_text=from_text), WRITTEN_TABLE
+        )
         any_form = core_schema.tagged_union_schema(
             {
-                "frame": as_frame(given=True),
+                "frame": as_frame(given=True, from_text=False),
                 "rows": rows_form,
-                "written": core_schema.chain_schema([written, as_frame(given=False)]),
+                "written": core_schema.chain_schema(
+                    [written, as_frame(given=False, from_text=from_text)]
+                ),
             },
             discriminator=_table_form,
             custom_error_type="not_a_table",
@@ -951,8 +961,8 @@ def _table_schemas(
     taken_rows = core_schema.no_info_after_validator_function(from_rows, core_schema.list_schema())
     return (
         core_schema.json_or_python_schema(
-            json_schema=with_cells(read_rows),
-            python_schema=with_cells(taken_rows if rows_checked else read_rows),
+            json_schema=with_cells(read_rows, from_text=True),
+            python_schema=with_cells(taken_rows if rows_checked else read_rows, from_text=False),
         ),
         json_schema,
     )
