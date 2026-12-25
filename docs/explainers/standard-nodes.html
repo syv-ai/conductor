@@ -1123,7 +1123,7 @@ for n in (30, 5000):
     </div>
     <div>
       <h3>JSON has no NaN</h3>
-      <p class="muted">Python's <code>json</code> reads <code>NaN</code> and <code>Infinity</code>, reads <code>1e999</code> as <code>inf</code>, and writes <code>inf</code> back. JSON has none of them, so <code>json-parse</code> and <code>json-stringify</code> refuse them, with <code>number_unreadable</code> and <code>number_unwritable</code>.</p>
+      <p class="muted">Python's <code>json</code> reads <code>NaN</code> and <code>Infinity</code>, reads <code>1e999</code> as <code>inf</code>, and writes <code>inf</code> back. JSON has none of them, so <code>json-parse</code> and <code>json-stringify</code> refuse them, with <code>number_unreadable</code> and <code>number_unwritable</code>. A whole number of more than 4,300 digits, which Python neither reads nor writes, is refused with the same codes.</p>
       <pre data-lang="py">for text_in in ("NaN", "1e999", '{"a": 1}'):
     try:
         print(text_in, "->", json_ops.parse(text_in))

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from re import Match
 from typing import Literal
 
-from conductor import Problem, ProblemKind
+from conductor import Problem, ProblemKind, RunStatus
 
 #: A replacement field of a sentence, such as ``{node_id}``.
 _FIELD = re.compile(r"\{(\w+)\}")
@@ -58,8 +58,9 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
     """The problem, and the problem made again by its kind with one change to its ``ctx`` each time.
 
     The changes meet each case of the rule, and what a second wording could turn on: a text with a quote in it, or
-    empty, each value of a ``Literal``, a ``reason`` that ends in a full stop, a whole number as 1 and as 2 more, a list empty and cut to its first
-    item, each key that may be left out given or left out, and all of them left out.
+    empty, each value of a ``Literal``, each ``RunStatus`` for a ``status``, a ``reason`` that ends in a full stop, a
+    whole number as 0, as 1 and as 2 more, a list empty and cut to its first item, each key that may be left out given
+    or left out, and all of them left out.
 
     A kind takes the keys that are parts of ``loc`` first, by position, and the rest by name, and only one split of
     ``ctx`` fits its signature. The parts of ``loc`` that aren't keys aren't in the message, so they are left out.
@@ -82,14 +83,16 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
         found = ctx.get(key)
         if key in optional:
             changed.append({key: None if key in ctx else _a_value(hint)})
-        if typing.get_origin(hint) is Literal:
-            changed += [{key: value} for value in typing.get_args(hint)]
+        # conductor's core types a ``status`` as ``str``, since its problems are in a layer below its runs
+        values = RunStatus if key == "status" else hint
+        if typing.get_origin(values) is Literal:
+            changed += [{key: value} for value in typing.get_args(values)]
         elif isinstance(found, str):
             changed += [{key: f"{found} isn't"}, {key: ""}]
         if key == "reason" and isinstance(found, str):
             changed.append({key: f"{found.rstrip('.')}."})
         if isinstance(found, int) and not isinstance(found, bool):
-            changed += [{key: 1}, {key: found + 2}]
+            changed += [{key: 0}, {key: 1}, {key: found + 2}]
         if isinstance(found, list) and found and not isinstance(found[0], dict):
             changed += [{key: []}, {key: found[:1]}]
     return [problem, *(_made(kind, places, {**ctx, **change}) for change in changed)]

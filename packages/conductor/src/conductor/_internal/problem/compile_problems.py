@@ -25,7 +25,7 @@ COMPILE_PROBLEMS = ProblemCatalogue(
 
 @COMPILE_PROBLEMS.problem
 def branches_from_different_loops(node_id: str, input: str, /, *, series: list[str]) -> str:
-    """Two edges into one input come from branches whose values aren't inside the same loops.
+    """Edges into one input come from branches whose values aren't inside the same loops.
 
     A call of a node inside a loop is for one item of that loop. So it can only take values from the same loop. In the
     example, ``u.text`` has an edge from each branch of ``r``. The long branch gives one value for each item of
@@ -37,9 +37,10 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
     Args:
         node_id: The node.
         input: The input.
-        series: The series the edges' values are items of, each as its node's path and output, like
-            ``lines.result``. A node inside the subgraph node ``e`` is written ``e/words.result``. An edge from a node
-            that is in no loop adds none, so there is only one series then.
+        series: Every series the edges' values are items of, once each and in the order of the edges, as its node's
+            path and output, like ``lines.result``. A node inside the subgraph node ``e`` is written
+            ``e/words.result``. An edge from a node that is in no loop adds none. So when there is only one series,
+            another edge is from a node in no loop.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -51,7 +52,7 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
     """
     return (
         f"'{input}' has edges from branches that aren't inside the same loops (looping over {comma_separated(series)}). "
-        "One call can never get a value from both. "
+        "One call can never get a value from each of them. "
         f"Collect the inner loop first, or wire '{input}' from one branch only."
     )
 

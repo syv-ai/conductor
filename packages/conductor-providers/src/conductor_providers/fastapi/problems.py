@@ -1,4 +1,4 @@
-"""The four kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``, and the HTTP status of each.
+"""The kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``, and the HTTP status of each.
 
 Everything else a run or a call can go wrong with is conductor's own, in ``conductor.PROBLEMS``. The exceptions are
 a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole number, which FastAPI refuses with its

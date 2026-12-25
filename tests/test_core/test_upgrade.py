@@ -19,6 +19,7 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
+    NodeDefinition,
     NodeError,
     NodeRecord,
     NodeRegistry,
@@ -1100,6 +1101,35 @@ def test_a_rewrite_giving_a_value_to_an_input_with_edges_or_a_graph_input_is_ref
         "one_of_constant_graph_input_sources",
     )
     assert (problem.ctx["node"], problem.ctx["version"], problem.ctx["target"]) == ("fed", 1, 2)
+
+
+def test_a_move_over_several_versions_that_writes_an_invalid_record_names_the_step_that_wrote_it():
+    """The fix is in one version's ``Upgrade``, so the problem names that step, not the whole move from 1 to 4."""
+
+    def version(replaces: NodeDefinition | None, upgrade: Upgrade | None) -> NodeDefinition:
+        def fed(text: str) -> str:
+            return text
+
+        return node(
+            "fed", title="Fed", description="For a test.", replaces=replaces, upgrade=upgrade
+        )(fed)
+
+    first = version(None, None)
+    second = version(first, Upgrade())
+    third = version(second, Upgrade(rewrite=lambda before: {**before, "text": "x"}))
+    registry = registry_of(version(third, Upgrade()))
+    graph = GraphRecord.model_validate(
+        {
+            "inputs": {"text": {}},
+            "nodes": {"f": {"node": "fed", "inputs": {"text": {"graph_input": "text"}}}},
+        }
+    )
+
+    with pytest.raises(InvalidCallError) as refused:
+        registry.upgrade(graph, "f")
+    [problem] = refused.value.problems
+    assert problem.type == "invalid_record_from_upgrade"
+    assert (problem.ctx["version"], problem.ctx["target"]) == (2, 3)
 
 
 @dataclass(frozen=True)
