@@ -229,7 +229,8 @@ def _parts_beside(given: Any, read: Any) -> Iterable[tuple[int | str, Any, Any]]
         return ((i, *parts) for i, parts in enumerate(zip(given, read, strict=False)))
     if isinstance(read, dict):
         return ((key, _part_of(given, key), part) for key, part in read.items())
-    names = _field_names(type(read))
+    kind: Any = type(read)
+    names = _field_names(kind)
     return ((name, _part_of(given, name), getattr(read, name)) for name in names)
 
 

@@ -1169,20 +1169,20 @@ def test_a_nan_in_rows_a_caller_gives_is_refused_as_in_any_other_value():
 
 
 @pytest.mark.parametrize("form", ["JSON", "frame"])
-def test_an_instant_with_an_offset_of_seconds_is_kept_inside_a_list(form: str):
+def test_an_instant_with_an_offset_of_seconds_is_kept_inside_a_model(form: str):
     """A zone's local mean time, before its first standard time, has such an offset, and pydantic's JSON drops its
     seconds."""
     moment = datetime.datetime(1850, 1, 1, tzinfo=COPENHAGEN)
-    in_utc = moment.astimezone(datetime.UTC)
-    frame = pl.DataFrame(
-        {"cell": pl.Series([[in_utc]], dtype=pl.List(pl.Datetime("us", "Europe/Copenhagen")))}
+    read = [{"when": moment.astimezone(datetime.UTC)}]
+    in_zone = pl.Struct({"when": pl.Datetime("us", "Europe/Copenhagen")})
+
+    kept = _table_of(When).validate_python(
+        _written("json", {"when": moment})
+        if form == "JSON"
+        else pl.DataFrame({"cell": pl.Series(read, dtype=in_zone)})
     )
 
-    kept = _table_of(list[datetime.datetime]).validate_python(
-        _written("json", [moment]) if form == "JSON" else frame
-    )
-
-    assert kept["cell"].to_list() == [[in_utc]]
+    assert kept["cell"].to_list() == read
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["given", "queued"])
