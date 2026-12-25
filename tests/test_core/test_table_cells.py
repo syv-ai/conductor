@@ -1465,7 +1465,7 @@ NOTED = {"note": DAY, "table": _rows("2026-01-01")}
         (Noted, NOTED),
         (Notes, [NOTED]),
         (Notes, Notes.model_validate([NOTED])),
-        (dict[datetime.date, Noted], {DAY: NOTED}),
+        (dict[datetime.date, Noted], {"2026-01-01": NOTED}),
         (Noted | None, {"note": [{"cell": DAY}], "table": _rows("2026-01-01")}),
         (Reshaped, {"cells": ["2026-01-02"], "ignored": DAY}),
         (Reshaped, {"cells": ["2026-01-01"], "note": DAY}),
