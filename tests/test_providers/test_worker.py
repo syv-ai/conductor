@@ -16,7 +16,7 @@ import time
 from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import Awaitable, Callable, Mapping
-from functools import partial, wraps
+from functools import lru_cache, partial, wraps
 from threading import Barrier
 from threading import Event as ThreadEvent
 from typing import Any, TypedDict
@@ -144,9 +144,27 @@ def _wrapper_that_takes_the_run_id(run_id: str, metadata: object, stop: ThreadEv
     return _without_a_run_id(metadata, stop) and run_id
 
 
+def _handing_on(function: Callable[..., Any]) -> Callable[..., Any]:
+    """An ordinary decorator, which hands on whatever it is given."""
+
+    @wraps(function)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        return function(*args, **kwargs)
+
+    return call
+
+
+@wraps(_without_a_run_id)
+def _wrapper_that_drops_the_run_id(run_id: str, *rest: Any) -> str:
+    return _without_a_run_id(*rest) and run_id
+
+
 @pytest.mark.parametrize(
     "context",
     [
+        pytest.param(_handing_on(_Contexts().context), id="decorated method"),
+        pytest.param(_handing_on(_wrapper_that_takes_the_run_id), id="decorated wrapper"),
+        pytest.param(_wrapper_that_drops_the_run_id, id="wrapper that names the run's id alone"),
         pytest.param(lambda run_id, metadata, stop: run_id, id="lambda"),
         pytest.param(_Contexts().context, id="method"),
         pytest.param(_Contexts(), id="called object"),
@@ -179,6 +197,9 @@ async def test_a_context_that_can_be_called_with_the_three_arguments_is_taken_an
 @pytest.mark.parametrize(
     "context",
     [
+        pytest.param(_handing_on(_without_a_run_id), id="decorated"),
+        pytest.param(_handing_on(_handing_on(_without_a_run_id)), id="decorated twice"),
+        pytest.param(lru_cache(_without_a_run_id), id="lru_cache"),
         pytest.param(lambda metadata, stop: metadata, id="lambda"),
         pytest.param(_Contexts().without_a_run_id, id="method"),
         pytest.param(partial(_with_a_database, "runs.db", "r1"), id="partial"),
@@ -196,6 +217,11 @@ def test_a_context_that_cant_be_called_with_the_three_arguments_is_refused_as_th
 
 
 # -- creating a run -------------------------------------------------------------------------------
+
+
+def test_a_cached_context_that_takes_the_three_arguments_is_taken() -> None:
+    """Python can't read the signature of a cached function as its own, so it is judged by the one it caches."""
+    _worker(MemoryStore(), NodeRegistry(), context=lru_cache(lambda run_id, metadata, stop: run_id))
 
 
 async def test_a_run_created_from_a_previous_one_of_an_earlier_version_of_its_graph_calls_only_what_the_edit_changed() -> (

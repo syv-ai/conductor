@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from types import MethodType
 from typing import Generic, Protocol, TypedDict
 
 from conductor import InvalidCallError, RunStatus
@@ -394,7 +395,9 @@ def can_be_called_with(function: object, *arguments: object) -> bool:
     """Whether a host's ``function`` can be called with ``arguments``, by position, as its signature says.
 
     One whose signature Python can't read may take them, so the answer is yes. A wrapper made with ``functools.wraps``
-    is judged by its own parameters, since those are what it is called with, and not by those of what it wraps.
+    is judged by its own parameters when it names them, since those are what it is called with. One that takes
+    ``*args`` alone hands them on, as a retry does, so it is judged by what it wraps, and so is a
+    ``functools.lru_cache``.
 
     It is internal to this package. The worker asks it once, before it uses what a host gave it.
 
@@ -407,12 +410,22 @@ def can_be_called_with(function: object, *arguments: object) -> bool:
     try:
         signature = inspect.signature(function, follow_wrapped=False)
     except (TypeError, ValueError):
+        names_its_own = False
+    else:
+        try:
+            signature.bind(*arguments)
+        except TypeError:
+            return False
+        names_its_own = any(
+            parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+            for parameter in signature.parameters.values()
+        )
+    wrapped = getattr(function, "__wrapped__", None)
+    if names_its_own or wrapped is None:
         return True
-    try:
-        signature.bind(*arguments)
-    except TypeError:
-        return False
-    return True
+    # a method's wrapper hands on the object it is called on too
+    owner = (function.__self__,) if isinstance(function, MethodType) else ()
+    return can_be_called_with(wrapped, *owner, *arguments)
 
 
 def refuse_an_update_without_an_event(store: RunStore) -> None:
