@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from json import JSONEncoder
+from types import NoneType
 from typing import Any, Final, Literal, NoReturn, TypedDict
 
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue, RootModel, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreConfig,
     PydanticCustomError,
@@ -271,6 +272,38 @@ def holds_a_set(value: Any) -> bool:
     return any(isinstance(part, (set, frozenset)) for part in value_parts(value))
 
 
+def is_json_data(value: Any) -> bool:
+    """Whether ``value`` is made of JSON's own kinds: texts, numbers, booleans and ``None``, in lists, plain tuples and
+    dicts with text keys.
+
+    Writing such a value as JSON and reading it back changes nothing in it but a tuple, which becomes a list. A
+    ``date`` isn't JSON data, since it comes back as a text. A value that holds itself is counted as JSON data: it is
+    refused where it is written.
+    """
+    try:
+        return _is_json_data(value)
+    except RecursionError:
+        return True
+
+
+#: The classes of a value that is JSON data and holds no other value.
+JSON_LEAVES = frozenset({str, int, float, bool, NoneType})
+
+
+def _is_json_data(value: Any) -> bool:
+    """``is_json_data``, for a value that ends."""
+    if isinstance(value, dict):
+        if set(map(type, value)) != {str} and not all(isinstance(key, str) for key in value):
+            return False
+        parts: Any = value.values()
+    elif type(value) is tuple or isinstance(value, list):
+        parts = value
+    else:
+        return value is None or isinstance(value, (str, int, float))
+    # most rows hold only leaves, which are looked at once
+    return set(map(type, parts)) <= JSON_LEAVES or all(map(_is_json_data, parts))
+
+
 def value_parts(value: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]:
     """Yields ``value`` and every value inside it: in a list, tuple or dict, or in a field of a dataclass or a
     pydantic model.
@@ -294,6 +327,30 @@ def value_parts(value: Any, walked: frozenset[int] = frozenset()) -> Iterator[An
     inside = walked | {id(value)}
     for part in parts:
         yield from value_parts(part, inside)
+
+
+def without_root(value: Any) -> Any:
+    """Returns ``value``, or the value a pydantic ``RootModel`` holds, which is what pydantic writes one as."""
+    while isinstance(value, RootModel):
+        value = value.root
+    return value
+
+
+def fields_of(value: Any) -> dict[Any, Any] | None:
+    """Returns the fields of a model, a dataclass, a named tuple or a mapping by name, as they are, or ``None`` for any
+    other value."""
+    value = without_root(value)
+    if isinstance(value, BaseModel):
+        fields = {name: getattr(value, name) for name in type(value).model_fields}
+        return {**fields, **(value.model_extra or {})}
+    if isinstance(value, Mapping):
+        return dict(value.items())
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return dict(zip(value._fields, value, strict=True))
+    # a list that is a dataclass too is its items
+    if dataclasses.is_dataclass(value) and not isinstance(value, type | list | tuple):
+        return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
+    return None
 
 
 def _written(

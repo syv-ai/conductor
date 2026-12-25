@@ -1195,10 +1195,10 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
     ``extra="allow"``. A ``Series`` of the same rows is a list, and keeps each value as it is.
 
     A column of ``Any`` is let through here, since its type says nothing of its values. Polars picks one type for
-    them when the table is made from rows, and if it would change one, like ``1`` beside ``1.5``, which would become
-    ``1.0``, or a model, which would become a dict, the run fails there, with this code in its ``ctx.errors``. A
-    column of any type fails the same way when polars can't hold its cells as they are, such as a ``datetime`` with a
-    time zone beside one without, or a ``time`` with a time zone.
+    them when the table is made. A cell may change its type then only when its value stays equal, as ``1`` does beside
+    ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with this code in its ``ctx.errors``. A
+    column of any type fails the same way when polars can't hold its cells, such as a ``datetime`` with a time zone
+    beside one without, or a ``time`` with a time zone.
 
     To fix it, give the column a type a table keeps, such as a model whose fields are all required.
 
