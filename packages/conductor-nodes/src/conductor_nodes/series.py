@@ -81,9 +81,11 @@ def stack[R](tables: Series[Table[R]]) -> Table[R]:
     """
     if not tables:
         return pl.DataFrame()
-    names = tables[0].columns
-    if any(table.columns != names for table in tables):
-        # polars refuses tables of different columns, and logs which they are
+    schema = tables[0].schema
+    names = schema.names()
+    alike = all(table.schema == schema for table in tables)
+    if alike or any(table.columns != names for table in tables):
+        # no cell changes where the tables are alike, and polars refuses tables of different columns
         return pl.concat(tables, how="vertical_relaxed")
     return typing.cast(
         "Table[R]",
@@ -94,12 +96,11 @@ def stack[R](tables: Series[Table[R]]) -> Table[R]:
 def _joined(parts: list[pl.Series]) -> pl.Series | list[Any]:
     """Joins the parts of one column, one from each table.
 
-    Parts of one polars type are joined by polars, also beside parts of only ``None``, which have no type (``Null``).
-    Parts of several types are given as their cells. Polars would change a cell to join them: under a column of one
-    decimal place, ``pl.concat`` makes ``Decimal("1.25")`` ``Decimal("1.2")``.
+    Polars joins parts of one type, and parts of several types where none has a value, so no cell can change. A part of
+    only ``None`` may have no type (``Null``), and goes with any. Any other parts are given as their cells, since polars
+    would change a cell to join them: ``1`` over ``"x"`` becomes ``"1"``.
     """
     dtypes = {part.dtype for part in parts} - {pl.Null}
-    if len(dtypes) > 1:
+    if len(dtypes) > 1 and any(part.null_count() < len(part) for part in parts):
         return [cell for part in parts for cell in part.to_list()]
-    dtype = dtypes.pop() if dtypes else pl.Null
-    return pl.concat([part.cast(dtype) for part in parts])
+    return pl.concat([part.to_frame() for part in parts], how="vertical_relaxed").to_series()

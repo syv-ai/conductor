@@ -28,7 +28,7 @@ def table_of(columns: Mapping[str, pl.Series | list[Any]]) -> Any:
     """
     cells = {name: column for name, column in columns.items() if isinstance(column, list)}
     try:
-        made = _TABLE.validate_python(_as_json(cells))
+        made = _TABLE.validate_python(_as_json(cells)).get_columns()
     except ValidationError:
         return _as_json(
             {
@@ -36,9 +36,8 @@ def table_of(columns: Mapping[str, pl.Series | list[Any]]) -> Any:
                 for name, column in columns.items()
             }
         )
-    return pl.DataFrame(
-        [made[name] if name in cells else column for name, column in columns.items()]
-    )
+    # paired by position and named by a dict, since a list of polars Series loses the name of a column named ""
+    return pl.DataFrame({**columns, **dict(zip(cells, made, strict=True))})
 
 
 def _as_json(columns: Mapping[str, list[Any]]) -> dict[str, Any]:

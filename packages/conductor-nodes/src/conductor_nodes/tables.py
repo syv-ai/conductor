@@ -177,6 +177,6 @@ def collect(
             raise NodeError.from_problem(
                 columns_not_aligned(column=name, rows=rows.height, values=count)
             )
-    per_row = {name: values[name] for name in columns}
+    per_row = {name: list(values[name]) for name in columns}
     constant = {name: [values[name]] * rows.height for name in constant_columns}
     return {"result": table_of({**rows.to_dict(), **per_row, **constant})}

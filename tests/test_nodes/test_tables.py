@@ -858,8 +858,16 @@ def test_collect_reads_a_new_column_by_its_declared_type_and_keeps_the_others():
         ),
         ((pl.Series([], dtype=pl.String), [1]), pl.Int64, [1]),
         ((pl.Series([None], dtype=pl.String), [None]), pl.String, [None, None]),
+        ((pl.Series([], dtype=pl.String), pl.Series([None], dtype=pl.Int64)), pl.String, [None]),
     ],
-    ids=["a whole number and a float", "blanks", "decimal places", "no rows", "only blanks"],
+    ids=[
+        "a whole number and a float",
+        "blanks",
+        "decimal places",
+        "no rows",
+        "only blanks",
+        "only blanks of two types",
+    ],
 )
 def test_stack_keeps_cells_that_stay_equal_in_one_type(
     columns: tuple[Any, ...], kept: Any, cells: list[Any]
@@ -878,6 +886,48 @@ def test_stack_keeps_the_order_of_columns_when_one_is_of_several_types():
 
     run = run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
     assert run.results["series-stack"]["result"].rows() == [("x", 1.0, True), ("y", 2.5, False)]
+
+
+def test_collect_and_stack_keep_the_name_of_a_column_named_by_no_text():
+    """The index column of a CSV file is often named ``""``."""
+
+    @_node("rows")
+    def given_rows() -> Table:
+        return pl.DataFrame({"": [1, 2], "column_1": ["a", "b"]})
+
+    @_node("tables")
+    def given_tables() -> Series[Table]:
+        return [
+            pl.DataFrame({"column_1": ["a"], "": [1]}),
+            pl.DataFrame({"column_1": ["b"], "": [2.5]}),
+        ]
+
+    made = run_with(
+        given_rows,
+        counts,
+        tables.collect,
+        edges=[("rows.result", "table-collect.rows"), ("counts.result", "table-collect.new")],
+        constants={"table-collect.columns": ["new"]},
+        outputs=COLLECTED,
+    ).outputs["result"]
+    assert made.to_dict(as_series=False) == {"": [1, 2], "column_1": ["a", "b"], "new": [1, 2]}
+
+    run = run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
+    assert run.cause is None, run.cause
+    assert run.results["series-stack"]["result"].to_dict(as_series=False) == {
+        "column_1": ["a", "b"],
+        "": [1.0, 2.5],
+    }
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [pl.Series("other", [1, 2]), (1, 2), range(1, 3)],
+    ids=["a polars Series", "a tuple", "a range"],
+)
+def test_collect_called_in_python_takes_any_sequence_of_cells(cells: Any):
+    made = tables.collect(pl.DataFrame({"id": [7, 8]}), columns=["new"], new=cells)["result"]
+    assert made.to_dict(as_series=False) == {"id": [7, 8], "new": [1, 2]}
 
 
 # -- text-list and text-split -------------------------------------------------------------------------------
