@@ -12,10 +12,10 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 4. **Finish in 2.x the runs 3.0 can't go on with:** the cancelled runs you still need, those that were cancelled and then resumed, and those the check lists. A run keeps the record it started with, so mending your stored record doesn't help it.
 5. **Stop every 2.x process**, and any other that reads the runs table with conductor. Don't roll the deploy out one replica at a time. A worker that shuts down hands its runs back, and 3.0 goes on with them.
 6. **Run the check again, on the live data.** Runs have come and gone since the copy. If it lists a run you need, start 2.x again, finish the run there, and go back to step 5.
-7. **Back up** the runs and their events, and your records if you changed them. Do it now that nothing writes, so a restore loses nothing. There is no way back without it: a 2.x process can't read the rows 3.0 writes.
+7. **Back up** the runs and their events, and your records if you changed them. Do it now that nothing writes, so a restore loses nothing. There is no way back without it: 2.x raises on every row 3.0 has written.
 8. **Start 3.0.**
 
-You don't need to empty the table. Runs that wait, run or are held carry on in 3.0, and the ids of their questions stay the same.
+Runs that wait, run or are held carry on in 3.0, and the ids of their questions stay the same.
 
 ## What to change in code
 
@@ -54,10 +54,11 @@ If you declare problems on a `ProblemCatalogue` of your own, give each function 
 
 This is for a host with a `RunStore` of its own, or one that reads the runs table itself.
 
-- **`changes` has `outcome` only when what waits may have changed.** Test `"outcome" in changes` before you read it, and leave the column as it is when it isn't there. A store that writes only the columns in `changes`, as the one in [Serving runs](serving-runs.md#writing-a-store) does, needs no change. Run `check_run_store` and `check_run_writes` again: they check this too.
-- **`RunOutcome` has no `progress`.** Read `RunView.of_row(row).progress`.
-- **A run 2.x stored shows `progress` as `null`** until its next checkpoint, stop or answer. One that has ended keeps `null`, so an editor needs something to show there.
-- **`owner` is a new id each time a worker takes a run.** A query that counts the runs of each worker by `owner` finds one run for each.
+- **`changes` has `outcome` only when what waits may have changed.** Test `"outcome" in changes` before you read it, and leave the column as it is when it isn't there. A store that writes only the columns in `changes`, as the one in [Serving runs](serving-runs.md#writing-a-store) does, needs no change. `check_run_store` and `check_run_writes` check this too.
+- **`changes` has `status` at every checkpoint.** If your `update` pushes news when it sees one, it now does so with `running` every few seconds. Compare it with the status the row had.
+- **`RunOutcome` has no `progress`.** Read `RunView.of_row(row).progress`. A list of runs can do that [without loading each run](serving-runs.md#reading-a-run-from-your-table).
+- **A run 2.x stored shows `progress` as `null`** until its next checkpoint, stop or answer. One that has ended keeps `null`.
+- **`owner` is a new id each time a worker takes a run.** SQL that counts the runs of each worker by it now finds one run for each id.
 
 ## What to change in stored data
 
@@ -185,7 +186,7 @@ The other way is to convert the records to `logic-compare`. The changelog has a 
 These change with no change to your code:
 
 - **A row that 2.x cancelled still has its questions in `outcome`.** They can't be answered, so go by the row's `status`.
-- **A cancel wins over a failure.** A run you have cancelled ends `cancelled` even if its last call then fails, times out or goes over the item limit. In 2.x it could end `failed`, and be resumed. A decline sent after the cancel is refused, where it was queued.
+- **A cancel wins over a failure.** A run you have cancelled ends `cancelled` even if its last call then fails, times out or goes over the item limit. In 2.x it could end `failed`. A decline sent after the cancel is refused, where it was queued.
 - **A call that fails while a worker shuts down no longer fails the run.** The next worker makes the call again, so expect a second try. The same goes for any stream you stop with `hand_back=`.
 - **An estimate's `context` gets an id too**, a new one that no stored run has. So don't look the run up there. `current_run_id()` is still `None` in an estimate.
 - **A broken subgraph is listed once for each node of the graph**, at the first place inside that uses it. An editor that marks each place marks fewer.

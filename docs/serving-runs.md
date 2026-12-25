@@ -387,7 +387,7 @@ While a worker resumes `max_runs` runs, its sweep takes no more, and neither doe
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
-**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one. Stop every 2.x process that reads or writes it, your own that read `outcome` included, before the first 3.0 worker starts. 3.0 keeps a run's progress in `state`, where 2.x looks for it in `outcome`. So on a row 3.0 wrote, every read by 2.x raises a pydantic `ValidationError`. A cancel sent through 2.x raises it too, and so does an answer or a decline to a running run, each after it is written, so the caller hears an error for a reply that landed. Going back to 2.x fails the same way for each row 3.0 wrote. The other way round works: 3.0 reads the rows 2.x saved, a waiting run takes its answer, and only its `progress` is null until its next checkpoint, stop or answer.
+**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
@@ -686,6 +686,17 @@ def read_ticket(path: str, run_id: str) -> RunView:
     if row is None:
         raise LookupError(run_id)  # yours: your 404
     return RunView.of_row(row)
+```
+
+A list of runs needn't load each run's `graph` and `run`, which can be megabytes. The view is made from `id`, `metadata`, `state`, `outcome` and `lease_until` alone, so select an empty text for those two:
+
+```python
+def list_tickets(path: str, user: str) -> list[RunView]:
+    """The user's runs, each with its status, what waits in it and its progress."""
+    columns = "id, '', metadata, '', status, state, outcome, rev, owner, lease_until"  # no graph and no run
+    with closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute(f"SELECT {columns} FROM runs WHERE requested_by = ?", (user,)).fetchall()
+    return [RunView.of_row(StoredRun(*row)) for row in rows]
 ```
 
 Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which: `RUN_GOING_ON`, a run that hasn't ended; `RUN_ENDED_EARLY`, a run a `resume` goes on from; and `RUN_ENDED_FOR_GOOD`, a run nothing resumes, whose `run` you may move to other storage. `python -m conductor.about serving-runs` says which statuses a stored run can have. Each group is a tuple of statuses, so it binds as the parameters of an `IN`:
