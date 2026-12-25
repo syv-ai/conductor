@@ -43,9 +43,6 @@ from conductor._internal.record import (
 
 from .validator import ArgumentsValidator
 
-# What a refusal of the record names as having written it.
-_WRITTEN_BY = "make_graph's arguments"
-
 
 def make_graph(
     *nodes: NodeDefinition | tuple[str, NodeDefinition],
@@ -112,8 +109,8 @@ def make_graph(
             defaults, and a graph input has one.
             ``input_given_two_ways``: one input is given two of a constant, a graph input and edges, such as an
             edge in ``edges`` and a graph input in ``inputs``, or is named under two graph inputs in ``inputs``.
-            ``invalid_record``: the record itself is refused. For example, an edge is written twice, one id is
-            given to two nodes, or a name isn't a valid name.
+            ``invalid_record_from_make_graph``: the record itself is refused. For example, an edge is written twice,
+            one id is given to two nodes, or a name isn't a valid name.
             ``not_a_chain``: there are no ``edges``, and the nodes can't be chained. The automatic graph
             inputs, and the outputs of every node but the last, aren't made then, since they would follow from the
             gap, so a clash among them isn't listed; ``inputs``, ``outputs`` and ``defaults`` are still checked.
@@ -218,7 +215,7 @@ def make_graph(
         "outputs": _graph_outputs(definitions, arguments["outputs"], led_out, problems),
     }
     try:
-        record = RecordValidator(written_by=_WRITTEN_BY)(written)
+        record = RecordValidator(call_problems.invalid_record_from_make_graph)(written)
     # such as an edge given twice, or a name that isn't valid
     except InvalidCallError as refused:
         problems += refused.problems
@@ -500,7 +497,7 @@ def _by_id(
                     ),
                     "nodes",
                     node_id,
-                    written_by=_WRITTEN_BY,
+                    kind=call_problems.invalid_record_from_make_graph,
                 )
             )
         taken.add(node_id)

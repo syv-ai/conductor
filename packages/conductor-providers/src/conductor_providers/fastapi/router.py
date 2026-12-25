@@ -25,7 +25,12 @@ from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from conductor_providers.fastapi.bodies import Cancel, Decline, Resume, StartRun, declared
-from conductor_providers.fastapi.problems import STATUS, no_such_run, run_not_resumable
+from conductor_providers.fastapi.problems import (
+    STATUS,
+    new_item_limit_while_running,
+    no_such_run,
+    run_not_resumable,
+)
 from conductor_providers.fastapi.state import RunView
 from conductor_providers.fastapi.store import M
 from conductor_providers.fastapi.worker import Worker, X
@@ -67,10 +72,10 @@ class RefusalRoute(APIRoute):
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
-    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``,
-    and 422 for every other code. A request FastAPI refuses, such as a header that isn't a number, is FastAPI's own
-    422, each error without the ``input`` pydantic keeps the refused value in: a refusal never quotes what the
-    request sent (``python -m conductor.about errors``).
+    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``
+    and ``new_item_limit_while_running``, and 422 for every other code. A request FastAPI refuses, such as a
+    header that isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused
+    value in: a refusal never quotes what the request sent (``python -m conductor.about errors``).
 
     ``run_router``'s routes use it. Give it to a router of your own, ``APIRouter(route_class=RefusalRoute)``, and a
     route that calls the ``Worker`` or conductor needs no ``try`` of its own.
@@ -239,7 +244,7 @@ def run_router(
     @router.post(
         "/runs/{run_id}/resume",
         status_code=202,
-        responses=_refusals(no_such_run, run_not_resumable),
+        responses=_refusals(no_such_run, run_not_resumable, new_item_limit_while_running),
     )
     async def resume_run(
         run_id: str,

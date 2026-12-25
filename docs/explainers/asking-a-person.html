@@ -1013,21 +1013,21 @@ closing = run_alone(close, ticket="T-7")</pre>
   <!-- each answer the checker offers, and what it prints; the checker's script shows one at a time -->
   <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume().outputs)</pre><pre class="out">{'comment': None, 'escalate_to': None, 'hours': 1.0, 'reason': 'fixed'}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
   <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'comment': None, 'escalate_to': 'bo', 'hours': 2.0, 'reason': 'fixed'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
-  <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer ('close',)
+  <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'escalate_to': the value is not "ida" or "bo".
-  ctx: {'waiting_id': 'close', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"'}], 'question': 'escalate_to'}</pre></template>
-  <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer ('close',)
+  ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"'}]}</pre></template>
+  <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'hours': Input should be a valid number.
-  ctx: {'waiting_id': 'close', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}], 'question': 'hours'}</pre><p class="small">Read from its JSON form, a number in quotes is text.</p></template>
-  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">invalid_answer ('close',)
+  ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}</pre><p class="small">Read from its JSON form, a number in quotes is text.</p></template>
+  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'reason': Field required.
-  ctx: {'waiting_id': 'close', 'reason': 'Field required', 'errors': [{'type': 'missing', 'loc': [], 'msg': 'Field required'}], 'question': 'reason'}
-invalid_answer ('close',)
+  ctx: {'waiting_id': 'close', 'question': 'reason', 'reason': 'Field required', 'errors': [{'type': 'missing', 'loc': [], 'msg': 'Field required'}]}
+invalid_answer_to_question ('close',)
   That isn't a valid answer to 'hours': Input should be a valid number.
-  ctx: {'waiting_id': 'close', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}], 'question': 'hours'}
-invalid_answer ('close',)
+  ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}
+invalid_answer_to_question ('close',)
   That isn't a valid answer to 'colour': Extra inputs are not permitted.
-  ctx: {'waiting_id': 'close', 'reason': 'Extra inputs are not permitted', 'errors': [{'type': 'extra_forbidden', 'loc': [], 'msg': 'Extra inputs are not permitted'}], 'question': 'colour'}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
+  ctx: {'waiting_id': 'close', 'question': 'colour', 'reason': 'Extra inputs are not permitted', 'errors': [{'type': 'extra_forbidden', 'loc': [], 'msg': 'Extra inputs are not permitted'}]}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
   <template class="answer" id="answer-5" data-answer='"fixed"' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", "fixed"))</pre><pre class="out">invalid_answer ('close',)
   That isn't a valid answer: Input should be a valid dictionary.
   ctx: {'waiting_id': 'close', 'reason': 'Input should be a valid dictionary', 'errors': [{'type': 'dict_type', 'loc': [], 'msg': 'Input should be a valid dictionary'}]}</pre><p class="small">A node of several questions is answered with a mapping by question name. This fault is about the answer as a whole, so it names no question.</p></template>
@@ -1247,7 +1247,7 @@ print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
   </div>
   <div>
   <h3 id="ask-problems">The problems</h3>
-  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_ask</code>, <code>invalid_decline_reason</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
+  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_answer_to_question</code>, <code>invalid_ask</code>, <code>invalid_decline_reason</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
   </div>
   </div>
   <div class="rules dense">
@@ -1500,7 +1500,7 @@ print(waiting.id, waiting.loc, waiting.prompt, waiting.inputs)</pre>
     answersEl.querySelectorAll(".answer-btn").forEach((b, j) => b.setAttribute("aria-pressed", String(j === i)));
     verdict.innerHTML = t.dataset.taken === "yes"
       ? '<p class="tag ok">Taken</p>'
-      : '<p class="tag no">Refused: invalid_answer, nothing answered</p>';
+      : '<p class="tag no">Refused, and nothing is answered</p>';
     fill(verdict, t.id);
   }
   ANSWERS.forEach((t, i) => {

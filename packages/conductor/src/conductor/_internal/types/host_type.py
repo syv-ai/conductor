@@ -391,14 +391,12 @@ def declaration_of(cls: type) -> TypeDeclaration:
     """
     declared = _own_declaration(cls)
     if declared is None:
-        parent = next((base for base in cls.__mro__[1:] if _own_declaration(base)), None)
         suggested_id, suggested_title = _suggested_declaration(cls)
         raise NodeDeclarationError(
             declaration_problems.type_not_named(
                 cls=qualified_name(cls),
                 suggested_id=suggested_id,
                 suggested_title=suggested_title,
-                parent=parent.__qualname__ if parent else None,
             )
         )
     return declared
