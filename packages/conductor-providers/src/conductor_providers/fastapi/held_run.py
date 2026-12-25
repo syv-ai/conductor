@@ -1,11 +1,12 @@
 """``HeldRun``: one worker's lease on one run, while the worker resumes it.
 
 When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one resume call after another: it loads
-the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds, each with the
-row's outcome as of that checkpoint. It writes each checkpoint before it asks the stream for the next event, and the
-stream makes no copy of the run until then. So a store slower than the run gets the run as it is when each write
-lands, and no copies pile up. Meanwhile it renews the lease, so no other worker takes the run. When a resume call
-ends, it writes how it ended, and lets the run go unless an answer queued meanwhile means it should go on at once.
+the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. A checkpoint
+is the run and its progress, and the row's outcome too when what waits may have changed. The worker writes each one
+before it asks the stream for the next event, and the stream makes no copy of the run until then. So a store slower
+than the run gets the run as it is when each write lands, and no copies pile up. Meanwhile it renews the lease, so no
+other worker takes the run. When a resume call ends, it writes how it ended, and lets the run go unless an answer
+queued meanwhile means it should go on at once.
 
 A held run only ever gets a ``GuardedStore``, so anything the host's store raises comes out as
 ``StoreFailedError``. That is an outage, never the run's fault: the worker gives the run up and lets the lease run
@@ -33,7 +34,6 @@ from conductor_providers.fastapi.state import (
     RunState,
     Stopped,
     listed_waiting_ids,
-    outcome_at_checkpoint,
 )
 from conductor_providers.fastapi.store import GuardedStore, RunRow, StoredRun, StoreFailedError
 
@@ -147,7 +147,7 @@ class HeldRun:
         # ``context``, so a node can stop a slow call too.
         self._stop = Event()
         # the last outcome a queued decline was checked against, and the ids it lists as waiting: a renewal never
-        # changes the outcome, so it is read again only when a checkpoint wrote a new one
+        # changes the outcome, nor does a checkpoint with no new question, so it is read again only when it is another
         self._listed: tuple[str, frozenset[str]] = ("", frozenset())
         # the last row the worker gave ``stop_if_asked``, newer than any this run wrote since: heard again once the end
         # of a call swaps in a new stop event, and let go once a write moves past it
@@ -268,8 +268,8 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
-        # the outcome written with this call's last checkpoint; never the row's, which the run's last stop wrote
-        written: RunOutcome | None = None
+        # what this call's last checkpoint left as the row's outcome, as ``_write_checkpoint`` returns it
+        listed: tuple[int, str] | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
         failures: list[Problem] = []
         try:
@@ -290,19 +290,8 @@ class HeldRun:
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
-                        checkpoint = event.run
-                        # the row stays running, so its outcome is the checkpoint's as a running row shows it
-                        saved, outcome = await asyncio.to_thread(
-                            lambda: (
-                                checkpoint.to_json(),
-                                outcome_at_checkpoint(checkpoint, written),
-                            )
-                        )
-                        await self._write(
-                            lambda row: self._store.update(row, run=saved, outcome=outcome)
-                        )
-                        # the run and its outcome as the row has them, once the write lands
-                        last, written = checkpoint, outcome
+                        listed = await self._write_checkpoint(event.run, listed)
+                        last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
                         saved = await asyncio.to_thread(event.run.to_json)
@@ -348,7 +337,44 @@ class HeldRun:
         except Exception as error:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             cause = raised_outside_a_node(error=type(error).__name__)
-        return lambda state: state.failed(cause, last, row.stored.outcome)
+        return lambda state: state.failed(cause, last)
+
+    async def _write_checkpoint(
+        self, checkpoint: Run[Any], listed: tuple[int, str] | None
+    ) -> tuple[int, str]:
+        """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what waits may have changed.
+
+        The outcome is far larger than the rest of the write when many questions wait, since each carries its call's
+        inputs. Within one resume call what waits only grows: a run is given replies only between resume calls, and a
+        waiting call waits until then. So while as many calls wait as at the call's last checkpoint, the same ones
+        do, and the outcome is neither built nor written.
+
+        Two things make the row's outcome another than this call left it, and then it is written. A resume call's
+        first checkpoint always writes it: the row may list a question as the code before a deploy asked it, or none,
+        for a run that couldn't be loaded. And a row read again after a lost write may have the outcome another resume
+        call wrote.
+
+        Args:
+            checkpoint: The run as the checkpoint saves it, still going on.
+            listed: What this returned for the resume call's last checkpoint; ``None`` for its first.
+
+        Returns:
+            How many calls wait in the checkpoint, and the row's ``outcome`` once it is written, which lists them.
+        """
+        saved, progress = await asyncio.to_thread(
+            lambda: (checkpoint.to_json(), checkpoint.progress)
+        )
+
+        async def save(row: RunRow[Any]) -> RunRow[Any] | None:
+            outcome = None
+            if listed != (progress.waiting, row.stored.outcome):
+                # the row stays running, so its outcome is the checkpoint's as a running row shows it
+                outcome = await asyncio.to_thread(RunOutcome.of, checkpoint, "running")
+            state = row.state.with_progress(progress)
+            return await self._store.update(row, state=state, run=saved, outcome=outcome)
+
+        await self._write(save)
+        return progress.waiting, self._row.stored.outcome
 
     async def _finish(self, ended: Callable[[RunState], Stopped]) -> None:
         """Write how a resume call ended.

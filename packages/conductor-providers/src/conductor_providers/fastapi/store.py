@@ -73,11 +73,12 @@ class StoredRun:
         run: ``run.to_json()``: the last checkpoint while the run is running, the whole run once it stops.
         status: ``running`` while a worker resumes the run or is to, else how the run was left. It is for the host's own
             queries: the router writes it in the same ``update`` as ``state``, from it, and reads only ``state``.
-        state: The run's status and what was asked of it while it was running, as JSON: its status and why it
-            ended early, the answers queued and refused, a cancel that was asked. Small however large the run is.
-        outcome: What a reader gets without loading the run, as JSON: what waits for a person, how far the run is
-            and, once the run is complete, its outputs. Written each time the run stops running, and with each
-            checkpoint while it runs.
+        state: Where the run is and what was asked of it while it was running, as JSON: its status and why it
+            ended early, how far it is, the answers queued and refused, a cancel that was asked. Small however large
+            the run is.
+        outcome: What waits for a person and, once the run is complete, its outputs, as JSON, so a reader gets them
+            without loading the run. Written each time the run stops running or takes an answer, and with a checkpoint
+            only when what waits may have changed. It can be megabytes.
         rev: Moved one on by every ``update``.
         owner: The worker resuming it.
         lease_until: Until when the owner's lease holds, as seconds since the epoch; a time already past for a run
@@ -164,7 +165,11 @@ class RunRow(Generic[M]):
 
 
 class RunChanges(TypedDict, total=False):
-    """The columns one ``update`` changes: any of those of a ``StoredRun`` that change after it is created."""
+    """The columns one ``update`` changes: any of those of a ``StoredRun`` that change after it is created.
+
+    A column left out stays as the row has it. A checkpoint gives ``run`` and ``state`` without ``outcome`` when no
+    question has been asked since the last, so a store never takes a missing column for ``NULL``.
+    """
 
     run: str
     status: RunStatus
@@ -307,7 +312,7 @@ class RunStore(Protocol):
         Args:
             run_id: The run's id.
             rev: The ``rev`` the writer read.
-            changes: The columns to write.
+            changes: The columns to write. A column that isn't there keeps its value (``RunChanges``).
             event: An event to append with the write, as JSON; ``None`` for none.
 
         Returns:

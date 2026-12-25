@@ -131,7 +131,7 @@ async def test_the_pages_store_keeps_the_time_of_a_question_listed_again_after_a
     asked = RunOutcome.model_validate_json((await store.get(run_id)).outcome)
     [(since,)] = await store.sql("SELECT since FROM waiting_since")
 
-    await _write_outcome(store, run_id, RunOutcome(waiting=[], outputs=None, progress=None))
+    await _write_outcome(store, run_id, RunOutcome(waiting=[], outputs=None))
     await _write_outcome(store, run_id, asked)
 
     assert await store.sql("SELECT since FROM waiting_since") == [(since,)]
@@ -296,6 +296,18 @@ class _ForgetsRunAndState(MemoryStore):
     ) -> bool:
         kept = {name: value for name, value in changes.items() if name not in ("run", "state")}
         return await super().update(run_id, rev, kept, event)  # type: ignore[arg-type]
+
+
+class _ClearsAnOutcomeNotGiven(MemoryStore):
+    """Writes ``NULL`` to ``outcome`` at a checkpoint that gives none, like an ``UPDATE`` that sets the columns of a
+    checkpoint by name."""
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        if "run" in changes:
+            changes = {"outcome": None, **changes}  # type: ignore[typeddict-item]
+        return await super().update(run_id, rev, changes, event)
 
 
 class _GivesAnEmptyRun(MemoryStore):
@@ -475,9 +487,14 @@ class _ExpiredGivesNoMetadata(MemoryStore):
         (_ReadsAReplicaThatLags, "create: get gave None for the run just written"),
         (_SkipsNone, "update: get gave a run whose owner, lease_until are not what was written"),
         (_ForgetsRunAndState, "update: get gave a run whose run, state are not what was written"),
+        (
+            _ClearsAnOutcomeNotGiven,
+            "update: get gave a run whose outcome are not what was written; keep every column as written, and a "
+            "column an update doesn't give as it was",
+        ),
         (_GivesAnEmptyRun, "get: gave a run for an id no run has"),
         (_SaysFalseThoughItWrote, "update: gave False for a run at the rev it was given"),
-        (_ForgetsTheRev, "update: wrote at rev 1 while the run was at rev 2"),
+        (_ForgetsTheRev, "update: wrote at rev 2 while the run was at rev 3"),
         (_ReadsThenWrites, "update: 8 of 8 updates at one rev, sent at once, were written"),
         (_ZeroIsNoLease, "expired: left out a run whose lease_until, 0.0, is before now"),
         (_AnHourOut, "expired: gave a run whose lease_until, "),
