@@ -852,9 +852,8 @@ def _table_schemas(
         if info.context is not GIVEN:
             return check(rows)  # type: ignore[no-any-return]
         refuse_not_kept()
-        given = {
-            name: [row[name] for row in rows_apart().validate_python(rows)] for name in columns
-        }
+        apart = rows_apart().validate_python(rows)
+        given = {name: [row[name] for row in apart] for name in columns}
         as_it_is = {name: given[name] for name in columns if cell_types[name].bare is Any}
         as_json = {
             name: cells_given(name, given[name], cell_types[name])
