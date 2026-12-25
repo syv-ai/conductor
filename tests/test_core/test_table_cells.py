@@ -1170,8 +1170,8 @@ def test_a_nan_in_rows_a_caller_gives_is_refused_as_in_any_other_value():
 
 @pytest.mark.parametrize("form", ["JSON", "frame"])
 def test_an_instant_with_an_offset_of_seconds_is_kept_inside_a_model(form: str):
-    """A zone's local mean time, before its first standard time, has such an offset, and pydantic's JSON drops its
-    seconds."""
+    """A zone's local mean time, before its first standard time, has such an offset. Pydantic's JSON drops its seconds,
+    and polars and Python may hold different ones for one zone."""
     moment = datetime.datetime(1850, 1, 1, tzinfo=COPENHAGEN)
     read = [{"when": moment.astimezone(datetime.UTC)}]
     in_zone = pl.Struct({"when": pl.Datetime("us", "Europe/Copenhagen")})

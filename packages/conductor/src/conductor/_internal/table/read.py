@@ -316,6 +316,11 @@ def _in_milliseconds(dtype: Any) -> bool:
     return getattr(dtype, "time_unit", None) == "ms"
 
 
+def _has_zone(dtype: Any) -> bool:
+    """Says whether a column of ``dtype`` is a ``Datetime`` in a time zone other than UTC."""
+    return getattr(dtype, "time_zone", None) not in (None, "UTC")
+
+
 def _is_float(dtype: Any) -> bool:
     """Says whether a column of ``dtype`` holds floats."""
     return bool(dtype.is_float())
@@ -837,6 +842,12 @@ def _table_schemas(
                 for name in columns
                 if frame.schema[name] == pl.Object
             )
+        # polars puts a time in a named zone in UTC before Python sees it: polars gives Python its clock time there, and
+        # the two may hold different offsets for an old date
+        zoned = [name for name in columns if _has_inside(frame.schema[name], _has_zone)]
+        if zoned:
+            in_utc = as_saved(frame.select(zoned), frozenset(zoned))
+            frame = frame.with_columns(in_utc.get_columns())
         # a frame a host gave is read as its rows would be, unless its column is of its kept type; a saved table's
         # frame is read from its JSON, as it was saved. A column of Any is never written as JSON, where a time is text
         as_json: list[str] = []
