@@ -593,7 +593,8 @@ def fields_of(value: Any) -> dict[Any, Any] | None:
         return dict(value.items())
     if isinstance(value, tuple) and hasattr(value, "_fields"):
         return dict(zip(value._fields, value, strict=True))
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+    # a list that is a dataclass too is its items
+    if dataclasses.is_dataclass(value) and not isinstance(value, type | list | tuple):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     return None
 
@@ -635,8 +636,8 @@ def _as_own_class(value: Any) -> Any:
         _NotEqualError: The value says it isn't equal to it, as a pandas ``Timestamp`` with nanoseconds does.
     """
     own = next(make for kind, make in _OWN_CLASS.items() if isinstance(value, kind))(value)
-    # a nan equals nothing, itself included
-    if own != value and own == own:
+    # asked with ``==``, which such a class defines, and not with ``!=``. A nan equals nothing, itself included
+    if own == own and not (own == value):
         raise _NotEqualError(_NOT_ITS_OWN_CLASS)
     return own
 

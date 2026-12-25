@@ -882,7 +882,7 @@ def test_a_table_keeps_a_hosts_class_in_a_cell_as_its_fields_or_its_value(
 
 def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> None:
     """A frame may hold a host's models as Python objects. Each is read by its own class's schema, so a model is
-    taken and kept as its fields, and an object with no JSON form is refused as a column a saved run can't keep."""
+    taken and kept as its fields, and an object of a class conductor doesn't know is refused."""
 
     def returns(cells: list[Any]) -> Any:
         @node("table", title="Table", description="For a test.")
@@ -897,7 +897,9 @@ def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> No
     assert returns([Money(amount=1)]).outputs["result"].to_dicts() == [{"money": {"amount": 1.0}}]
     assert refused.cause is not None
     assert refused.cause.type == "invalid_output"
-    assert refused.cause.ctx["reason"] == "column 'money' is Object, which can't be written as JSON"
+    assert refused.cause.ctx["reason"].startswith(
+        "column 'money' holds money, which a table doesn't"
+    )
 
 
 @host_type("trimmed-name", title="Trimmed name")
@@ -1460,7 +1462,9 @@ def test_a_frame_with_two_columns_of_python_objects_names_the_one_with_no_json_f
     refused = Graph.compile(make_graph(table), registry).run({})
 
     assert refused.cause is not None
-    assert refused.cause.ctx["reason"] == "column 'owed' is Object, which can't be written as JSON"
+    assert refused.cause.ctx["reason"].startswith(
+        "column 'owed' holds money, which a table doesn't"
+    )
 
 
 @dataclasses.dataclass

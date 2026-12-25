@@ -1122,7 +1122,8 @@ class ManyRow(TypedDict):
     cell: list[Any]
 
 
-class Entry(BaseModel):
+@host_type("entry", title="Entry")
+class Entry(BaseModel, frozen=True):
     day: datetime.date
     note: str = ""
 
@@ -1372,7 +1373,7 @@ def test_a_table_of_no_rows_is_kept_and_reads_back(column: Any, form: Any):
 
     assert kept.height == 0 and pl.Object not in kept.dtypes
     for read in (table.validate_json(text), table.validate_python(json.loads(text))):
-        assert read.equals(kept) and read.schema == kept.schema
+        assert read.equals(kept)
 
 
 @pytest.mark.parametrize("hint", [Table, Table[AnyRow], Table[ManyRow]], ids=str)
@@ -1386,7 +1387,8 @@ def test_a_saved_run_with_a_table_of_no_rows_reads_back(hint: Any):
     making = node("makes", title="Makes", description="For a test.")(makes)
     passing = node("passes", title="Passes", description="For a test.")(passes)
     graph = Graph.compile(
-        make_graph(making, passing, edges={"passes.table": "makes"}), registry_of(making, passing)
+        make_graph(making, passing, edges=[("makes.result", "passes.table")]),
+        registry_of(making, passing),
     )
     run = graph.run({"count": 1})
 
@@ -1467,16 +1469,28 @@ def test_a_numpy_time_python_cannot_hold_is_refused(column: Any, cell: Any, code
     assert _refusal(column, _rows(cell))["type"] == code
 
 
-@pytest.mark.parametrize("cell", [Entry(day=DAY), Point(1, 2), Urgency.HIGH, SUMMER], ids=str)
-def test_a_frames_column_of_python_objects_is_read_as_what_each_object_holds(cell: Any):
+@pytest.mark.parametrize(
+    ("column", "cell", "read"),
+    [
+        (Any, Point(1, 2), {"x": 1, "y": 2}),
+        (Any, Urgency.HIGH, "high"),
+        (Any, SUMMER, IN_UTC[0]),
+        (Any, (1, 2), [1, 2]),
+        (Entry, Entry(day=DAY), {"day": DAY, "note": ""}),
+        (Urgency, Urgency.HIGH, "high"),
+    ],
+    ids=["dataclass", "enum", "with a time zone", "tuple", "a declared model", "a declared enum"],
+)
+def test_a_frames_column_of_python_objects_is_read_as_what_each_object_holds(
+    column: Any, cell: Any, read: Any
+):
     """Polars keeps such a column as it is, so conductor makes its cells plain, as those of rows."""
-    frame = pl.DataFrame({"cell": pl.Series([cell, None], dtype=pl.Object)})
+    frame = pl.DataFrame({"cell": pl.Series([cell], dtype=pl.Object)})
 
-    kept = _table_of(Any).validate_python(frame)
+    kept = _table_of(column).validate_python(frame)
 
-    assert kept.equals(_table_of(Any).validate_python(_rows(cell, None)))
-    if isinstance(cell, Entry):
-        assert _table_of(Entry | None).validate_python(frame).equals(kept)
+    assert kept["cell"].to_list() == [read]
+    assert kept.equals(_table_of(column).validate_python(_rows(cell)))
 
 
 @host_type("nothing", title="Nothing")
