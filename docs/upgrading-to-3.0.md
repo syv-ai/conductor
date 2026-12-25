@@ -134,7 +134,7 @@ What each line means:
 |---|---|
 | `unknown_node`, with a node that is gone | [Keep the node or convert the record](#records-that-use-a-removed-node) |
 | `subgraphs_nested_too_deep` | More than 50 subgraphs are inside one another. Put the nodes of some of them straight into the graph that uses them |
-| `invalid_value`, about a table | [Give each column one type](#tables) |
+| `invalid_value`, and that a table doesn't keep a column as it is | [Give each column one type](#tables), in the record's constant or default |
 | `was cancelled and then resumed` | Let the run finish in 2.x. If you do nothing, 3.0 ends it `cancelled` |
 | Anything on a `complete`, `cancelled` or `declined` run | The run still shows as before. Only a new run made from it, with `again` or `previous`, is refused |
 
@@ -187,12 +187,12 @@ These change with no change to your code:
 
 ### Tables
 
-A bare `Table` used to convert a column of mixed cells without a word: `[{"a": 1}, {"a": "x"}]` became two texts. Now such a table is refused with `table_cell_not_kept`, wherever it comes from: a caller, a node's return, or a constant in a graph record. Which types may share a column is in `python -m conductor.about types`.
+2.x converted a table's column of mixed cells without a word: `[{"a": 1}, {"a": "x"}]` became two texts. Now a cell may change its type only when its value stays equal, so `1` beside `1.5` is still fine, and that table is refused with `table_cell_not_kept`. So is a column of objects with different keys. It holds wherever the table comes from: a caller, a person, a node's return or a graph record. `python -m conductor.about types` has the whole rule.
 
 - **To fix it**, give the column's cells one type, declare the column in a row type (`Table[Row]`), or pass the rows as a `Series`.
-- **The check finds the constants and defaults** in your records. It can't see what your callers send or your nodes return, so run your tests on 3.0 with the rows you get in production.
-- **Rows given in Python keep their dates, times, decimals and bytes.** They reached a node that takes a bare `Table` as texts, so a node that parses them there gets the value itself. Rows sent as JSON over HTTP are as before.
-- **Tables in stored runs read back as they were.**
+- **The check finds the constants and defaults** in your records. It can't see what your callers send or your nodes return, so run your tests on 3.0 with the rows you get in production. A node whose own default is such a table is refused when it is declared.
+- **Tables in stored runs read back as they were.** But a run can hold rows that aren't a table yet, such as the output of a node typed `Any` that leads into a `Table`. The check doesn't see those. If their cells are mixed, the run ends `failed` when it gets there.
+- **Rows given in Python keep their dates, times, decimals and bytes**, where a bare `Table` got them as texts. So a node that parses those texts gets the value itself. In a `str` column, and in a bare `Table` inside another value such as a `dict[str, Table]`, they are refused: give them as texts there. Rows sent as JSON over HTTP hold only texts, as before.
 
 ## What you can take away
 
