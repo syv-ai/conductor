@@ -59,8 +59,8 @@ class RunOutcome(BaseModel):
     Attributes:
         waiting: What waits for a person.
         outputs: The graph's outputs by name once the row's status is ``complete``; ``None`` until then.
-        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. ``None``
-            for a run whose row couldn't be read as a run.
+        progress: ``run.progress``: how many calls of each node have an outcome, and how many there will be. A run
+            that can't be loaded keeps what its row had, so it is ``None`` only where the row's was.
     """
 
     waiting: list[Waiting]

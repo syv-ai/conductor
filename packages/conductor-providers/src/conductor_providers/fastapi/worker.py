@@ -36,7 +36,11 @@ from typing_extensions import TypeVar
 
 from conductor_providers.fastapi.held_run import HeldRun, ResumeSettings
 from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import no_such_run, run_not_resumable
+from conductor_providers.fastapi.problems import (
+    new_item_limit_while_running,
+    no_such_run,
+    run_not_resumable,
+)
 from conductor_providers.fastapi.state import RunState, RunView
 from conductor_providers.fastapi.store import (
     HELD,
@@ -147,8 +151,8 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
-                ``check_limits`` checks it: ``invalid_limit`` or ``invalid_limit_seconds``, whose ``limit`` names
-                ``resume_timeout`` by the run's own name for it, ``timeout``.
+                ``check_limits`` checks it: ``invalid_limit``, whose ``limit`` names ``resume_timeout`` by the
+                run's own name for it, ``timeout``.
             ValueError: ``max_runs`` isn't a whole number of 1 or more, or ``lease`` or ``poll`` isn't a finite
                 number of seconds above 0; a ``bool`` is neither.
         """
@@ -393,7 +397,7 @@ class Worker(Generic[M, X]):
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or an answer is refused, and nothing is written.
                 An answer is read by the row's graph, running or not, so ``SKIPPED`` on an output that isn't a branch
-                is refused (``invalid_answer``, ``skipped_not_a_branch``), and so is every answer when the row's graph
+                is refused, with ``skipped_not_a_branch`` in ``ctx.errors``, and so is every answer when the row's graph
                 no longer compiles on its metadata's nodes, with the problems it has.
             RuntimeError: The answers would resume the run, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
@@ -485,15 +489,17 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), the run did not end early
-                (``run_not_resumable``), or, with ``max_items``, the run is running (``run_not_resumable``) or the
-                stored run can't be loaded to raise its ceiling.
+                (``run_not_resumable``), or, with ``max_items``, the run is running
+                (``new_item_limit_while_running``) or the stored run can't be loaded to raise its ceiling.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
 
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
-            if state.is_running and max_items is None:
+            if state.is_running:
+                if max_items is not None:
+                    raise InvalidCallError([new_item_limit_while_running()])
                 return await self._taken(row) if start else row
             if state.status not in RUN_ENDED_EARLY:
                 raise InvalidCallError([run_not_resumable(status=state.status)])

@@ -12,6 +12,30 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **`POST /runs/{run_id}/cancel` reads its body strictly, as `POST /runs/{run_id}/resume` does (breaking).** A key other than `reason`, a `reason` that isn't text, JSON `null`, a value that isn't an object, text that isn't JSON and another content type cancelled the run in 2.x, with no reason or with an `invalid_argument`. Now each is FastAPI's 422, such as `extra_forbidden` or `string_type` at `["body", "reason"]`, and the run is left as it was. A client sends `{"reason": "..."}` as JSON, or no body at all, which still cancels. The OpenAPI document names the body `Cancel` among its schemas.
 - **`run.with_cancel()` cancels a `Run` no `resume` is going on with (additive, provisional).** It returns the run `cancelled`, as `run.with_decline` returns it `declined`. A run that has ended for good is returned as it is.
 - **`run.stream(hand_back=)` takes a `threading.Event` too, and a hand back never fails a run (breaking).** In 2.x a call that failed once `hand_back` was set ended the run `failed`, and one past its `attempt_timeout` didn't. Now neither does: the call has no outcome, its `node_failed` event says that it failed, and it is made again when the run goes on, unless it ran past its `attempt_timeout` and still returned before the stream was over, which keeps its outcome. So a call that fails while a worker shuts down no longer fails its run: the next worker makes it again, and the worker that shut down logs a warning with the run's id. A call that always fails still fails the run on the first worker that stays up until it does.
+- **A problem's code names one mistake, and its message has one wording (breaking).** Eight kinds had several wordings, picked by a `ctx` key that could be left out or by a value, so a host couldn't word them by the code alone. Now every kind's `sentence`, filled from `ctx`, is its message, and the reference's list of exceptions is gone. What is refused, and each problem's `loc`, are unchanged. A host that words problems itself changes its sentences as this table says; one that shows `msg` changes nothing:
+
+  | 2.x code, and when | 3.0 code | What changed in `ctx` |
+  |---|---|---|
+  | `invalid_answer`, with `ctx.question` | `invalid_answer_to_question` | `question` is always there |
+  | `invalid_answer`, without it | `invalid_answer` | it never has `question` |
+  | `invalid_record`, without `ctx.written_by` | `invalid_record` | it never has `written_by` |
+  | `invalid_record`, written by `make_graph` | `invalid_record_from_make_graph` | no `written_by` |
+  | `invalid_record`, written by an `Upgrade` | `invalid_record_from_upgrade` | `node`, `version` and `target` name the step, in place of `written_by` |
+  | `run_not_complete`, of a run that is `ready`, `waiting` or `running` | `run_not_complete` | no `reason`, which was empty |
+  | `run_not_complete`, of a run that ended (`failed`, `stopped`, `timed_out`, `cancelled`, `declined`) | `run_not_complete_ended` | the same |
+  | `type_not_named` | `type_not_named`, reworded | no `parent` |
+  | `branches_from_different_loops` | `branches_from_different_loops`, reworded | `series` has every loop, where it had the first two at most, and no `null`: a branch in no loop adds nothing to it |
+  | `invalid_limit` | `invalid_limit` | the same |
+  | `invalid_limit_seconds` (`timeout`, `checkpoint_every`) | `invalid_limit` | the same |
+  | `graph_input_not_declared` | `graph_input_not_declared` | no `declared`: the record's `inputs` lists them |
+  | `not_json`, with `ctx.position` (`conductor-nodes`) | `not_json` | `reason` and `position` are always there |
+  | `not_json`, with `ctx.number`, or with `ctx.reason` alone | `number_unreadable` | `number`, cut after 40 characters |
+  | `not_json`, with an empty `ctx`, from `json-stringify` | `number_unwritable` | empty |
+  | `columns_not_aligned` (`conductor-nodes`) | `columns_not_aligned`, reworded | the same |
+  | `run_not_resumable`, with `ctx.status` `running` (`conductor-providers`) | `new_item_limit_while_running`, a 409 too | empty |
+  | `run_not_resumable`, with any other status | `run_not_resumable`, reworded: it no longer lists `cancelled` | the same |
+
+  A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. Some of them fill 3.0's sentence for the code without a gap and then say less, or something false: an `invalid_answer` with `ctx.question` loses the question. So a host uses its own sentence for a problem only when conductor's `sentence` for the code, filled from the problem's `ctx`, is the problem's `msg`. Otherwise, and where the code has no kind or `ctx` no value for a field, it shows `msg`. The reference says so under "When to show `msg` as it is", and it holds for a problem of any version. One 2.x message is out of date: `run_cancelled` says to resume the run, which 3.0 refuses, so a host may word that code itself for every run.
 
 ## [2.12.0]
 

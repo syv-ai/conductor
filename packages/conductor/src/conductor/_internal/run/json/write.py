@@ -73,8 +73,8 @@ def outputs_to_json(run: Run) -> str:
     by its own schema.
 
     Raises:
-        InvalidCallError: ``run_not_complete`` if the run isn't complete. ``run_unwritable``, naming the output, if a
-            value can't be written as JSON.
+        InvalidCallError: ``run_not_complete`` or ``run_not_complete_ended`` if the run isn't complete.
+            ``run_unwritable``, naming the output, if a value can't be written as JSON.
     """
     graph = run.graph
     written = {

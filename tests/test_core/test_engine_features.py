@@ -308,7 +308,7 @@ def test_a_failed_run_has_no_outputs_but_its_results_say_what_it_did():
     try:
         run.outputs
     except InvalidCallError as error:
-        assert error.problems[0].type == "run_not_complete"
+        assert error.problems[0].type == "run_not_complete_ended"
     else:
         raise AssertionError("outputs of a failed run")
 

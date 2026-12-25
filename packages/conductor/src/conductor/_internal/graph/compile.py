@@ -551,9 +551,7 @@ class Compiler:
         declared = self.record.inputs.get(name)
         if declared is None:
             self.problems.append(
-                compile_problems.graph_input_not_declared(
-                    node_id, port.name, graph_input=name, declared=sorted(self.record.inputs)
-                )
+                compile_problems.graph_input_not_declared(node_id, port.name, graph_input=name)
             )
             return MissingInput(port)
         takers = self.taken_by.setdefault(name, [])
