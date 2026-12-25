@@ -21,26 +21,23 @@ from decimal import Decimal
 from typing import Any, cast
 
 import polars as pl
-from pydantic_core import CoreSchema, SchemaValidator, core_schema
+from pydantic_core import CoreSchema, core_schema
 
 from conductor._internal.base import json_hash, json_typed_dict_schema
 
 #: The cell types a column is written with by name, each with its polars dtype and the schema that converts its
 #: cells back from JSON. A column of any other kind, such as a list or a struct, is written with the word ``json``
 #: and comes back as the JSON it was written as.
-#:
-#: Each schema is strict, whatever mode a caller reads the table in. Read laxly, pydantic takes ``true`` as the
-#: number 1 and ``0`` as the date 1970-01-01. It changes no ``bytes`` and no ``Decimal`` so.
 CELLS: Mapping[type, tuple[Any, CoreSchema]] = {
-    bool: (pl.Boolean, core_schema.bool_schema(strict=True)),
-    int: (pl.Int64, core_schema.int_schema(strict=True)),
-    float: (pl.Float64, core_schema.float_schema(strict=True)),
-    str: (pl.String, core_schema.str_schema(strict=True)),
+    bool: (pl.Boolean, core_schema.bool_schema()),
+    int: (pl.Int64, core_schema.int_schema()),
+    float: (pl.Float64, core_schema.float_schema()),
+    str: (pl.String, core_schema.str_schema()),
     bytes: (pl.Binary, core_schema.bytes_schema()),
-    datetime.date: (pl.Date, core_schema.date_schema(strict=True)),
-    datetime.datetime: (pl.Datetime, core_schema.datetime_schema(strict=True)),
-    datetime.time: (pl.Time, core_schema.time_schema(strict=True)),
-    datetime.timedelta: (pl.Duration, core_schema.timedelta_schema(strict=True)),
+    datetime.date: (pl.Date, core_schema.date_schema()),
+    datetime.datetime: (pl.Datetime, core_schema.datetime_schema()),
+    datetime.time: (pl.Time, core_schema.time_schema()),
+    datetime.timedelta: (pl.Duration, core_schema.timedelta_schema()),
     Decimal: (pl.Decimal, core_schema.decimal_schema()),
 }
 
@@ -51,50 +48,11 @@ JSON_WORD = "json"
 #: word ``json`` says nothing of its cells.
 WORDS: Mapping[str, Any] = {**{kind.__name__: kind for kind in CELLS}, JSON_WORD: Any}
 
-#: The schema of a cell of a column of each word. A cell may be ``None``.
+#: The schema the cells of a column of each word are checked by. A cell may be ``None``.
 WRITTEN_CELLS: Mapping[str, CoreSchema] = {
     word: core_schema.nullable_schema(CELLS[kind][1] if kind in CELLS else core_schema.any_schema())
     for word, kind in WORDS.items()
 }
-
-
-def _date_or_time_or_text(strict: CoreSchema) -> CoreSchema:
-    """Returns the schema of a date or a time that may be given in Python as its text too, as JSON has it.
-
-    Args:
-        strict: The strict schema of its type, which takes the text in JSON alone.
-    """
-    read_text: Any = SchemaValidator(strict).validate_strings
-
-    def from_text(cell: Any) -> Any:
-        return read_text(cell) if isinstance(cell, str) else cell
-
-    return core_schema.json_or_python_schema(
-        json_schema=strict,
-        python_schema=core_schema.no_info_before_validator_function(from_text, strict),
-    )
-
-
-def _read_by(word: str) -> CoreSchema:
-    """Returns the schema the cells of a column of ``word`` are checked by: strict, but for a type's own text.
-
-    JSON has no date and no float that isn't finite, so each is written as text. A caller that reads laxly may give
-    the text, which pydantic's strict schema refuses.
-    """
-    strict = WRITTEN_CELLS[word]
-    kind = WORDS[word]
-    if kind is float:
-        not_finite = core_schema.literal_schema(["NaN", "Infinity", "-Infinity"])
-        lax: CoreSchema = core_schema.union_schema(
-            [strict, core_schema.chain_schema([not_finite, core_schema.float_schema()])],
-            custom_error_type="float_type",
-        )
-    elif kind in (datetime.date, datetime.datetime, datetime.time, datetime.timedelta):
-        lax = _date_or_time_or_text(strict)
-    else:
-        return strict
-    return core_schema.lax_or_strict_schema(lax_schema=lax, strict_schema=strict)
-
 
 #: The pydantic schema of a table's JSON, as the module docstring shows it. Each column's ``type`` word picks the
 #: schema its cells are checked by. Each column is read by conductor's config (``json_typed_dict_schema``), so a
@@ -112,12 +70,12 @@ WRITTEN_TABLE = core_schema.typed_dict_schema(
                                     core_schema.literal_schema([word])
                                 ),
                                 "values": core_schema.typed_dict_field(
-                                    core_schema.list_schema(_read_by(word))
+                                    core_schema.list_schema(cells)
                                 ),
                             },
                             extra_behavior="forbid",
                         )
-                        for word in WRITTEN_CELLS
+                        for word, cells in WRITTEN_CELLS.items()
                     },
                     discriminator="type",
                 )

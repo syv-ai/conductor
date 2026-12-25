@@ -46,6 +46,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     ValidationInfo,
+    create_model,
     field_serializer,
     model_serializer,
     model_validator,
@@ -994,77 +995,77 @@ def test_a_written_column_with_no_value_is_of_the_type_its_word_names(word: str,
     assert json.loads(tables.dump_json(kept)) == _written(word, *cells)
 
 
-#: Each word of a table's JSON, with the type it names, cells of another kind that pydantic takes for one when it reads
-#: laxly, and its error for them when it reads strictly.
-CELLS_OF_ANOTHER_KIND: list[tuple[str, Any, list[Any], str]] = [
-    ("bool", bool, [0, 1.0, "true"], "bool_type"),
-    ("int", int, [True, "1", 1.0], "int_type"),
-    ("float", float, [True, "1.5"], "float_type"),
-    ("str", str, [b"x"], "string_type"),
-    ("date", datetime.date, [0, datetime.datetime(2026, 1, 1)], "date_type"),
-    ("date", datetime.date, ["2026-01-01T00:00:00"], "date_parsing"),
-    ("datetime", datetime.datetime, [0, 1.5, datetime.date(2026, 1, 1)], "datetime_type"),
-    ("datetime", datetime.datetime, ["2026-01-01"], "datetime_parsing"),
-    ("time", datetime.time, [0], "time_type"),
-    ("timedelta", datetime.timedelta, [1, 1.5], "time_delta_type"),
-]
-
-
 @pytest.mark.parametrize("declared", [False, True], ids=["bare", "declared"])
 @pytest.mark.parametrize(
-    ("word", "column", "cell", "code"),
+    ("word", "kind", "cell", "read", "code"),
     [
-        pytest.param(word, column, cell, code, id=f"{cell!r} as {word}")
-        for word, column, cells, code in CELLS_OF_ANOTHER_KIND
-        for cell in cells
+        ("int", int, True, 1, "int_type"),
+        ("int", int, "1", 1, "int_type"),
+        ("date", datetime.date, 0, datetime.date(1970, 1, 1), "date_type"),
     ],
 )
-def test_a_tables_json_is_read_strictly_by_a_reader_that_is_lax(
-    word: str, column: Any, cell: Any, code: str, declared: bool
+def test_a_tables_json_is_read_in_the_mode_of_its_reader(
+    word: str, kind: Any, cell: Any, read: Any, code: str, declared: bool
 ):
-    """A ``TypeAdapter`` is lax unless it is told otherwise. Read so, ``0`` is the date 1970-01-01."""
-    tables = _table_of(column if declared else None)
+    """A ``TypeAdapter`` is lax unless it is given ``strict=True``."""
+    tables = _table_of(kind if declared else None)
     table = _written(word, cell)
-    reads = [lambda: tables.validate_python(table)]
-    if isinstance(cell, bool | int | float | str):
-        reads.append(lambda: tables.validate_json(json.dumps(table)))
+    text = json.dumps(table)
 
-    for read in reads:
+    for kept in (tables.validate_python(table), tables.validate_json(text)):
+        assert repr(kept["cell"].to_list()) == repr([read])
+    for strictly in (
+        lambda: tables.validate_python(table, strict=True),
+        lambda: tables.validate_json(text, strict=True),
+    ):
         with pytest.raises(ValidationError) as refused:
-            read()
+            strictly()
         assert [error["type"] for error in refused.value.errors()] == [code]
 
 
+def _over_an_edge_from_any(value: Any) -> Run:
+    """The run of a node of output ``Any`` that returns ``value``, wired into a ``Table`` input."""
+
+    @node("fetch", title="Fetch", description="For a test.")
+    def fetch(text: str) -> Any:
+        return value
+
+    @node("cells", title="Cells", description="For a test.")
+    def cells(table: Table) -> list[str]:
+        return [str(cell) for cell in table["cell"].to_list()]
+
+    record = make_graph(fetch, cells, edges=[("fetch.result", "cells.table")])
+    return Graph.compile(record, registry_of(fetch, cells)).run({"text": "x"})
+
+
+def test_an_edge_from_any_reads_a_tables_json_laxly_but_never_a_yes_or_no_as_a_number():
+    epoch = _over_an_edge_from_any(_written("date", 0))
+    assert epoch.outputs["result"] == ["1970-01-01"]
+
+    yes = _over_an_edge_from_any(_written("int", True))
+    assert yes.status == "failed" and yes.cause is not None
+    assert [error["type"] for error in yes.cause.ctx["errors"]] == ["bool_is_not_a_number"]
+
+
 @pytest.mark.parametrize(
-    ("word", "cells", "read"),
+    ("config", "cell"),
     [
-        ("float", [1, 2.5, Decimal("0.5")], [1.0, 2.5, 0.5]),
-        ("bytes", ["eA==", b"x"], [b"x", b"x"]),
-        ("date", ["2026-01-01", DAY, None], [DAY, DAY, None]),
-        ("datetime", ["2026-01-01T10:00:00", NAIVE], [NAIVE, NAIVE]),
-        ("time", ["10:00", datetime.time(10)], [datetime.time(10)] * 2),
-        ("timedelta", ["PT1S", datetime.timedelta(seconds=1)], [datetime.timedelta(seconds=1)] * 2),
-        ("Decimal", ["1.5", 2, Decimal("0.5")], [Decimal("1.5"), Decimal("2.0"), Decimal("0.5")]),
+        ({"ser_json_timedelta": "float"}, datetime.timedelta(seconds=90)),
+        ({"ser_json_temporal": "seconds"}, datetime.timedelta(seconds=90)),
+        ({"ser_json_temporal": "seconds"}, DAY),
+        ({"ser_json_temporal": "milliseconds"}, DAY),
     ],
 )
-def test_a_tables_json_given_in_python_may_mix_a_cell_with_its_json(
-    word: str, cells: list[Any], read: list[Any]
+def test_a_table_a_hosts_model_writes_with_numbers_for_times_reads_back(
+    config: dict[str, Any], cell: Any
 ):
-    kept = _table_of(None).validate_python(_written(word, *cells))
+    stored: Any = create_model(
+        "Stored", __config__=ConfigDict(**JSON_CONFIG, **config), table=Table
+    )
+    written = stored(table=_rows(cell)).model_dump_json()
 
-    assert kept["cell"].to_list() == read
-
-
-@pytest.mark.parametrize("column", [None, float], ids=["bare", "declared"])
-def test_a_float_that_isnt_finite_reads_back_from_the_json_an_adapter_wrote(column: Any):
-    """Conductor's config writes one as text, which a lax reader takes. No other text is a float to it."""
-    row: Any = TypedDict("Row", {"cell": column})  # type: ignore[misc]  # the type is a test's parameter
-    tables = TypeAdapter(Table if column is None else Table[row], config=JSON_CONFIG)
-    written = tables.dump_json(tables.validate_python(_rows(math.nan, math.inf, -math.inf, 1.5)))
-
-    assert json.loads(written) == _written("float", "NaN", "Infinity", "-Infinity", 1.5)
-    for read in (tables.validate_json(written), tables.validate_python(json.loads(written))):
-        assert repr(read["cell"].to_list()) == "[nan, inf, -inf, 1.5]"
+    assert isinstance(json.loads(written)["table"]["columns"][0]["values"][0], float)
+    assert stored.model_validate_json(written).table["cell"].to_list() == [cell]
 
 
 @pytest.mark.parametrize(
@@ -1590,17 +1591,30 @@ def test_a_row_that_isnt_an_object_is_refused_in_the_words_for_json(hint: Any):
     ]
 
 
-def test_a_hosts_own_refusal_of_a_table_a_caller_gives_keeps_its_type_and_its_ctx():
-    """Beside a refusal pydantic words, and of a type pydantic knows, but without the ctx pydantic's own has."""
+@pytest.mark.parametrize(
+    ("message", "written"),
+    [
+        ("too few", {"msg": "The value did not pass its type's own check"}),
+        (
+            "Input should be greater than or equal to {ge}",
+            {"msg": "Input should be greater than or equal to 3", "ctx": {"ge": 3}},
+        ),
+    ],
+    ids=["words of its own", "pydantic's words"],
+)
+def test_a_hosts_own_refusal_of_a_table_a_caller_gives_keeps_its_type_and_its_ctx(
+    message: str, written: dict[str, Any]
+):
+    """Its type is one pydantic knows. Its ``ctx`` is given only as far as pydantic's own message reads it."""
 
     def refuse(table: pl.DataFrame) -> pl.DataFrame:
-        raise PydanticCustomError("greater_than_equal", "too few", {"rows": table.height})
+        raise PydanticCustomError("greater_than_equal", message, {"ge": 3, "rows": table.height})
 
     with pytest.raises(InvalidCallError) as refused:
         _given_to_a_graph(Annotated[Table, AfterValidator(refuse)], _rows(1))
 
     (problem,) = refused.value.problems
-    assert [error["type"] for error in problem.ctx["errors"]] == ["greater_than_equal"]
+    assert problem.ctx["errors"] == [{"type": "greater_than_equal", "loc": [], **written}]
 
 
 @GIVEN_BY
