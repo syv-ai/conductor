@@ -6,6 +6,8 @@ You don't need to know conductor yet. We start with one node you can run in a mi
 
 The page teaches by example. The full rules are in the reference that ships with the package. `python -m conductor.about` prints all of it, and `python -m conductor.about <section>` prints one part. Each section below says which part to read.
 
+If a coding agent writes nodes with you, `uvx library-skills` (with `--claude` for Claude Code) links the `conductor-add-node` skill from the installed package into your project.
+
 ## Your first node
 
 A node is a plain Python function with `@node` on top. Its type hints are its interface. This one takes a text and returns a text:

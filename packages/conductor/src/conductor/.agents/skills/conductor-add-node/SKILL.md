@@ -1,5 +1,5 @@
 ---
-name: add-node
+name: conductor-add-node
 description: Writes a conductor node, a Python function under @node. Use when adding or changing a syv-conductor node, or choosing its widgets, types, outputs, branches, versions, retries, Context values or questions to a person; or on "add a node", "register a node", "expose X as a node".
 ---
 
@@ -7,7 +7,7 @@ description: Writes a conductor node, a Python function under @node. Use when ad
 
 A node is a plain Python function. Its type hints are its interface: each parameter is an input, and the return type is its output. So `def greet(name: str) -> str` under `@node("greet", title="Greet", description="Greets a person.")` is already a node. `Annotated[..., Param(...)]` adds what a person sees in an editor.
 
-To wire nodes into a graph and run it, use the **create-graph** skill. The installed library is the authority on every rule: `python -m conductor.about node` (or `versions`, `hooks`, `types`).
+To wire nodes into a graph and run it, use the **conductor-create-graph** skill. The installed library is the authority on every rule: `python -m conductor.about node` (or `versions`, `hooks`, `types`).
 
 ```python
 from typing import Annotated
@@ -109,14 +109,14 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - `context=HostContext(...)` gives the examples the run's context, the same way `graph.run` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
-- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in `docs/writing-nodes.md`.
+- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md).
 
 ## Common mistakes
 
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
-| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in `docs/writing-nodes.md`) |
+| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md)) |
 | "flow" in a docstring or message | conductor's word is graph |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |

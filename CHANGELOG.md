@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **The agent skills ship with the package (additive, provisional).** `syv-conductor` holds two skills for coding agents, `conductor-add-node`, for writing a node, and `conductor-create-graph`, for building and running a graph. `uvx library-skills` (with `--claude` for Claude Code) finds them in a project that lists `syv-conductor` as a dependency and links them in, so they follow the installed version. They were `add-node` and `create-graph` in the repository's `skills/` folder, which is gone: a copy or a link made from it is replaced by running the command.
+
 ## [3.0.0]
 
 [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
