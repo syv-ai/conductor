@@ -33,7 +33,6 @@ def _run(node_id: str, **values: Any) -> dict[str, Any]:
         ("text-uppercase", {"text": "hello"}, "HELLO"),
         ("text-length", {"text": "hello"}, 5),
         ("text-concat", {"a": "foo", "b": "bar", "separator": "-"}, "foo-bar"),
-        ("text-contains", {"text": "Hello", "needle": "hello"}, False),
         ("text-join", {"parts": ["a", "b", "c"], "separator": "-"}, "a-b-c"),
         ("math-add", {"a": 2, "b": 3}, 5),
         ("math-divide", {"a": 10, "b": 4}, 2.5),
@@ -43,16 +42,6 @@ def _run(node_id: str, **values: Any) -> dict[str, Any]:
         ("math-round", {"value": 0.125, "decimals": 2}, 0.13),
         ("math-min", {"values": [3, 1, 2]}, 1),
         ("logic-not", {"value": True}, False),
-        ("logic-equals", {"value": "a", "other": "a"}, True),
-        ("logic-equals", {"value": "a", "other": "A"}, False),
-        ("logic-is-empty", {"value": None}, True),
-        ("logic-is-empty", {"value": ""}, True),
-        ("logic-is-empty", {"value": []}, True),
-        ("logic-is-empty", {"value": {}}, True),
-        ("logic-is-empty", {"value": " "}, False),
-        ("logic-is-empty", {"value": 0}, False),
-        ("logic-is-empty", {"value": False}, False),
-        ("logic-is-empty", {"value": ["x"]}, False),
         ("json-parse", {"text": '{"a": 1, "b": [2, 3]}'}, {"a": 1, "b": [2, 3]}),
         ("json-stringify", {"value": {"b": 2, "a": 1}, "sort_keys": True}, '{"a": 1, "b": 2}'),
         ("json-get", {"value": {"user": {"name": "Ada"}}, "path": "user.name"}, "Ada"),
@@ -132,15 +121,15 @@ def test_a_test_wired_into_a_decision_sends_the_value_the_way_the_test_says() ->
     graph = Graph.compile(
         make_graph(
             text.length,
-            logic.equals,
+            logic.compare,
             control.decision,
             text.uppercase,
             edges=[
-                ("text-length.result", "logic-equals.value"),
-                ("logic-equals.result", "control-decide.when"),
+                ("text-length.result", "logic-compare.value"),
+                ("logic-compare.result", "control-decide.when"),
                 ("control-decide.if_true", "text-uppercase.text"),
             ],
-            constants={"logic-equals.other": 2},
+            constants={"logic-compare.relation": "equals", "logic-compare.other": 2},
         ),
         conductor_nodes.registry,
     )
@@ -149,17 +138,24 @@ def test_a_test_wired_into_a_decision_sends_the_value_the_way_the_test_says() ->
     assert graph.run({"text": "hey", "value": "pass"}).outputs == {"result": None}
 
 
-def test_equals_reads_the_other_value_by_the_type_wired_to_its_value() -> None:
+def test_compare_reads_the_other_value_by_the_type_wired_to_its_value() -> None:
     graph = Graph.compile(
-        make_graph(text.length, logic.equals, edges=[("text-length.result", "logic-equals.value")]),
+        make_graph(
+            text.length,
+            logic.compare,
+            edges=[("text-length.result", "logic-compare.value")],
+            constants={"logic-compare.relation": "equals"},
+        ),
         conductor_nodes.registry,
     )
 
     assert [
-        (each.port.name, each.port.type) for each in graph.describe().nodes["logic-equals"].inputs
+        (each.port.name, each.port.type) for each in graph.describe().nodes["logic-compare"].inputs
     ] == [
         ("value", "int"),
+        ("relation", "str"),
         ("other", "int"),
+        ("ignore_case", "bool"),
     ]
 
 
@@ -172,10 +168,23 @@ def test_is_empty_is_true_for_nothing_found_and_for_a_table_of_no_rows() -> None
         return pl.DataFrame({"name": []}, schema={"name": pl.String})
 
     found = Graph.compile(
-        make_graph(json_ops.get_path, logic.is_empty, constants={"json-get.path": "user.name"}),
+        make_graph(
+            json_ops.get_path,
+            logic.compare,
+            edges=[("json-get.result", "logic-compare.value")],
+            constants={"json-get.path": "user.name", "logic-compare.relation": "is_empty"},
+        ),
         registry,
     )
-    table = Graph.compile(make_graph(no_rows, logic.is_empty), registry)
+    table = Graph.compile(
+        make_graph(
+            no_rows,
+            logic.compare,
+            edges=[("no-rows.result", "logic-compare.value")],
+            constants={"logic-compare.relation": "is_empty"},
+        ),
+        registry,
+    )
 
     assert found.run({"value": {"user": {}}}).outputs == {"result": True}
     assert found.run({"value": {"user": {"name": "Ida"}}}).outputs == {"result": False}
@@ -330,10 +339,9 @@ def test_an_empty_separator_is_refused_at_the_input_before_the_node_runs() -> No
     ]
 
 
-@pytest.mark.parametrize("definition", [text.replace, text.contains])
-def test_an_empty_needle_is_refused_at_the_input_before_the_node_runs(definition: Any) -> None:
+def test_an_empty_needle_is_refused_at_the_input_before_the_node_runs() -> None:
     graph = Graph.compile(
-        make_graph(definition, constants={f"{definition.id}.text": "ab"}), conductor_nodes.registry
+        make_graph(text.replace, constants={"text-replace.text": "ab"}), conductor_nodes.registry
     )
 
     with pytest.raises(InvalidCallError) as refused:

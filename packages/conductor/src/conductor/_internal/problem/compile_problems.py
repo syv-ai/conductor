@@ -358,6 +358,41 @@ def subgraph_contains_itself(*loc: str | int, node: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
+def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
+    """More subgraphs are inside one another than a graph may have.
+
+    A subgraph that uses a subgraph that uses a third is three inside one another. Compiling, describing and running a
+    graph go down through them, and Python can go only so deep. A graph with too many is refused here, before any of
+    those fails. How many subgraphs a graph uses side by side has no limit.
+
+    The problem is on the node that adds one too many, counted from the innermost subgraph. Inside a subgraph, its
+    ``loc`` starts with the subgraph node's id. So the length of its ``loc`` says how far over the limit the graph is
+    there: ``("i",)`` is one subgraph too many, and ``("a", "b", "i")`` three.
+
+    To fix it, put the nodes of one of the subgraphs straight into the graph that uses it.
+
+    Args:
+        node_id: The node that uses the subgraph.
+        node: The id of the subgraph it uses.
+        limit: The most subgraphs that may be inside one another.
+
+    Example:
+        deep = NodeRegistry()
+        inside: dict[str, object] = {}
+        for level in range(51):
+            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")(
+                GraphRecord.model_validate({"nodes": inside})
+            ))
+            inside = {"i": {"node": f"level-{level}"}}
+        problems({"nodes": inside}, deep)
+    """
+    return (
+        f"With the subgraph '{node}', more than {limit} subgraphs are inside one another. "
+        "Put the nodes of one of them straight into the graph that uses it."
+    )
+
+
+@COMPILE_PROBLEMS.problem
 def invalid_value(
     node_id: str,
     input: str,

@@ -15,7 +15,8 @@ class TypeDescription(ConductorModel):
 
     Attributes:
         id: The type's id.
-        title: The type's name, as a person reads it.
+        title: The type's name, as a person reads it: the one ``registry.with_titles`` gives, or else conductor's own
+            or its ``@host_type``'s.
         accepted_as: The ids of every type that takes a value of this one, this type included. An edge from an
             output of this type may lead into an input of any of them.
     """

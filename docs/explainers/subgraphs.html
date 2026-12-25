@@ -676,15 +676,15 @@ print(list(json.loads(run.to_json())["outcomes"]))</pre>
   <div class="section-head prose">
     <p class="eyebrow">Compiling</p>
     <h2 id="compile-h">How a subgraph node is compiled</h2>
-    <p class="muted">When a graph is <a href="graph-record-and-compiling.html#compiling">compiled</a>, each subgraph node's record is compiled on its own first. A <a href="problems.html">problem</a> inside comes back with the subgraph node's id in front of its <code>loc</code>. The node is left out, so <code>describe()</code> says it wasn't <code>found</code>. A subgraph that contains itself, at any depth, is <code>subgraph_contains_itself</code>. Otherwise the node's inputs and outputs are the inner graph's. Each output keeps the port of the inner node that returns it, under the graph output's name.</p>
+    <p class="muted">When a graph is <a href="graph-record-and-compiling.html#compiling">compiled</a>, each subgraph node's record is compiled on its own first. A <a href="problems.html">problem</a> inside comes back with the subgraph node's id in front of its <code>loc</code>. The node is left out, so <code>describe()</code> says it wasn't <code>found</code>. A subgraph that contains itself, at any depth, is <code>subgraph_contains_itself</code>, and more than 50 subgraphs inside one another are <code>subgraphs_nested_too_deep</code>. Otherwise the node's inputs and outputs are the inner graph's. Each output keeps the port of the inner node that returns it, under the graph output's name.</p>
   </div>
 
   <div class="pair">
     <div class="stack">
-    <p class="label">What <code class="int" title="Internal">_compile_subgraph_node</code> does <span class="lvl int">Internal</span></p>
+    <p class="label">What <code class="int" title="Internal">compile_record</code> does <span class="lvl int">Internal</span></p>
     <ol class="steps">
-      <li><div><h3>Refuse a subgraph that contains itself</h3><p>Each compiler knows the ids of the subgraphs it's inside (<code class="int" title="Internal">inside_subgraphs</code>). If the subgraph's id is among them, the node gets <code>subgraph_contains_itself</code>.</p></div></li>
-      <li><div><h3>Compile its record with a Compiler of its own</h3><p>A new <code class="int" title="Internal">Compiler</code> gets the same registry and the longer stack of subgraph ids. All the compilers of one <code>Graph.compile</code> call share one dict of compiled subgraphs (<code class="int" title="Internal">compiled_subgraphs</code>), keyed by id, version and that stack. So a subgraph used twice, inside the same subgraphs, is compiled once in that call.</p></div></li>
+      <li><div><h3>Compile each subgraph once, the innermost first</h3><p>Each record gets a <code class="int" title="Internal">Compiler</code> of its own, and all of them share one dict of compiled subgraphs (<code class="int" title="Internal">compiled_subgraphs</code>), keyed by id and version. So a subgraph used in many places, at any depth, is compiled once in that call.</p></div></li>
+      <li><div><h3>List the problems at each node</h3><p>A node whose subgraph has problems is left out. Once every record is compiled, each such node of the graph lists the problems inside it, a subgraph's once, at the first place that uses it. Where a node leads back to a subgraph it's inside, the problem is <code>subgraph_contains_itself</code>.</p></div></li>
     </ol>
     </div>
     <div class="stack">
