@@ -57,13 +57,14 @@ Runs and events stored by 2.x keep their old codes and messages. So use a senten
 
 If you declare problems on a `ProblemCatalogue` of your own, give each function one wording, and make two functions of one that picks between two.
 
-### The `outcome` and `progress` of a stored run
+### The columns of a stored run
 
 This is for a host with a `RunStore` of its own, or one that reads the runs table itself.
 
 - **`changes` has `outcome` only when what waits may have changed.** Test `"outcome" in changes` before you read it, and leave the column as it is when it isn't there. A store that writes only the columns in `changes`, as the one in [Serving runs](serving-runs.md#writing-a-store) does, needs no change. Run `check_run_store` and `check_run_writes` again: they check this too.
 - **`RunOutcome` has no `progress`.** Read `RunView.of_row(row).progress`.
-- **A run 2.x stored shows `progress` as `null`** until 3.0 writes the run again. One that has ended keeps `null`, so an editor needs something to show there.
+- **A run 2.x stored shows `progress` as `null`** until its next checkpoint, stop or answer. One that has ended keeps `null`, so an editor needs something to show there.
+- **`owner` is a new id each time a worker takes a run.** A query that counts the runs of each worker by `owner` finds one run for each.
 
 ## What to change in stored data
 
