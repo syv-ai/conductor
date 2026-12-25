@@ -3329,8 +3329,8 @@ def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_
     assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))
 
 
-def test_a_queued_frame_whose_column_a_saved_run_cant_keep_is_refused_naming_the_column():
-    """The column is named as every refusal of a column names it, by ``ctx.column`` and the error's ``loc``."""
+def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is():
+    """A column the table names is refused as the run refuses it, by its name, and one it doesn't name is left out."""
 
     class Row(TypedDict):
         a: int
@@ -3346,15 +3346,22 @@ def test_a_queued_frame_whose_column_a_saved_run_cant_keep_is_refused_naming_the
 
     run = Graph.compile(make_graph(rows), registry_of(rows)).run({"x": 1})
     (waiting,) = run.waiting
-    frame = pl.DataFrame({"a": [1], "b": [object()]}, schema={"a": pl.Int64, "b": pl.Object})
-    (problem,) = _refused(lambda: run.graph.answers_as_json({waiting.id: {"rows": frame}}))
-    (error,) = problem.ctx["errors"]
-    assert (problem.type, problem.ctx["column"], error["type"], error["loc"]) == (
-        "invalid_answer",
-        "b",
-        "column_not_saved",
-        ["b"],
-    )
+
+    unnamed = {
+        "rows": pl.DataFrame({"a": [1], "b": [object()]}, schema={"a": pl.Int64, "b": pl.Object})
+    }
+    (queued,) = run.graph.answers_as_json({waiting.id: unnamed}).values()
+    assert queued == {"rows": {"columns": [{"name": "a", "type": "int", "values": [1]}]}}
+
+    refused = {"rows": pl.DataFrame({"a": ["x"]})}
+    (problem,) = _refused(lambda: run.graph.answers_as_json({waiting.id: refused}))
+    assert (problem.type, problem.ctx["column"]) == ("invalid_answer_to_question", "a")
+    assert [problem] == _refused(lambda: run.with_answers(waiting, refused))
+
+    both = {**refused, "count": "x"}
+    problems = _refused(lambda: run.graph.answers_as_json({waiting.id: both}))
+    assert problems == _refused(lambda: run.with_answers(waiting, both))
+    assert [problem.ctx["question"] for problem in problems] == ["rows", "count"]
 
 
 def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():

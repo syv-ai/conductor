@@ -22,7 +22,9 @@ The files:
 - ``fields.py``: one field taken out of a value.
 - ``rules.py``: the rules conductor adds to a type's own check, from which ``Type`` builds the check of an argument
   and of an output.
-- ``read.py``: ``read_as_argument``, ``read_as_output`` and ``written_as_json``.
+- ``read.py``: ``read_as_argument``, ``read_as_output``, ``output_as_json`` and ``written_as_json``, and ``GIVEN``, by
+  which a table knows that its rows are given by a caller.
+- ``tables_inside.py``: whether a table inside a value read from its JSON has a cell that became text.
 - ``kind_by_key.py``: ``KindByKey``.
 
 The full rules are in the reference: ``python -m conductor.about types``.
@@ -56,10 +58,17 @@ from .hint import (
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
-from .read import read_as_argument, read_as_output, written_as_json
+from .read import (
+    GIVEN,
+    output_as_json,
+    read_as_argument,
+    read_as_output,
+    written_as_json,
+)
 from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class
 
 __all__ = [
+    "GIVEN",
     "NAMES",
     "SIZED",
     "TABLE_ROW",
@@ -90,6 +99,7 @@ __all__ = [
     "is_declared",
     "is_typed_dict",
     "json_by_its_class",
+    "output_as_json",
     "pick_texts",
     "read_as_argument",
     "read_as_output",

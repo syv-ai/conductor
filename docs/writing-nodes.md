@@ -286,7 +286,7 @@ print(reached.to_dicts())  # [{'name': 'Ida', 'email': 'ida@a.dk'}]
 
 The CSV had a `phone` column, which `Contact` doesn't name, so it was dropped. A `Table[Contact]` always has exactly the columns `Contact` names. A missing column is refused, and a column may hold `None` only if its type says `| None`, as `email` does.
 
-A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. The rest is in `python -m conductor.about types`.
+A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. A column has one type, so a cell may change its type only when its value stays equal: `1` beside `2.5` becomes `1.0`, and `1` beside `"x"` is refused. The rest is in `python -m conductor.about types`.
 
 ### A text or a number of your own
 
