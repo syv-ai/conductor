@@ -555,6 +555,9 @@ class Scheduler:
                 self.none_inputs[node].append(arguments.input)
             self._write_outcome(node, item_indexes, arguments)
             return
+        # An estimate of a new run hashes no argument: the fingerprint is only for reusing here, and nothing can be.
+        if not may_call and not self.reusable.any_for(node):
+            return
         fingerprint = call_fingerprint(node, item_indexes, arguments, self.outcomes)
         if (
             previous := self.reusable.take(

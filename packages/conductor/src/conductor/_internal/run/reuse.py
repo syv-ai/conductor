@@ -165,6 +165,10 @@ class ReusableOutcomes:
             entry for left in self._reused_in_item_order.get(path, {}).values() for entry in left
         ]
 
+    def any_for(self, node: BlueprintFunctionNode) -> bool:
+        """Returns whether any outcome is left here for a call of ``node`` to reuse."""
+        return node.node_path in self._reused_freely or node.node_path in self._reused_in_item_order
+
     def take(
         self,
         node: BlueprintFunctionNode,
