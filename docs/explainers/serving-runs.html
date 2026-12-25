@@ -690,7 +690,7 @@ print("DictStore:", await check_run_store(DictStore()))
 for fault in await check_run_store(ForgetsTheRev()):
     print("ForgetsTheRev:", fault)</pre>
       <pre class="out">DictStore: []
-ForgetsTheRev: update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given, and give False otherwise</pre>
+ForgetsTheRev: update: wrote at rev 2 while the run was at rev 3; write only while the run is at the rev given, and give False otherwise</pre>
       <p class="small"><code>add_event</code> has to check the owner and append in one statement. A worker whose lease ran out may still be adding events while another takes the run over, and its events must not land among the new owner's. <a href="../serving-runs/#writing-a-store">Serving runs over HTTP</a> has a SQLite store that does this in one <code>INSERT ... WHERE EXISTS</code>, and the suite runs that page's store through <code>check_run_store</code>.</p>
     </div>
   </div>
@@ -800,7 +800,25 @@ row.state = {
   "queued": [],
   "refused": {},
   "cancel_asked": false,
-  "cancel_reason": null
+  "cancel_reason": null,
+  "progress": {
+    "finished": 0,
+    "waiting": 1,
+    "skipped": 0,
+    "none_input": 0,
+    "known": 1,
+    "total": 1,
+    "nodes": {
+      "approve": {
+        "finished": 0,
+        "waiting": 1,
+        "skipped": 0,
+        "none_input": 0,
+        "known": 1,
+        "total": 1
+      }
+    }
+  }
 }
 row.owner = None  row.lease_until = None
 answer -&gt; running
