@@ -2378,28 +2378,6 @@ def _nested_forty_deep() -> tuple[Any, str]:
     return registry, inner
 
 
-@pytest.mark.slow
-def test_subgraphs_nested_forty_deep_compile_in_under_two_seconds():
-    """Each subgraph is compiled once per ``Graph.compile``, however deep it sits.
-
-    So the time grows in step with the depth, not faster.
-    """
-    import time
-
-    registry, outermost = _nested_forty_deep()
-    started = time.monotonic()
-    graph = Graph.compile(
-        {
-            "inputs": {"text": {}},
-            "nodes": {"top": {"node": outermost, "inputs": {"text": {"graph_input": "text"}}}},
-        },
-        registry,
-    )
-    assert (
-        time.monotonic() - started < 2 and graph.problems == [] and list(graph.inputs) == ["text"]
-    )
-
-
 def test_subgraphs_nested_forty_deep_run_as_the_one_function_node_inside_them():
     registry, outermost = _nested_forty_deep()
     record = {

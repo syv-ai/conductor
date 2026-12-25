@@ -9,6 +9,7 @@ The files:
 
 - ``type.py``: ``Graph`` itself.
 - ``compile.py``: the compiler behind ``Graph.compile``, which walks a record node by node.
+- ``subgraphs.py``: compiles a record and each subgraph in it once, and lists the problems of them all.
 - ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
   state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
   it needs.

@@ -225,7 +225,7 @@ print(graph.run({"text": "hi none"}).results["both"])  # {'keen': ['hi!', 'none!
 
 ## A subgraph is compiled alone
 
-A subgraph is compiled on its own. That happens when a registry describes it, and each time a graph that uses it is compiled. So it can't know what will be wired into it later.
+A subgraph is compiled on its own. That happens when a registry describes it, and each time a graph that uses it is compiled, once however many nodes use it. So it can't know what will be wired into it later.
 
 That matters when its first node takes any type. Take `each` below, which gives the rows of whatever table it gets. In a graph, after a node that returns contacts, it returns contacts. As the first node of a subgraph, nothing is wired into it yet, so it returns rows whose fields aren't known:
 
@@ -274,7 +274,8 @@ So give a subgraph a first node with a precise input type.
 
 Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 
-- A problem in the subgraph's own record gets the subgraph node's id in front: `("shout", "upper", "text")`.
+- A problem in the subgraph's own record gets the subgraph node's id in front: `("shout", "upper", "text")`. When a subgraph with a problem is used in several places inside one node, the node lists the problem once, at the first of them.
+- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
 - A failure of `upper` for the second word is at `("shout", 1, "upper")`.
 - `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.

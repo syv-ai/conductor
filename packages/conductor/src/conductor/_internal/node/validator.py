@@ -81,7 +81,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, TitledTypeId, Type
+from conductor._internal.types import NotBlank, Type
 
 from .describe import NodeTitles
 from .policy import Deprecation, Policy
@@ -423,9 +423,9 @@ class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
-    ``category``, ``tags``, ``extra`` and ``type_titles``, and ``registry.with_titles`` only ``titles`` and
-    ``categories``. Each argument's default is in its caller's signature. The id is a name, as a node's id in a
-    graph record is, and the title and description are text a person reads, so they aren't blank.
+    ``category``, ``tags`` and ``extra``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
+    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
+    the title and description are text a person reads, so they aren't blank.
     """
 
     id: Name
@@ -443,8 +443,8 @@ class DeclarationArguments(TypedDict, total=False):
     replaces: Annotated[NodeDefinition, PlainValidator(_a_definition)] | None
     upgrade: Upgrade | None
     asks: bool
-    type_titles: Mapping[TitledTypeId, NotBlank]
-    titles: Mapping[StrictStr, NodeTitles]
+    nodes: Mapping[StrictStr, NodeTitles]
+    types: Mapping[StrictStr, NotBlank]
     categories: Mapping[StrictStr, NotBlank]
 
 
