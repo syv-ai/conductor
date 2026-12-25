@@ -491,7 +491,7 @@ class Graph[C]:
 
         A server can't give a running run an answer, so it queues it as JSON until the run stops. Each answer
         becomes the JSON data ``run.with_answers`` reads it from: a ``date`` its ISO text, a dataclass or a model a
-        mapping of its fields, and a ``polars.DataFrame`` its columns. The node a waiting id names is looked up in
+        mapping of its fields, and a table its columns, each with the type of its cells. The node a waiting id names is looked up in
         the graph, whether its call waits yet or not, and ``SKIPPED`` is read as the run reads it: a branch not
         chosen is left out, and ``SKIPPED`` on an output that isn't a branch is refused at its question. So a
         queued answer reads back as the answer itself. What JSON can't write is refused as a whole, since the
@@ -512,7 +512,7 @@ class Graph[C]:
                 ``invalid_argument`` if a waiting id isn't text, with every such key in ``ctx.errors``. Else every
                 refusal at once, each at the call its waiting id names: ``SKIPPED`` on an output that isn't a branch,
                 refused as ``run.with_answers`` refuses it, and ``invalid_answer`` for an answer JSON can't write,
-                such as a ``str`` with a lone surrogate. An id that names no node of the graph has its
+                such as a ``str`` with a lone surrogate, or a table its question's type refuses. An id that names no node of the graph has its
                 answer written as JSON as it is, and the run refuses it as ``not_waiting``.
         """
         if self.problems:

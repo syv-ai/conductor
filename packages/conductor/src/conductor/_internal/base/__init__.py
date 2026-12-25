@@ -30,16 +30,20 @@ from .hashing import json_hash, short_hash
 from .json import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
+    JSON_LEAVES,
     READ_BY_NAME,
     WRITE_BY_NAME,
     canonical_json,
+    fields_of,
     finite_json_text,
     holds_a_set,
+    is_json_data,
     json_text,
     json_typed_dict_schema,
     plain_json,
     validate_as_json,
     value_parts,
+    without_root,
 )
 from .model import ConductorModel
 from .place import (
@@ -68,6 +72,7 @@ from .sentinels import REQUIRED, SKIPPED
 from .validator import Validator
 
 __all__ = [
+    "JSON_LEAVES",
     "FIELD_SEPARATOR",
     "HOSTS_OWN_CLASSES",
     "JSON_CONFIG",
@@ -85,9 +90,11 @@ __all__ = [
     "Validator",
     "WRITE_BY_NAME",
     "canonical_json",
+    "fields_of",
     "finite_json_text",
     "guessed_limit",
     "holds_a_set",
+    "is_json_data",
     "is_field",
     "is_name",
     "json_hash",
@@ -108,6 +115,7 @@ __all__ = [
     "validate_as_json",
     "validated_field_by_field",
     "value_parts",
+    "without_root",
     "with_definitions",
     "with_schemas_in",
     "without_guessed_key",

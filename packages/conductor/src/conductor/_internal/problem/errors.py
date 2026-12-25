@@ -134,6 +134,64 @@ def no_json_form(reason: str = "the value can't be written as JSON") -> Pydantic
     return conductor_error("no_json_form", reason)
 
 
+def cell_not_kept(
+    column: str, cell: str, reason: str, fix: str = "Give the column a type a table keeps"
+) -> PydanticCustomError:
+    """The refusal of a table's column of a type a table doesn't keep, or with a cell that wouldn't stay equal.
+
+    Args:
+        column: The column's name.
+        cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
+        reason: Why a table doesn't keep it.
+        fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
+    """
+    return conductor_error(
+        "table_cell_not_kept",
+        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
+        + fix
+        + ", or pass the rows as a Series, a list that keeps each value as it is",
+        {"column": column, "cell": cell, "reason": reason},
+    )
+
+
+def cell_of_another_type(column: str, cell: str, kind: str) -> PydanticCustomError:
+    """The refusal of a column of a table someone gives, with a value its type would read as another one.
+
+    Args:
+        column: The column's name.
+        cell: The column's type, such as ``str``.
+        kind: The class of the value, such as ``date``.
+    """
+    return conductor_error(
+        "table_cell_not_kept",
+        "column '{column}' of type {cell} has {reason}. Give a value the type takes, or give the value as text",
+        {
+            "column": column,
+            "cell": cell,
+            "reason": f"a value of type {kind}, which isn't what that type takes there",
+        },
+    )
+
+
+def cell_became_text(column: str, kind: str) -> PydanticCustomError:
+    """The refusal of a column of a table inside another value, with a value that is text in that value's JSON.
+
+    Args:
+        column: The column's name.
+        kind: The class of the value, such as ``date``.
+    """
+    return conductor_error(
+        "table_cell_not_kept",
+        "column '{column}' has a value of type {cell}, {reason}. Name that type in the table's row type, give the table"
+        " to an input or an output of its own, or give the value as text",
+        {
+            "column": column,
+            "cell": kind,
+            "reason": "which became text, since a table inside another value is given as JSON",
+        },
+    )
+
+
 def bool_is_not_a_number() -> PydanticCustomError:
     """The refusal of ``True`` or ``False`` where a number is due, as an ``int``, a ``float`` or a ``Literal`` of
     numbers.

@@ -31,6 +31,8 @@ from typing import Any, cast
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreSchema,
+    InitErrorDetails,
+    PydanticCustomError,
     SchemaValidator,
     core_schema,
 )
@@ -42,6 +44,7 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     Loc,
     Validator,
+    is_json_data,
     validate_as_json,
 )
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
@@ -50,6 +53,7 @@ from conductor._internal.problem import (
     Problem,
     call_problems,
     conductor_error,
+    raised_again,
     run_problems,
 )
 from conductor._internal.table import json_fallback
@@ -61,6 +65,7 @@ from conductor._internal.types import (
     TypeRefusal,
     check_one_of,
     choices_schema,
+    output_as_json,
     pick_texts,
     read_as_argument,
     read_as_output,
@@ -441,18 +446,19 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
 
     An answer is read from its JSON form. A host that keeps an answer to give a run later keeps what this returns
     (``graph.answers_as_json``): a ``date`` becomes ``"2026-11-15"``, a dataclass or a pydantic model a mapping of its
-    fields, and a ``polars.DataFrame`` its columns (``json_fallback``), since the question isn't known here to read
-    the frame as it is. ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
+    fields, and a table its columns, each with the type of its cells. Its JSON as rows wouldn't say that a cell is a
+    date, so a table is checked by its question's type here. A frame in an answer whose question isn't known is written
+    as its columns too (``json_fallback``). ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
     not chosen is left out, and on an output that isn't a branch it is refused. So a kept answer reads as the answer
-    itself, but for a frame with a column a saved run can't keep, which is refused here even where the question's
-    table doesn't name it. ``inf`` stays a float, so the answer is refused where the run reads it
+    itself. ``inf`` stays a float, so the answer is refused where the run reads it
     (``finite_number``), as the answer itself is.
 
     Raises (when called):
         InvalidCallError: ``SKIPPED`` is on an output that isn't a branch, refused as ``run.with_answers`` refuses
             it, by the rule of ``AnswerValidator``. One ``invalid_answer`` for the whole answer when it can't be
             written as JSON, such as a ``str`` with a lone surrogate, or has a set in it (``set_has_no_order``). Its
-            question isn't read here, so it names none.
+            question isn't read here, so it names none. A table its question's type refuses is refused at the question,
+            as ``run.with_answers`` refuses it.
     """
 
     def __init__(self, outputs: Mapping[str, Port] | None, *, loc: Loc, waiting_id: str) -> None:
@@ -475,7 +481,7 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             InvalidCallError: See the class.
         """
         if self._outputs is not None:
-            answer = self._without_skipped(self._outputs, answer)
+            answer = self._by_the_outputs(self._outputs, answer)
         try:
             return written_as_json(
                 UNTYPED.id,
@@ -493,11 +499,13 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 ]
             ) from None
 
-    def _without_skipped(self, outputs: Mapping[str, Port], answer: Any) -> Any:
-        """Returns the answer with each branch that is ``SKIPPED`` left out, by the rule the run reads it by.
+    def _by_the_outputs(self, outputs: Mapping[str, Port], answer: Any) -> Any:
+        """Returns the answer with each branch that is ``SKIPPED`` left out, by the rule the run reads it by, and with
+        a table in its own JSON, which names the type of each column (``_tables_as_json``).
 
         Raises:
-            InvalidCallError: One problem for each output that is ``SKIPPED`` but isn't a branch.
+            InvalidCallError: One problem for each output that is ``SKIPPED`` but isn't a branch, or for a
+                table the output's type refuses.
         """
         given = answer_by_output(outputs, answer)
         if not isinstance(given, Mapping):
@@ -510,8 +518,45 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 self._loc,
                 self._waiting_id,
             )
+        written = {**kept, **self._tables_as_json(outputs, kept)}
         # a node of one output is answered with its value, and a node of none with None
-        return answer if len(outputs) < 2 else kept
+        return next(iter(written.values()), answer) if len(outputs) < 2 else written
+
+    def _tables_as_json(
+        self, outputs: Mapping[str, Port], given: Mapping[Any, Any]
+    ) -> dict[str, Any]:
+        """Returns each output of an answer with a table that isn't JSON data as JSON data, by name.
+
+        A date in a table is text in JSON, and the run couldn't tell it from a text. So each output is read here as the
+        run will read it, to be refused as the run would refuse it, and a table is written with the type of each column
+        (``output_as_json``).
+
+        Raises:
+            InvalidCallError: Every fault of the answer, at its question.
+        """
+        named = {name: value for name, value in given.items() if name in outputs}
+        if all(
+            is_json_data(value) or not outputs[name].whole.holds_a_table
+            for name, value in named.items()
+        ):
+            return {}
+        written: dict[str, Any] = {}
+        faults: list[InitErrorDetails] = []
+        for name, value in named.items():
+            try:
+                written[name] = output_as_json(outputs[name].whole, value)
+            except PydanticCustomError as refused:
+                faults.append({"type": refused, "loc": (name,), "input": value})
+            except ValidationError as error:
+                faults += (raised_again(fault, (name, *fault["loc"])) for fault in error.errors())
+        if faults:
+            raise _refused_answer(
+                ValidationError.from_exception_data("answer", faults),
+                outputs,
+                self._loc,
+                self._waiting_id,
+            )
+        return written
 
 
 #: The type of a host's reason, for a decline or a cancel: a ``str``, or ``None``.

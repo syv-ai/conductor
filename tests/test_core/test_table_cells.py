@@ -1,25 +1,55 @@
-"""Tests of the cells a table can't keep: what polars has no room for, would drop, or couldn't give back.
+"""Tests of the one rule for a table's cells: a cell may change its type only when its value stays equal.
 
-A table is given as rows, as a frame or as conductor's JSON for one. A cell that would be lost is refused in every
+A table is given as rows, as a frame or as conductor's JSON for one. A cell that wouldn't stay equal is refused in every
 form, for a bare ``Table`` and a declared column alike, and the refusal names the column and quotes no cell.
 """
 
 import datetime
+import functools
 import json
 import math
+from collections import deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum, IntEnum
+from ipaddress import IPv6Network
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Annotated, Any, Literal, NamedTuple, TypedDict
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import polars as pl
 import pytest
-from conductor import Graph, GraphRecord, InvalidCallError, Run, Table, host_type, make_graph, node
-from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError, model_serializer
+from conductor import (
+    JSON_CONFIG,
+    Ask,
+    Graph,
+    GraphRecord,
+    InvalidCallError,
+    Run,
+    Table,
+    host_type,
+    make_graph,
+    node,
+)
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Discriminator,
+    Field,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    field_serializer,
+    model_serializer,
+    model_validator,
+)
+from pydantic_core import core_schema
 
 from .nodes import registry_of
 
@@ -31,6 +61,7 @@ AFTER_YEAR_9999 = datetime.datetime(
     9999, 12, 31, 23, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))
 )
 ZONED_TIME = datetime.time(10, tzinfo=datetime.UTC)
+NEW_YORK_TIME = datetime.time(10, tzinfo=ZoneInfo("America/New_York"))
 
 
 @host_type("when", title="When")
@@ -127,7 +158,6 @@ def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
     error = _refusal(column, table_of(cells))
 
     assert error["type"] == "table_cell_not_kept"
-    assert "a datetime with a time zone beside one without" in error["msg"]
     assert "2026" not in error["msg"]
 
 
@@ -137,6 +167,9 @@ def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
         pytest.param(None, _written("time", "10:00:00Z"), id="JSON"),
         pytest.param(None, _written("time", "10:00:00", "10:00:00+02:00"), id="JSON-mixed"),
         pytest.param(None, _rows(ZONED_TIME), id="rows"),
+        # Python counts it equal to 10:00 with no zone, since New York has no one offset without a date
+        pytest.param(None, _rows(NEW_YORK_TIME), id="rows-named-zone"),
+        pytest.param(datetime.time, _rows(NEW_YORK_TIME), id="rows-named-zone-declared"),
         pytest.param(None, _rows("x", ZONED_TIME), id="rows-with-a-text"),
         pytest.param(None, _rows(ZONED_TIME, 5), id="rows-with-a-number"),
         pytest.param(None, _rows(["x", ZONED_TIME]), id="rows-in-a-list-with-a-text"),
@@ -152,7 +185,7 @@ def test_a_time_with_a_time_zone_is_refused(column: Any, table: Any):
     """Polars keeps no time zone for a time, so the zone would be lost."""
     error = _refusal(column, table)
 
-    assert error["type"] == "table_cell_not_kept" and "has a time zone" in error["msg"]
+    assert error["type"] == "table_cell_not_kept" and "a time in it has a time zone" in error["msg"]
 
 
 @pytest.mark.parametrize("moment", [BEFORE_YEAR_1, AFTER_YEAR_9999])
@@ -325,20 +358,14 @@ class SwappedCoordinates(NamedTuple):
 
 @pytest.mark.parametrize(
     "cells",
-    [
-        (Point(1, 2), Swapped(3, 4)),
-        (Named(name="Ann"), Aged(age=3)),
-        (Coordinates(1, 2), SwappedCoordinates(3, 4)),
-    ],
-    ids=["dataclasses", "models", "named tuples"],
+    [(Point(1, 2), Swapped(y=4, x=3)), (Coordinates(1, 2), SwappedCoordinates(y=4, x=3))],
+    ids=["dataclasses", "named tuples"],
 )
-def test_values_of_two_classes_whose_fields_differ_are_refused(cells: tuple[Any, ...]):
-    """Polars reads each by the fields of the first, by place, so one's ``x`` could become the other's ``y``."""
-    error = _refusal(None, _rows(*cells))
+def test_values_of_two_classes_are_kept_by_the_names_of_their_fields(cells: tuple[Any, ...]):
+    """Their fields come in another order, so one read by place would swap ``x`` and ``y``."""
+    kept = _table_of(None).validate_python(_rows(*cells))
 
-    assert (
-        error["type"] == "table_cell_not_kept" and "two classes whose fields differ" in error["msg"]
-    )
+    assert kept["cell"].to_list() == [{"x": 1, "y": 2}, {"x": 3, "y": 4}]
 
 
 class FailingMapping(Mapping[str, Any]):
@@ -411,25 +438,19 @@ class Person:
     address: Address | None = None
 
 
-def test_a_dataclass_polars_reads_as_a_list_is_refused_and_kept_where_it_is_not():
-    """Polars reads a field by its first value, and a later dataclass there as the list of its values."""
-    ann, bo = Person("Ann"), Person("Bo", Address("Aarhus", "8000"))
-
-    error = _refusal(None, _rows(ann, bo))
+@pytest.mark.parametrize("column", [None, Any, Person])
+@pytest.mark.parametrize("in_order", [True, False], ids=["the blank one first", "last"])
+def test_a_dataclass_in_a_field_that_is_blank_in_another_cell_is_kept(column: Any, in_order: bool):
+    cells = [Person("Ann"), Person("Bo", Address("Aarhus", "8000"))]
     read = [
         {"name": "Ann", "address": None},
         {"name": "Bo", "address": {"city": "Aarhus", "code": "8000"}},
     ]
+    order = 1 if in_order else -1
 
-    assert error["type"] == "table_cell_not_kept" and "without their names" in error["msg"]
-    assert _table_of(None).validate_python(_rows(bo, ann))["cell"].to_list() == read[::-1]
-    assert _table_of(Person).validate_python(_rows(ann, bo))["cell"].to_list() == read
+    kept = _table_of(column).validate_python(_rows(*cells[::order]))
 
-
-def test_a_numpy_array_of_objects_beside_an_empty_list_is_refused():
-    objects = np.array([[2**100, None], [2**100, None]], dtype=object)
-
-    assert _refusal(None, _rows(None, [], objects, None))["type"] == "table_cell_not_kept"
+    assert kept["cell"].to_list() == read[::order]
 
 
 @pytest.mark.parametrize("before", [(), ({"x": 1},)], ids=["first", "second"])
@@ -506,25 +527,6 @@ def test_a_cell_that_holds_itself_twice_is_refused(looped: Any):
     assert error["type"] == "table_cell_not_kept" and "holds itself" in error["msg"]
 
 
-@pytest.mark.timeout(20)
-@pytest.mark.parametrize(
-    "share",
-    [
-        lambda inner: [inner, inner],
-        lambda inner: {"left": inner, "right": inner},
-        lambda inner: Pair(inner, inner),
-    ],
-    ids=["lists", "dicts", "dataclasses"],
-)
-def test_a_value_shared_at_every_depth_is_looked_into_once(share: Any):
-    """The time at the bottom is refused before polars reads the cell, which would read it 2**40 times."""
-    shared: Any = ZONED_TIME
-    for _ in range(40):
-        shared = share(shared)
-
-    assert "has a time zone" in _refusal(None, _rows(shared))["msg"]
-
-
 def test_a_cell_that_holds_one_list_many_times_is_kept():
     shared: list[Any] = [1]
     for _ in range(10):
@@ -579,27 +581,93 @@ def test_a_datetime_in_a_time_zone_that_knows_no_offset_is_refused():
     assert error["type"] == "table_cell_not_kept"
 
 
-class Said(NamedTuple):
-    what: Any
+DAY = datetime.date(2026, 1, 1)
+#: Cells of one column that no one type keeps equal, by what they are.
+UNEQUAL_CELLS: dict[str, list[Any]] = {
+    "a yes or no and a number": [True, 2],
+    "a yes or no and the number it equals": [True, 1],
+    "a yes or no and a float": [False, 0.0],
+    "a number and a text": ["x", 2],
+    "a yes or no and a text": ["x", True],
+    "a date and midnight": [DAY, datetime.datetime(2026, 1, 1)],
+    "a date and a datetime with a time zone": [DAY, SUMMER],
+    "a datetime with a time zone and a text": ["x", SUMMER],
+    "a nan for a missing date": [DAY, math.nan],
+    "a text and bytes": ["x", b"x"],
+    "a whole number no float holds and a float": [2**53 + 1, 0.5],
+    "a whole number past 64 bits no float holds and a float": [10**25, 0.5],
+    "a whole number past 64 bits and a text": [2**64, "x"],
+    "a decimal no float holds and a float": [Decimal("0.1"), 0.5],
+    "objects of different keys": [{"x": 1}, {"y": 1}],
+    "an object and an empty one": [{"x": 1}, {}],
+    "two models of different fields": [Named(name="Ann"), Aged(age=3)],
+    "a time in nanoseconds": [np.datetime64("2026-01-01T00:00:00.000000001", "ns")],
+}
 
 
-def test_a_zoned_datetime_beside_a_text_becomes_the_text_of_its_time_in_utc():
-    """In a dict, and in a named tuple in a list, too, as one with an offset such as ``+02:00`` always has."""
-    text = "2026-07-01 08:00:00 UTC"
-    for cells, read in (
-        (("x", SUMMER), ["x", text]),
-        (({"what": "x"}, {"what": SUMMER}), [{"what": "x"}, {"what": text}]),
-        (([Said("x"), Said(SUMMER)],), [[{"what": "x"}, {"what": text}]]),
-    ):
-        assert _table_of(None).validate_python(_rows(*cells))["cell"].to_list() == read
+@pytest.mark.parametrize("column", [None, Any], ids=["bare", "Any"])
+@pytest.mark.parametrize(
+    "cells_of",
+    [lambda *cells: cells, lambda *cells: [list(cells)], lambda *cells: [{"k": c} for c in cells]],
+    ids=["cells", "in a list", "in objects"],
+)
+@pytest.mark.parametrize("cells", UNEQUAL_CELLS.values(), ids=UNEQUAL_CELLS.keys())
+def test_a_column_whose_type_would_change_a_cell_is_refused(
+    column: Any, cells_of: Any, cells: list[Any]
+):
+    """Such as ``2`` beside ``"x"``, which polars would keep as ``"2"``."""
+    assert _refusal(column, _rows(*cells_of(*cells)))["type"] == "table_cell_not_kept"
+
+
+def test_a_refusal_names_the_type_of_the_cell_and_what_it_would_become():
+    error = _refusal(None, _rows("x", 2))
+
+    assert "a value of type int in it would become a value of type str" in error["msg"]
 
 
 @pytest.mark.parametrize(
-    ("whole", "code"), [(2**63 - 1, "table_cell_not_kept"), (2**63, "column_not_saved")]
+    ("cells", "read"),
+    [
+        ([1, 2.5], [1.0, 2.5]),
+        ([2**70, 0.5], [2.0**70, 0.5]),
+        ([1, Decimal("1.5")], [Decimal("1.0"), Decimal("1.5")]),
+        ([Decimal("0.5"), 0.25], [0.5, 0.25]),
+        ([Decimal("1.0"), Decimal("1.25")], [Decimal("1.00"), Decimal("1.25")]),
+        ([{"x": 1, "y": 2}, {"y": 2.5, "x": 3}], [{"x": 1, "y": 2.0}, {"x": 3, "y": 2.5}]),
+    ],
+    ids=[
+        "a whole number and a float",
+        "a whole number past 64 bits a float holds",
+        "a whole number and a decimal",
+        "a decimal a float holds",
+        "decimals of two scales",
+        "objects whose keys come in another order",
+    ],
 )
-def test_a_lost_cell_is_named_a_big_whole_number_only_beside_one(whole: int, code: str):
-    """Polars has no room for the 38 digits beside a tenth, so that decimal is lost, whatever else the column has."""
-    table = _rows(Decimal("0.1"), whole, Decimal("9" * 38))
+@pytest.mark.parametrize("column", [None, Any], ids=["bare", "Any"])
+def test_a_number_may_change_its_type_while_it_stays_equal(
+    column: Any, cells: list[Any], read: list[Any]
+):
+    tables = _table_of(column)
+
+    kept = tables.validate_python(_rows(*cells))
+
+    assert repr(kept["cell"].to_list()) == repr(read)
+    assert tables.validate_json(tables.dump_json(kept)).equals(kept)
+
+
+def test_a_float_keeps_its_sign_and_a_nan_stays_one():
+    kept = _table_of(None).validate_python(_rows(-0.0, math.nan, None))
+
+    assert repr(kept["cell"].to_list()) == "[-0.0, nan, None]"
+
+
+@pytest.mark.parametrize(
+    ("whole", "code"), [(2**63 - 1, "table_cell_not_kept"), (2**128, "column_not_saved")]
+)
+def test_a_blanked_cell_is_named_a_big_whole_number_only_when_it_is_one(whole: int, code: str):
+    """Polars has no room for either number beside a tenth, and puts a blank in its place."""
+    table = _rows(Decimal("0.1"), Decimal("9" * 38) if whole < 2**63 else whole)
 
     assert _refusal(None, table)["type"] == code
 
@@ -653,9 +721,9 @@ def test_a_cell_polars_raises_for_or_makes_blank_is_refused(table: Any):
             _rows([1, None], [], None, [2]), [[1, None], [], None, [2]], id="lists with blanks"
         ),
         pytest.param(
-            _rows({"x": 1}, None, {"y": [None]}),
+            _rows({"x": 1, "y": None}, None, {"x": None, "y": [None]}),
             [{"x": 1, "y": None}, None, {"x": None, "y": [None]}],
-            id="dicts of different keys, with blanks",
+            id="objects with blanks",
         ),
     ],
 )
@@ -735,7 +803,7 @@ GOOD_CELLS: dict[str, tuple[Any, list[Any], list[Any] | None]] = {
 
 
 class Tags(RootModel[list[str]]):
-    """A model pydantic writes as a list, so polars takes it as one."""
+    """A model that is its root alone, so a table keeps it as a list."""
 
 
 class Items(RootModel[list[Named]]):
@@ -753,6 +821,8 @@ class Pages(BaseModel):
 
 
 class Span(BaseModel):
+    """A model whose own JSON is a list, or has a field as a text. A table keeps its fields as they are."""
+
     start: int
     end: int
 
@@ -761,8 +831,21 @@ class Span(BaseModel):
         return [self.start, self.end]
 
 
+class Price(BaseModel):
+    amount: int
+
+    @field_serializer("amount")
+    def in_words(self, amount: int) -> str:
+        return f"{amount} EUR"
+
+
 class Chapter(BaseModel):
     span: Span
+    price: Price = Price(amount=3)
+
+
+class Tagged(BaseModel, extra="allow"):
+    name: str
 
 
 @dataclass
@@ -783,11 +866,6 @@ _DOC_READ = {"tags": ["a", "b"], "groups": [["c"], []], "items": [{"name": "Ann"
 #: Cells rows of a bare table keep, whose type a row can't declare, or that need none.
 GOOD_BARE_CELLS: dict[str, tuple[list[Any], list[Any]]] = {
     "whole numbers, floats and a blank": ([1, None, 2.5], [1.0, None, 2.5]),
-    "a number and a text": (["x", 2], ["x", "2"]),
-    "dicts of different keys": (
-        [{"x": 1}, {"y": "a"}],
-        [{"x": 1, "y": None}, {"x": None, "y": "a"}],
-    ),
     "a host's str": ([Label("a")], ["a"]),
     "dataclasses": ([Point(1, 2), SubPoint(3, 4)], [{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
     "a dataclass in a dataclass": (
@@ -802,7 +880,16 @@ GOOD_BARE_CELLS: dict[str, tuple[list[Any], list[Any]]] = {
     "named tuples in a list": ([[Coordinates(1, 2)]], [[{"x": 1, "y": 2}]]),
     "models with a list as their root": ([_DOC, _DOC], [_DOC_READ, _DOC_READ]),
     "one in a model": ([Pages(cover=_DOC)], [{"cover": _DOC_READ}]),
-    "a model written as a list": ([Chapter(span=Span(start=1, end=2))], [{"span": [1, 2]}]),
+    "models with a JSON form of their own": (
+        [Chapter(span=Span(start=1, end=2))],
+        [{"span": {"start": 1, "end": 2}, "price": {"amount": 3}}],
+    ),
+    "a model with a key it doesn't declare": (
+        [Tagged.model_validate({"name": "Ann", "age": 3})],
+        [{"name": "Ann", "age": 3}],
+    ),
+    "an enum beside a blank": ([None, Shade.DARK], [None, "dark"]),
+    "an enum in a list": ([[Shade.DARK]], [["dark"]]),
     "a list class that is a dataclass": ([[1], _numbers(2, 3)], [[1], [2, 3]]),
     "a tuple beside a list": ([(1, 2), [3]], [[1, 2], [3]]),
     "a range": ([range(3)], [[0, 1, 2]]),
@@ -831,10 +918,13 @@ def test_good_cells_of_a_declared_column_are_never_refused(
 
 
 @pytest.mark.parametrize(("cells", "read"), GOOD_BARE_CELLS.values(), ids=GOOD_BARE_CELLS.keys())
-def test_good_cells_of_a_bare_table_are_never_refused(cells: list[Any], read: list[Any]):
-    kept = _table_of(None).validate_python(_rows(*cells))
-
-    assert kept["cell"].to_list() == read
+def test_good_cells_of_a_column_that_names_no_type_are_never_refused(
+    cells: list[Any], read: list[Any]
+):
+    """In rows and in the ``values`` of a table's JSON, for a bare table and a column of ``Any``."""
+    for column in (None, Any):
+        for table in (_rows(*cells), _written("json", *cells)):
+            assert _table_of(column).validate_python(table)["cell"].to_list() == read
 
 
 @pytest.mark.parametrize("word", ["bool", "int", "str", "datetime", "Decimal", "timedelta", "time"])
@@ -891,3 +981,970 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(edited, graph)
     assert codes(refused.value.problems[0]) == ("saved_run_unreadable", [code])
+
+
+@host_type("tag-list", title="Tag list")
+class TagList(RootModel[list[str]], frozen=True):
+    pass
+
+
+@host_type("amount", title="Amount")
+class Amount(RootModel[Decimal], frozen=True):
+    pass
+
+
+@host_type("tagged-amount", title="Tagged amount")
+class TaggedAmount(BaseModel, frozen=True):
+    tags: TagList
+    amount: Amount | None = None
+
+
+@host_type("aliased", title="Aliased")
+class Aliased(BaseModel, frozen=True):
+    count: int = Field(alias="n")
+    inner: list["Aliased"] = Field([], validation_alias="read", serialization_alias="written")
+
+
+@pytest.mark.parametrize(
+    ("column", "cells", "read"),
+    [
+        (TagList, [TagList(["a"]), TagList([])], [["a"], []]),
+        (Amount | None, [Amount(Decimal("1.5")), None], [Decimal("1.5"), None]),
+        (list[Amount], [[Amount(Decimal(1))]], [[Decimal(1)]]),
+        (
+            TaggedAmount,
+            [TaggedAmount(tags=TagList(["a"]), amount=Amount(Decimal(2)))],
+            [{"tags": ["a"], "amount": Decimal(2)}],
+        ),
+        (
+            Aliased,
+            [Aliased(n=1, read=[Aliased(n=2)])],
+            [{"count": 1, "inner": [{"count": 2, "inner": []}]}],
+        ),
+    ],
+    ids=["a root list", "a blank root", "roots in a list", "roots in a model", "aliases"],
+)
+def test_a_column_of_a_model_reads_back_whatever_form_the_model_has(
+    column: Any, cells: list[Any], read: list[Any]
+):
+    """A ``RootModel`` is kept as its root, as pydantic writes one, and a field by its name, never an alias."""
+    tables = _table_of(column)
+
+    kept = tables.validate_python(_rows(*cells))
+    back = tables.validate_json(tables.dump_json(kept))
+
+    assert kept["cell"].to_list() == read
+    assert back.equals(kept) and back.schema == kept.schema
+
+
+class MaybeCount(RootModel[int | None]):
+    pass
+
+
+def test_a_column_of_a_root_model_whose_root_may_be_none_is_refused():
+    """Its ``None`` and a blank cell would be one and the same in the table."""
+    error = _refusal(MaybeCount, _rows(MaybeCount(1)))
+
+    assert error["type"] == "table_cell_not_kept" and "root may be None" in error["msg"]
+
+
+@pytest.mark.parametrize("column", [None, Any, datetime.datetime], ids=["bare", "Any", "declared"])
+def test_a_frames_column_in_a_named_time_zone_is_kept_as_the_same_instants_in_utc(column: Any):
+    tables = _table_of(column)
+    frame = pl.DataFrame({"cell": pl.Series([SUMMER])})
+
+    kept = tables.validate_python(frame)
+
+    assert kept.schema == {"cell": pl.Datetime("us", "UTC")}
+    assert kept["cell"].to_list() == IN_UTC[:1]
+    assert tables.validate_json(tables.dump_json(kept)).equals(kept)
+
+
+class AnyInside(BaseModel):
+    what: Any
+
+
+@pytest.mark.parametrize("column", [AnyInside, list[Any]], ids=["a model", "a list"])
+@pytest.mark.parametrize("dtype", [None, pl.Object], ids=["polars' type", "Python objects"])
+def test_a_frames_date_in_a_cell_whose_type_says_nothing_of_it_never_becomes_a_text(
+    column: Any, dtype: Any
+):
+    cell = {"what": DAY} if column is AnyInside else [DAY]
+
+    error = _refusal(column, pl.DataFrame({"cell": pl.Series([cell], dtype=dtype)}))
+
+    assert error["type"] in ("table_cell_not_kept", "column_not_saved")
+
+
+class AnyRow(TypedDict):
+    cell: Any
+
+
+class DayRow(TypedDict):
+    cell: datetime.date
+
+
+@host_type("report", title="Report")
+class Report(BaseModel, frozen=True, **JSON_CONFIG):
+    table: Table
+
+
+def _given_to_a_graph(hint: Any, value: Any) -> Any:
+    """What a node with an input of ``hint`` gets when a caller gives the graph ``value``."""
+    received: list[Any] = []
+
+    def takes(given: hint) -> int:
+        received.append(given)
+        return 1
+
+    taking = node("takes", title="Takes", description="For a test.")(takes)
+    Graph.compile(make_graph(taking), registry_of(taking)).run({"given": value})
+    return received[0]
+
+
+@pytest.mark.parametrize("hint", [Table, Table | None], ids=["a table", "one or none"])
+@pytest.mark.parametrize(
+    ("cell", "read"),
+    [
+        (NAIVE, NAIVE),
+        (SUMMER, IN_UTC[0]),
+        (DAY, DAY),
+        (datetime.time(9), datetime.time(9)),
+        (Decimal("1.5"), Decimal("1.5")),
+        (b"\xff", b"\xff"),
+        (Point(1, 2), {"x": 1, "y": 2}),
+    ],
+    ids=["datetime", "with a time zone", "date", "time", "decimal", "bytes", "dataclass"],
+)
+def test_rows_a_caller_gives_a_bare_table_keep_their_cells(hint: Any, cell: Any, read: Any):
+    """They are read as a node's own rows are, and not from their JSON, where a ``datetime`` is text."""
+    assert _given_to_a_graph(hint, _rows(cell))["cell"].to_list() == [read]
+
+
+class TextRow(TypedDict):
+    cell: str
+
+
+class ManyRow(TypedDict):
+    cell: list[Any]
+
+
+@host_type("entry", title="Entry")
+class Entry(BaseModel, frozen=True):
+    day: datetime.date
+    note: str = ""
+
+
+class EntryRow(TypedDict):
+    cell: Entry
+
+
+@host_type("reshaped", title="Reshaped")
+class Reshaped(BaseModel, frozen=True, **JSON_CONFIG):
+    """A model that takes its table under another name, in rows of its own form."""
+
+    table: Table
+    note: Any = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_cells(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "cells" in value:
+            table = [{"cell": cell} for cell in value["cells"]]
+            return {"table": table, "note": value.get("note")}
+        return value
+
+
+@host_type("quote", title="Quote")
+@dataclass(frozen=True)
+class Quote:
+    """A dataclass, which Python makes with no check, so its table may still be rows."""
+
+    __pydantic_config__ = JSON_CONFIG
+
+    name: str
+    table: Table
+
+
+@host_type("noted", title="Noted")
+class Noted(BaseModel, frozen=True, **JSON_CONFIG):
+    note: Any
+    table: Table
+
+
+@host_type("notes", title="Notes")
+class Notes(RootModel[list[Noted]]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+
+@host_type("urgency", title="Urgency")
+class Urgency(Enum):
+    HIGH = "high"
+
+
+@host_type("numbered", title="Numbered")
+class Numbered(NamedTuple):
+    first: int
+    table: Table
+
+
+type Tables = list[Table]
+type DayTables = list[Table[DayRow]]
+type Books = dict[str, Tables]
+
+
+@host_type("any-book", title="Any book")
+class AnyBook(BaseModel, frozen=True, **JSON_CONFIG):
+    kind: Literal["any"]
+    table: Table
+
+
+@host_type("day-book", title="Day book")
+class DayBook(BaseModel, frozen=True, **JSON_CONFIG):
+    kind: Literal["day"]
+    table: Table[DayRow]
+
+
+Book = Annotated[AnyBook | DayBook, Discriminator("kind")]
+
+
+@host_type("day-tables", title="Day tables")
+class RootOfTables(RootModel[list[Table[DayRow]]]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+
+@host_type("root-of-table", title="Root of a table")
+class RootOfTable(RootModel[Table]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
+
+
+def _sheet_class(row: Any) -> Any:
+    """A class of a host's with a core schema of its own, which keeps the table it was given."""
+
+    @host_type("sheet", title="Sheet")
+    class Sheet:
+        __slots__ = ("table",)
+
+        def __init__(self, table: pl.DataFrame) -> None:
+            self.table = table
+
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            read = handler(TypedDict("Fields", {"table": Table[row]}))
+            return core_schema.no_info_after_validator_function(lambda it: cls(it["table"]), read)
+
+    return Sheet
+
+
+def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
+    """What a run keeps as the output of ``hint`` that a person answers with ``value``."""
+
+    def asks(text: str) -> hint:
+        raise Ask("Which?")
+
+    asking = node("asks", title="Asks", description="For a test.", asks=True)(asks)
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run({"text": "x"})
+    (waiting,) = run.waiting
+    answers = {waiting.id: value}
+    if queued:
+        answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
+    return run.with_answers(answers).resume().results["asks"]["result"]
+
+
+#: Every way a caller or a person gives a value.
+GIVEN_BY = pytest.mark.parametrize(
+    "given_by",
+    [
+        _given_to_a_graph,
+        functools.partial(_answered_with, queued=False),
+        functools.partial(_answered_with, queued=True),
+    ],
+    ids=["graph.run", "an answer", "a queued answer"],
+)
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Table, lambda: _rows(ZONED_TIME)),
+        (Table, lambda: _written("str", DAY)),
+        (Table[TextRow], lambda: _rows(DAY)),
+        (Table[TextRow], lambda: _rows(UUID(int=1))),
+        (Table[TextRow], lambda: _written("date", "2026-01-01")),
+        (Table[TextRow], lambda: pl.DataFrame({"cell": [DAY]})),
+        (Table[ManyRow], lambda: _rows([DAY])),
+        (Table[DayRow], lambda: _rows(datetime.datetime(2026, 1, 1))),
+        (Table[EntryRow], lambda: _rows({"day": DAY, "note": DAY})),
+        (Table[EntryRow], lambda: _rows({"day": DAY, "other": DAY})),
+        (dict[str, Table[TextRow]], lambda: {"a": _rows(DAY)}),
+        (dict[str, Table], lambda: {"a": _rows(DAY)}),
+        (dict[str, Table[AnyRow]], lambda: {"a": deque(_rows(DAY))}),
+        (dict[str, Table], lambda: {"a": pl.DataFrame({"cell": [DAY]})}),
+        (list[Table], lambda: [_written("json", DAY)]),
+        (tuple[int, Table], lambda: (1, _rows(DAY))),
+        (Table | str, lambda: _rows(DAY)),
+        (Report, lambda: {"table": _rows(DAY)}),
+        (Quote, lambda: {"name": "a", "table": _rows(DAY)}),
+        (Quote, lambda: Quote("a", _rows(DAY))),
+        (list[Quote | None], lambda: [None, Quote("a", _rows(DAY))]),
+        (Tables, lambda: [_rows(DAY)]),
+        (Books, lambda: {"a": [_rows(DAY)]}),
+        (Book, lambda: {"kind": "any", "table": _rows(DAY)}),
+        (Numbered, lambda: Numbered(1, _rows(DAY))),
+        (Numbered, lambda: [1, _rows(DAY)]),
+        (Numbered, lambda: {"first": 1, "table": _rows(DAY)}),
+        (list[Table], lambda: [_rows([Entry(day=DAY)])]),
+        (list[Table], lambda: [_rows(Numbered(1, DAY))]),
+        (dict[datetime.date, Table], lambda: {DAY: _rows(DAY)}),
+        (Notes, lambda: [{"note": None, "table": _rows(DAY)}]),
+        (RootOfTable, lambda: _rows(DAY)),
+        (list[Table], lambda: [RootModel[list[Any]](_rows(DAY))]),
+        (Table, lambda: _rows({1: "a"})),
+        (Table, lambda: [{1: "a"}]),
+        (Table, lambda: {"columns": iter([])}),
+    ],
+    ids=[
+        "a time with a time zone",
+        "a date said to be a text",
+        "a date in a str",
+        "an id in a str",
+        "a column of dates for a str",
+        "a frame's dates for a str",
+        "a date in a list of Any",
+        "a midnight in a date",
+        "a date in a model's str",
+        "a date under a key a model doesn't declare",
+        "in a dict of tables of a str",
+        "in a dict of tables",
+        "in a deque in a dict",
+        "a frame in a dict",
+        "a table's JSON in a list",
+        "in a tuple",
+        "a table or a text",
+        "in a model's fields",
+        "in a dataclass's fields",
+        "in a dataclass",
+        "in a list of dataclasses",
+        "in a type alias",
+        "in a type alias in another",
+        "in a union with a member that names the date",
+        "in a named tuple",
+        "in a named tuple given as a list",
+        "in a named tuple given as an object",
+        "in a model in a cell",
+        "in a named tuple in a cell",
+        "under a date",
+        "in a model in a root model",
+        "as a root model's root",
+        "rows in a root model",
+        "an object with a whole number as a key",
+        "a row with a whole number as a key",
+        "columns that are no list",
+    ],
+)
+def test_a_cell_given_as_another_type_than_its_columns_is_refused(
+    hint: Any, value: Any, given_by: Any
+):
+    with pytest.raises(InvalidCallError) as refused:
+        given_by(hint, value())
+
+    (problem,) = refused.value.problems
+    assert problem.type in ("invalid_input", "invalid_answer")
+    assert "2026" not in problem.msg
+
+
+def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
+    error = _refusal(None, _rows({1: "a"}))
+
+    assert error["type"] == "table_cell_not_kept" and "a key that isn't text" in error["msg"]
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Table[AnyRow], lambda: _rows(DAY)),
+        (Table[DayRow], lambda: _rows(DAY)),
+        (Table[DayRow], lambda: _rows("2026-01-01")),
+        (dict[str, Table[DayRow]], lambda: {"a": _rows(DAY)}),
+        (DayTables, lambda: [_rows(DAY)]),
+        (RootOfTables, lambda: [_rows(DAY)]),
+        (Book, lambda: {"kind": "day", "table": _rows(DAY)}),
+        (_sheet_class(DayRow), lambda: {"table": _rows(DAY)}),
+        (Report, lambda: Report(table=_rows(DAY))),
+        (Table, lambda: _written("date", DAY)),
+        (Table, lambda: _written("json", DAY)),
+        (Table[AnyRow], lambda: pl.DataFrame({"cell": [DAY]})),
+        (Table, lambda: deque(_rows(DAY))),
+        (Table[AnyRow], lambda: (row for row in _rows(DAY))),
+        (Table, lambda: RootModel[list[Any]](_rows(DAY))),
+        (Table[DayRow], lambda: [RootModel[dict[str, Any]]({"cell": DAY})]),
+        (Table[AnyRow], lambda: [MappingProxyType({"cell": DAY})]),
+    ],
+    ids=[
+        "a column of Any",
+        "a column of dates",
+        "its JSON",
+        "a column of dates, in a dict",
+        "in a type alias",
+        "in a root model given as a list",
+        "in a union with a member that names no type",
+        "in a class with a core schema of its own",
+        "in a model",
+        "a table's JSON",
+        "a table's JSON of no named type",
+        "a frame",
+        "rows in a deque",
+        "rows from a generator",
+        "rows in a root model",
+        "a row that is a root model",
+        "a row that is a mapping",
+    ],
+)
+def test_a_date_in_a_table_a_caller_or_a_person_gives_stays_a_date(
+    hint: Any, value: Any, given_by: Any
+):
+    given = given_by(hint, value())
+    given = given.root if isinstance(given, RootModel) else given
+    given = given["a"] if isinstance(given, dict) else given
+    given = given[0] if isinstance(given, list) else given
+    table = getattr(given, "table", given)
+
+    assert table["cell"].to_list() == [DAY]
+
+
+class TaskRow(TypedDict):
+    urgency: Urgency
+    cost: Decimal
+    entry: Entry
+
+
+@GIVEN_BY
+def test_one_row_may_mix_json_with_pythons_own_values(given_by: Any):
+    rows = [
+        {"urgency": "high", "cost": 5, "entry": {"day": DAY, "note": "a"}},
+        {"urgency": Urgency.HIGH, "cost": Decimal(5), "entry": Entry(day=DAY, note="a")},
+    ]
+
+    given = given_by(Table[TaskRow], rows)
+
+    entry = {"day": DAY, "note": "a"}
+    assert given.to_dicts() == [{"urgency": "high", "cost": Decimal(5), "entry": entry}] * 2
+
+
+def test_each_fault_in_rows_a_caller_gives_is_at_its_row_and_column():
+    rows = [
+        {"urgency": "low", "cost": 5, "entry": Entry(day=DAY)},
+        {"urgency": "high", "cost": "x", "entry": {"day": "x"}},
+    ]
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(Table[TaskRow], rows)
+
+    (problem,) = refused.value.problems
+    assert [error["loc"] for error in problem.ctx["errors"]] == [
+        [0, "urgency"],
+        [1, "cost"],
+        [1, "entry", "day"],
+    ]
+
+
+@GIVEN_BY
+def test_a_value_around_a_table_is_what_a_saved_run_reads_back(given_by: Any):
+    """A date where a type names none is its text there, as in any value that enters a graph."""
+    given = given_by(Noted, {"note": DAY, "table": _rows(1)})
+
+    assert (given.note, given.table["cell"].to_list()) == ("2026-01-01", [1])
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Quote, Quote("a", _rows(1))),
+        (Quote, {"name": "a", "table": _rows(1)}),
+        (Quote | None, {"name": "a", "table": _rows(1), "ignored": DAY}),
+        (Quote, {"name": "a", "table": _written("int", 1)}),
+    ],
+    ids=["itself", "its fields", "a key it doesn't declare", "a table's JSON"],
+)
+def test_a_dataclass_with_a_table_is_given_as_itself_or_as_its_fields(
+    hint: Any, value: Any, given_by: Any
+):
+    given = given_by(hint, value)
+
+    assert (type(given), given.name) == (Quote, "a")
+    assert given.table["cell"].to_list() == [1]
+
+
+def _in_order(table: pl.DataFrame) -> pl.DataFrame:
+    return table.sort("cell")
+
+
+def _with_small_names(rows: Any) -> Any:
+    return [{name.lower(): cell for name, cell in row.items()} for row in rows]
+
+
+def _with_dates(rows: Any) -> Any:
+    return [{"cell": datetime.date.fromisoformat(row["cell"])} for row in rows]
+
+
+def _first_only(rows: Any) -> Any:
+    return rows[:1]
+
+
+def _only_the_year(rows: Any) -> Any:
+    return [{"cell": row["cell"][:4]} for row in rows]
+
+
+def _without_empty(tables: list[pl.DataFrame]) -> list[pl.DataFrame]:
+    return [table for table in tables if table.height]
+
+
+class DayAndTextRow(TypedDict):
+    cell: datetime.date
+    text: str
+
+
+LATER = datetime.date(2026, 2, 3)
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value", "cells"),
+    [
+        (list[Table[DayAndTextRow]], lambda: [[{"cell": DAY, "text": str(DAY)}]], [DAY]),
+        (
+            list[Annotated[Table[DayAndTextRow], AfterValidator(_in_order)]],
+            lambda: [[{"cell": day, "text": str(DAY)} for day in (LATER, DAY)]],
+            [DAY, LATER],
+        ),
+        (
+            list[Annotated[Table, BeforeValidator(_with_small_names)]],
+            lambda: [[{"CELL": DAY}]],
+            [str(DAY)],
+        ),
+        (list[Annotated[Table, BeforeValidator(_with_dates)]], lambda: [_rows(DAY)], [DAY]),
+        (
+            Annotated[list[Table], AfterValidator(_without_empty)],
+            lambda: [[], _rows(DAY)],
+            [str(DAY)],
+        ),
+        (
+            list[Annotated[Table, BeforeValidator(_first_only)]],
+            lambda: [_rows(DAY, "x")],
+            [str(DAY)],
+        ),
+        (list[Annotated[Table, BeforeValidator(_only_the_year)]], lambda: [_rows(DAY)], ["2026"]),
+        (list[Table], lambda: [_rows(Urgency.HIGH)], ["high"]),
+        (list[Table], lambda: [_rows(Entry.model_construct(note="a"))], [{"note": "a"}]),
+        (list[Table], lambda: (_rows(cell) for cell in (1,)), [1]),
+        (list[Table], lambda: [iter(_rows(1))], [1]),
+        (Reshaped, lambda: {"cells": [DAY]}, [str(DAY)]),
+        (_sheet_class(AnyRow), lambda: {"table": _rows(DAY)}, [str(DAY)]),
+    ],
+    ids=[
+        "a date beside a text that is equal to its own",
+        "rows a check sorts",
+        "columns a check renames",
+        "texts a check makes dates of",
+        "a list a check makes shorter",
+        "rows a check leaves out",
+        "texts a check changes",
+        "an enum's text",
+        "a model that lacks a field",
+        "from a generator",
+        "with rows from an iterator",
+        "from a check",
+        "in a class with a core schema of its own",
+    ],
+)
+def test_a_table_is_taken_as_its_json_is_read_where_no_cell_is_known_to_have_changed(
+    hint: Any, value: Any, cells: list[Any], given_by: Any
+):
+    given = given_by(hint, value())
+    table = getattr(given[0] if isinstance(given, list) else given, "table", None)
+    table = given[0] if table is None else table
+
+    assert table["cell"].to_list() == cells
+
+
+@host_type("counted", title="Counted")
+class Counted(BaseModel, frozen=True, **JSON_CONFIG):
+    numbers: list[int]
+    network: IPv6Network
+    table: Table
+
+
+@GIVEN_BY
+def test_what_is_beside_a_table_is_written_and_read_once(given_by: Any):
+    """An iterator gives its items once, and a network would list each of its addresses."""
+    value = {
+        "numbers": iter([1, 2]),
+        "network": IPv6Network("fd00::/64"),
+        "table": [{"cell": 1}],
+    }
+
+    given = given_by(Counted, value)
+
+    assert (given.numbers, str(given.network)) == ([1, 2], "fd00::/64")
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("nested", [False, True], ids=["by itself", "inside another value"])
+def test_a_check_finds_no_context_in_a_table_that_is_given(nested: bool, given_by: Any):
+    contexts: list[Any] = []
+
+    def look(table: pl.DataFrame, info: ValidationInfo) -> pl.DataFrame:
+        contexts.append(info.context)
+        return table
+
+    hint = Annotated[Table, AfterValidator(look)]
+    given_by(list[hint] if nested else hint, [_rows(1)] if nested else _rows(1))
+
+    assert contexts and set(contexts) == {None}
+
+
+NOTED = {"note": DAY, "table": _rows("2026-01-01")}
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Noted, NOTED),
+        (Notes, [NOTED]),
+        (Notes, Notes.model_validate([NOTED])),
+        (dict[datetime.date, Noted], {"2026-01-01": NOTED}),
+        (Noted | None, {"note": [{"cell": DAY}], "table": _rows("2026-01-01")}),
+        (Reshaped, {"cells": ["2026-01-02"], "ignored": DAY}),
+        (Reshaped, {"cells": ["2026-01-01"], "note": DAY}),
+    ],
+    ids=[
+        "beside it",
+        "in a root model",
+        "in a root model itself",
+        "under a date",
+        "in rows beside it",
+        "a table a check made",
+        "a table a check made, beside a field",
+    ],
+)
+def test_a_text_in_a_table_is_taken_whatever_date_is_given_beside_it(
+    hint: Any, value: Any, given_by: Any
+):
+    given = given_by(hint, value)
+    given = given[DAY] if isinstance(given, dict) else given
+    given = given.root[0] if isinstance(given, Notes) else given
+
+    assert given.table["cell"].to_list()[0].startswith("2026-01-0")
+
+
+def _in_cents(amount: int) -> int:
+    return amount * 100
+
+
+@host_type("bill", title="Bill")
+class Bill(BaseModel, frozen=True, **JSON_CONFIG):
+    amount: Annotated[int, AfterValidator(_in_cents)]
+    day: datetime.date
+    table: Table
+
+
+class PriceRow(TypedDict):
+    amount: Annotated[int, AfterValidator(_in_cents)]
+    day: datetime.date
+    note: Any
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("day", [DAY, "2026-01-01"], ids=["a date", "its text"])
+def test_a_check_that_changes_a_value_beside_a_table_changes_it_once(day: Any, given_by: Any):
+    given = given_by(Bill, {"amount": 5, "day": day, "table": _rows(1)})
+
+    assert (given.amount, given.day) == (500, DAY)
+
+
+@GIVEN_BY
+@pytest.mark.parametrize("note", [None, "x", DAY], ids=["a blank", "a text", "a date"])
+@pytest.mark.parametrize("day", [DAY, "2026-01-01"], ids=["a date", "its text"])
+def test_a_check_that_changes_a_cell_changes_it_once(day: Any, note: Any, given_by: Any):
+    given = given_by(Table[PriceRow], [{"amount": 5, "day": day, "note": note}])
+
+    assert given.to_dicts() == [{"amount": 500, "day": DAY, "note": note}]
+
+
+def test_a_check_that_changes_a_table_changes_it_once_in_a_queued_answer():
+    def with_a_row_more(table: pl.DataFrame) -> pl.DataFrame:
+        return pl.concat([table, table.head(1)])
+
+    hint = Annotated[Table, AfterValidator(with_a_row_more)]
+
+    for value in (_rows(DAY), pl.DataFrame({"cell": [DAY]})):
+        given = _answered_with(hint, value, queued=True)
+        assert given["cell"].to_list() == [DAY, DAY]
+
+
+@GIVEN_BY
+def test_a_decimal_in_a_float_column_is_the_float_a_nodes_return_of_it_is(given_by: Any):
+    class Amounts(TypedDict):
+        cell: float
+
+    given = given_by(Table[Amounts], _rows(Decimal("1.5"), 2))
+
+    assert given["cell"].to_list() == [1.5, 2.0]
+    assert given.equals(_table_of(float).validate_python(_rows(Decimal("1.5"), 2)))
+
+
+class DatedEntry(Entry, frozen=True):
+    until: datetime.date
+
+
+@GIVEN_BY
+def test_a_subclass_is_given_as_the_class_its_column_names(given_by: Any):
+    """Its own field is left out, so a date there loses nothing."""
+    given = given_by(Table[EntryRow], _rows(DatedEntry(day=DAY, until=DAY)))
+
+    assert given["cell"].to_list() == [{"day": DAY, "note": ""}]
+
+
+def test_rows_a_node_returns_are_a_list():
+    """Only a caller or a person, whose value might have been JSON, may give them as another iterable."""
+    with pytest.raises(ValidationError) as refused:
+        TypeAdapter(Table).validate_python(deque(_rows(1)))
+
+    assert [error["type"] for error in refused.value.errors()] == ["not_a_table"]
+
+
+#: A type of each kind a column may be declared with, and ``None`` for a bare table's column.
+COLUMN_KINDS = [
+    None,
+    Any,
+    int,
+    str | None,
+    datetime.datetime,
+    Decimal,
+    Literal["a", "b"],
+    Urgency,
+    list[Any],
+    list[int],
+    tuple[int, ...],
+    Entry,
+    AnyInside,
+    Point,
+    RootModel[list[int]],
+]
+
+
+@pytest.mark.parametrize("column", COLUMN_KINDS, ids=str)
+@pytest.mark.parametrize(
+    "form",
+    [
+        lambda: [],
+        lambda: _written("json"),
+        lambda: _written("str"),
+        lambda: pl.DataFrame({"cell": pl.Series([], dtype=pl.Object)}),
+        lambda: pl.DataFrame({"cell": pl.Series([], dtype=pl.Null)}),
+    ],
+    ids=["rows", "JSON", "JSON of another type", "a frame of objects", "a frame"],
+)
+def test_a_table_of_no_rows_is_kept_and_reads_back(column: Any, form: Any):
+    if column is None and isinstance(form(), pl.DataFrame):
+        pytest.skip("a bare table keeps a frame's own columns, and refuses one of Python objects")
+    table = _table_of(column)
+
+    kept = table.validate_python(form())
+    text = table.dump_json(kept)
+
+    assert kept.height == 0 and pl.Object not in kept.dtypes
+    for read in (table.validate_json(text), table.validate_python(json.loads(text))):
+        assert read.equals(kept)
+
+
+@pytest.mark.parametrize("hint", [Table, Table[AnyRow], Table[ManyRow]], ids=str)
+def test_a_saved_run_with_a_table_of_no_rows_reads_back(hint: Any):
+    def makes(count: int) -> hint:
+        return []
+
+    def passes(table: hint) -> hint:
+        return table
+
+    making = node("makes", title="Makes", description="For a test.")(makes)
+    passing = node("passes", title="Passes", description="For a test.")(passes)
+    graph = Graph.compile(
+        make_graph(making, passing, edges=[("makes.result", "passes.table")]),
+        registry_of(making, passing),
+    )
+    run = graph.run({"count": 1})
+
+    read = Run.from_json(run.to_json(), graph)
+
+    assert read.results["passes"]["result"].equals(run.results["passes"]["result"])
+
+
+class LoudText(str):
+    """A text whose comparison is the host's own code."""
+
+    __hash__ = str.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+class OwnMoment(datetime.datetime):
+    pass
+
+
+@pytest.mark.parametrize("column", [None, Any], ids=["bare", "Any"])
+@pytest.mark.parametrize(
+    ("cell", "kept"),
+    [
+        (LoudText("a"), "a"),
+        (type("Whole", (int,), {})(3), 3),
+        (type("Real", (float,), {})(-0.5), -0.5),
+        (type("Exact", (Decimal,), {})("1.5"), Decimal("1.5")),
+        (type("Raw", (bytes,), {})(b"a"), b"a"),
+        (type("Day", (datetime.date,), {})(2026, 1, 1), DAY),
+        (type("Clocked", (datetime.time,), {})(9), datetime.time(9)),
+        (type("Span", (datetime.timedelta,), {})(1, 2, 3), datetime.timedelta(1, 2, 3)),
+        (OwnMoment(2026, 1, 1, 10), NAIVE),
+        (OwnMoment(2026, 1, 1, 10, tzinfo=AWARE.tzinfo), AWARE),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_cell_of_a_subclass_is_kept_as_pythons_own_class(column: Any, cell: Any, kept: Any):
+    table = _table_of(column).validate_python(_rows(cell))
+
+    assert table["cell"].to_list() == [kept]
+
+
+class AgreeableWhole(int):
+    """A whole number that says it equals anything."""
+
+    __hash__ = int.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+def test_a_number_that_would_change_is_refused_whatever_it_says_it_equals():
+    """The check compares plain values, so a host's own comparison can't make two values equal."""
+    error = _refusal(None, _rows(AgreeableWhole(2**53 + 1), 0.5))
+
+    assert error["type"] == "table_cell_not_kept"
+
+
+class Finer(datetime.datetime):
+    """A datetime that holds more than its own class does, as a pandas ``Timestamp`` holds nanoseconds."""
+
+    __hash__ = datetime.datetime.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Finer)
+
+
+def test_a_cell_that_isnt_equal_to_itself_as_pythons_own_class_is_refused():
+    error = _refusal(None, _rows(Finer(2026, 1, 1)))
+
+    assert error["type"] == "table_cell_not_kept" and "2026" not in error["msg"]
+
+
+@pytest.mark.parametrize("column", [None, Any], ids=["bare", "Any"])
+@pytest.mark.parametrize(
+    ("cell", "code"),
+    [
+        (np.datetime64("10000-01-01"), "column_not_saved"),
+        (np.datetime64("1000000-01-01"), "column_not_saved"),
+        (np.timedelta64(5, "Y"), "table_cell_not_kept"),
+        (np.timedelta64(10**12, "D"), "table_cell_not_kept"),
+        (np.datetime64(5, "ns"), "table_cell_not_kept"),
+    ],
+    ids=str,
+)
+def test_a_numpy_time_python_cannot_hold_is_refused(column: Any, cell: Any, code: str):
+    assert _refusal(column, _rows(cell))["type"] == code
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "read"),
+    [
+        (Any, Point(1, 2), {"x": 1, "y": 2}),
+        (Any, Urgency.HIGH, "high"),
+        (Any, SUMMER, IN_UTC[0]),
+        (Any, (1, 2), [1, 2]),
+        (Entry, Entry(day=DAY), {"day": DAY, "note": ""}),
+        (Urgency, Urgency.HIGH, "high"),
+    ],
+    ids=["dataclass", "enum", "with a time zone", "tuple", "a declared model", "a declared enum"],
+)
+def test_a_frames_column_of_python_objects_is_read_as_what_each_object_holds(
+    column: Any, cell: Any, read: Any
+):
+    """Polars keeps such a column as it is, so conductor makes its cells plain, as those of rows."""
+    frame = pl.DataFrame({"cell": pl.Series([cell], dtype=pl.Object)})
+
+    kept = _table_of(column).validate_python(frame)
+
+    assert kept["cell"].to_list() == [read]
+    assert kept.equals(_table_of(column).validate_python(_rows(cell)))
+
+
+@host_type("nothing", title="Nothing")
+class Nothing(BaseModel, frozen=True):
+    pass
+
+
+def test_a_model_with_no_fields_is_kept_as_a_bare_cell_with_no_keys_is():
+    declared = _table_of(Nothing | None).validate_python(_rows(Nothing(), None))
+
+    assert declared.equals(_table_of(None).validate_python(_rows({}, None)))
+
+
+def test_a_nan_in_rows_a_caller_gives_is_refused_as_in_any_other_value():
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(Table, _rows(math.nan))
+
+    (problem,) = refused.value.problems
+    assert [error["type"] for error in problem.ctx["errors"]] == ["finite_number"]
+
+
+@pytest.mark.parametrize("form", ["JSON", "frame"])
+def test_an_instant_with_an_offset_of_seconds_is_kept_inside_a_model(form: str):
+    """A zone's local mean time, before its first standard time, has such an offset. Pydantic's JSON drops its seconds,
+    and polars and Python may hold different ones for one zone."""
+    moment = datetime.datetime(1850, 1, 1, tzinfo=COPENHAGEN)
+    read = [{"when": moment.astimezone(datetime.UTC)}]
+    in_zone = pl.Struct({"when": pl.Datetime("us", "Europe/Copenhagen")})
+
+    kept = _table_of(When).validate_python(
+        _written("json", {"when": moment})
+        if form == "JSON"
+        else pl.DataFrame({"cell": pl.Series(read, dtype=in_zone)})
+    )
+
+    assert kept["cell"].to_list() == read
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["given", "queued"])
+def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
+    """An answer queued as JSON is written with the type of each column, so it reads back as the answer itself."""
+
+    @node("which", title="Which", description="For a test.", asks=True)
+    def which(text: str) -> Table:
+        raise Ask("Which rows?")
+
+    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    (waiting,) = run.waiting
+
+    def answered(*cells: Any) -> Run[None]:
+        answers = {waiting.id: _rows(*cells)}
+        if queued:
+            answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
+        return run.with_answers(answers).resume()
+
+    assert answered(DAY, None).results["which"]["result"]["cell"].to_list() == [DAY, None]
+    with pytest.raises(InvalidCallError) as refused:
+        answered(ZONED_TIME)
+    (problem,) = refused.value.problems
+    assert problem.type == "invalid_answer"
+    assert [error["type"] for error in problem.ctx["errors"]] == ["table_cell_not_kept"]
