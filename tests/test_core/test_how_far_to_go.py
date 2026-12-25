@@ -31,7 +31,6 @@ from conductor import (
     Policy,
     Run,
     Series,
-    host_type,
     make_graph,
     node,
     subgraph,
@@ -347,7 +346,6 @@ def test_random_presses_call_only_what_is_needed_and_what_changed(seed: int) -> 
 # -- branches, loops and subgraphs --------------------------------------------------------------------------------
 
 
-@host_type("way", title="Way")
 @dataclass(frozen=True)
 class Way:
     left: str = SKIPPED
