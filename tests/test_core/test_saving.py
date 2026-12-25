@@ -551,6 +551,12 @@ def test_a_table_with_no_row_type_keeps_its_list_struct_time_and_decimal_columns
             ),
             pl.Struct({"n": pl.Int64, "tag": pl.String}),
         ),
+        (
+            pl.Series([dt.datetime(2026, 7, 1)], dtype=pl.Datetime("ms")).dt.replace_time_zone(
+                "Europe/Copenhagen"
+            ),
+            pl.Datetime("us", "UTC"),
+        ),
     ],
 )
 def test_a_returned_table_column_is_kept_as_the_type_a_saved_run_reads_it_back_as_when_no_cell_changes(
@@ -580,10 +586,6 @@ def test_a_returned_table_column_is_kept_as_the_type_a_saved_run_reads_it_back_a
 @pytest.mark.parametrize(
     ("column", "saved_as"),
     [
-        (
-            pl.Series([dt.datetime(2026, 1, 1)]).dt.replace_time_zone("Europe/Copenhagen"),
-            "Datetime(time_unit='us', time_zone='UTC')",
-        ),
         (pl.Series([[dt.date(2026, 1, 1)]]), "List(String)"),
         (pl.Series([[Decimal("1.5")]], dtype=pl.List(pl.Decimal(10, 1))), "List(String)"),
         (
@@ -715,34 +717,20 @@ def test_a_frame_given_as_a_graph_input_is_kept_as_a_saved_run_reads_it_back():
     assert run.results["rows"]["result"].schema == {"a": pl.Int64}
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run(
-            {
-                "table": pl.DataFrame(
-                    {
-                        "a": pl.Series([dt.datetime(2026, 1, 1)]).dt.replace_time_zone(
-                            "Europe/Copenhagen"
-                        )
-                    }
-                )
-            }
-        )
+        graph.run({"table": pl.DataFrame({"a": [[dt.date(2026, 1, 1)]]})})
     (problem,) = refused.value.problems
-    assert (
-        problem.type == "invalid_input"
-        and "column 'a' is Datetime(time_unit='us', time_zone='Europe/Copenhagen')" in problem.msg
-    )
+    assert problem.type == "invalid_input" and "column 'a' is List(Date)" in problem.msg
 
 
 @pytest.mark.parametrize(
     ("records", "read"),
     [
         ([{"a": 1}, {"a": 2.5}], {"a": [1.0, 2.5]}),
-        ([{"a": 1}, {"a": "x"}], {"a": ["1", "x"]}),
         ([{"a": [1]}, {"a": [1.5]}], {"a": [[1.0], [1.5]]}),
-        ([{"a": {"x": 1}}, {"a": {"y": 2}}], {"a": [{"x": 1, "y": None}, {"x": None, "y": 2}]}),
+        ([{"a": 1}, {"b": "x"}], {"a": [1, None], "b": [None, "x"]}),
     ],
 )
-def test_rows_given_for_a_table_are_read_as_polars_reads_rows_one_type_per_column(
+def test_rows_given_for_a_table_get_one_type_per_column_and_a_blank_for_a_key_left_out(
     records: list[dict[str, Any]], read: dict[str, Any]
 ):
     @node("rows", title="Rows", description="For a test.")
@@ -778,25 +766,23 @@ def test_a_nested_column_whose_first_cells_have_less_in_them_is_loaded_back_unch
     assert read_back.schema == {"a": column.dtype} and read_back["a"].to_list() == column.to_list()
 
 
-@pytest.mark.parametrize(
-    ("values", "read"),
-    [
-        ([[1], [1.5]], [[1.0], [1.5]]),
-        ([{"x": 1}, {"y": 2}], [{"x": 1, "y": None}, {"x": None, "y": 2}]),
-    ],
-)
-def test_a_json_column_of_a_table_given_as_json_takes_a_type_that_fits_every_cell(
-    values: list[Any], read: list[Any]
-):
+def test_a_json_column_of_a_table_given_as_json_takes_a_type_that_keeps_every_cell_equal():
     @node("rows", title="Rows", description="For a test.")
     def rows(table: Table) -> Table:
         return table
 
-    run = Graph.compile(make_graph(rows), registry_of(rows)).run(
-        {"table": {"columns": [{"name": "a", "type": "json", "values": values}]}}
-    )
+    graph = Graph.compile(make_graph(rows), registry_of(rows))
 
-    assert run.results["rows"]["result"]["a"].to_list() == read
+    def given(*values: Any) -> Any:
+        return {"table": {"columns": [{"name": "a", "type": "json", "values": list(values)}]}}
+
+    assert graph.run(given([1], [1.5])).results["rows"]["result"]["a"].to_list() == [[1.0], [1.5]]
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run(given({"x": 1}, {"y": 2}))
+    (problem,) = refused.value.problems
+    assert (
+        problem.type == "invalid_input" and "two objects in it have different keys" in problem.msg
+    )
 
 
 @pytest.mark.parametrize(
@@ -807,14 +793,8 @@ def test_a_json_column_of_a_table_given_as_json_takes_a_type_that_fits_every_cel
             "column 'a' has a time finer than a microsecond",
         ),
         (
-            pl.DataFrame(
-                {
-                    "a": pl.Series([dt.datetime(2026, 1, 1)]).dt.replace_time_zone(
-                        "Europe/Copenhagen"
-                    )
-                }
-            ),
-            "column 'a' is Datetime(time_unit='us', time_zone='Europe/Copenhagen')",
+            pl.DataFrame({"a": [[dt.date(2026, 1, 1)]]}),
+            "column 'a' is List(Date)",
         ),
     ],
 )
