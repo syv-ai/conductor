@@ -36,6 +36,8 @@ from conductor import (
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
+    Discriminator,
     Field,
     RootModel,
     TypeAdapter,
@@ -1176,12 +1178,12 @@ class DayBook(BaseModel, frozen=True, **JSON_CONFIG):
     table: Table[DayRow]
 
 
-Book = Annotated[AnyBook | DayBook, Field(discriminator="kind")]
+Book = Annotated[AnyBook | DayBook, Discriminator("kind")]
 
 
 @host_type("day-tables", title="Day tables")
-class RootOfTables(RootModel[list[Table[DayRow]]], frozen=True):
-    pass
+class RootOfTables(RootModel[list[Table[DayRow]]]):
+    model_config = ConfigDict(**JSON_CONFIG, frozen=True)
 
 
 def _sheet_class(row: Any) -> Any:
