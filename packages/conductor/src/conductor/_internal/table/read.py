@@ -643,7 +643,7 @@ def _by_row(error: ValidationError, columns: list[str]) -> ValidationError:
         for fault in error.errors()
         for column, row, *rest in [fault["loc"]]
     ]
-    faults.sort(key=lambda fault: (fault["loc"][0], columns.index(fault["loc"][1])))
+    faults.sort(key=lambda fault: (fault["loc"][0], columns.index(str(fault["loc"][1]))))
     return ValidationError.from_exception_data(error.title, faults)
 
 
