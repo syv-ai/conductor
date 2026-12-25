@@ -301,17 +301,21 @@ The worker's own codes are in `SERVING_PROBLEMS`:
 If you show people your own text for each code, one test keeps your translations complete when a code is added:
 
 ```python
+import conductor_nodes
 from conductor import PROBLEMS
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
 
 def test_every_code_is_translated(translations: dict[str, str]) -> None:
-    assert PROBLEMS.codes | SERVING_PROBLEMS.codes <= translations.keys()
+    codes = PROBLEMS.codes | SERVING_PROBLEMS.codes | conductor_nodes.PROBLEMS.codes
+    assert codes <= translations.keys()
 ```
+
+Leave out `conductor_nodes` if you don't use the ready-made nodes.
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -383,7 +387,7 @@ While a worker resumes `max_runs` runs, its sweep takes no more, and neither doe
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
-**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one. Stop every 2.x process that reads or writes it, your own that read `outcome` included, before the first 3.0 worker starts. 3.0 keeps a run's progress in `state`, where 2.x looks for it in `outcome`. So on a row 3.0 wrote, every read by 2.x raises a pydantic `ValidationError`. A cancel sent through 2.x raises it too, and so does an answer or a decline to a running run, each after it is written, so the caller hears an error for a reply that landed. Going back to 2.x fails the same way for each row 3.0 wrote. The other way round works: 3.0 reads the rows 2.x saved, a waiting run takes its answer, and only its `progress` is null until its next checkpoint, stop or answer.
+**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
@@ -682,6 +686,17 @@ def read_ticket(path: str, run_id: str) -> RunView:
     if row is None:
         raise LookupError(run_id)  # yours: your 404
     return RunView.of_row(row)
+```
+
+A list of runs needn't load each run's `graph` and `run`, which can be megabytes. The view is made from `id`, `metadata`, `state`, `outcome` and `lease_until` alone, so select an empty text for those two:
+
+```python
+def list_tickets(path: str, user: str) -> list[RunView]:
+    """The user's runs, each with its status, what waits in it and its progress."""
+    columns = "id, '', metadata, '', status, state, outcome, rev, owner, lease_until"  # no graph and no run
+    with closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute(f"SELECT {columns} FROM runs WHERE requested_by = ?", (user,)).fetchall()
+    return [RunView.of_row(StoredRun(*row)) for row in rows]
 ```
 
 Your queries can name the statuses by conductor's three groups of `RunStatus`, so none of them restates which status is which: `RUN_GOING_ON`, a run that hasn't ended; `RUN_ENDED_EARLY`, a run a `resume` goes on from; and `RUN_ENDED_FOR_GOOD`, a run nothing resumes, whose `run` you may move to other storage. `python -m conductor.about serving-runs` says which statuses a stored run can have. Each group is a tuple of statuses, so it binds as the parameters of an `IN`:

@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from types import MethodType
 from typing import Generic, Protocol, TypedDict
 
 from conductor import InvalidCallError, RunStatus
@@ -396,6 +397,43 @@ async def guarded[T](method: str, answer: Awaitable[T]) -> T:
         raise StoreFailedError(method, error) from error
 
 
+def can_be_called_with(function: object, *arguments: object) -> bool:
+    """Whether a host's ``function`` can be called with ``arguments``, by position, as its signature says.
+
+    One whose signature Python can't read may take them, so the answer is yes. A wrapper made with ``functools.wraps``
+    is judged by its own parameters when it names them, since those are what it is called with. One that takes
+    ``*args`` alone hands them on, as a retry does, so it is judged by what it wraps, and so is a
+    ``functools.lru_cache``.
+
+    It is internal to this package. The worker asks it once, before it uses what a host gave it.
+
+    Args:
+        function: What the host gave. Anything that can't be called takes no arguments.
+        arguments: What it would be called with. Only their number counts.
+    """
+    if not callable(function):
+        return False
+    try:
+        signature = inspect.signature(function, follow_wrapped=False)
+    except (TypeError, ValueError):
+        names_its_own = False
+    else:
+        try:
+            signature.bind(*arguments)
+        except TypeError:
+            return False
+        names_its_own = any(
+            parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+            for parameter in signature.parameters.values()
+        )
+    wrapped = getattr(function, "__wrapped__", None)
+    if names_its_own or wrapped is None:
+        return True
+    # a method's wrapper hands on the object it is called on too
+    owner = (function.__self__,) if isinstance(function, MethodType) else ()
+    return can_be_called_with(wrapped, *owner, *arguments)
+
+
 def refuse_an_update_without_an_event(store: RunStore) -> None:
     """Refuse a store whose ``update`` can't be given ``event`` as its fourth argument.
 
@@ -405,14 +443,12 @@ def refuse_an_update_without_an_event(store: RunStore) -> None:
     Raises:
         TypeError: The store's ``update`` can't be given ``event`` as its fourth argument.
     """
-    try:
-        inspect.signature(store.update).bind("run_id", 0, {}, None)
-    except TypeError:
+    if not can_be_called_with(store.update, "run_id", 0, {}, None):
         raise TypeError(
             f"{type(store).__name__}.update can't be given an event as its fourth argument; add the parameter "
             "`event: str | None = None` after changes, not keyword-only, and "
             "when it is given, append it as add_event does, in the same statement or transaction as the write"
-        ) from None
+        )
 
 
 class GuardedStore(Generic[M]):

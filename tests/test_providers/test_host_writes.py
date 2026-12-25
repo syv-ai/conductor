@@ -950,6 +950,28 @@ async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_do
     assert page.read_ticket(path, held).admitted
     assert sorted(page.open_tickets(path, "ben")) == sorted([held, admitted])
     assert page.open_tickets(path, "anna") == [waiting]
+    listed = {view.id: view for view in page.list_tickets(path, "ben")}
+    assert listed == {
+        run_id: await worker.read(run_id, allows=EVERY_RUN) for run_id in (held, admitted)
+    }
+
+
+async def test_a_view_is_made_from_five_columns_so_a_list_of_runs_loads_no_run() -> None:
+    """``graph`` and ``run`` can be megabytes, and a host that lists many runs leaves them out of its query."""
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    waiting = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+    for start in (True, False):  # free for any worker, and held
+        await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=start)
+    cancelled = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
+    await worker.cancel(cancelled.id, allows=EVERY_RUN)
+
+    assert RunView.of_row(store.rows[waiting]).waiting
+    for row in store.rows.values():
+        columns = dataclasses.replace(row, graph="", run="", status="running", rev=0, owner=None)
+        assert RunView.of_row(columns) == RunView.of_row(row)
 
 
 def _admit_every_running(path: str) -> int:
