@@ -21,8 +21,9 @@ name you list in ``columns`` or ``constant_columns`` adds an input with that nam
 import typing
 from typing import Any, TypedDict
 
-import polars as pl
 from conductor import NodeError, NodeRegistry, Policy, ProblemCatalogue, Series, Table, type_fields
+
+from conductor_nodes._cells import table_of
 
 registry = NodeRegistry(category="table")
 
@@ -162,6 +163,9 @@ def collect(
     ``constant_columns`` it is one value. A column wired from a value returned once, the same for every row, goes
     in ``constant_columns``: under ``columns`` it is ``type_mismatch_series_given_one_value`` when the graph is compiled.
 
+    Each new cell keeps its value. ``[1, 2.5]`` becomes ``[1.0, 2.5]``, but a column a table can't keep, such as
+    ``[1, "x"]``, fails the call with ``invalid_output``. ``series-collect`` gives such values as a list instead.
+
     Raises:
         NodeError: ``column_taken`` if a new column has the name of a column the rows already have.
             ``columns_not_aligned`` if a column in ``columns`` doesn't have one value for each row.
@@ -173,8 +177,6 @@ def collect(
             raise NodeError.from_problem(
                 columns_not_aligned(column=name, rows=rows.height, values=count)
             )
-    per_row = [pl.Series(name, values[name], strict=False) for name in columns]
-    constant = [
-        pl.Series(name, [values[name]] * rows.height, strict=False) for name in constant_columns
-    ]
-    return {"result": rows.with_columns(*per_row, *constant)}
+    per_row = {name: values[name] for name in columns}
+    constant = {name: [values[name]] * rows.height for name in constant_columns}
+    return {"result": table_of({**rows.to_dict(), **per_row, **constant})}

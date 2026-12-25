@@ -16,9 +16,12 @@ back a list. ``series-stack`` ends a loop whose nodes return a table for each it
 """
 
 import typing
+from typing import Any
 
 import polars as pl
 from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table
+
+from conductor_nodes._cells import table_of
 
 registry = NodeRegistry(category="series")
 
@@ -71,6 +74,32 @@ def collect[T](values: Series[T]) -> Series[T]:
 def stack[R](tables: Series[Table[R]]) -> Table[R]:
     """Puts the tables of every item into one table, one under the other, in the order of the items.
 
+    Each cell keeps its value. A column that is ``[1]`` in one table and ``[2.5]`` in another becomes ``[1.0, 2.5]``.
+    One that is ``[1]`` and ``["x"]`` has no type a table can keep it as, and fails the call with ``invalid_output``.
+
     With no tables at all, it returns an empty table with no columns.
     """
-    return pl.concat(tables, how="vertical_relaxed") if tables else pl.DataFrame()
+    if not tables:
+        return pl.DataFrame()
+    names = tables[0].columns
+    if any(table.columns != names for table in tables):
+        # polars refuses tables of different columns, and logs which they are
+        return pl.concat(tables, how="vertical_relaxed")
+    return typing.cast(
+        "Table[R]",
+        table_of({name: _joined([table[name] for table in tables]) for name in names}),
+    )
+
+
+def _joined(parts: list[pl.Series]) -> pl.Series | list[Any]:
+    """Joins the parts of one column, one from each table.
+
+    Parts of one polars type are joined by polars, also beside parts of only ``None``, which have no type (``Null``).
+    Parts of several types are given as their cells. Polars would change a cell to join them: under a column of one
+    decimal place, ``pl.concat`` makes ``Decimal("1.25")`` ``Decimal("1.2")``.
+    """
+    dtypes = {part.dtype for part in parts} - {pl.Null}
+    if len(dtypes) > 1:
+        return [cell for part in parts for cell in part.to_list()]
+    dtype = dtypes.pop() if dtypes else pl.Null
+    return pl.concat([part.cast(dtype) for part in parts])

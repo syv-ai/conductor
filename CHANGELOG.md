@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`table-collect` and `series-stack` keep every cell's value, or refuse the column (fix, provisional).** In `syv-conductor-nodes` they changed cells before conductor's rule for a table's cells saw them: `[{"a": 1}, 5]` became `[{"a": 1}, None]`, `[1, "x"]` became `["1", "x"]`, `[True, 1]` became `[1, 1]`, `2**53 + 1` beside `0.5` lost its last digit, `Decimal("0.1")` beside `0.5` became a float, a date beside a datetime became a datetime, a text beside bytes became bytes, a `timedelta` stacked over a number became a number, and objects of different keys got each other's keys. Now the call fails with `invalid_output`, with `table_cell_not_kept` in `ctx.errors` and the column's name. A graph that relied on it gives the column one type in the node before, or collects the values as a list with `series-collect`. Cells that stay equal are kept as before, such as `1` beside `2.5`. Some columns that failed the call are now kept, such as an enum or a model beside `None`, and times in different zones. In `series-stack`, a table with no cells in a column no longer decides its type: a text column with no rows over `[1]` gives `[1]`, where it gave `["1"]`.
+
 ## [3.0.0]
 
 [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
