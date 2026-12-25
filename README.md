@@ -164,7 +164,7 @@ for problem in unfinished.problems:
 # ('mail',) unknown_node
 ```
 
-Each problem also has a `msg` for a person and a `ctx` with the details. To show it in another language, translate by `type` and fill your sentence from `ctx`, a list as its items joined by commas (`python -m conductor.about problem-and-error-codes` gives the whole rule).
+Each problem also has a `msg` for a person and a `ctx` with the details. To show it in another language, translate by `type` and fill your sentence from `ctx`, a list as its items joined by commas (`python -m conductor.about problem-and-error-codes` gives the whole rule, and says when to show `msg` as it is).
 
 Compiling only raises `InvalidCallError` when the JSON isn't a graph record at all, such as a misspelled key.
 
