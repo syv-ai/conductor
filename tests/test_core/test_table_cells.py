@@ -44,6 +44,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic_core import core_schema
 
 from .nodes import registry_of
 
@@ -1158,6 +1159,49 @@ class Quote:
     table: Table
 
 
+type Tables = list[Table]
+type DayTables = list[Table[DayRow]]
+type Books = dict[str, Tables]
+
+
+@host_type("any-book", title="Any book")
+class AnyBook(BaseModel, frozen=True, **JSON_CONFIG):
+    kind: Literal["any"]
+    table: Table
+
+
+@host_type("day-book", title="Day book")
+class DayBook(BaseModel, frozen=True, **JSON_CONFIG):
+    kind: Literal["day"]
+    table: Table[DayRow]
+
+
+Book = Annotated[AnyBook | DayBook, Field(discriminator="kind")]
+
+
+@host_type("day-tables", title="Day tables")
+class RootOfTables(RootModel[list[Table[DayRow]]], frozen=True):
+    pass
+
+
+def _sheet_class(row: Any) -> Any:
+    """A class of a host's with a core schema of its own, which keeps the table it was given."""
+
+    @host_type("sheet", title="Sheet")
+    class Sheet:
+        __slots__ = ("table",)
+
+        def __init__(self, table: pl.DataFrame) -> None:
+            self.table = table
+
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            read = handler(TypedDict("Fields", {"table": Table[row]}))
+            return core_schema.no_info_after_validator_function(lambda it: cls(it["table"]), read)
+
+    return Sheet
+
+
 def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
     """What a run keeps as the output of ``hint`` that a person answers with ``value``."""
 
@@ -1211,7 +1255,12 @@ GIVEN_BY = pytest.mark.parametrize(
         (Quote, lambda: {"name": "a", "table": _rows(DAY)}),
         (Quote, lambda: Quote("a", _rows(DAY))),
         (list[Quote | None], lambda: [None, Quote("a", _rows(DAY))]),
+        (Tables, lambda: [_rows(DAY)]),
+        (Books, lambda: {"a": [_rows(DAY)]}),
+        (Book, lambda: {"kind": "any", "table": _rows(DAY)}),
+        (_sheet_class(AnyRow), lambda: {"table": _rows(DAY)}),
         (Reshaped, lambda: {"cells": [DAY]}),
+        (Reshaped, lambda: {"cells": iter([1])}),
         (Table, lambda: _rows({1: "a"})),
         (Table, lambda: [{1: "a"}]),
         (Table, lambda: {"columns": iter([])}),
@@ -1239,7 +1288,12 @@ GIVEN_BY = pytest.mark.parametrize(
         "in a dataclass's fields",
         "in a dataclass",
         "in a list of dataclasses",
+        "in a type alias",
+        "in a type alias in another",
+        "in a union with a member that names the date",
+        "in a class with a core schema of its own",
         "in a model that reshapes its input",
+        "from an iterator in a model that reshapes its input",
         "an object with a whole number as a key",
         "a row with a whole number as a key",
         "columns that are no list",
@@ -1270,6 +1324,10 @@ def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
         (Table[DayRow], lambda: _rows(DAY)),
         (Table[DayRow], lambda: _rows("2026-01-01")),
         (dict[str, Table[DayRow]], lambda: {"a": _rows(DAY)}),
+        (DayTables, lambda: [_rows(DAY)]),
+        (RootOfTables, lambda: [_rows(DAY)]),
+        (Book, lambda: {"kind": "day", "table": _rows(DAY)}),
+        (_sheet_class(DayRow), lambda: {"table": _rows(DAY)}),
         (Report, lambda: Report(table=_rows(DAY))),
         (Table, lambda: _written("date", DAY)),
         (Table, lambda: _written("json", DAY)),
@@ -1285,6 +1343,10 @@ def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
         "a column of dates",
         "its JSON",
         "a column of dates, in a dict",
+        "in a type alias",
+        "in a root model given as a list",
+        "in a union with a member that names no type",
+        "in a class with a core schema of its own",
         "in a model",
         "a table's JSON",
         "a table's JSON of no named type",
@@ -1300,7 +1362,10 @@ def test_a_date_in_a_table_a_caller_or_a_person_gives_stays_a_date(
     hint: Any, value: Any, given_by: Any
 ):
     given = given_by(hint, value())
-    table = given["a"] if isinstance(given, dict) else getattr(given, "table", given)
+    given = given.root if isinstance(given, RootModel) else given
+    given = given["a"] if isinstance(given, dict) else given
+    given = given[0] if isinstance(given, list) else given
+    table = getattr(given, "table", given)
 
     assert table["cell"].to_list() == [DAY]
 
@@ -1377,6 +1442,26 @@ def test_a_dataclass_with_a_table_is_given_as_itself_or_as_its_fields(
 
     assert (type(given), given.name) == (Quote, "a")
     assert given.table["cell"].to_list() == [1]
+
+
+@GIVEN_BY
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Noted, {"note": DAY, "table": _rows("2026-01-01")}),
+        (Noted | None, {"note": [{"cell": DAY}], "table": _rows("2026-01-01")}),
+        (Reshaped, {"cells": ["2026-01-02"], "ignored": DAY}),
+        (dict[datetime.date, Table], {DAY: _rows("2026-01-01")}),
+    ],
+    ids=["beside it", "in rows beside it", "a table a check made", "as its key"],
+)
+def test_a_text_in_a_table_is_taken_whatever_date_is_given_beside_it(
+    hint: Any, value: Any, given_by: Any
+):
+    given = given_by(hint, value)
+    table = given[DAY] if isinstance(given, dict) else given.table
+
+    assert table["cell"].to_list()[0].startswith("2026-01-0")
 
 
 def _in_cents(amount: int) -> int:

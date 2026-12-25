@@ -24,18 +24,15 @@ rules as a value the node returns, since the answer stands in for that value.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, cast
 
-import polars as pl
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreSchema,
     InitErrorDetails,
     PydanticCustomError,
-    PydanticSerializationError,
     SchemaValidator,
     core_schema,
 )
@@ -48,7 +45,6 @@ from conductor._internal.base import (
     Loc,
     Validator,
     is_json_data,
-    json_text,
     validate_as_json,
 )
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
@@ -68,9 +64,7 @@ from conductor._internal.types import (
     Type,
     TypeRefusal,
     check_one_of,
-    check_tables_inside,
     choices_schema,
-    json_by_its_class,
     pick_texts,
     read_as_argument,
     read_as_output,
@@ -535,25 +529,20 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
         A date in a table is text in JSON, and the run couldn't tell it from a text. So a table is read here as the run
         will read it, to be refused as the run would refuse it. What was read is let go, and the table is written as it
         was given, with the type of each column (``Type.given_as_json``). So a check of the host's that changes a value
-        changes it once, where the run reads the answer. A table inside another value is written with it, and is read
-        here only if a cell of it wouldn't survive that.
+        changes it once, where the run reads the answer. A table inside another value is written with it.
 
         Raises:
             InvalidCallError: Every fault of the answer, at its question.
         """
         # rows from an iterator can be read only once, and are read twice here
         tables = {
-            name: list(value) if isinstance(value, Iterator) else value
+            name: list(value)
+            if isinstance(value, Iterator) and port.whole.row is not None
+            else value
             for name, port in outputs.items()
-            if port.whole.row is not None
-            and name in given
-            and not is_json_data(value := given[name])
+            if port.whole.holds_a_table and name in given and not is_json_data(value := given[name])
         }
-        if not tables and not any(
-            _refuses_a_table(outputs[name].whole, value)
-            for name, value in given.items()
-            if name in outputs
-        ):
+        if not tables:
             return {}
         written: dict[str, Any] = {}
         faults: list[InitErrorDetails] = []
@@ -577,29 +566,6 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
                 self._waiting_id,
             )
         return written
-
-
-def _refuses_a_table(value_type: Type, value: Any) -> bool:
-    """Whether the run may refuse ``value`` for a table inside it: for a cell its JSON would make another value
-    (``check_tables_inside``), or for a frame, which only the JSON of a model that holds it may write."""
-    if not value_type.holds_a_table or is_json_data(value):
-        return False
-    try:
-        check_tables_inside(value_type, value)
-    except ValidationError:
-        return True
-    frames = []
-
-    def written(part: Any) -> Any:
-        if not isinstance(part, pl.DataFrame):
-            return json_by_its_class(part)
-        frames.append(part)
-        return None
-
-    # a value with no JSON form is refused with the whole answer
-    with contextlib.suppress(PydanticSerializationError):
-        json_text(value, fallback=written)
-    return bool(frames)
 
 
 #: The type of a host's reason, for a decline or a cancel: a ``str``, or ``None``.

@@ -26,18 +26,16 @@ table inside another value goes through JSON with it, and is refused if a cell o
 
 from __future__ import annotations
 
-import itertools
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Any, Final, get_args, get_origin, get_type_hints
+from typing import Any, Final
 
 import polars as pl
-from pydantic import RootModel, ValidationError
+from pydantic import ValidationError
 from pydantic_core import PydanticCustomError, PydanticSerializationError, SchemaValidator
 
 from conductor._internal.base import (
     READ_BY_NAME,
-    Loc,
     finite_json_text,
     holds_a_set,
     is_json_data,
@@ -45,6 +43,7 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import no_json_form, set_has_no_order
 
+from .tables_inside import TablesRead, check_tables_inside
 from .type import Type, json_by_its_class
 
 #: The pydantic context of a value a caller or a person gives in Python and that is read as it is. A table reads its
@@ -83,14 +82,11 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
     """
     title = value_type.id
     if not _is_read_as_it_is(value_type, value):
-        read = read_entering_value(validator, value, title=title)
-        # a table of no rows has no cell to lose
-        if (
-            value_type.holds_a_table
-            and not is_json_data(value)
-            and any(isinstance(part, pl.DataFrame) and part.height for part in value_parts(read))
-        ):
-            check_tables_inside(value_type, value)
+        if not value_type.holds_a_table or is_json_data(value):
+            return read_entering_value(validator, value, title=title)
+        tables = TablesRead()
+        read = read_entering_value(validator, value, title=title, context=tables)
+        check_tables_inside(title, value, read, tables)
         return read
     read = _checked(
         title,
@@ -111,101 +107,9 @@ def _is_read_as_it_is(value_type: Type, value: Any) -> bool:
     return value_type.row is not None and not (isinstance(value, Mapping) and is_json_data(value))
 
 
-def check_tables_inside(value_type: Type, value: Any) -> None:
-    """Refuses ``value``, which its type takes, if a table inside it has a cell its JSON makes another value
-    (``Type.check_given``). A value for a type with no table in it is never refused.
-
-    Raises:
-        ValidationError: ``table_cell_not_kept`` at the first such table, or ``no_json_form`` for an iterator, which can
-            be read only once.
-    """
-    if (found := _table_refused(value_type, value)) is not None:
-        loc, refusal = found
-        raise ValidationError.from_exception_data(
-            value_type.id, [{"type": refusal, "loc": loc, "input": value}]
-        )
-
-
-def _table_refused(value_type: Type, value: Any) -> tuple[Loc, PydanticCustomError] | None:
-    """Returns the first table inside ``value`` that ``check_given`` refuses, by its place, with the refusal.
-
-    It goes where the type says a table is, and looks at nothing else. Of a union it is refused only if each member with
-    a table in it refuses it, since which one reads the value isn't known yet.
-    """
-    if not value_type.holds_a_table or is_json_data(value):
-        return None
-    if isinstance(value, Iterator):
-        return (), no_json_form(
-            "the rows of a table inside another value can't come from an iterator: give a list of them"
-        )
-    if value_type.row is not None:
-        try:
-            value_type.check_given(value)
-        except PydanticCustomError as refusal:
-            return (), refusal
-        return None
-    if len(value_type.options) > 1:
-        members = [
-            member for option in value_type.options if (member := Type(option)).holds_a_table
-        ]
-        refused = [_table_refused(member, value) for member in members]
-        return refused[0] if all(refused) else None
-    if (hidden := _table_not_found(value_type, value)) is not None:
-        return (), hidden
-    for step, part_type, part in _parts_by_type(value_type, value):
-        if (found := _table_refused(part_type, part)) is not None:
-            return (step, *found[0]), found[1]
-    return None
-
-
-def _table_not_found(value_type: Type, value: Any) -> PydanticCustomError | None:
-    """Returns the refusal of ``value`` if none of its type's fields with a table in them is there, and something JSON
-    would change is where the type has no field. A check of the host's may make the table of that."""
-    tables = [name for name, field in value_type.fields.items() if Type(field).holds_a_table]
-    if isinstance(value, Mapping):
-        absent = [name for name in tables if name not in value]
-        outside: Any = {key: part for key, part in value.items() if key not in value_type.fields}
-    else:
-        absent, outside = [name for name in tables if not hasattr(value, name)], value
-    if not tables or absent != tables or is_json_data(outside):
-        return None
-    return no_json_form(
-        f"it has no '{tables[0]}', which is or has a table, and it holds a value JSON has no kind for where its type"
-        " has no field, such as a date: give that value as text"
-    )
-
-
-def _parts_by_type(value_type: Type, value: Any) -> Iterator[tuple[int | str, Type, Any]]:
-    """Yields each value directly inside ``value``, given for ``value_type``: its place, the type it is read by, and
-    itself. A value of another shape than the type's gives none."""
-    hint = value_type.options[0]
-    origin, arguments = get_origin(hint) or hint, get_args(hint)
-    named_tuple = get_type_hints(origin, include_extras=True) if hasattr(origin, "_fields") else {}
-    fields = value_type.fields or named_tuple
-    if isinstance(value, RootModel):
-        value = value.root
-    if isinstance(origin, type) and issubclass(origin, RootModel):
-        yield "root", Type(fields["root"]), value
-    elif isinstance(value, Mapping):
-        types = fields or dict.fromkeys(value, arguments[-1] if arguments else Any)
-        yield from ((str(key), Type(types[key]), value[key]) for key in types if key in value)
-    elif value_type.fields:
-        yield from (
-            (name, Type(field), getattr(value, name, None)) for name, field in fields.items()
-        )
-    elif isinstance(value, Iterable):
-        if value_type.item is not None:
-            items: Iterable[Any] = itertools.repeat(value_type.item.hint)
-        elif named_tuple:
-            items = named_tuple.values()
-        else:
-            one_type = origin is not tuple or arguments[-1] is Ellipsis
-            items = itertools.repeat(arguments[0]) if one_type else arguments
-        parts = zip(items, value, strict=False)
-        yield from ((i, Type(hint), part) for i, (hint, part) in enumerate(parts))
-
-
-def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -> Any:
+def read_entering_value(
+    validator: SchemaValidator, value: Any, *, title: str, context: TablesRead | None = None
+) -> Any:
     """Reads a value that enters a graph strictly by a bare validator, held to the rules of such a value.
 
     It reads ``value`` the way ``validator`` reads the same value sent as JSON text, with every rule this module
@@ -229,6 +133,7 @@ def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -
         validator: The check the value is read by.
         value: The value given.
         title: The title of a refusal, such as the type's id.
+        context: Where each table in the value leaves its check (``check_tables_inside``).
 
     Raises:
         ValidationError: The validator refuses the value, ``finite_number`` for a number in it that isn't finite,
@@ -237,7 +142,9 @@ def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -
     """
     text = written_as_json(title, value, lambda: finite_json_text(value, title, fallback=_written))
     read = _checked(
-        title, value, lambda: validator.validate_json(text, strict=True, **READ_BY_NAME)
+        title,
+        value,
+        lambda: validator.validate_json(text, strict=True, context=context, **READ_BY_NAME),
     )
     # A dict's key is text in the JSON, so the text can't show a key that isn't finite, like dict[float, str]'s
     # "Infinity", until the validator has read it. A saved run is read by its own reader, so it may keep such keys.

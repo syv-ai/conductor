@@ -765,14 +765,6 @@ class Type:
         """
         return None
 
-    def check_given(self, value: Any) -> None:
-        """Refuses ``value``, a table a caller or a person gives inside another value, if its JSON as it was given would
-        lose what a cell is. Every other type takes every value here.
-
-        Raises:
-            PydanticCustomError: ``table_cell_not_kept``.
-        """
-
     def given_as_json(self, value: Any) -> Any:
         """Returns ``value``, which the type takes, as what to write as JSON for the type to read it back the same.
 

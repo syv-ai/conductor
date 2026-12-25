@@ -22,10 +22,11 @@ from conductor._internal.types import (
     json_by_its_class,
 )
 
-from .cells import CellType, cell_type
-from .given import check_given, given_as_json
+from .cells import CellType
+from .queued import given_as_json
 from .read import (
     as_saved,
+    cell_types,
     check_table_row,
     column_missing,
     row_of,
@@ -152,18 +153,14 @@ class TableType(Type, of=_Table, value_class=pl.DataFrame):
         """The type of one row: the ``TypedDict`` ``R``, or ``dict`` for a bare ``Table``."""
         return Type(dict if self._row is Any else self._row)
 
-    def check_given(self, value: Any) -> None:
-        """As ``Type.check_given`` says it, by the type of each column (``given.py``)."""
-        check_given(value, self._cell_types)
-
     def given_as_json(self, value: Any) -> Any:
-        """Returns ``value`` as conductor's JSON for a table, which names the type of each column (``given.py``)."""
+        """Returns ``value`` as conductor's JSON for a table, which names the type of each column (``queued.py``)."""
         return None if value is None else given_as_json(value, self._cell_types)
 
     @functools.cached_property
     def _cell_types(self) -> dict[str, CellType]:
         """The type of each column the row type names, as a table keeps its cells. Empty for a bare ``Table``."""
-        return {name: cell_type(hint) for name, hint in self.fields.items()}
+        return cell_types(self._row)
 
     def _check_own_arguments(self) -> None:
         """Refuses a row type that names no columns, as ``Type._check_own_arguments`` says (``check_table_row``).

@@ -57,6 +57,7 @@ from conductor._internal.types import (
     GIVEN,
     SIZED,
     TABLE_ROW,
+    TablesRead,
     Type,
     field_hints,
     is_typed_dict,
@@ -67,6 +68,7 @@ from conductor._internal.types import (
 from .cells import (
     OUT_OF_YEARS,
     TOO_BIG_FOR_INT64,
+    CellType,
     cell_type,
     cells_given,
     column_dtype,
@@ -74,6 +76,7 @@ from .cells import (
     object_column,
     rows_of,
 )
+from .given import check_given
 from .write import CELLS, JSON_WORD, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
 
 
@@ -677,6 +680,16 @@ def row_of(table: Any) -> Any:
     return (get_args(table) or (Any,))[0]
 
 
+def cell_types(row: Any) -> dict[str, CellType]:
+    """Returns the type of each column the row type ``row`` names, as a table keeps its cells, by name. It is empty for
+    a bare table's row."""
+    return (
+        {name: cell_type(hint) for name, hint in type_fields(row).items()}
+        if is_typed_dict(row)
+        else {}
+    )
+
+
 def table_schema(
     source: Any, handler: GetCoreSchemaHandler, *, rows_checked: bool = False
 ) -> CoreSchema:
@@ -699,7 +712,15 @@ def table_schema(
         NodeDeclarationError: ``row_field_optional`` if the row type lets a row leave a column out.
     """
     with_cells, json_schema = _table_schemas(source, handler, rows_checked=rows_checked)
-    kept = core_schema.no_info_after_validator_function(lambda read: read[0], with_cells)
+    columns = functools.cache(lambda: cell_types(row_of(source)))
+
+    def kept_frame(read: tuple[pl.DataFrame, Any], info: ValidationInfo) -> pl.DataFrame:
+        # a table read from the JSON of a value around it says how to look at what was given for it
+        if isinstance(info.context, TablesRead):
+            info.context.add(read[0], lambda given: check_given(given, columns()))
+        return read[0]
+
+    kept = core_schema.with_info_after_validator_function(kept_frame, with_cells)
     # The same schema for JSON and for Python. It is deliberately not a function schema at the top: that way, a
     # limit pydantic has no rule for on a table, like ``Param(ge=1)``, is reported when the node is declared. It says
     # its values are sized (SIZED), so a length limit, like ``Param(min_length=1)``, counts the table's rows. It keeps
