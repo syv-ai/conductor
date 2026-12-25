@@ -2,23 +2,18 @@
 
 This page is for a host that runs conductor 2.12: a registry with nodes of its own, stored graph records, and perhaps runs served by `syv-conductor-providers`. On an earlier 2.x, upgrade to 2.12 first.
 
-Do it in this order:
+The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has the reason for each change and every detail. The reference, `python -m conductor.about`, has the rules of 3.0.
 
-1. Change your code on a branch, with 3.0 installed ([what to change in code](#what-to-change-in-code)).
-2. Run the check over a copy of your records and runs, and mend what it lists ([what to change in stored data](#what-to-change-in-stored-data)).
-3. Finish the runs 3.0 would end or refuse, stop every 2.x process, and start 3.0 ([before you upgrade](#before-you-upgrade)).
+## The order
 
-The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has the reason for each change and every detail. The reference, `python -m conductor.about`, has the rules as they are in 3.0.
-
-## Before you upgrade
-
-Do these in the running 2.x system:
-
-- **Go on with the cancelled runs you still need.** In 3.0 a cancelled run has ended for good. Answer or resume it now, and let it finish. Later, you can only start a new run from it.
-- **Let runs that were cancelled and then resumed finish.** Such a run may still say `cancelled` in its saved `run`, and then 3.0 ends it. The check below lists them, on 2.12 too.
-- **Finish the runs of a graph you will convert.** A run is read back into the record it started with, so converting your stored record doesn't help it.
-- **Back up the runs table.** There is no way back once 3.0 has written to it: a 2.x process can't read those rows.
-- **Stop every 2.x process before the first 3.0 worker starts**, and every other process that reads the runs table with conductor. So don't roll the deploy out one replica at a time. A worker that shuts down hands its runs back, and 3.0 goes on with them. The runs of a worker that was killed are taken once their lease runs out.
+1. **Change your code** on a branch, with 3.0 installed ([what to change in code](#what-to-change-in-code)).
+2. **Run [the check](#what-to-change-in-stored-data) on a copy** of your records and runs, on that branch and on 2.12.
+3. **Mend your live records**, not only the copy.
+4. **Finish in 2.x the runs 3.0 can't go on with:** the cancelled runs you still need, those that were cancelled and then resumed, and those the check lists. A run keeps the record it started with, so mending your stored record doesn't help it.
+5. **Stop every 2.x process**, and any other that reads the runs table with conductor. Don't roll the deploy out one replica at a time. A worker that shuts down hands its runs back, and 3.0 goes on with them.
+6. **Run the check again, on the live data.** Runs have come and gone since the copy. If it lists a run you need, start 2.x again, finish the run there, and go back to step 5.
+7. **Back up** the runs and their events, and your records if you changed them. Do it now that nothing writes, so a restore loses nothing. There is no way back without it: a 2.x process can't read the rows 3.0 writes.
+8. **Start 3.0.**
 
 You don't need to empty the table. Runs that wait, run or are held carry on in 3.0, and the ids of their questions stay the same.
 
@@ -29,24 +24,22 @@ The most likely change comes first. The last column is a pattern to search your 
 | 2.12 | 3.0 | Search for |
 |---|---|---|
 | `Worker(context=lambda metadata, stop: ...)` | `Worker(context=lambda run_id, metadata, stop: ...)` | `context=` |
-| `resume`, `answer` or `decline` on a cancelled run | `again`, which starts a new run that reuses its calls. To stop a run and go on with it later, use `run.stream(hand_back=event)` | `cancel` |
+| `resume`, `answer` or `decline` on a cancelled run | `again`, which starts a new run that reuses its calls: a cancelled run has ended for good. The worker and the routes refuse the rest (`not_waiting`, a 422, or `run_not_resumable`, a 409). In core, `run.resume()` raises nothing and returns the run still `cancelled`. To stop a run and go on with it later, use `run.stream(hand_back=event)` | `cancel` |
 | Your own list of the statuses a run can be resumed from, or that ended for good | `cancelled` moves to those that ended for good, as in `RUN_ENDED_EARLY` and `RUN_ENDED_FOR_GOOD`. SQL written from the two constants follows | `cancelled`, `timed_out` |
 | `POST /runs/{id}/cancel` with any body | `{"reason": "..."}` as JSON, or no body. Anything else, JSON `null` included, is a 422, and the run isn't cancelled | `/cancel` |
 | `registry.with_titles({...})` or `with_titles(titles={...})` | `registry.with_titles(nodes={...})` | `with_titles` |
 | `NodeRegistry(type_titles={...})` | `registry.with_titles(types={...})`, called once the nodes are added | `type_titles` |
 | `logic-equals`, `logic-is-empty` and `text-contains`, also as `logic.equals`, `logic.is_empty` and `text.contains` in `make_graph` | `logic-compare`, or [a copy of your own](#records-that-use-a-removed-node) | `logic.equals`, `logic.is_empty`, `text.contains` |
 
-**Change `context` before anything else.** With a function that takes two arguments, `Worker(...)` raises a `TypeError`, so your app doesn't start. mypy and pyright find it too. One that takes `*args`, or has a default for a third argument, isn't refused, so check that by hand: it would get the run's id as its metadata.
+**Change `context` before anything else.** With a function that takes two arguments, `Worker(...)` raises a `TypeError`, so your app doesn't start. mypy and pyright find it too. One with `*args`, or with a default for a third argument, isn't refused, and would get the run's id as its metadata.
 
-**`with_titles` returns a new registry**, and it refuses the title of a type that no node in the registry uses. If you keep one table of titles, give it the ones the registry has: `types={key: title for key, title in titles.items() if key in registry.types}`.
+**`with_titles` returns a new registry**, and it refuses the title of a type that no node in the registry uses. The same goes for a node that isn't there, such as the three that are gone. If you keep one table of titles, give it the ones the registry has: `types={key: title for key, title in titles.items() if key in registry.types}`.
 
-If you serve an editor or generate a client, generate it again from the new OpenAPI document: `/cancel` has a body named `Cancel`, and the list of statuses has another order. Offer no answer and no resume on a cancelled run.
+If you serve an editor or generate a client, generate it again from the new OpenAPI document: `/cancel` has a body named `Cancel`, and the list of statuses has another order.
 
 ### Your own words for problems
 
-If you show people conductor's `msg`, skip this part.
-
-Each code now has one wording, so some codes were split. Go through [the table of codes](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) in the changelog, which has each old code beside the new. In short:
+If you show people conductor's `msg`, skip this part. Each code now has one wording, so some codes were split. The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has a table with each old code beside the new. In short:
 
 - **Eight codes are new:** `invalid_answer_to_question`, `invalid_record_from_make_graph`, `invalid_record_from_upgrade`, `run_not_complete_ended` and `subgraphs_nested_too_deep` in `conductor`, `number_unreadable` and `number_unwritable` in `conductor-nodes`, and `new_item_limit_while_running` in `conductor-providers`. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names those you have no sentence for. Copy it again: the one in 2.12's docs left out the ready-made nodes.
 - **One is gone:** `invalid_limit_seconds` is `invalid_limit`.
@@ -68,46 +61,35 @@ This is for a host with a `RunStore` of its own, or one that reads the runs tabl
 
 ## What to change in stored data
 
-The tables need no migration. But some stored records no longer compile, and a run of such a record can't go on: an answer to it is refused, and so is an `again`. This check finds them. It changes nothing and calls no node:
+The tables need no migration. But some records no longer compile, and a run of such a record can't go on. This check finds them. It changes nothing and calls no node, and it needs only `syv-conductor`:
 
 ```python
-import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run
-from conductor_providers.fastapi import StoredRun
 
 
-def lines(what: str, problems: Iterable[Problem]) -> Iterator[str]:
+def check(
+    what: str, record: str, registry: NodeRegistry[Any], saved_run: str | None = None, status: str | None = None
+) -> Iterator[str]:
+    """One line for each problem in a graph record, and in a run of it saved with `run.to_json()`, if you give one.
+
+    `status` is the status you keep beside the saved run, if you keep one.
+    """
+    problems: list[Problem] = []
+    try:
+        graph = Graph.compile(record, registry)
+        problems = graph.problems
+        if saved_run is not None and Run.from_json(saved_run, graph).status == "cancelled" != status:
+            yield f"{what}: its saved run is cancelled"
+    except InvalidCallError as refused:
+        problems = refused.problems
     for problem in problems:
         yield f"{what}: {problem.type} at {'.'.join(map(str, problem.loc))}: {problem.msg.partition('. ')[0]}"
-
-
-def check_records(records: Iterable[tuple[str, str]], registry: NodeRegistry[Any]) -> Iterator[str]:
-    """One line for each problem in your graph records, given as (name, JSON text)."""
-    for name, record in records:
-        try:
-            yield from lines(f"record {name}", Graph.compile(record, registry).problems)
-        except InvalidCallError as refused:  # not a graph record at all
-            yield from lines(f"record {name}", refused.problems)
-
-
-def check_runs(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:
-    """One line for each problem in your stored runs, and for each run 3.0 would end as cancelled."""
-    for row in rows:
-        what = f"{row.status} run {row.id}"
-        metadata = json.loads(row.metadata)  # with a metadata_type: Member.model_validate_json(row.metadata)
-        try:
-            run = Run.from_json(row.run, Graph.compile(row.graph, nodes_for(metadata)))
-        except InvalidCallError as refused:
-            yield from lines(what, refused.problems)
-            continue
-        if run.status == "cancelled" and row.status != "cancelled":
-            yield f"{what}: was cancelled and then resumed"
 ```
 
-Give it all your records, and every row of the runs table. If you moved the `run` text of old runs to other storage, read it back in, as your store's `get` does:
+Give it every record you have stored, and every run you saved yourself, each with its record:
 
 ```python
 import conductor_nodes
@@ -115,27 +97,50 @@ import conductor_nodes
 registry = NodeRegistry()  # yours: your nodes
 registry.add_subregistry(conductor_nodes.registry)
 
-saved_records = {  # yours: every record you have stored
+saved_records = {  # yours
     "greeting": '{"nodes": {"same": {"node": "logic-equals", "inputs": {"value": {"constant": "a"}, "other": {"constant": "b"}}}}}'
 }
-stored_runs: list[StoredRun] = []  # yours: the ten columns of every row
 
-for line in check_records(saved_records.items(), registry):
-    print(line)  # record greeting: unknown_node at same: The registry has no node 'logic-equals'
-for line in check_runs(stored_runs, nodes_for=lambda metadata: registry):
+for name, record in saved_records.items():
+    for line in check(f"record {name}", record, registry):
+        print(line)  # record greeting: unknown_node at same: The registry has no node 'logic-equals'
+```
+
+With `syv-conductor-providers`, give this every row of the runs table, as your store's `get` returns it:
+
+```python
+import json
+from collections.abc import Callable, Iterable
+
+from conductor_providers.fastapi import StoredRun
+
+
+def check_rows(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:
+    for row in rows:
+        what = f"{row.status} run {row.id}"
+        try:
+            metadata = json.loads(row.metadata)  # with a metadata_type: Member.model_validate_json(row.metadata)
+            yield from check(what, row.graph, nodes_for(metadata), row.run, row.status)
+        except Exception as error:  # the row can't be checked: say so, and go on with the next
+            yield f"{what}: not checked: {type(error).__name__}: {error}"
+
+
+stored_runs: list[StoredRun] = []  # yours
+
+for line in check_rows(stored_runs, nodes_for=lambda metadata: registry):
     print(line)
 ```
 
-Run it with 2.12 as well. A record that is listed there too, such as an unfinished draft, was broken before the upgrade. If your registry has subgraphs, also run `check_registry(registry)` from `conductor.testing`, which finds the same problems in their records.
-
-What each line means:
+It takes about two minutes for 10,000 runs, so allow for that while 2.x is stopped. A line that 2.12 gives too, such as for an unfinished draft, was there before the upgrade. If your registry has subgraphs, also run `check_registry(registry)` from `conductor.testing`, which finds the same problems in their records.
 
 | The line says | What to do |
 |---|---|
 | `unknown_node`, with a node that is gone | [Keep the node or convert the record](#records-that-use-a-removed-node) |
 | `subgraphs_nested_too_deep` | More than 50 subgraphs are inside one another. Put the nodes of some of them straight into the graph that uses them |
-| `invalid_value`, and that a table doesn't keep a column as it is | [Give each column one type](#tables), in the record's constant or default |
-| `was cancelled and then resumed` | Let the run finish in 2.x. If you do nothing, 3.0 ends it `cancelled` |
+| `invalid_value`, and that a table doesn't keep a column as it is | In a record, [give each column one type](#tables). A run keeps its own record, so finish it in 2.x |
+| `its saved run is cancelled` | If you still need the run, finish it in 2.x. In 3.0 it ends `cancelled` |
+| `saved_run_unreadable` or `invalid_record` | The JSON isn't one 3.0 reads. If 2.12 reads it, finish the run there. If not, it was broken before |
+| `not checked` | Something in the row, or your `nodes_for`, raised the error named. Mend it, and check again |
 | Anything on a `complete`, `cancelled` or `declined` run | The run still shows as before. Only a new run made from it, with `again` or `previous`, is refused |
 
 ### Records that use a removed node
@@ -144,7 +149,7 @@ What each line means:
 
 ```python
 from collections.abc import Sized
-from typing import Annotated
+from typing import Annotated, Any
 
 from conductor import Deprecation, Param, Policy
 from conductor.widgets import Textarea
@@ -170,18 +175,18 @@ def contains(
     return needle in text if case_sensitive else needle.lower() in text.lower()
 
 
-print(list(check_records(saved_records.items(), registry)))  # []
+print(list(check("record greeting", saved_records["greeting"], registry)))  # []
 ```
 
-The other way is to convert the records to `logic-compare`. The changelog has a table for it, with the few answers that differ and what to do where a graph input feeds one of these nodes. Run the check again afterwards.
+The other way is to convert the records to `logic-compare`. The changelog has a table for it, with the few answers that differ and what to do where a graph input feeds one of these nodes.
 
 ## What behaves differently
 
 These change with no change to your code:
 
-- **A cancelled run takes nothing more.** An answer or a decline is refused as `not_waiting` (a 422), and a resume as `run_not_resumable` (a 409). Nothing waits in it. But a row that 2.x cancelled still has its questions in `outcome`, so go by the row's `status`.
+- **A row that 2.x cancelled still has its questions in `outcome`.** They can't be answered, so go by the row's `status`.
 - **A cancel wins over a failure.** A run you have cancelled ends `cancelled` even if its last call then fails, times out or goes over the item limit. In 2.x it could end `failed`, and be resumed. A decline sent after the cancel is refused, where it was queued.
-- **A call that fails while a worker shuts down no longer fails the run.** The next worker makes the call again, so expect a second try. The first worker logs a warning with the run's id. The same goes for any stream you stop with `hand_back=`.
+- **A call that fails while a worker shuts down no longer fails the run.** The next worker makes the call again, so expect a second try. The same goes for any stream you stop with `hand_back=`.
 - **An estimate's `context` gets an id too**, a new one that no stored run has. So don't look the run up there. `current_run_id()` is still `None` in an estimate.
 - **A broken subgraph is listed once for each node of the graph**, at the first place inside that uses it. An editor that marks each place marks fewer.
 
@@ -190,14 +195,14 @@ These change with no change to your code:
 2.x converted a table's column of mixed cells without a word: `[{"a": 1}, {"a": "x"}]` became two texts. Now a cell may change its type only when its value stays equal, so `1` beside `1.5` is still fine, and that table is refused with `table_cell_not_kept`. So is a column of objects with different keys. It holds wherever the table comes from: a caller, a person, a node's return or a graph record. `python -m conductor.about types` has the whole rule.
 
 - **To fix it**, give the column's cells one type, declare the column in a row type (`Table[Row]`), or pass the rows as a `Series`.
-- **The check finds the constants and defaults** in your records. It can't see what your callers send or your nodes return, so run your tests on 3.0 with the rows you get in production. A node whose own default is such a table is refused when it is declared.
-- **Tables in stored runs read back as they were.** But a run can hold rows that aren't a table yet, such as the output of a node typed `Any` that leads into a `Table`. The check doesn't see those. If their cells are mixed, the run ends `failed` when it gets there.
+- **The check finds the constants and defaults** in your records. For what your callers send and your nodes return, run your tests on 3.0 with rows from production. A node whose own default is such a table is refused when it is declared.
+- **Tables in stored runs read back as they were.** But a run can hold rows that aren't a table yet, such as the output of a node typed `Any` that leads into a `Table`. The check doesn't see those. If their cells are mixed, the run ends `failed` when it gets there. An answer that was queued with such a table is refused, and its question waits again.
 - **Rows given in Python keep their dates, times, decimals and bytes**, where a bare `Table` got them as texts. So a node that parses those texts gets the value itself. In a `str` column, and in a bare `Table` inside another value such as a `dict[str, Table]`, they are refused: give them as texts there. Rows sent as JSON over HTTP hold a date only as text, as before.
 
 ## What you can take away
 
 - `current_run_id()` in your `context` function, which is given the id.
-- A second cancel, sent because the first one left the run `failed`.
+- A second cancel, for a run the first one left `failed`.
 - A cancel that was only there to pause a run, and the bridge from a `threading.Event` to an `asyncio.Event` for `hand_back`: it takes either.
 - What you did to end a waiting `Run` without a `resume`. Call `run.with_cancel()`.
 - Code that looks at `ctx` to pick between two sentences for one code. Keep it only as long as you show problems 2.x stored.
