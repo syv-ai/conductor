@@ -2582,6 +2582,91 @@ def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not
     assert any(kept == 2 and at < 0.5 for at, kept in seen), seen
 
 
+def _one_long(long_call: ThreadEvent) -> Graph:
+    """Returns a graph whose node ``paid`` returns at once for 0, and for 1 only once ``long_call`` is set.
+
+    The call for 1 returns whether the event was set in time.
+    """
+
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=2))
+    def paid(n: int) -> bool:
+        return n == 0 or long_call.wait(BOUND / 2)
+
+    return Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+
+def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_long_call_is_back():
+    """The long call returns only once the host has the quick call's outcome, so it says whether that came first."""
+    saved = ThreadEvent()
+
+    async def end() -> Run[Any]:
+        async for event in _one_long(saved).with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.3):
+            if event.type == "run_checkpoint" and event.run.results["paid"]["result"][0]:
+                saved.set()
+        return event.run
+
+    assert _bounded(end()).outputs == {"result": [True, True]}
+
+
+def test_a_stopped_run_waiting_for_a_long_call_hands_over_an_outcome_recorded_after_its_stop_checkpoint():
+    """Both calls are on threads when the run is cancelled. The quick one returns after the checkpoint made as the run
+    stopped, and the long one only once the host has the quick one's outcome. The third call is never made, so the run ends
+    cancelled."""
+    both_started, cancel, stopped, saved = Barrier(2), ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=2))
+    def paid(n: int) -> bool:
+        both_started.wait(BOUND)
+        cancel.set()
+        return (stopped if n == 0 else saved).wait(BOUND / 2)
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def end() -> Run[Any]:
+        async for event in graph.with_inputs({"n": [0, 1, 2]}).stream(
+            cancel=cancel, checkpoint_every=0.3
+        ):
+            if event.type == "run_checkpoint" and event.run.status == "cancelled":
+                stopped.set()
+                if event.run.results["paid"]["result"][0]:
+                    saved.set()
+        return event.run
+
+    ended = _bounded(end())
+    assert ended.status == "cancelled" and ended.results["paid"]["result"] == [True, True, None]
+
+
+def test_no_second_checkpoint_comes_while_a_run_waits_and_records_nothing():
+    long_call = ThreadEvent()
+
+    async def with_the_quick_outcome_alone() -> int:
+        seen = 0
+        graph = _one_long(long_call)
+        async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.01):
+            if event.type == "run_checkpoint":
+                if event.run.results["paid"]["result"] == [True, None]:
+                    seen += 1
+                    Timer(0.3, long_call.set).start()  # many intervals later
+        return seen
+
+    assert _bounded(with_the_quick_outcome_alone()) == 1
+
+
+def test_no_checkpoint_comes_before_the_interval_has_passed():
+    long_call = ThreadEvent()
+
+    async def kinds() -> list[str]:
+        seen = []
+        graph = _one_long(long_call)
+        async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=60):
+            seen.append(event.type)
+            if event.type == "node_start":
+                Timer(0.3, long_call.set).start()  # the scheduler wakes several times meanwhile
+        return seen
+
+    assert "run_checkpoint" not in _bounded(kinds())
+
+
 def test_a_run_that_fails_while_a_checkpoint_is_owed_yields_one_failed_checkpoint_before_the_long_call_is_back():
     """The host saves the first checkpoint until call 2 has failed, so the outcomes of calls 0 and 1 owe one meanwhile.
     Call 3 returns only once the host has saved the failed checkpoint."""
