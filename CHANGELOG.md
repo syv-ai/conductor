@@ -24,7 +24,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run_not_complete`, of a run that is `ready`, `waiting` or `running` | `run_not_complete` | no `reason`, which was empty |
   | `run_not_complete`, of a run that ended (`failed`, `stopped`, `timed_out`, `cancelled`, `declined`) | `run_not_complete_ended` | the same |
   | `type_not_named` | `type_not_named`, reworded | no `parent` |
-  | `branches_from_different_loops` | `branches_from_different_loops`, reworded | `series` has no `null`: a branch in no loop adds nothing to it |
+  | `branches_from_different_loops` | `branches_from_different_loops`, reworded | `series` has every loop, where it had the first two at most, and no `null`: a branch in no loop adds nothing to it |
   | `invalid_limit` | `invalid_limit` | the same |
   | `invalid_limit_seconds` (`timeout`, `checkpoint_every`) | `invalid_limit` | the same |
   | `graph_input_not_declared` | `graph_input_not_declared` | no `declared`: the record's `inputs` lists them |
@@ -33,9 +33,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `not_json`, with an empty `ctx`, from `json-stringify` | `number_unwritable` | empty |
   | `columns_not_aligned` (`conductor-nodes`) | `columns_not_aligned`, reworded | the same |
   | `run_not_resumable`, with `ctx.status` `running` (`conductor-providers`) | `new_item_limit_while_running`, a 409 too | empty |
-  | `run_not_resumable`, with any other status | `run_not_resumable` | the same |
+  | `run_not_resumable`, with any other status | `run_not_resumable`, reworded: it no longer lists `cancelled` | the same |
 
-  A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. So a host that finds no sentence for a code, or no value in `ctx` for a field of its sentence, shows the problem's `msg`.
+  A problem in a run that 2.x saved, or in a worker's row or stored events, keeps its 2.x code, message and `ctx`. Some of them fill 3.0's sentence for the code without a gap and then say less, or something false: an `invalid_answer` with `ctx.question` loses the question. So a host uses its own sentence for a problem only when conductor's `sentence` for the code, filled from the problem's `ctx`, is the problem's `msg`. Otherwise, and where the code has no kind or `ctx` no value for a field, it shows `msg`. The reference says so under "When to show `msg` as it is", and it holds for a problem of any version.
 
 ## [2.12.0]
 

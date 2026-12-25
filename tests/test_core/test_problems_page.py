@@ -20,7 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
-from tests.test_core.sentences import wrong_fills
+from tests.test_core.sentences import filled, wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -110,6 +110,59 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
         assert kind.sentence == kind().msg
     else:
         assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        Problem(
+            type="invalid_answer",
+            loc=("plan",),
+            msg="That isn't a valid answer to 'hours': Input should be a valid integer.",
+            ctx={
+                "waiting_id": "plan~1",
+                "question": "hours",
+                "reason": "Input should be a valid integer",
+                "errors": [],
+            },
+        ),
+        Problem(
+            type="invalid_record",
+            loc=("record", "nodes", "a"),
+            msg="This isn't a valid graph record. At 'nodes.a': It is given twice. Fix make_graph's arguments.",
+            ctx={
+                "where": "nodes.a",
+                "reason": "It is given twice",
+                "errors": [],
+                "written_by": "make_graph's arguments",
+            },
+        ),
+        Problem(
+            type="run_not_complete",
+            loc=("outputs",),
+            msg="The run is failed, so it has no outputs yet. run.results has the outputs so far. No paper.",
+            ctx={"status": "failed", "reason": "No paper."},
+        ),
+        Problem(
+            type="branches_from_different_loops",
+            loc=("u", "text"),
+            msg="'text' has edges from branches inside different loops: a.result, none (not in a loop). One call can "
+            "never get a value from both. Collect the inner loop first, or wire 'text' from one branch only.",
+            ctx={"node_id": "u", "input": "text", "series": ["a.result", None]},
+        ),
+    ],
+    ids=lambda saved: saved.type,
+)
+def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sentence_gives(
+    saved: Problem,
+) -> None:
+    """Conductor 2 made each of these. Its ``ctx`` fills the kind's sentence, which then says less, or something false.
+
+    The fill isn't the ``msg``, and that is how the reference tells a host to show the ``msg`` as it is.
+    """
+    [kind] = [kind for kind in PROBLEMS if kind.code == saved.type]
+
+    assert filled(kind.sentence, saved.ctx) != saved.msg
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

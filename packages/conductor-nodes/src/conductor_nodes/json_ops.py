@@ -3,8 +3,9 @@
 A JSON value here is pydantic's ``JsonValue``: a text, number, yes or no, ``None``, or a list or dict of those.
 
 A float that isn't finite has no JSON form. Python's ``json`` reads ``NaN``, ``Infinity`` and ``-Infinity``, reads
-a number too large for a float, such as ``1e999``, as ``inf``, and writes ``inf`` and ``nan`` back. These nodes
-refuse all of them: ``json-parse`` with ``number_unreadable``, ``json-stringify`` with ``number_unwritable``.
+a number too large for a float, such as ``1e999``, as ``inf``, and writes ``inf`` and ``nan`` back. And Python neither
+reads nor writes a whole number of more than 4,300 digits. These nodes refuse all of them: ``json-parse`` with
+``number_unreadable``, ``json-stringify`` with ``number_unwritable``.
 """
 
 import json
@@ -60,13 +61,17 @@ def number_unreadable(*, number: str) -> str:
 
 @PROBLEMS.problem
 def number_unwritable() -> str:
-    """``json-stringify`` got a value that holds ``inf`` or ``nan``, which JSON has no number for.
+    """``json-stringify`` got a value that holds a number it can't write: ``nan``, ``inf`` or one too large.
 
-    A ``math-multiply`` result too large for a float is one.
+    JSON has no number for ``nan`` and ``inf``. A ``math-multiply`` result too large for a float is ``inf``. And Python
+    doesn't write a whole number of more than 4,300 digits.
 
     To fix it, change the node that made the value.
     """
-    return "The value can't be written as JSON: it holds NaN or Infinity, a number JSON doesn't have. Change the node that made it."
+    return (
+        "The value can't be written as JSON: it holds NaN, Infinity or a whole number with too many digits. Change the "
+        "node that made it."
+    )
 
 
 @registry.node(
@@ -141,10 +146,18 @@ def stringify(
 
     Raises:
         NodeError: ``number_unwritable`` if the value holds a number that isn't finite, such as a ``math-multiply``
-            result too large for a float.
+            result too large for a float, or a whole number of more than 4,300 digits.
     """
+    # A list that holds itself, which only a direct call can give, would be a ValueError too. Without the check for one
+    # it is a RecursionError, so a ValueError is always about a number.
     try:
-        return json.dumps(value, indent=indent or None, sort_keys=sort_keys, allow_nan=False)
+        return json.dumps(
+            value,
+            indent=indent or None,
+            sort_keys=sort_keys,
+            allow_nan=False,
+            check_circular=False,
+        )
     except ValueError:
         raise NodeError.from_problem(number_unwritable()) from None
 
