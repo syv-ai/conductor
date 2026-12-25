@@ -162,8 +162,6 @@ print(labelled.run({"text": "Hello", "value": "Hello"}).outputs)  # {'result': '
 print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
 ```
 
-`logic-equals`, `logic-is-empty` and `text-contains` came before `logic-compare`. They are deprecated toward it, and work as they did in 2.3, so the graphs that use them keep working. Each differs from `logic-compare` in one way: `logic-equals` says a missing value equals a missing value, `logic-is-empty` counts a text of only spaces as not empty, and `text-contains` refuses an empty text to find.
-
 The outputs take the type of whatever is wired to `value`:
 
 ```python

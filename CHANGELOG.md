@@ -41,6 +41,22 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `NodeRegistry(type_titles={"str": "Tekst"})` becomes `registry.with_titles(types={"str": "Tekst"})`, called once the nodes are added, since a key that is no id in `registry.types` is refused. It is `not_in_registry` in `ctx.errors`, and `not_conductors_own_type_id` is gone. A host with one table of titles gives a registry the ones it has: `types={key: title for key, title in danish_types.items() if key in registry.types}`.
   - `types` titles a host's own type too, in place of its `@host_type`'s title.
   - `add_subregistry` and `filter` keep type titles as before. The title of a type that no node uses any more goes, by `filter`, `remove` or `replace`, unless the type is named with `NodeRegistry(types=[...])`.
+- **`logic-equals`, `logic-is-empty` and `text-contains` are gone from `conductor-nodes` (breaking).** They were deprecated toward `logic-compare`, which takes their place. A graph record that names one compiles with `unknown_node`. To change a stored record, change `node` and `inputs` of each such node as the table says. Its `version` is 1, and its output is still `result`, so no edge out of it changes:
+
+  | 2.x `node` | 3.0 `node` | Its `inputs` |
+  |---|---|---|
+  | `logic-equals` | `logic-compare` | `value` and `other` stay; add `"relation": {"constant": "equals"}` |
+  | `logic-is-empty` | `logic-compare` | `value` stays; add `"relation": {"constant": "is_empty"}` |
+  | `text-contains` | `logic-compare` | `text` becomes `value`, and `needle` becomes `other`; add `"relation": {"constant": "contains"}`. `case_sensitive` becomes `ignore_case` with the opposite constant, and is left out where the record left it out. One wired to an edge or a graph input goes through a `logic-not` |
+
+  The answer is the same, but for these:
+  - **A missing value (`None`).** `logic-compare` answers no when either value is `None`, so a `control-decide` after it takes `if_false`. `text-contains`, and `logic-equals` on values typed to be one kind or missing (`str | None`), weren't called then, and neither way was taken. `logic-equals` on values of any type said yes to two missing ones: ask `is_empty` of each, and join the answers with `logic-all`.
+  - **A text of only spaces** is empty to `is_empty`, and wasn't to `logic-is-empty`. For a text that is never missing, `equals` with the constant `""` asks what the old node asked.
+  - **An empty text to find** was refused by `text-contains`. Every text contains it now, so the answer is yes.
+  - **A graph input** that fed `text-contains` was a `str`, checked when a run starts. `logic-compare` takes any type, so the graph input is `Any`, unless another node gives it a type, and a value that isn't text fails the call with `not_text`.
+  - **Two tables** still can't be compared, and fail with `not_a_single_value`, where it was `invalid_output`.
+
+  A changed record has another `fingerprint`, so a run saved from the old one doesn't load into it. Finish those runs first.
 
 ## [2.12.0]
 

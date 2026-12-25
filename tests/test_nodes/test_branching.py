@@ -722,44 +722,6 @@ def test_a_float_beside_a_decimal_is_compared_by_its_exact_binary_value() -> Non
     assert _holds(0.1, "equals", Decimal("0.1")) is False
 
 
-def test_logic_equals_keeps_its_2_3_behaviour_a_missing_value_equals_a_missing_value() -> None:
-    """``logic-equals`` is called with ``None`` when what is wired to it may give anything, ``object | None``.
-
-    It says ``None == None`` is true, as in 2.3, where ``logic-compare`` says false. So this pins that the deprecated
-    node kept its own rule.
-    """
-    registry = NodeRegistry()
-    registry.add_subregistry(conductor_nodes.registry)
-
-    @registry.node("maybe", title="Maybe", description="Gives anything, or nothing.")
-    def maybe(value: object) -> object | None:
-        return value
-
-    record = {
-        "nodes": {
-            "a": {"node": "maybe", "inputs": {"value": {"constant": None}}},
-            "same": {
-                "node": "logic-equals",
-                "inputs": {
-                    "value": {"sources": [{"node": "a", "output": "result"}]},
-                    "other": {"constant": None},
-                },
-            },
-        },
-        "outputs": {"result": {"node": "same", "output": "result"}},
-    }
-
-    assert Graph.compile(record, registry).run().outputs == {"result": True}
-
-
-@pytest.mark.parametrize("node_id", ["logic-equals", "logic-is-empty", "text-contains"])
-def test_the_three_older_nodes_are_deprecated_toward_logic_compare(node_id: str) -> None:
-    (described,) = [d for d in conductor_nodes.registry.describe().nodes if d.id == node_id]
-
-    assert described.deprecation is not None
-    assert described.deprecation.alternative == "logic-compare"
-
-
 def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_registry_as_it_was():
     titled = conductor_nodes.registry.with_titles(
         nodes={
