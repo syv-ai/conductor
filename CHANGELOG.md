@@ -54,18 +54,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | The graph input fed | The new node | Its `inputs` |
   |---|---|---|
   | `text-contains.text` | `text-replace`, which changes nothing here | `text`: the graph input; `needle` and `replacement`: `{"constant": " "}` |
-  | `text-contains.needle` | a node of your own (below) | `needle`: the graph input |
+  | `text-contains.needle` | a node of your own, `text-to-find` (below) | `needle`: the graph input |
   | `text-contains.case_sensitive` | `logic-not` | `value`: the graph input |
   | `logic-equals.value` or `.other` | `control-choose` | `when`: `{"constant": true}`; `if_true`: the graph input; `if_false`: the entry the node's other input had in the 2.x record |
   | `logic-is-empty.value` | `control-choose` | `when`: `{"constant": true}`; `if_true`: the graph input; `if_false`: `{"constant": null}` |
 
-  `logic-compare`'s input then reads the new node: `{"sources": [{"node": "<its id>", "output": "result"}]}`. Where the old node has `"off": true`, give it to the new node too. The node of your own, which you add to your registry:
-
-  ```python
-  @node("text-to-find", title="Text to find", description="Gives the text it gets.")
-  def text_to_find(needle: Annotated[str, Param(min_length=1)]) -> str:
-      return needle
-  ```
+  `logic-compare`'s input then reads the new node: `{"sources": [{"node": "<its id>", "output": "result"}]}`. Where the old node has `"off": true`, give it to the new node too. The node of your own, `text-to-find`, is `def text_to_find(needle: Annotated[str, Param(min_length=1)]) -> str: return needle` under an `@node`, in your registry.
 
   The answer is the same, but for these:
   - **A missing value (`None`).** `logic-compare` answers no when either value is `None`, so a `control-decide` after it takes `if_false`. `text-contains`, and `logic-equals` on values typed to be one kind or missing (`str | None`), weren't called then, and neither way was taken. `logic-equals` on values of any type said yes to two missing ones: ask `is_empty` of each, and join the answers with `logic-all`.
