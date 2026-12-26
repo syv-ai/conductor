@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 from mypy import api as mypy_api
 
+from tests.test_core.reference import members_not_in_the_reference
+
 ROOT = Path(__file__).resolve().parents[2]
 
 #: The modules a caller outside the library imports from.
@@ -56,6 +58,13 @@ def test_every_name_a_public_module_lists_exists_once(module_name):
     assert len(set(module.__all__)) == len(module.__all__)
     for name in module.__all__:
         getattr(module, name)
+
+
+def test_the_reference_names_every_public_member_of_a_public_class():
+    """A member the reference leaves out is a promise nobody knows of. Give one that is conductor's own an underscore."""
+    modules = [importlib.import_module(name) for name in PUBLIC_MODULES]
+    # conductor_nodes makes one catalogue of its modules' with ``joined``, so it is no member to hide
+    assert members_not_in_the_reference(modules) == {"ProblemCatalogue.joined"}
 
 
 def test_a_type_checker_accepts_every_name_of_every_public_module(tmp_path):

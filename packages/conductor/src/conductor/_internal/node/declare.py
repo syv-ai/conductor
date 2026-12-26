@@ -58,6 +58,8 @@ from .type import (
     Upgrade,
     gone_inputs,
     gone_outputs,
+    input_names,
+    output_names,
     version_number,
 )
 from .validator import DeclarationValidator
@@ -207,7 +209,7 @@ def node(
                 inputs=inputs,
                 outputs=outputs,
                 return_shape=return_shape,
-                code_text=code_text,
+                _code_text=code_text,
                 context=context,
                 policy=policy,
                 compute_added_inputs=added_inputs_hook,
@@ -217,7 +219,7 @@ def node(
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
-            raise error.within(id, shared["version"]) from None
+            raise NodeDeclarationError(error.problems[0], id, version=shared["version"]) from None
         _raise_if_upgrade_does_not_fit(definition)
         return definition
 
@@ -510,24 +512,24 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
         *(
             name
             for name in (*upgrade.renamed_inputs, *upgrade.dropped_inputs)
-            if older.compute_added_inputs is None and name not in older.input_names
+            if older.compute_added_inputs is None and name not in input_names(older)
         ),
         *(
             name
             for name in (*upgrade.renamed_outputs, *upgrade.dropped_outputs)
-            if older.compute_outputs is None and name not in older.output_names
+            if older.compute_outputs is None and name not in output_names(older)
         ),
     ]
     unknown_new = [
         *(
             name
             for name in upgrade.renamed_inputs.values()
-            if newer.compute_added_inputs is None and name not in newer.input_names
+            if newer.compute_added_inputs is None and name not in input_names(newer)
         ),
         *(
             name
             for name in upgrade.renamed_outputs.values()
-            if newer.compute_outputs is None and name not in newer.output_names
+            if newer.compute_outputs is None and name not in output_names(newer)
         ),
     ]
     if unknown_old or unknown_new:
@@ -537,8 +539,8 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             version=newer.version,
         )
     kept = [
-        *_kept(upgrade.dropped_inputs, newer.input_names, upgrade.renamed_inputs),
-        *_kept(upgrade.dropped_outputs, newer.output_names, upgrade.renamed_outputs),
+        *_kept(upgrade.dropped_inputs, input_names(newer), upgrade.renamed_inputs),
+        *_kept(upgrade.dropped_outputs, output_names(newer), upgrade.renamed_outputs),
     ]
     if kept:
         raise NodeDeclarationError(
@@ -547,7 +549,7 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     dropped_inputs = set(upgrade.dropped_inputs)
     sources: dict[str, list[str]] = {
         name: [name]
-        for name in older.input_names
+        for name in input_names(older)
         if name not in upgrade.renamed_inputs and name not in dropped_inputs
     }
     for old, new in upgrade.renamed_inputs.items():

@@ -114,6 +114,20 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **`series-stack` says how its tables differ (breaking).** In `conductor-nodes`, tables with different columns, or the same ones in another order, failed the call with `execution_failed`, whose reason was only in the log. Now it is `columns_differ`: `ctx.table` is the first table that differs from the first one, counted from 1, `missing_count` and `extra_count` say how many columns it lacks and adds, and `missing` and `extra` name the first 5 of each, cut after 40 characters. `conductor_nodes.PROBLEMS` has the kind, so a host that translates its codes needs a sentence for it.
 - **`series-stack` stacks tables without a value in a column, whatever types they have (fix).** Tables whose column held only `None`, or had no rows, in types polars can't join, such as an `int` and a list, failed the call with `execution_failed`. Now the column gets the type of the first table that has one, where polars picked a type wide enough for all: an `int` column over a `float` one with no value in either is `int`, where it was `float`. Tables with blanks also stack in less than half the time: 10,000 tables, half of them with one, took 0.23 s and take 0.1 s.
 - **An answer with many faults is refused fast (fix).** The time to refuse an answer to a node of several questions grew with the square of its faults: 500 names that are no question took 3.6 seconds, and `POST /answers` takes such a body. They take 0.02 seconds, and 10,000 take 0.8.
+- **Members that only conductor itself used are gone from its public classes (breaking).** The reference never named them. A test now holds every public member of a public class to being in the reference. What they answered, a host reads so:
+
+  | Before | After |
+  |---|---|
+  | `definition.input_names`, `definition.output_names` | `list(definition.inputs)` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
+  | `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
+  | `definition.described_as(...)` | `definition.describe()` |
+  | `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
+  | `definition.code_text`, `definition.running_calls` | nothing: they are conductor's own |
+  | `record.graph_inputs_taken` | `record.inputs_offered`, which leaves out what only nodes switched off take |
+  | `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
+  | `policy.most_at_once` | `policy.concurrency or 1` |
+  | `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
+  | `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
 
 ## [3.0.1]
 

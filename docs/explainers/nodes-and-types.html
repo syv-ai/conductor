@@ -1078,16 +1078,16 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>
-      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on threads. Any other is called on the scheduler's own thread, retries included. <code class="int" title="Internal">Policy.threaded</code> says which.</p>
+      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on threads. Any other is called on the scheduler's own thread, retries included.</p>
       <pre data-lang="py">p = Policy(concurrency=4, retries=2)
-print(p.threaded, Policy().threaded, Policy(attempt_timeout=5).threaded)
+print(p.concurrency, p.retries, p.attempt_timeout)
 for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2}):
     try:
         Policy(**bad)
     except ValidationError as error:
         print(bad, "->", error.errors()[0]["type"])</pre>
-      <p class="label">printed &middot; <code class="int" title="Internal">threaded</code> in the first line <span class="lvl int">Internal</span></p>
-      <pre class="out">True False True
+      <p class="label">printed</p>
+      <pre class="out">4 2 None
 {'retries': '2'} -> int_type
 {'concurrency': 0} -> greater_than_equal
 {'retries': True} -> int_type

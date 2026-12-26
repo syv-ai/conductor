@@ -48,6 +48,7 @@ from conductor._internal.record import (
     GraphRecord,
     NodeRecord,
     SourcesEntry,
+    graph_inputs_taken,
 )
 from conductor._internal.types import Param, choice_key
 
@@ -251,7 +252,9 @@ class Compiler:
         Its type is that of the inputs it feeds, so a graph input that feeds none has no type a caller could give a
         value of. An entry of a node that didn't compile still names its graph input.
         """
-        for name in sorted(self.record.inputs.keys() - self.record.graph_inputs_taken):
+        for name in sorted(
+            self.record.inputs.keys() - graph_inputs_taken(self.record.nodes.values())
+        ):
             self.problems.append(compile_problems.graph_input_not_used(graph_input=name))
 
     def _graph_outputs(self) -> dict[str, Port]:

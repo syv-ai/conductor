@@ -124,26 +124,6 @@ class GraphRecord(ConductorModel):
     nodes: Mapping[Name, NodeRecord] = {}
     outputs: Mapping[Name, GraphOutputRecord] = {}
 
-    def shape(self) -> dict[str, Any]:
-        """Returns the record as JSON, without what only a person reads or only the host keeps.
-
-        That leaves out each node's ``display``, and the ``title``, ``description`` and ``display`` of each graph
-        input and output. A graph's fingerprint hashes this, so relabelling a port or moving a node keeps it.
-        """
-        every = {"__all__": set(PORT_LABELS)}
-        return self.model_dump(
-            mode="json",
-            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
-        )
-
-    @property
-    def graph_inputs_taken(self) -> frozenset[str]:
-        """The names of the graph inputs that some node's input takes, as in ``GraphInputEntry(graph_input="text")``.
-
-        A graph input the record declares and no input takes isn't in it. A node switched off counts.
-        """
-        return _graph_inputs_taken_by(self.nodes.values())
-
     @property
     def inputs_offered(self) -> dict[str, GraphInputRecord]:
         """The graph inputs a caller gives values for: each one the record declares that a node switched on takes.
@@ -151,7 +131,7 @@ class GraphRecord(ConductorModel):
         A graph input that only nodes switched off take isn't offered, since no call reads it. Used as a subgraph,
         these are the subgraph node's inputs.
         """
-        taken = _graph_inputs_taken_by(
+        taken = graph_inputs_taken(
             node_record for node_record in self.nodes.values() if not node_record.off
         )
         return {name: declared for name, declared in self.inputs.items() if name in taken}
@@ -170,8 +150,11 @@ class GraphRecord(ConductorModel):
         }
 
 
-def _graph_inputs_taken_by(node_records: Iterable[NodeRecord]) -> frozenset[str]:
-    """Returns the names of the graph inputs that an input of one of these nodes takes."""
+def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:
+    """Returns the names of the graph inputs that an input of one of these nodes takes.
+
+    An input takes one by naming it, as in ``GraphInputEntry(graph_input="text")``. A node switched off counts too.
+    """
     return frozenset(
         entry.graph_input
         for node_record in node_records

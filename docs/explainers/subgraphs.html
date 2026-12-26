@@ -620,28 +620,29 @@ def check(line: str) -> bool:
     raise Ask(f"Keep {line!r}?")
 </script>
 <div class="view-code" data-s="a">
-<p class="label">Run it &middot; the <code class="int" title="Internal">input_names</code> and <code class="int" title="Internal">output_names</code> line <span class="lvl int">Internal</span></p>
+<p class="label">Run it &middot; what it offers comes from <code>loud.graph</code></p>
 <div class="pair">
 <pre data-lang="py">loud = subgraph("loud", title="Loud",
     description="Trims a line and writes it in capitals.")(
     make_graph(strip, shout, edges=[("strip.result", "shout.line")])
 )
 registry.add(loud)
-print(type(loud).__name__, loud.input_names, loud.output_names)
+print(type(loud).__name__, list(loud.graph.inputs_offered),
+    list(loud.graph.outputs_offered))
 
 graph = Graph.compile(make_graph(lines, loud, join, edges=[
     ("lines.result", "loud.line"), ("loud.result", "join.texts")]), registry)
 print(graph)
 print(graph.describe().nodes["loud"].per_item_of)
 print(graph.run({"text": " a \nb "}).outputs)</pre>
-<pre class="out">SubgraphDefinition ('line',) ('result',)
+<pre class="out">SubgraphDefinition ['line'] ['result']
 &lt;Graph of 3 nodes, runnable&gt;
 lines.result
 {'result': 'A / B'}</pre>
 </div>
 </div>
 <div class="view-code" data-s="b" hidden>
-<p class="label">Run it &middot; <code class="int" title="Internal">loud.graph</code> <span class="lvl int">Internal</span></p>
+<p class="label">Run it &middot; <code>loud.graph</code></p>
 <div class="pair">
 <pre data-lang="py">inner = Graph.compile(loud.graph, registry)
 print(inner, list(inner.inputs), list(inner.outputs))
@@ -997,7 +998,7 @@ True False False</pre>
 </section>
 
 <footer>
-  <p>The code on this page imports only public names. It also reads three attributes of a <code>SubgraphDefinition</code> the reference doesn't document: <code class="int" title="Internal">input_names</code>, <code class="int" title="Internal">output_names</code> and <code class="int" title="Internal">graph</code>.</p>
+  <p>The code on this page imports only public names. </p>
 </footer>
 
 </div>

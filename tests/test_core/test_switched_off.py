@@ -223,7 +223,7 @@ def test_a_subgraph_version_that_switches_off_the_node_behind_an_output_needs_an
         replaces=first,
         upgrade=Upgrade(renamed_outputs={"loud": "result"}),
     )(_part_record(off=True))
-    assert second.output_names == ("result",)
+    assert list(second.graph.outputs_offered) == ["result"]
     assert check_registry(registry_of(upper, exclaim, second)) == []
 
 
@@ -501,8 +501,8 @@ def test_a_subgraph_whose_node_is_switched_off_offers_no_port_only_that_node_ser
         }
     )
     part = subgraph("off-part", title="Part", description="For a test.")(inner)
-    assert part.input_names == ("text",)
-    assert part.output_names == ("result",)
+    assert list(part.graph.inputs_offered) == ["text"]
+    assert list(part.graph.outputs_offered) == ["result"]
     graph = Graph.compile(
         make_graph(("part", part)),
         registry_of(upper, exclaim, part),
