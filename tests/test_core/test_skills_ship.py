@@ -1,12 +1,16 @@
 """The agent skills ship with ``syv-conductor``, where ``library-skills`` looks for a package's skills.
 
 A tool such as ``uvx library-skills`` finds a skill as ``conductor/.agents/skills/<name>/SKILL.md`` in the installed
-package. The tests build the wheel and the sdist as a release does, with hatchling, the packages' build backend. It is
-a development dependency, so the build needs no network.
+package. It reads only the packages a project lists itself, so each companion names ``syv-conductor`` in an
+``.agents/library-skills.json`` of its own, and a project that lists only the companion is offered the skills too.
+
+The tests build the wheels and the sdist as a release does, with hatchling, the packages' build backend. It is a
+development dependency, so the build needs no network.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tarfile
@@ -16,8 +20,8 @@ from zipfile import ZipFile
 import pytest
 from pytest import TempPathFactory
 
-PACKAGE = Path(__file__).parents[2] / "packages" / "conductor"
-SOURCE = PACKAGE / "src"
+PACKAGES = Path(__file__).parents[2] / "packages"
+SOURCE = PACKAGES / "conductor" / "src"
 SKILLS = SOURCE / "conductor" / ".agents" / "skills"
 SKILL_NAMES = ["conductor-add-node", "conductor-create-graph"]
 
@@ -31,17 +35,22 @@ def skill_files() -> dict[str, bytes]:
     }
 
 
-@pytest.fixture(scope="module")
-def built(tmp_path_factory: TempPathFactory) -> Path:
-    """Builds the package's wheel and sdist, and returns the directory they are in."""
-    directory = tmp_path_factory.mktemp("dist")
+def build(package: str, directory: Path) -> None:
+    """Builds the wheel and the sdist of a package in ``packages/`` into a directory."""
     done = subprocess.run(
         [sys.executable, "-m", "hatchling", "build", "-d", str(directory)],
-        cwd=PACKAGE,
+        cwd=PACKAGES / package,
         capture_output=True,
         text=True,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: TempPathFactory) -> Path:
+    """Builds ``syv-conductor``, and returns the directory its wheel and sdist are in."""
+    directory = tmp_path_factory.mktemp("dist")
+    build("conductor", directory)
     return directory
 
 
@@ -67,6 +76,17 @@ def test_the_sdist_holds_every_file_of_the_skills(built: Path) -> None:
             and (file := archive.extractfile(member)) is not None
         }
     assert held == skill_files()
+
+
+@pytest.mark.parametrize("companion", ["conductor-nodes", "conductor-providers"])
+def test_a_companions_wheel_names_the_package_that_has_the_skills(
+    companion: str, tmp_path: Path
+) -> None:
+    build(companion, tmp_path)
+    [wheel] = tmp_path.glob("*.whl")
+    with ZipFile(wheel) as archive:
+        config = archive.read(f"{companion.replace('-', '_')}/.agents/library-skills.json")
+    assert json.loads(config) == {"include": ["syv-conductor"]}
 
 
 def test_the_skills_are_the_two_a_host_is_told_of() -> None:
