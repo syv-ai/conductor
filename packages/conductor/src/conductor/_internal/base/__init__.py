@@ -47,6 +47,7 @@ from .json import (
     validate_as_json,
     value_parts,
     without_root,
+    writable_text,
 )
 from .model import ConductorModel
 from .place import (
@@ -115,6 +116,7 @@ __all__ = [
     "parse_waiting_id",
     "parts_of",
     "place_text",
+    "writable_text",
     "write_waiting_id",
     "plain_json",
     "schemas_in",

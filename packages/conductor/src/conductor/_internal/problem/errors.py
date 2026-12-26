@@ -54,7 +54,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
-from conductor._internal.base import place_text, plain_json
+from conductor._internal.base import place_text, plain_json, writable_text
 
 from .run_problems import external_failed, node_error
 from .type import Problem
@@ -629,11 +629,7 @@ def _writable(value: Any) -> Any:
     Neither JSON nor pydantic's errors can hold a lone surrogate. Any other value is returned as it is.
     """
     if isinstance(value, str):
-        try:
-            value.encode()
-        except UnicodeEncodeError:
-            return value.encode(errors="backslashreplace").decode()
-        return value
+        return writable_text(value)
     if isinstance(value, Mapping):
         return {_writable(key): _writable(part) for key, part in value.items()}
     if isinstance(value, list):

@@ -592,7 +592,8 @@ It never raises for a fault in the graph. Each fault is a `Problem` (`type`, `lo
 - a key a record doesn't have, such as `vaules`, or `type` for `node`;
 - a field of the wrong type;
 - a key written twice in one JSON object, such as two nodes with one id (`repeated_key`);
-- a node id, input or port that is not a name (`not_a_name`), and a field that is empty or starts with `.` (`not_a_field`);
+- a node id, input or port that is not a name (`not_a_name`), and a field that is empty, starts with `.` or has a lone surrogate (`not_a_field`);
+- a node type, a `title`, a `description` or a `display` with a text JSON can't write, such as one with a lone surrogate, half of an emoji's pair (`no_json_form`);
 - a source listed twice (`repeated_source`), and an empty list of sources (`no_sources`);
 - an entry of no kind or of two (`one_of_constant_graph_input_sources`), and a key an entry doesn't have, such as a `default` beside `graph_input` (`extra_forbidden`);
 - a field on a graph output (`output_has_field`).
@@ -1310,7 +1311,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 `NodeDefinition` is `FunctionDefinition | SubgraphDefinition`, and `RunStatus` is every status a run can have. Each status is in one of three groups, each a tuple of statuses a host tests a status against or puts in its SQL: `RUN_GOING_ON` (`ready`, `running`, `waiting`), a run that hasn't ended; `RUN_ENDED_EARLY` (`failed`, `stopped`, `timed_out`), which the next `resume()` goes on from; and `RUN_ENDED_FOR_GOOD` (`complete`, `cancelled`, `declined`), which nothing resumes.
 
-`Name` is the type of a node id and of the name of an input, an output, a graph input or a graph output: text that isn't empty and has none of `.`, `/`, `@` and `~`, since places are written with them. A record refuses other text as `not_a_name`, and so does a host's own model with a `Name` field; a value that isn't text is pydantic's `string_type`. Its JSON schema is a component of its own, `Name`, which is `{"type": "string", "pattern": "^[^.\\/@~]+$"}` as JSON: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike. A record's mappings keyed by name refer to it as their `propertyNames`.
+`Name` is the type of a node id and of the name of an input, an output, a graph input or a graph output: text that isn't empty and has none of `.`, `/`, `@` and `~`, since places are written with them, and no lone surrogate, since JSON can't write one. A record refuses other text as `not_a_name`, and so does a host's own model with a `Name` field; a value that isn't text is pydantic's `string_type`. Its JSON schema is a component of its own, `Name`, which is `{"type": "string", "pattern": "^[^.\\/@~]+$"}` as JSON: the pattern `^[^.\/@~]+$`, which Python and every JavaScript regex mode read alike. A record's mappings keyed by name refer to it as their `propertyNames`.
 
 `NodeRegistry(*, category="", tags=(), extra={}, types=(), context_type=None, event_type=None)` holds a set of nodes.
 
