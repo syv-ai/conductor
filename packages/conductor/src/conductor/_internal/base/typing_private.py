@@ -9,7 +9,8 @@ are in the order its caller gave.
 
 For that they call two methods ``typing`` doesn't document: an alias's ``copy_with``, and the constructor of the class
 an ``Annotated`` and a ``Union`` are made of. ``tests/test_core/test_typing_private.py`` checks each against the running
-Python, and fails naming the one that changed.
+Python, and fails naming the one that changed. Importing conductor on a Python without them raises an ``ImportError``
+that says so.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import functools
 import operator
 from collections.abc import Iterable
 from types import GenericAlias, UnionType
-from typing import Annotated, Any, Union, cast, get_args, get_origin
+from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
 
 #: The class of every ``Annotated[...]`` hint.
 _AnnotatedAlias: Any = type(Annotated[int, None])
@@ -40,14 +41,14 @@ def union_of(options: Iterable[Any]) -> Any:
     # a union of plain classes is always made anew, and from Python 3.14 every union is
     if get_origin(union) is not Union or isinstance(union, UnionType):
         return union
-    members = (
-        member
-        for option in options
-        for member in (get_args(option) if get_origin(option) in (Union, UnionType) else (option,))
-    )
-    return type(union)(
-        Union, tuple(dict.fromkeys(type(None) if one is None else one for one in members))
-    )
+    # compared, not hashed: a member's metadata may have no hash
+    members: list[Any] = []
+    for option in options:
+        for member in get_args(option) if get_origin(option) in (Union, UnionType) else (option,):
+            member = type(None) if member is None else member
+            if member not in members:
+                members.append(member)
+    return type(union)(Union, tuple(members))
 
 
 def with_arguments(generic: Any, arguments: tuple[Any, ...]) -> Any:
@@ -62,3 +63,13 @@ def with_arguments(generic: Any, arguments: tuple[Any, ...]) -> Any:
     if isinstance(alias, GenericAlias):
         return GenericAlias(get_origin(alias), arguments)
     return alias.copy_with(arguments)
+
+
+try:
+    annotated(int, None)
+    union_of((with_arguments(NotRequired[int], (str,)), None))
+except (AttributeError, TypeError) as error:
+    raise ImportError(
+        "conductor can't build type hints on this Python: its typing module lacks what conductor/_internal/base/"
+        f"typing_private.py uses ({error}). Use a Python version conductor supports."
+    ) from error

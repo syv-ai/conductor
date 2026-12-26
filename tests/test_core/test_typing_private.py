@@ -7,6 +7,7 @@ fails names what changed.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, Optional, Union, get_args
 
 import pytest
@@ -18,6 +19,8 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     union_of,
     with_arguments,
 )
+
+from tests.test_core.nodes import printed_in_processes
 
 
 class Box[T]:
@@ -69,3 +72,34 @@ def test_a_generic_gets_its_arguments_in_the_order_given(
 def test_an_annotated_gets_another_type_and_keeps_its_metadata() -> None:
     """``with_arguments`` on an ``Annotated`` replaces the type it annotates."""
     assert with_arguments(Annotated[bool, Ge(0)], (int,)) == Annotated[int, Ge(0)]
+
+
+def test_a_union_takes_a_member_that_has_no_hash_once() -> None:
+    """A member's metadata may be an instance of a plain dataclass, which has no hash."""
+
+    @dataclass
+    class Note:
+        text: str
+
+    noted = [Annotated[int, Note("a")], Annotated[int, Note("a")]]
+
+    assert get_args(union_of((noted[0], str, noted[1]))) == (noted[0], str)
+
+
+def test_importing_conductor_on_a_python_without_copy_with_names_the_cause() -> None:
+    code = """
+import typing
+
+import polars
+import pydantic
+
+del typing._GenericAlias.copy_with
+try:
+    import conductor
+except ImportError as error:
+    print(error)
+"""
+
+    (printed,) = printed_in_processes(code, ("1",))
+
+    assert printed.startswith("conductor can't build type hints on this Python")
