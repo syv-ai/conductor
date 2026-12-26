@@ -99,7 +99,7 @@ from .hint import (
     union_of,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import DescribedJsonSchema
+from .json_schema import DescribedJsonSchema, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
@@ -298,6 +298,24 @@ class Type:
         refusal too: a node returning ``None`` there fails the same way.
         """
         return self.takes_value(None)
+
+    @functools.cached_property
+    def gives_none(self) -> bool:
+        """Whether a value of the type may be ``None``: its own check takes ``None`` and gives it back.
+
+        ``int | None`` and ``Any`` may be ``None``. A type whose check makes 0 of a ``None`` takes one too, and so is
+        ``optional``, but its values are always numbers.
+        """
+        return self.takes_value(None, as_it_is=True)
+
+    @functools.cached_property
+    def or_none(self) -> Type:
+        """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
+
+        It is the type itself when its ``json_schema`` takes ``null`` already. That isn't what ``optional`` asks: a
+        host's check may take ``None`` and make a number of it, and its schema is then still a number's.
+        """
+        return self if takes_null(self.json_schema) else Type(union_of((self.hint, type(None))))
 
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.

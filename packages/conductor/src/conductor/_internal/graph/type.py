@@ -51,6 +51,7 @@ from .describe import (
     input_source_of,
 )
 from .input import ConstantInput, Edge
+from .no_value import NoValues, WhyNoValue
 from .node import (
     CompiledNode,
     CompiledSubgraphNode,
@@ -185,8 +186,17 @@ class Graph[C]:
         Each is described as the output of the node behind it, under the graph output's name. In the example,
         ``result`` is ``join``'s ``result``, a ``str``.
 
-        An output that needs a branch may be skipped on a run, so it is described as one that may be skipped:
-        ``"required": false``, with no ``default``.
+        An output may have no value on a run, which shows as ``None`` (``no_value.py`` has the rules). It may be
+        ``None``: its type takes it, or its node is left out because an input that doesn't take ``None`` may get it. Or
+        it may be skipped, when a run takes a branch that leaves it out.
+
+        One that may be ``None`` is described as an output of type ``X | None`` is: its ``json_schema`` takes ``null``,
+        and it is ``"required": false`` with the ``default`` ``null``. One that may be skipped is ``"required": false``
+        with no ``default``, also when it may be ``None`` too, since a skip wins.
+
+        For a list, ``json_schema`` is about what is in it, and ``required`` and ``default`` about the whole. So it
+        takes ``null`` when an item may be ``None`` or skipped, and the list is ``"required": false`` only when there
+        may be no list.
 
         An output whose node is inside loops is described as a list (``is_series``), with one level per entry of
         ``loops``. If ``join`` were called once per document, ``result`` would have ``is_series`` true and the
@@ -199,19 +209,32 @@ class Graph[C]:
         The mapping is read-only, since every caller shares it, ``describe()`` and a subgraph node that uses this
         graph included: copy it with ``dict(graph.outputs)`` to change it.
         """
+        no_values = NoValues(self._nodes, {})
         described: dict[str, PortDescription] = {}
         for name, port in self._outputs.items():
             node, output = self._node_returning(name)
-            description = port.description
-            if node.branches_required_for(output):
-                description = description.model_copy(update={"required": False, "default": MISSING})
             edge = node.edge_reading(output)
             loops = [place_text(*loop) for loop in edge.loops]
             if loops and port.is_series:
                 loops.append(place_text(edge.node, edge.output))
-            if loops:
-                description = description.model_copy(update={"is_series": True, "loops": loops})
-            described[name] = description
+            # what is shown is a list per loop, and innermost what the node returns
+            whole, *inside = [
+                no_values.output(*place, depth)
+                for depth, place in enumerate((*edge.loops, (edge.node, edge.output)))
+            ]
+            is_series = bool(loops) or port.is_series
+            # a list is skipped as a whole when every item is, whichever item it is
+            skipped = whole.skipped or no_values.output(edge.node, edge.output, 0).skipped
+            changed: dict[str, object] = {
+                "is_series": is_series,
+                "loops": loops,
+                "required": not skipped and not whole.none,
+                "default": None if whole.none and not skipped else MISSING,
+            }
+            takes_null = any(place.none or place.skipped for place in inside)
+            if takes_null or (whole.none and not is_series):
+                changed["json_schema"] = dict(port.type.or_none.json_schema)
+            described[name] = port.description.model_copy(update=changed)
         return MappingProxyType(described)
 
     @functools.cached_property
@@ -398,6 +421,17 @@ class Graph[C]:
                 if isinstance(node, CompiledSubgraphNode)
             ),
             default=0,
+        )
+
+    @functools.cached_property
+    def _no_values_as_subgraph(self) -> NoValues:
+        """Where this graph may have no value when it is used as a subgraph, whose inputs may get none.
+
+        It is worked out once, for every subgraph node that uses this graph, and only when a graph around it is asked
+        for its ``outputs``.
+        """
+        return NoValues(
+            self._nodes, {name: WhyNoValue.of_graph_input(name) for name in self._inputs}
         )
 
     def _node_returning(self, output: str) -> tuple[CompiledNode, str]:
