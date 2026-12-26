@@ -24,6 +24,7 @@ from .declaration_problems import DECLARATION_PROBLEMS
 from .errors import (
     LOGGER,
     OWN_MESSAGE,
+    CellFault,
     ExternalError,
     InvalidCallError,
     NodeDeclarationError,
@@ -35,6 +36,7 @@ from .errors import (
     cell_became_text,
     cell_not_kept,
     cell_of_another_type,
+    cell_type_not_kept,
     conductor_error,
     is_conductor_error,
     no_json_form,
@@ -47,6 +49,7 @@ from .errors import (
 from .type import Problem, ProblemCatalogue, ProblemKind
 
 __all__ = [
+    "CellFault",
     "DECLARATION_PROBLEMS",
     "ExternalError",
     "InvalidCallError",
@@ -67,6 +70,7 @@ __all__ = [
     "cell_not_kept",
     "cell_became_text",
     "cell_of_another_type",
+    "cell_type_not_kept",
     "conductor_error",
     "is_conductor_error",
     "no_json_form",

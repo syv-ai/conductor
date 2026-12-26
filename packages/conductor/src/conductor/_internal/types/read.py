@@ -84,7 +84,7 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
 
     Raises:
         ValidationError: As ``read_entering_value`` raises it, with the type's id as its title, ``finite_number`` for a
-            table with a number that isn't finite, at its column, or ``table_cell_not_kept`` for a table inside
+            table with a number that isn't finite, at its column, or ``cell_became_text`` for a table inside
             ``value`` with a cell its JSON would make another value.
     """
     title = value_type.id
@@ -178,7 +178,7 @@ def _read_from_its_json(
     """Returns the JSON text of ``value``, and what ``validator``, a check of ``value_type``, reads from it.
 
     Raises:
-        ValidationError: As ``read_entering_value`` raises it, or ``table_cell_not_kept`` for a table inside ``value``
+        ValidationError: As ``read_entering_value`` raises it, or ``cell_became_text`` for a table inside ``value``
             with a cell that became its text.
     """
     text, read = _written_and_read(validator, value, title=value_type.id)

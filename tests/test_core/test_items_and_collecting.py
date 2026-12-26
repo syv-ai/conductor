@@ -2308,7 +2308,7 @@ def test_a_table_s_json_of_only_null_cells_has_each_column_of_its_declared_type(
 
 def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
     """A ``datetime`` with a time zone beside one without, at any depth, and a ``Decimal`` of more than 38 digits
-    have no one polars column type, so a table of them is refused with ``table_cell_not_kept``."""
+    have no one polars column type, so a table of them is refused with ``cells_without_one_type``."""
 
     @host_type("Stamped", title="Stamped")
     @dataclass(frozen=True)
@@ -2328,7 +2328,7 @@ def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
         with pytest.raises(ValidationError) as raised:
             adapter.validate_python([{"c": cell} for cell in cells])
         (error,) = raised.value.errors()
-        assert error["type"] == "table_cell_not_kept", hint
+        assert error["type"] == "cells_without_one_type", hint
         assert "Give its cells values polars holds in one column type" in error["msg"]
 
 

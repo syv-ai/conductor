@@ -214,6 +214,9 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `run_not_resumable`, of a resume with a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
 | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
 | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
+| `table_cell_not_kept`, from `@node` | the same | new `errors`, which says why by a code |
+| `param_limit_value_invalid`, from `@node` | the same | new `errors`, with `limit_value_invalid` |
+| any code with `table_cell_not_kept` in `ctx.errors` | the same | that error's `type` says why a table doesn't keep the column, such as `cell_changed`, `cell_keys_differ` or `cell_nested_too_deep`, and its `ctx` has no `reason`. `python -m conductor.about types` lists the codes |
 | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
 - **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names the codes you have no sentence for.
@@ -290,7 +293,7 @@ The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's 
 
 ### Tables
 
-**A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
+**A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `cell_nested_too_deep` in `ctx.errors`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
 
 **A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
 

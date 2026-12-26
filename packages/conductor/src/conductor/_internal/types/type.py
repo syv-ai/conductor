@@ -80,8 +80,10 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
+    conductor_error,
     declaration_problems,
     is_conductor_error,
+    shape_error,
     value_free_errors,
 )
 from conductor._internal.utils import qualified_name
@@ -659,9 +661,10 @@ class Type:
             adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
+            refused = shape_error(conductor_error("limit_value_invalid", str(error)))
             raise NodeDeclarationError(
                 declaration_problems.param_limit_value_invalid(
-                    limits=repr(param.limits), type=self.id, reason=str(error)
+                    limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
         except PydanticSchemaGenerationError:
