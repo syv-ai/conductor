@@ -65,7 +65,7 @@ A node is a function under `@node`. Its signature says its inputs and outputs, a
 
 - `@node(...)` wraps a plain function and returns a `FunctionDefinition`. The definition is frozen and can be called like the function. It registers nothing.
 - `@registry.node(...)` takes the same arguments, and also adds the node to that registry.
-- `subgraph("id", title=, description=, ...)(record)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error.
+- `subgraph("id", title=, description=, ...)(record)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error. Its `definition.graph` is the `GraphRecord` it was made from, not compiled: `Graph.compile(definition.graph, registry)` compiles it.
 - `NodeDefinition` is the union of the two. Code that reads a definition tells them apart with `match`.
 
 The id, `title` and `description` are required. The title and description are what a person reads about the node. The docstring is for the developer and is never shown. So an empty `title` or `description`, or one of only whitespace, is refused (`blank_text`), as is an id that isn't a name, such as one with a `.` (`not_a_name`, as a node's id in a graph record).
@@ -1488,7 +1488,7 @@ A host that wants `ctx` typed validates it itself with pydantic, against the kin
 
 A node may raise `NodeError(code=...)` under a code that is also in the catalogue. Conductor leaves it, so that problem carries the node's `ctx` under the catalogue's code.
 
-A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))`, or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module joined into `conductor_nodes.PROBLEMS`, as its `registry` joins the modules' registries.
+A node package that declares the codes its nodes fail with raises each from its kind, so the code, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))`, or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module. `ProblemCatalogue.joined(text.PROBLEMS, math.PROBLEMS)` gives a package with several one new catalogue with the kinds of them all, in that order, and `conductor_nodes.PROBLEMS` is made so.
 
 `python -m conductor.about <code>` prints one kind, with the code written with hyphens: `python -m conductor.about context-missing`.
 
