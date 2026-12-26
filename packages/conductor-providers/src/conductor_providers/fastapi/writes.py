@@ -60,7 +60,7 @@ _CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text":
 
 
 class HostWrites(Generic[M]):
-    """The writes a host makes to a run's row in its own transaction, as functions with no I/O (provisional).
+    """The writes a host makes to a run's row in its own transaction, as functions with no I/O.
 
     The worker makes it, with its own ``nodes_for``, ``metadata_type``, ``max_items`` and ``hold_runs``, and gives it
     as ``worker.writes``. A host gets it there and never makes one itself: what it is made with is the worker's own.

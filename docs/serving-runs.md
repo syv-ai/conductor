@@ -381,7 +381,7 @@ logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to ta
 
 Run as many workers on one store as you like. Each of them serves every run.
 
-**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load (provisional).
+**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load.
 
 While a worker resumes `max_runs` runs, neither its sweep nor any of its methods takes another. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `create` or `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
 

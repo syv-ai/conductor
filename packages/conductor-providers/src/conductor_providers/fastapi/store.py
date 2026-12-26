@@ -183,7 +183,7 @@ class RunChanges(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class RunWrite:
-    """One change to a run's row, for the host to apply in a transaction of its own (provisional).
+    """One change to a run's row, for the host to apply in a transaction of its own.
 
     ``worker.writes`` gives one for an answer, a decline, a cancel or an admit. The host applies it as
     ``RunStore.update`` would: it writes ``changes`` and moves ``rev`` one on, only while the row is still at ``rev``,

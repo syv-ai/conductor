@@ -737,7 +737,7 @@ async def check_run_writes(
     metadata: object = None,
 ) -> list[str]:
     """Every way ``apply``, how you apply a ``RunWrite`` in your own transaction, differs from what the worker relies
-    on, as plain messages (provisional).
+    on, as plain messages.
 
     It checks that a write lands only at the ``rev`` it was worked out from, and of several sent at once, exactly
     one; that it writes every column it changes, ``None`` included, and moves ``rev`` one on; and that its event is

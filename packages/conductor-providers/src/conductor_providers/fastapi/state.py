@@ -546,7 +546,7 @@ class RunView(RunOutcome):
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
         admitted: ``False`` for a held run: one stored under the worker's ``hold_runs``, which no worker takes
-            until the host admits it. ``True`` for every other run (provisional).
+            until the host admits it. ``True`` for every other run.
     """
 
     progress: RunProgress | None
@@ -559,7 +559,7 @@ class RunView(RunOutcome):
 
     @classmethod
     def of_row(cls, stored: StoredRun) -> RunView:
-        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata (provisional).
+        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata.
 
         It is plain, sync Python and does no I/O. ``Worker.read`` and every action of the worker answer with it, so a
         host that reads a row from its own table, such as in a sync route, gets the same view, with the run's
