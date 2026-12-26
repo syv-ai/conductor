@@ -17,7 +17,7 @@ Each function is given the nodes compiled so far, by id.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from conductor._internal.base import NodePath, place_text
 from conductor._internal.problem import Problem, compile_problems
@@ -50,11 +50,10 @@ def conflicting_edges(
     problems: list[Problem] = []
     for name, node_input in inputs.items():
         sources = node_input.sources
-        branches = [_drawn_here(_branches(s, nodes)) for s in sources]
+        if len(sources) < 2:
+            continue
         loops_of_inputs = list(dict.fromkeys(s.loops_of_value for s in sources))
-        if not all(
-            _never_together(a, b) for i, a in enumerate(branches) for b in branches[i + 1 :]
-        ):
+        if any(_taken_together([_drawn_here(_branches(s, nodes)) for s in sources])):
             problems.append(
                 compile_problems.several_edges_into_one_input(
                     node_id, name, sources=[str(s.wired_to) for s in sources]
@@ -68,16 +67,27 @@ def conflicting_edges(
             )
             refused.add(name)
     # the collecting inputs whose edges come from inside a loop
-    aligned = [
-        (name, [_branches(s, nodes) for s in node_input.sources])
+    aligned = {
+        name: node_input.sources
         for name, node_input in inputs.items()
         if isinstance(node_input, CollectingInput)
         and not node_input.port.keeps_none_items
         and name not in refused
-    ]
-    for i, (a, branches_a) in enumerate(aligned):
-        for b, branches_b in aligned[i + 1 :]:
-            if all(_never_together(x, y) for x in branches_a for y in branches_b):
+    }
+    if len(aligned) < 2:
+        return refused, problems
+    edges = [(name, edge) for name, sources in aligned.items() for edge in sources]
+    together = _taken_together([_branches(edge, nodes) for _, edge in edges])
+    # for each input, its own edges, and those that may have a value on a call where one of its own has, both as
+    # _taken_together gives them: bit i is edges[i]
+    own, beside = dict.fromkeys(aligned, 0), dict.fromkeys(aligned, 0)
+    for i, (name, _) in enumerate(edges):
+        own[name] |= 1 << i
+        beside[name] |= together[i]
+    names = list(aligned)
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            if not beside[a] & own[b]:
                 problems.append(
                     compile_problems.series_from_different_branches(node_id, inputs=[a, b])
                 )
@@ -158,9 +168,39 @@ def _branches(edge: Edge, nodes: Mapping[str, CompiledNode]) -> frozenset[Requir
     )
 
 
-def _never_together(a: frozenset[RequiredBranch], b: frozenset[RequiredBranch]) -> bool:
-    """Whether two sets of required branches can never both be taken.
+def _taken_together(ways: Sequence[frozenset[RequiredBranch]]) -> list[int]:
+    """Returns, for each of ``ways``, which of the others may be taken on the same call.
 
-    That's so when ``a`` needs one branch of a node and ``b`` a different branch of the same node.
+    A way is the branches one edge needs. Two ways are never taken together when they need different branches of one
+    node. Say ``route`` has the branches ``a`` and ``b``. Then ``{route.a}`` and ``{route.b}`` are never taken
+    together, and each may be taken with a way that needs no branch of ``route``.
+
+    Each answer is an ``int`` used as a set: bit ``j`` is on when the way may be taken with ``ways[j]``. So ``0`` means
+    with none of them. The ways are grouped by the branches they need, and never compared pair by pair. In a long chain
+    of if/else both the pairs and the branches of each way are many.
+
+    Args:
+        ways: The branches each edge needs.
     """
-    return any(x.node == y.node and x.output != y.output for x in a for y in b)
+    # for each node, the ways that need each of its branches
+    needing: dict[NodePath, dict[RequiredBranch, int]] = {}
+    for i, way in enumerate(ways):
+        for branch in way:
+            of_node = needing.setdefault(branch.node, {})
+            of_node[branch] = of_node.get(branch, 0) | 1 << i
+    # for each branch, the ways that need another branch of its node: those before it, then those after it
+    elsewhere: dict[RequiredBranch, int] = {}
+    for of_node in needing.values():
+        for branches in (of_node, reversed(of_node)):
+            passed = 0
+            for branch in branches:
+                elsewhere[branch] = elsewhere.get(branch, 0) | passed
+                passed |= of_node[branch]
+    every_way = (1 << len(ways)) - 1
+    together: list[int] = []
+    for i, way in enumerate(ways):
+        never = 1 << i
+        for branch in way:
+            never |= elsewhere[branch]
+        together.append(every_way & ~never)
+    return together

@@ -29,7 +29,6 @@ edges may share an input. Nothing here is worked out until a host asks for ``gra
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Literal, NamedTuple, assert_never
 
@@ -237,25 +236,28 @@ class NoValues:
         none of them. It looks for a node every way needs a branch of, and asks the same of the ways on each of
         that node's branches, until a way needs nothing more. A node with only one branch always leaves a way open.
         """
-        # no call takes two branches of one node
-        possible = [way for way in ways if len({branch.node for branch in way}) == len(way)]
+        # for each way, the branch it needs of each node; no call takes two branches of one node
+        by_node = [{branch.node: branch.output for branch in way} for way in ways]
+        possible = [
+            taken for taken, way in zip(by_node, ways, strict=True) if len(taken) == len(way)
+        ]
         to_ask = [possible]
         while to_ask:
             asked = to_ask.pop()
-            if frozenset() in asked:
+            if {} in asked:
                 continue
-            needing = Counter(branch.node for way in asked for branch in way)
-            node = next((node for node, count in needing.items() if count == len(asked)), None)
+            # a node every way needs is one the shortest way needs
+            shortest = min(asked, key=len, default={})
+            node = next((node for node in shortest if all(node in way for way in asked)), None)
             if node is None:
                 return False
-            by_branch: dict[str, list[frozenset[RequiredBranch]]] = {
+            by_branch: dict[str, list[dict[NodePath, str]]] = {
                 name: [] for name, port in self._nodes[node[0]].outputs.items() if port.is_branch
             }
             if len(by_branch) == 1:
                 return False
             for way in asked:
-                (taken,) = (branch for branch in way if branch.node == node)
-                by_branch[taken.output].append(way - {taken})
+                by_branch[way.pop(node)].append(way)
             to_ask += by_branch.values()
         return True
 
