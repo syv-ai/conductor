@@ -172,7 +172,8 @@ def saved_run(run: Run) -> SavedRun:
         # a resume still going is never saved
         ended_early=None if run._last_resume == "running" else run._last_resume,
         max_items=run.max_items,
-        inputs=dict(run.inputs),
+        # every graph input, those with their default too, so that a run reads back with the values it was called with
+        inputs=dict(outcomes.graph_inputs),
         outcomes=saved,
         reusable=saved_reusables,
         complete=[names[path] for path in function_nodes if path in run._complete_nodes],

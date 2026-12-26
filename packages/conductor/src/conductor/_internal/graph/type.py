@@ -32,9 +32,17 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import MISSING, JsonValue
+from pydantic_core import PydanticSerializationError
 
 from conductor._internal.ask import AnswerAsJsonValidator
-from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
+from conductor._internal.base import (
+    REQUIRED,
+    Loc,
+    canonical_json,
+    json_hash,
+    place_text,
+    value_parts,
+)
 from conductor._internal.context import ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition
 from conductor._internal.port import Port, PortDescription
@@ -505,6 +513,32 @@ class Graph[C]:
         """The validator for the graph inputs a caller gives. Built when the first run is made."""
         return InputsValidator(self._inputs)
 
+    def _without_defaults(self, graph_inputs: Mapping[str, Any]) -> dict[str, Any]:
+        """Returns the graph inputs whose value isn't the graph's own default, by name, for ``run.inputs``.
+
+        A saved run writes the value of every graph input and not where it came from. So a default the caller left out
+        and the same value given by the caller can't be told apart once a run is stored, and they aren't before either.
+
+        Two values are the same when their JSON is, the keys of an object in any order: ``1``, ``1.0`` and ``True``
+        are three values, and two tables are compared by their columns' names, types and cells. A value that can't be
+        written as JSON, as one a node changed in place may be, is no default.
+
+        Args:
+            graph_inputs: The value of every graph input, by name, as a run holds them.
+        """
+
+        def is_default(name: str, value: Any) -> bool:
+            port = self._inputs[name]
+            if port.default is REQUIRED:
+                return False
+            try:
+                given, default = port.whole.to_json(value), port.whole.to_json(port.default)
+            except PydanticSerializationError:
+                return False
+            return canonical_json(given) == canonical_json(default)
+
+        return {name: value for name, value in graph_inputs.items() if not is_default(name, value)}
+
     @functools.cached_property
     def _blueprint(self) -> RunBlueprint:
         """The run blueprint every run of this graph works from. Built and kept when the first run is made or read.
@@ -595,7 +629,7 @@ class Graph[C]:
             inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
             max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
             previous: An earlier run of this graph, or of an older version of it, to reuse work from, as
-                ``run.again`` does. A node isn't called again where it gets the same arguments it got there, as
+                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't called again where it gets the same arguments it got there, as
                 long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
                 edit changed, and what they feed, run again.
             forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.

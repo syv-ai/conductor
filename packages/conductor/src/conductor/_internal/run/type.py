@@ -106,7 +106,8 @@ class Run[C]:
 
     Attributes:
         graph: The graph the run runs.
-        inputs: The graph inputs the caller gave, after they were checked, by name (``"text"``). It is read-only.
+        inputs: The graph inputs whose value isn't the graph's default, after they were checked, by name
+            (``"text"``). It is read-only.
         max_items: The item limit: the most items a series a node is called per item of may have. Past it, the
             run stops as ``stopped``. ``None`` means no limit.
     """
@@ -123,10 +124,25 @@ class Run[C]:
     #: again, and their reusable outcomes from the previous run are dropped.
     _complete_nodes: frozenset[NodePath] = frozenset()
 
-    @property
+    @functools.cached_property
     def inputs(self) -> Mapping[str, object]:
-        """The graph inputs the caller gave, by name. The run's outcomes hold them, read-only."""
-        return self._outcomes.graph_inputs
+        """The graph inputs the caller gave, by name. One whose value is the graph's default isn't here.
+
+        So a run moves to an edited graph with ``edited.with_inputs(old.inputs, max_items=old.max_items,
+        previous=old)``, and an input the caller left out gets the edited graph's default.
+
+        An input the caller gave the default's own value isn't here either, since a saved run doesn't say who gave a
+        value. Moved to a graph with another default, the run gets that one. To keep the old value, give it in the
+        call: ``edited.with_inputs({**old.inputs, "mark": "!"}, ...)``. Two values are the same when a saved run
+        writes them as the same JSON, so ``1`` isn't ``1.0`` or ``True``.
+
+        For the value of every graph input, look up the defaults too: ``{**{name: port.default for name, port in
+        run.graph.inputs.items() if not port.required}, **run.inputs}``. A default there is JSON, as in
+        ``graph.describe()``.
+
+        The mapping is read-only.
+        """
+        return MappingProxyType(self.graph._without_defaults(self._outcomes.graph_inputs))
 
     def __repr__(self) -> str:
         outcomes = sum(
@@ -709,7 +725,8 @@ class Run[C]:
 
         The new run may reuse this run's outcomes. A call that gets the same arguments as a call of its node did before
         takes that call's outcome, and the node isn't called for it. That includes a person's answer, and a question
-        still waiting. Inputs are given and checked as ``graph.with_inputs`` takes them. ``python -m conductor.about
+        still waiting. The rest is ``run.inputs``, with the graph's defaults for what isn't there. Inputs are given and
+        checked as ``graph.with_inputs`` takes them. ``python -m conductor.about
         running-again`` has the rules for what is reused.
 
         ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed, as ``graph.with_inputs`` does. A host
