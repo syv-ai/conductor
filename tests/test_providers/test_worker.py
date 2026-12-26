@@ -937,6 +937,58 @@ async def test_a_cancel_of_a_run_free_for_any_worker_ends_it_cancelled_at_once_w
     assert await _resume_calls(store, run_id) == 1
 
 
+@pytest.mark.parametrize("status", ["failed", "stopped", "timed_out"])
+@pytest.mark.parametrize("written_by", ["the worker", "the host"])
+async def test_a_cancel_of_a_run_that_ended_early_ends_it_for_good_so_no_resume_makes_its_calls_again(
+    status: str, written_by: str
+) -> None:
+    """``run.with_cancel()`` cancels such a run, and so does the worker, with the reason, in one write with its
+    ``run_end``. A worker that never served takes it. A new run made from it reuses the call that finished."""
+    registry, store, calls = NodeRegistry(), MemoryStore(), []
+
+    @registry.node("items", title="Items", description="For a test.")
+    def items(csv: str) -> Series[str]:
+        calls.append("items")
+        if status == "timed_out":
+            time.sleep(0.05)
+        return csv.split(",")
+
+    @registry.node("pay", title="Pay", description="For a test.")
+    def pay(item: str) -> str:
+        calls.append(f"pay {item}")
+        raise NodeError("The bank refused it.", code="refused")
+
+    settings = {"stopped": {"max_items": 1}, "timed_out": {"timeout": 0.01}}.get(status, {})
+    never_served = _worker(store, registry)
+    async with (serving := _worker(store, registry, **settings)).serving():
+        run_id = await _started(serving, make_graph(items, pay), {"csv": "a,b"})
+        early = await store.ended(run_id)
+        assert early.status == status
+        before, made = store.rows[run_id], list(calls)
+
+        if written_by == "the worker":
+            await never_served.cancel(run_id, reason="Closed", allows=EVERY_RUN)
+        else:
+            await store.commit(run_id, partial(never_served.writes.cancel, reason="Closed"))
+
+        row = store.rows[run_id]
+        cancelled = await serving.resume(run_id, allows=EVERY_RUN)
+        assert cancelled.cause is not None
+        assert (cancelled.status, cancelled.cause.type, cancelled.cause.ctx) == (
+            "cancelled",
+            "run_cancelled",
+            {"reason": "Closed"},
+        )
+        assert (row.rev, row.run, store.rows[run_id]) == (before.rev + 1, before.run, row)
+        last = (await store.stored_events(run_id))[-1]
+        assert (last["type"], last["status"]) == ("run_end", "cancelled")
+        assert calls == made
+        assert never_served.writes.cancel(row) is None
+
+        await _again(serving, store, run_id)
+        assert calls.count("items") == 1
+
+
 @pytest.mark.parametrize("ended_by", ["a decline", "a cancel at once", "a cancel a worker heard"])
 async def test_a_cancelled_run_refuses_a_reply_and_a_resume_gives_it_as_it_is_as_for_a_declined_one(
     ended_by: str,

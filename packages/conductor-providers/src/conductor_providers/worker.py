@@ -471,8 +471,8 @@ class Worker(Generic[M, X]):
 
         A run that is ``waiting``, ``complete``, ``cancelled`` or ``declined`` needs no resume, and is given as it is:
         nothing is called or written. So a host calls this after the commit of any write, and it doesn't matter if a
-        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When a
-        method of ``writes`` gave ``None``, nothing was written, so the host calls ``read`` instead.
+        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When
+        ``writes.answer`` or ``writes.admit`` gave ``None``, nothing was written, so the host calls ``read`` instead.
 
         A run that ended early before this call is resumed again, also when that was after the host's commit: in a
         sweep's resume call, or in that of a worker that held the run while the host's write was queued. A node call
@@ -529,15 +529,15 @@ class Worker(Generic[M, X]):
         allows: Callable[[M], bool],
         reason: str | None = None,
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good.
+        """Cancel a run that hasn't ended for good, so that it ends ``cancelled`` before its next node call, for good.
 
         A cancelled run keeps every call's outcome, and nothing waits in it: a later answer or decline is
         refused, as a declined run refuses it, and a resume gives the run as it is. ``again``, or ``create`` with
         ``previous``, starts a new run from it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
-        write: a waiting run, a held one, and a running one free for any worker to take, such as after a host's own
-        ``writes.answer``. No resume call is made, so this needs no serving worker.
+        write: a waiting run, one that ended early (``failed``, ``stopped`` or ``timed_out``), a held one, and a running
+        one free for any worker to take, such as after a host's own ``writes.answer``. No resume call is made, so this needs no serving worker.
 
         Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one
         that holds replies queued while a worker held it, which only a resume call can give it. The cancel is written
@@ -551,7 +551,7 @@ class Worker(Generic[M, X]):
         say why. A cancel sent again while one is pending keeps the first one's reason, as the first reply to a
         question wins.
 
-        A run that has already ended, early or for good, has nothing to cancel, and is left as it is.
+        A run that has already ended for good has nothing to cancel, and is left as it is.
 
         Args:
             run_id: The run's id.
@@ -560,7 +560,7 @@ class Worker(Generic[M, X]):
 
         Returns:
             The run: ``cancelled`` when the cancel ended it at once, ``running`` when the cancel was asked, or as
-            another worker left it, when its sweep took the run first. A run that had already ended, as it is.
+            another worker left it, when its sweep took the run first. A run that had already ended for good, as it is.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can

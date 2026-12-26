@@ -20,7 +20,7 @@ from typing import Any, Generic
 
 from conductor import (
     PROBLEMS,
-    RUN_GOING_ON,
+    RUN_ENDED_FOR_GOOD,
     Graph,
     GraphRecord,
     InvalidCallError,
@@ -77,8 +77,8 @@ class HostWrites(Generic[M]):
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
 
     Nothing here resumes a run. Once the host has committed, ``Worker.resume`` with the run's id goes on with it, or the
-    next sweep of any serving worker does. When a method gave ``None``, nothing was written, so call ``Worker.read``
-    instead: a ``resume`` would try a failed run again.
+    next sweep of any serving worker does. When ``answer`` or ``admit`` gave ``None``, nothing was written, so call
+    ``Worker.read`` instead: a ``resume`` would try a run that ended early again.
 
     Args:
         settings: What the worker's resume calls are made with; its ``nodes_for`` gives a run's registry.
@@ -232,8 +232,8 @@ class HostWrites(Generic[M]):
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
-        write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
-        run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
+        write: a waiting run, one that ended early, a held one, and a running one that is free for any worker to take.
+        So no resume after a cancel makes a failed call again. Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
         which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
         hears the cancel, unless it takes a decline queued first. Its ``run_cancelled`` keeps ``reason`` in
         ``ctx.reason``: the first cancel's, when a second comes while the first is pending. A cancelled run has ended
@@ -244,7 +244,8 @@ class HostWrites(Generic[M]):
             reason: Why the run is cancelled, such as ``"The run's time ran out"``; ``None`` for none.
 
         Returns:
-            The write; ``None`` for a run that has ended, early or for good, which has nothing to cancel.
+            The write; ``None`` for a run that has ended for good (``complete``, ``cancelled`` or ``declined``), which has
+            nothing to cancel.
 
         Raises:
             InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
@@ -253,7 +254,7 @@ class HostWrites(Generic[M]):
         """
         reason = _checked_reason("cancel", reason)
         row = RunRow.of(stored, self._metadata)
-        if row.state.status not in RUN_GOING_ON:
+        if row.state.status in RUN_ENDED_FOR_GOOD:
             return None
         if row.queues:
             return run_write(stored.rev, state=row.state.asked_to_stop(reason))

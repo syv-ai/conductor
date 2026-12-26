@@ -141,7 +141,9 @@ async def answer(
             return await worker.resume(run_id, allows=allows)
 ```
 
-A cancel and a decline go the same way. Whichever method returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](serving-runs.md#after-the-commit): it would try a failed run again. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+A cancel and a decline go the same way. When `writes.answer` or `writes.admit` returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](serving-runs.md#after-the-commit): it would try a failed run again. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+
+**A cancel ends a run that failed, stopped or timed out too.** In 3.0, `worker.cancel`, `writes.cancel` and `POST /cancel` left such a run as it was, so a later resume went on with it. Now it ends `cancelled`, with your reason and one more `run_end` in its events, as `run.with_cancel()` ends it. `writes.cancel` returns `None` only for a run that is complete, cancelled or declined. If you kept a column of your own to mark such a run as closed, you no longer need it. A 3.0 process still leaves the run as it is.
 
 **`resume` gives a run that waits, or is complete, cancelled or declined, as it is.** So the `resume` after your commit has nothing to catch, whether another worker took the run in between or your own write ended it. A cancelled or declined run is still final: `resume` calls nothing and writes nothing. With `max_items`, any run that didn't end early refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running` and `run_not_resumable`.
 

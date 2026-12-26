@@ -274,11 +274,11 @@ def run_router(
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         body: Cancel = Cancel(),
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
+        """Cancel a run that hasn't ended for good, so that it ends ``cancelled`` before its next node call, for good: nothing
         waits in it, and an answer or a decline is refused. The calls already made are kept, for a new run to
-        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
-        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
-        unless it takes a decline sent before the cancel. A run that has already ended is answered as it is.
+        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, one that ended
+        early, a held one, and a running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
+        unless it takes a decline sent before the cancel. A run that has already ended for good is answered as it is.
         ``{"reason": ...}`` says why, which the run's ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is
         pending, the first one's reason is kept. The body may be left out."""
         return await worker.cancel(run_id, allows=allows, reason=body.reason)

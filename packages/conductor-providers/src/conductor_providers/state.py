@@ -293,8 +293,8 @@ class RunState(BaseModel):
         """This state once a run that no worker holds, with nothing queued, is cancelled: ``cancelled`` at once,
         with conductor's ``run_cancelled``, which keeps ``reason`` in ``ctx.reason``.
 
-        That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
-        to take. There is no resume call to stop, and none is made.
+        That is a waiting run, one that ended early, a held one, which the host stored to start later, or a running
+        one free for any worker to take. There is no resume call to stop, and none is made.
 
         Returns:
             What the row takes: its ``run`` is left as it is, and nothing waits in its outcome.
