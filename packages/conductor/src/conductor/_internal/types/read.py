@@ -33,7 +33,9 @@ from typing import Any, Final
 import polars as pl
 from pydantic import ValidationError
 from pydantic_core import (
+    ErrorDetails,
     PydanticCustomError,
+    PydanticKnownError,
     PydanticSerializationError,
     SchemaValidator,
     from_json,
@@ -46,7 +48,7 @@ from conductor._internal.base import (
     is_json_data,
     value_parts,
 )
-from conductor._internal.problem import no_json_form, set_has_no_order
+from conductor._internal.problem import no_json_form, raised_again, set_has_no_order
 
 from .tables_inside import check_tables_inside
 from .type import Type, json_by_its_class
@@ -95,6 +97,9 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
             value,
             lambda: validator.validate_python(value, strict=True, **READ_BY_NAME),
         )
+    except ValidationError as error:
+        # a frame's own cells are Python's, and its refusals are worded for them
+        raise error if isinstance(value, pl.DataFrame) else _worded_as_json(error) from None
     finally:
         GIVEN.reset(given)
     if isinstance(read, pl.DataFrame) and (column := _column_not_finite(read)) is not None:
@@ -102,6 +107,41 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
             title, [{"type": "finite_number", "loc": (column,), "input": value}]
         )
     return read
+
+
+def _worded_as_json(error: ValidationError) -> ValidationError:
+    """Returns ``error``, raised for a value read from Python, in the words pydantic has for the same value in JSON.
+
+    The two differ for a few faults. A row that isn't one "should be a valid dictionary" in Python and "an object" in
+    JSON. A fault with words of its own, conductor's or a host's, keeps them.
+    """
+    faults = error.errors()
+    if not any(map(_has_pydantics_words, faults)):
+        return error
+    return ValidationError.from_exception_data(
+        error.title,
+        [
+            {
+                "type": fault["type"],
+                "loc": fault["loc"],
+                "input": fault["input"],
+                "ctx": fault.get("ctx", {}),
+            }
+            if _has_pydantics_words(fault)
+            else raised_again(fault)
+            for fault in faults
+        ],
+        input_type="json",
+    )
+
+
+def _has_pydantics_words(fault: ErrorDetails) -> bool:
+    """Whether ``fault`` is of a type pydantic knows, with the message pydantic itself gives one from Python."""
+    try:
+        return PydanticKnownError(fault["type"], fault.get("ctx")).message() == fault["msg"]  # type: ignore[arg-type]
+    except (KeyError, TypeError):
+        # a host's own type, or one of pydantic's that a host raised without its ctx
+        return False
 
 
 def output_as_json(value_type: Type, value: Any) -> Any:
