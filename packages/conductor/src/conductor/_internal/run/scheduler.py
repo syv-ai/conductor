@@ -413,8 +413,10 @@ class Scheduler:
         self.counted_in_this_run: defaultdict[BlueprintFunctionNode, RunningCalls] = defaultdict(
             RunningCalls
         )
-        #: The retries to make, and the deadlines of the attempts on threads. A heap, so the one due first comes
-        #: off first.
+        #: The deadlines of the attempts on threads. A heap, so the one due first comes off first. There is one per
+        #: running attempt at most, so taking one out is quick, however many retries wait.
+        self.deadlines: list[_Timer] = []
+        #: The other timers, such as the retries to make. A heap too.
         self.timers: list[_Timer] = []
         #: The nodes that have a ``"place"`` timer. One is enough, since the first call to wait is the first that has
         #: waited too long.
@@ -1087,7 +1089,8 @@ class Scheduler:
 
         Then it takes in everything that came meanwhile (``_take_news``).
         """
-        timeout = self.timers[0].when - time.monotonic() if self.timers else None
+        due = [timers[0].when for timers in (self.deadlines, self.timers) if timers]
+        timeout = min(due) - time.monotonic() if due else None
         if self.stop is not None:
             timeout = (
                 _SECONDS_BETWEEN_STOP_CHECKS
@@ -1131,8 +1134,9 @@ class Scheduler:
         for _ in range(self.returned.qsize()):
             self._returned(self.returned.get(block=False))
         now = time.monotonic()
-        while self.timers and self.timers[0].when <= now:
-            self._due(heapq.heappop(self.timers))
+        for timers in (self.deadlines, self.timers):
+            while timers and timers[0].when <= now:
+                self._due(heapq.heappop(timers))
 
     def _returned(
         self, returned: tuple[_Attempt, Any, BaseException | Problem | None] | BaseException | None
@@ -1270,15 +1274,20 @@ class Scheduler:
         wait for a place.
         """
         timer = _Timer(time.monotonic() + seconds, next(self.timer_order), kind, attempt)
-        heapq.heappush(self.timers, timer)
+        heapq.heappush(self._timers_of(timer), timer)
         return timer
+
+    def _timers_of(self, timer: _Timer) -> list[_Timer]:
+        """Returns the heap ``timer`` belongs in."""
+        return self.deadlines if timer.kind == "deadline" else self.timers
 
     def _drop_timer(self, timer: _Timer) -> None:
         """Takes ``timer`` off the timers, if it is still there. Timers sort by ``when`` and ``order``, and no two
         have the same ``order``, so the one taken off is this one."""
-        if timer in self.timers:
-            self.timers.remove(timer)
-            heapq.heapify(self.timers)
+        timers = self._timers_of(timer)
+        if timer in timers:
+            timers.remove(timer)
+            heapq.heapify(timers)
 
     def _due(self, timer: _Timer) -> None:
         """Handles a timer that is due.
