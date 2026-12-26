@@ -750,7 +750,7 @@ Any other exception fails the node too. Its traceback goes to the `conductor` lo
 
 ### Retries
 
-Raise `ExternalError`, a kind of `NodeError`, when something outside failed: a timeout, a rate limit, a server error. Only that is retried, as often as the node's `Policy` says. A bug fails the same way every time, so it is never retried:
+Raise `ExternalError`, a kind of `NodeError`, when something outside failed: a timeout, a rate limit, a server error. That is retried, as often as the node's `Policy` says. A bug fails the same way every time, so it is never retried:
 
 ```python
 from conductor import ExternalError, Policy
@@ -770,13 +770,46 @@ run = Graph.compile(make_graph(fetch), registry).run({"url": "https://example.co
 print(run.status, len(attempts))  # complete 3
 ```
 
-The call failed twice and worked the third time. `Policy` has a few more settings:
+The call failed twice and worked the third time. If the service says how long to wait, pass it on: `raise ExternalError("Too many requests.", retry_after=30.0)` makes the next attempt wait 30 seconds in place of the policy's delay. It is still one of the policy's `retries`.
+
+`Policy` has a few more settings:
 
 - `retry_on` lists exception classes of your client to retry as well, as if they were an `ExternalError`.
-- `attempt_timeout` gives up on a call that takes too long. The call isn't stopped, though: it keeps running on its thread, and the run goes on without it. So give a slow client a timeout of its own too.
-- `concurrency` is how many calls of the node may run at once, across the whole process: every graph that uses the node, and every run going on. `Policy(concurrency=4)` keeps a service's quota however many runs a server has open. Don't set it on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever.
+- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too, and make sure a node that pays or sends something can't do it twice, such as with an idempotency key. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
+- `concurrency` is how many calls of the node may run at once, across the whole process: every graph that uses the node, and every run going on. `Policy(concurrency=4)` keeps a service's quota however many runs a server has open. Don't set it on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever. An attempt given up at its `attempt_timeout` counts until its function returns.
 
 By default a node has no such limit, so a server with ten runs open may call it ten times at once. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
+
+### When one item may fail
+
+One broken photo in an album of a thousand needn't stop the other 999. With `Policy(on_failure="skip")`, a call that has failed for good is left out, as after a branch not taken, and the run goes on:
+
+```python
+from conductor import NodeError
+
+
+@registry.node("photo-size", title="Photo size", description="Measures a photo.", policy=Policy(on_failure="skip"))
+def photo_size(photo: str) -> int:
+    if photo.endswith(".txt"):
+        raise NodeError(f"{photo} is no photo.", code="not_a_photo")
+    return len(photo)
+
+
+@registry.node("album", title="Album", description="Splits an album into its photos.")
+def album(names: str) -> Series[str]:
+    return names.split()
+
+
+run = Graph.compile(make_graph(album, photo_size), registry).run({"names": "sea.jpg notes.txt sun.jpg"})
+print(run.status, run.outputs)  # complete {'result': [7, None, 7]}
+
+for problem in run.failed_calls:
+    print(problem.loc, problem.msg)  # ('photo-size', 1) notes.txt is no photo.
+```
+
+**Read `run.failed_calls` after every run of such a graph.** The run is `complete` and has no `cause`, even if every photo failed. The policy takes any exception, so a bug in the node looks the same as a broken photo until you read the problems. A node with failed calls is also logged as a warning.
+
+A node that collects the results gets a list without the failed items. `run.again()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it.
 
 ## A node that runs graphs
 

@@ -48,9 +48,10 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, Self, cast
+from typing import Annotated, Any, Self, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from pydantic import Field as PydanticField
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
@@ -451,6 +452,11 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
 #: sent as JSON.
 _CTX = TypeAdapter(dict[str, JsonValue])
 
+#: Reads the ``retry_after`` of an ``ExternalError`` where the error is made.
+_RETRY_AFTER: TypeAdapter[float | None] = TypeAdapter(
+    Annotated[float | None, PydanticField(ge=0, allow_inf_nan=False, strict=True)]
+)
+
 
 class ConductorError(Exception):
     """The base class of every exception conductor raises.
@@ -712,7 +718,21 @@ class ExternalError(NodeError):
     whose class is named in the policy's ``retry_on`` is retried the same way, and fails with ``external_failed``
     and a general message.
 
+    A service that says how long to wait, as with a ``Retry-After`` header, is given that long::
+
+        raise ExternalError("The service asked for a pause.", retry_after=30.0)
+
+    The next attempt then waits 30 seconds, whatever the policy's ``retry_delay`` says. It is one of the policy's
+    ``retries`` like any other, so with none left the call fails at once.
+
     Don't raise it for a bug in the node or for a value it can't use. Trying again would only fail the same way.
+
+    Attributes:
+        retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+    Raises:
+        pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or ``ctx`` has a value that
+            isn't JSON. It is raised from the node's own ``raise``, so the call fails with ``execution_failed``.
     """
 
     def __init__(
@@ -721,8 +741,27 @@ class ExternalError(NodeError):
         *,
         code: str = external_failed.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message, code=code, ctx=ctx)
+        self.retry_after = _RETRY_AFTER.validate_python(retry_after)
+
+    @classmethod
+    def from_problem(cls, problem: Problem, *, retry_after: float | None = None) -> Self:
+        """Makes the error from a problem of a kind a package declares, as ``NodeError.from_problem`` does.
+
+        Args:
+            problem: The problem, made by calling a kind of problem.
+            retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+        Raises:
+            TypeError: The problem has a ``loc``.
+            pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or the problem's ``ctx``
+                has a value that isn't JSON.
+        """
+        error = super().from_problem(problem)
+        error.retry_after = _RETRY_AFTER.validate_python(retry_after)
+        return error
 
 
 def author_code_problem(

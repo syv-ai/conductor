@@ -7,7 +7,7 @@ again. ``Deprecation`` is a notice, shown in an editor, that a version of the no
 from __future__ import annotations
 
 import threading
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import ConfigDict
 from pydantic import Field as PydanticField
@@ -31,10 +31,15 @@ class Policy:
     twice still make only two calls at once, not four. That is how a node stays inside an outside service's quota.
     Without it, each run calls the node one item at a time and ignores other runs.
 
-    Only some failures are tried again: an ``ExternalError``, or an exception class named in ``retry_on``. Anything
-    else fails at once, since running the same computation again fails the same way. A ``NodeError`` other than
-    ``ExternalError``, an output its type refuses and an ``Ask`` are never tried again, even with
-    ``retry_on=(Exception,)``.
+    Only some failures are tried again: an ``ExternalError``, an exception class named in ``retry_on``, and an attempt
+    that ran past its ``attempt_timeout``. Anything else fails at once, since running the same computation again fails
+    the same way. A ``NodeError`` other than ``ExternalError``, an output its type refuses and an ``Ask`` are never
+    tried again, even with ``retry_on=(Exception,)``.
+
+    ``on_failure="skip"`` is for a node where one failed call shouldn't end the run, such as one called for each of a
+    thousand photos. Once its retries are used up, the call counts as if the node had returned ``SKIPPED`` for every
+    output, and the rest goes on. The run can then be ``complete`` though calls failed, even if every one did, so a host
+    reads ``run.failed_calls`` after it. It takes every failure, a bug in the node included.
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
     from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
@@ -57,13 +62,17 @@ class Policy:
             node at once are already enough.
         retries: How many more times a failed call is tried, at least 0.
         retry_delay: How many seconds the first retry waits. Each later retry waits twice as long, up to
-            ``LONGEST_WAIT``.
+            ``LONGEST_WAIT``. An ``ExternalError`` with a ``retry_after`` waits that long instead.
         attempt_timeout: How many seconds one attempt may take, or ``None`` for no limit. An attempt that runs over
-            fails the call, and the run, even after a cancel, and isn't retried. Python can't stop a thread, so the
-            attempt is abandoned, not killed: it runs on until its function returns, and a later ``resume()`` may
-            make the call again beside it. A node with side effects guards against that itself, or sets
-            ``concurrency``, which counts the abandoned attempt until it returns.
+            is given up, and the call is tried again if it has ``retries`` left. Python can't stop a thread, so the
+            attempt is abandoned, not killed: it runs on until its function returns, and the next attempt may run
+            beside it. A node with side effects guards against that itself. ``concurrency``, when set, counts the
+            abandoned attempt until it returns, so with ``concurrency=1`` no two ever run at once. What it returns
+            is still used if the next attempt hasn't begun.
         retry_on: Exception classes of the node's own client to try again, like an ``ExternalError``.
+        on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
+            ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
+            outside one. ``run.failed_calls`` keeps its problem, and a run made from this one tries it again.
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops
             the outcomes a saved run could still reuse for a node that says ``False`` now.
@@ -76,6 +85,7 @@ class Policy:
     retry_delay: float = PydanticField(default=1.0, ge=0, le=LONGEST_WAIT)
     attempt_timeout: float | None = PydanticField(default=None, gt=0, le=LONGEST_WAIT)
     retry_on: tuple[type[BaseException], ...] = ()
+    on_failure: Literal["fail", "skip"] = "fail"
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
 

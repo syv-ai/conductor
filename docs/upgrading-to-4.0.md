@@ -343,6 +343,7 @@ The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/mai
 - **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
 - **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
 - **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save, whatever the `Policy` of the node it waits for. So a store sees a few more writes, and a crash loses less. A node's `node_complete` comes during such a call too, within about a quarter of a second, no longer after it. An `attempt_timeout` or a `concurrency` that a node has only for that can go.
+- **A call past its `attempt_timeout` is made again when its node has `retries`.** 3.0 failed the run at the first one, whatever `retries` said. The attempt that was given up can't be stopped, so its function may still run beside the next attempt. Look at every node of yours with both settings: one that pays, sends or writes something needs a guard, such as an idempotency key, or `retries=0`. With `concurrency` set, the given-up attempt counts until it returns, and a call that finds every place held by such attempts for `attempt_timeout` seconds fails with `timeout`. The message of `timeout` no longer says that a timed-out call isn't retried.
 - **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:
   - A new run made from it, with `again`, `with_inputs` or `previous`, makes the calls of such nodes again, once. The saved run itself loads, goes on, and makes no finished call again.
   - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale` by `run.with_answers`. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`. A 4.0 worker takes the id a waiting run's row lists, whichever version wrote it.
@@ -446,10 +447,11 @@ A `Waiting`, an `Asked` or an event that conductor 2.0 wrote, and that you store
 
 Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes over the other's runs, answers them, cancels them and starts new runs from them. No call whose outcome was saved is made again, but for [one case below](#a-union-in-the-other-order). So you can deploy one replica at a time.
 
-**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the two exceptions below. After going back, [the same check](#what-to-change-in-stored-data), run on 3.0, lists the runs that 3.0 can't load.
+**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the three exceptions below. After going back, [the same check](#what-to-change-in-stored-data), run on 3.0, lists the runs that 3.0 can't load.
 
-Six things to know while both run, or after you have gone back:
+Seven things to know while both run, or after you have gone back:
 
+- **Set `Policy(on_failure="skip")` once the last 3.0 process is gone.** The policy is new, and 3.0 can't read a saved run in which it skipped a failed call. A 3.0 worker that takes such a run up ends it `failed`, and leaves what is saved as it was, so a `resume` on 4.0 goes on with it. After going back to 3.0 it can't be loaded.
 - **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A person's answer that was queued for such a run is refused too, and shows in the run's `refused`, so the person answers again on 3.0. A run that waits is left as it is: 4.0 refuses the answer. The same goes the other way, for a run 4.0 wrote and 3.0 can't load.
 - **Clients send the old bodies as long as a 3.0 process runs.** An answer that lands on 4.0 is then a 422, and the person tries again. [The routes](#the-routes) says why the new ones must wait.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
@@ -464,6 +466,8 @@ This holds for 3.0. A 2.x process must not share a table with either.
 - Your copy of the guide's SQLite store. `SqliteRunStore`, from `conductor_providers`, reads the tables that one made, `runs` and `events`. Keep your own if you added columns, or write runs in your own transactions.
 - A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
 - The second call after `worker.create` and `worker.again`.
+- Code that catches a node's failure and returns it as data, or as a branch of its own, only so that one item doesn't end the run: use [`Policy(on_failure="skip")`](writing-nodes.md#when-one-item-may-fail) once 3.0 is gone.
+- A gate of your own that waits as long as a service's `Retry-After` says: raise `ExternalError(..., retry_after=30.0)`.
 - A `try` around `worker.resume` for a run that another worker had finished already.
 - Code that starts a run again when `POST /runs` was a 409 or a 500 though the run was stored: the route gives the run.
 - Code that turns away dates such as `"0"` before a run.

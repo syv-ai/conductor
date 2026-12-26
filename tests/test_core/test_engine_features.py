@@ -447,40 +447,6 @@ def test_retries_run_out_and_plain_errors_never_retry():
     assert run.status == "failed" and run.cause.type == "execution_failed" and calls == ["bug"]
 
 
-def test_attempt_timeout_is_final():
-    """A call past its attempt timeout fails the run then, without waiting for the call or retrying it."""
-    calls, released, returned = [], ThreadEvent(), ThreadEvent()
-
-    @node(
-        "hang",
-        title="Hang",
-        description="For a test.",
-        policy=Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01),
-    )
-    def hang(text: str) -> str:
-        calls.append(text)
-        released.wait(10.0)
-        returned.set()
-        return text
-
-    try:
-        run = Graph.compile(
-            make_graph(hang),
-            registry_of(hang),
-        ).run({"text": "x"})
-        waited_for_the_call = returned.is_set()
-    finally:
-        released.set()
-    assert (
-        run.status == "failed"
-        and run.cause.type == "timeout"
-        and calls == ["x"]
-        and not waited_for_the_call
-    ), (run.cause, calls)
-    # the failure says why the retries=2 the policy sets weren't made
-    assert "a timed-out call isn't retried" in run.cause.msg
-
-
 def test_reuse_when_inputs_match_false_calls_again():
     calls = []
 
