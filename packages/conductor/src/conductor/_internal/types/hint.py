@@ -258,7 +258,7 @@ def type_fields(hint: object) -> dict[str, object]:
 
     It is empty for any other type, such as ``str`` or ``dict[str, int]``. A ``compute_outputs`` hook calls it on a
     type arriving on an input: ``type_fields(Contact)`` is ``{"name": str, "email": str | None}``. Conductor reads a
-    type's fields the same way. It is provisional.
+    type's fields the same way.
 
     A model's field is what its ``model_fields`` holds, the type pydantic checks it as: a generic model has its
     type arguments filled in, in ``Box[int]`` and in a subclass such as ``class IntBox(Box[int])``, and a

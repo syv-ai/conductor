@@ -381,7 +381,7 @@ logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to ta
 
 Run as many workers on one store as you like. Each of them serves every run.
 
-**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load (provisional).
+**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load.
 
 While a worker resumes `max_runs` runs, neither its sweep nor any of its methods takes another. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `create` or `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
 
@@ -391,7 +391,9 @@ While a worker resumes `max_runs` runs, neither its sweep nor any of its methods
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
-**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
+**The upgrade from 3.0.** Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
+
+**The upgrade from 2.x.** No 2.x process may share a table with a later one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
@@ -512,6 +514,8 @@ Each method of `worker.writes` takes the action's arguments and, all but `create
 - `create(graph, inputs, metadata, run_id=..., previous=None)` and `again(row, inputs, metadata, run_id=..., forget=())` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
 - `answer(row, answers)`, `decline(row, waiting_id, reason=None)`, `cancel(row, reason=None)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
 
+**Check access yourself.** `worker.writes` takes no `allows`: it works on the row you give it. So test the metadata of each row you read, as your `run_filter` does, before you write, and that of a `previous` run too.
+
 A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
 
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
@@ -574,12 +578,12 @@ def stored_run(ticket: object) -> StoredRun:
 A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
 
 ```python
-def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
+def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]) -> None:
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         while True:
             connection.execute("BEGIN IMMEDIATE")
             row = read_run(connection, run_id)
-            if row is None:
+            if row is None or not allows(json.loads(row.metadata)):  # no such run, or not one this request may see
                 connection.execute("ROLLBACK")
                 raise LookupError(run_id)  # yours: your 404
             write = worker.writes.answer(row, answers)
@@ -617,9 +621,11 @@ async def test_run_writes(tmp_path: Path) -> None:
 Nothing goes on with a run you wrote until a worker takes it. Leave it to the sweep of a serving worker, or call `worker.resume` with the run's id once the transaction has committed, and the run goes on at once:
 
 ```python
-async def answer_and_go_on(path: str, run_id: str, answers: dict[str, object]) -> RunView:
-    await asyncio.to_thread(answer_ticket, path, run_id, answers)  # your transaction, committed
-    return await worker.resume(run_id, allows=lambda metadata: True)
+async def answer_and_go_on(
+    path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]
+) -> RunView:
+    await asyncio.to_thread(answer_ticket, path, run_id, answers, allows)  # your transaction, committed
+    return await worker.resume(run_id, allows=allows)
 ```
 
 Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. A sweep of another worker may take the run between your commit and the `resume`. That is no error: a run that is running, waits or is complete by then is returned as it is.
@@ -687,6 +693,33 @@ def test_admit_every_held(path: str, run_ids: list[str]) -> None:
 ```
 
 A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
+
+### Starting a run at once
+
+Under `hold_runs`, a run your own code starts or answers is held like any other. To start it at once, let it go in the write itself:
+
+```python
+def let_go(stored: StoredRun) -> StoredRun:
+    """The row of a new run, to insert so that a worker may take it."""
+    admit = worker.writes.admit(stored)
+    return stored if admit is None else dataclasses.replace(stored, **admit.changes)
+
+
+def answer_and_let_go(row: StoredRun, answers: dict[str, object]) -> RunWrite | None:
+    """An answer that lets the run go too, as one write. A run that was held before stays held."""
+    write = worker.writes.answer(row, answers)
+    was_held = worker.writes.admit(row) is not None
+    if write is None or was_held:
+        return write
+    admit = worker.writes.admit(dataclasses.replace(row, **write.changes))
+    return write if admit is None else dataclasses.replace(write, changes={**write.changes, **admit.changes})
+```
+
+Insert the row `let_go` gives, or apply the write `answer_and_let_go` gives, then commit, then call `worker.resume`. If your process dies after the commit, the next sweep of any worker starts the run.
+
+Don't call `worker.create` or `worker.answer` and then `worker.admit` for this. They are two writes, and a process that dies between them leaves the run held, where no sweep takes it: it waits until you admit it. A run that was held before your answer waits for its turn under your limit, so leave it to `admit_tickets`, or it passes the limit.
+
+A run that ended early has no such write. `worker.resume` holds it, and `worker.admit` then starts it. If the process dies between the two, the run shows `admitted: false` until you admit it.
 
 ### Reading a run from your table
 
