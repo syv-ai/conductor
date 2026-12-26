@@ -1770,36 +1770,44 @@ def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread
 
 
 def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
-    """Another run holds ``gate`` until this run's calls of it wait, so they are then made in a burst on the
-    scheduler's own thread. The first two calls of ``work`` return during the burst, and a ``gate`` call sees the
-    third one start."""
-    held, both_working, burst, third_started = (ThreadEvent() for _ in range(4))
-    two = Barrier(2, action=both_working.set)
+    """Another run holds ``gate`` until this run has tried every call of ``gate`` and ``work``, so the calls of ``gate``
+    are then made in a burst on the scheduler's own thread. The first two calls of ``work`` return during the burst,
+    and a ``gate`` call sees the third one start."""
+    held, all_tried, burst, third_started = (ThreadEvent() for _ in range(4))
 
     @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
     def gate(x: int) -> bool:
         if x < 0:
             held.set()
-            return both_working.wait(BOUND)
+            return all_tried.wait(BOUND)
         burst.set()
         return third_started.wait(0.25)
 
     @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
     def work(x: int) -> int:
         if x < 2:
-            two.wait(BOUND)
             burst.wait(BOUND)
         else:
             third_started.set()
         return x
 
-    registry = registry_of(gate, numbers, work)
+    @node("z-after-work", title="After work", description="For a test.")
+    def z_after_work(xs: Series[int]) -> int:
+        all_tried.set()  # nodes no edge puts in order are called in the order of their ids
+        return len(xs)
+
+    registry = registry_of(gate, numbers, work, z_after_work)
     graph = Graph.compile(
         make_graph(
             numbers,
             gate,
             work,
-            edges=[("numbers.result", "gate.x"), ("numbers.result", "work.x")],
+            ("z", z_after_work),
+            edges=[
+                ("numbers.result", "gate.x"),
+                ("numbers.result", "work.x"),
+                ("numbers.result", "z.xs"),
+            ],
             outputs={"gate": "gate.result", "work": "work.result"},
         ),
         registry,
