@@ -687,6 +687,9 @@ class NodeError(ConductorError):
 
     A ``NodeError`` is never retried. For a failure of the outside world, raise ``ExternalError``.
 
+    A run is saved with the problem, so all of it can be written as JSON. Half of an emoji's pair in a text, a lone
+    surrogate, is kept as its escape: a backslash and ``ud83d``, for example.
+
     Attributes:
         problems: The one problem, with an empty ``loc``. Its ``type`` is the code, its ``msg`` the message, and its
             ``ctx`` the values, as JSON, that a host can make its own message from.
@@ -703,14 +706,13 @@ class NodeError(ConductorError):
         code: str = node_error.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
     ) -> None:
-        super().__init__(
-            [
-                Problem.model_construct(
-                    type=code, loc=(), msg=message, ctx=_CTX.validate_python(ctx)
-                )
-            ],
-            message,
+        problem = Problem.model_construct(
+            type=_writable(code),
+            loc=(),
+            msg=_writable(message),
+            ctx=_writable(_CTX.validate_python(ctx)),
         )
+        super().__init__([problem], problem.msg)
 
     @classmethod
     def from_problem(cls, problem: Problem) -> Self:

@@ -1285,7 +1285,7 @@ assert GraphRecord.model_validate_json(text) == record
 - It names the graph it is of by `graph.fingerprint`: the record's nodes, versions, inputs' entries and outputs, and the fingerprint of every subgraph it uses, but not a node's `display`, nor a graph input's or output's `title`, `description` or `display`.
 - It reads back from a store that reorders keys, such as Postgres `jsonb`.
 
-**Writing it.** A value with no JSON form is `run_unwritable` at `to_json`, which names where it is. It may be a text with a lone surrogate, an object pydantic can't write, lists hundreds deep, or `SKIPPED` inside a value ("Branches"); the message names them all, and the value isn't searched to say which. When every input and output can be written, but the message or `ctx` of a `NodeError`, or an `Ask`, can't, it is `run_unwritable_message`. A node that asks a person on inputs with no JSON form fails as `question_unwritable`, naming the input, since a waiting call shows what its node received.
+**Writing it.** A value with no JSON form is `run_unwritable` at `to_json`, which names where it is. It may be a text with a lone surrogate, an object pydantic can't write, lists hundreds deep, or `SKIPPED` inside a value ("Branches"); the message names them all, and the value isn't searched to say which. When every input and output can be written, but an `Ask` can't, it is `run_unwritable_message`. A `NodeError` never stops a save: a lone surrogate in its message, code or `ctx` is kept as its escape, a backslash and `ud83d`. A node that asks a person on inputs with no JSON form fails as `question_unwritable`, naming the input, since a waiting call shows what its node received.
 
 **Reading it back.** `Run.from_json(saved, graph)` reads a saved run for its graph.
 

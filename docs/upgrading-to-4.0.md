@@ -221,7 +221,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
 | `invalid_edge_value`, of a value the input's type refuses | `invalid_edge_value` | it never has `field` |
 | `run_unwritable`, of an output, or of a graph input that a node changed in place or whose type fails to write it | `run_unwritable`, reworded | no `reason`, which was the same text for every one |
-| `run_unwritable`, with `ctx.where` `the run`: a `NodeError` or an `Ask` has a text JSON can't write | `run_unwritable_message`, at `("saved_run",)` | empty |
+| `run_unwritable`, with `ctx.where` `the run`: an `Ask` has a text JSON can't write. A `NodeError` with one is saved now | `run_unwritable_message`, at `("saved_run",)` | empty |
 | `invalid_limit` | `invalid_limit`, reworded | `expected` in place of `must_be`, written as code: `int >= 1` for `max_items`, `0 < float < inf` for `timeout`, `0 <= float < inf` for `checkpoint_every`, and `asyncio.Event \| threading.Event` for `cancel` and `hand_back` |
 | `invalid_record`, `invalid_record_from_make_graph` and `invalid_record_from_upgrade`, of the record as a whole | the same | `where` is `record`, where it was `the record` |
 | `saved_run_unreadable`, of the saved run as a whole | the same | `where` is `saved_run`, where it was `the run` |

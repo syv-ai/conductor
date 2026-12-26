@@ -50,7 +50,7 @@ def run_to_json(run: Run) -> str:
 
     Raises:
         InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
-            ``run_unwritable_message`` if they all can, so what a node said in a ``NodeError`` or an ``Ask`` can't.
+            ``run_unwritable_message`` if they all can, so what a node said in an ``Ask`` can't.
     """
     saved = saved_run(run)
     try:
