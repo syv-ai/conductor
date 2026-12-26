@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Run, RunBlueprint, SavedRun
+    from conductor._internal.run import Run, RunBlueprint, RunCodec
 
 
 class Definitions[C](Protocol):
@@ -515,8 +515,8 @@ class Graph(Generic[C]):
         return RunBlueprint.of(self)
 
     @functools.cached_property
-    def _codec(self) -> type[SavedRun]:
-        """The model that converts this graph's runs to and from JSON.
+    def _codec(self) -> RunCodec:
+        """What converts this graph's runs to and from JSON.
 
         Built the first time a run is saved or loaded, and kept.
         """

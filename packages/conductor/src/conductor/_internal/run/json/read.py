@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from conductor._internal.base import READ_BY_NAME, SKIPPED, NodePath, parse_node_path, place_text
+from conductor._internal.base import SKIPPED, NodePath, parse_node_path, place_text
 from conductor._internal.graph import CompiledFunctionNode, Graph
 from conductor._internal.problem import (
     InvalidCallError,
@@ -71,8 +71,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
     """
     blueprint, codec = graph._blueprint, graph._codec
     try:
-        # a field is saved under its name, never an alias (the codec's _SavedValue), so it is read by its name
-        read = codec.model_validate_json(saved, **READ_BY_NAME)
+        read = codec.read(saved)
     except ValidationError as error:
         first = error.errors()[0]
         # a fault in "format" is reported before any fault of another key: a whole number there that isn't this
@@ -108,7 +107,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
             [
                 call_problems.saved_run_unreadable(
                     "saved_run",
-                    where=where_in(codec, first["loc"]),
+                    where=where_in(first["loc"]),
                     reason=refused["msg"],
                     errors=[refused],
                 )

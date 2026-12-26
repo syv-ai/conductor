@@ -37,7 +37,7 @@ title = getattr(cls, "title", None) or cls.__name__   # bad
 
 ## What a host keeps is a ConductorModel
 
-Make what a host saves or sends (the graph record, a problem, an event, a waiting call, how a run ended early) a `ConductorModel`, which refuses a key it doesn't declare and crosses JSON with pydantic's own `model_dump_json` and `model_validate_json`, and keep what compiling and running build per call a dataclass. Two exceptions: `Choice` takes any key (`extra="allow"`), since a choice carries every keyword it is given, and the saved run's classes in `run/json/type.py` are plain pydantic models, since a graph's codec subclasses them with value types that may have no JSON form until the run is saved.
+Make what a host saves or sends (the graph record, a problem, an event, a waiting call, how a run ended early) a `ConductorModel`, which refuses a key it doesn't declare and crosses JSON with pydantic's own `model_dump_json` and `model_validate_json`, and keep what compiling and running build per call a dataclass. Two exceptions: `Choice` takes any key (`extra="allow"`), since a choice carries every keyword it is given, and the saved run's classes in `run/json/type.py` are plain pydantic models, since only a graph's codec checks and writes them, by value types that may have no JSON form until the run is saved.
 
 Why: one base class gives every host-facing shape the same JSON rules, and a per-call dataclass pays for no validation it doesn't need.
 

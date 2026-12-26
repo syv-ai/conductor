@@ -12,6 +12,8 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``validator_of_a_copy`` and ``serializer_of_a_copy`` turn off the reuse of what a class has built already, with the
+  private ``_use_prebuilt`` of pydantic-core's classes.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
@@ -21,7 +23,7 @@ import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
-from pydantic_core import _pydantic_core
+from pydantic_core import CoreConfig, CoreSchema, SchemaSerializer, SchemaValidator, _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
 _TEXTS = ("str", "url", "multi-host-url")
@@ -39,6 +41,21 @@ def validated_field_by_field(init: _Init) -> _Init:
     """
     init.__pydantic_base_init__ = True  # type: ignore[attr-defined]  # pydantic's marker, read when it builds the class
     return init
+
+
+def validator_of_a_copy(schema: CoreSchema, config: CoreConfig) -> SchemaValidator:
+    """Returns the validator of a core schema with a changed copy of a pydantic class's schema in it.
+
+    Pydantic-core checks a class that is built already by the validator the class keeps, and doesn't look at the
+    schema it is given for it. So a change made in a copy of the class's schema would be ignored without a word.
+    """
+    return SchemaValidator(schema, config, _use_prebuilt=False)
+
+
+def serializer_of_a_copy(schema: CoreSchema, config: CoreConfig) -> SchemaSerializer:
+    """Returns the serializer of a core schema with a changed copy of a pydantic class's schema in it
+    (``validator_of_a_copy``)."""
+    return SchemaSerializer(schema, config, _use_prebuilt=False)
 
 
 def limit_pydantic_compares(schema: Mapping[str, Any]) -> str | None:

@@ -1,13 +1,13 @@
 """The shape of a saved run: the JSON that ``run.to_json()`` writes, as pydantic models.
 
-Each class says what holds for every graph's saved runs. ``codec.py`` makes a subclass of each for one graph,
-which narrows the fields to that graph's own node names and value types.
+Each class says what holds for every graph's saved runs. The graph's codec (``codec.py``) reads and
+writes them with the fields narrowed to that graph's own node names and value types.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any, ClassVar, Final, Literal, Self, get_args
+from typing import Any, Final, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -33,10 +33,9 @@ from ..state import EndedEarly
 #: so ``"Yes"`` is never a ``bool`` and ``"3"`` never an ``int`` (the codec's ``_read_strictly``). The config doesn't leave defaults out: ``run_to_json`` writes with ``exclude_defaults=True``, so a key
 #: whose value is its default, an empty dict or list, is left out of the JSON.
 #:
-#: The classes are plain pydantic models, not ``ConductorModel``s. The codec subclasses them with the graph's own
-#: value types, and ``ConductorModel`` refuses a class with a field that has no JSON form as soon as the class is
-#: built. A node may return a host's type that has no JSON form: its run runs, and only saving it is refused, with
-#: ``run_unwritable`` naming the output.
+#: The classes are plain pydantic models, not ``ConductorModel``s: only the graph's codec checks and writes them, by the
+#: graph's own value types. A node may return a host's type that has no JSON form: its run runs, and only saving it is
+#: refused, with ``run_unwritable`` naming the output.
 _SAVED = ConfigDict(**JSON_CONFIG, extra="forbid", strict=True)
 
 #: What a saved run writes for one call's state. ``"done"`` means it has its outputs, because its function
@@ -93,7 +92,7 @@ class SavedOutcomes(BaseModel):
     with no state and no question. Only a done or a waiting call has a fingerprint. A question names only the node's
     outputs (``question_disagreement``). And a done call has ``null`` where its output's type, or its items', takes
     no ``None`` only where ``skipped`` or ``skipped_items`` says the node returned ``SKIPPED`` there
-    (``takes_none``): a node that returned ``None`` there would have failed with ``invalid_output``.
+    (``with_nulls_checked``): a node that returned ``None`` there would have failed with ``invalid_output``.
 
     Attributes:
         states: For each call: ``"done"`` when its function returned or a person answered, ``"skipped"`` when it was
@@ -108,8 +107,6 @@ class SavedOutcomes(BaseModel):
             made.
         skipped: By output name, the call numbers of the done calls that returned ``SKIPPED`` for that output.
         skipped_items: By output name and call number, the indexes of the ``SKIPPED`` items in a returned series.
-        takes_none: In a graph's codec, by output name, whether the output's type takes ``None``, and whether its
-            items do: ``(False, True)`` for ``Series[str | None]``.
     """
 
     model_config = _SAVED
@@ -122,7 +119,6 @@ class SavedOutcomes(BaseModel):
     skipped_items: dict[str, dict[NonNegativeInt, list[NonNegativeInt]]] = PydanticField(
         default_factory=dict
     )
-    takes_none: ClassVar[Mapping[str, tuple[bool, bool]]]
 
     @model_validator(mode="after")
     def _lists_agree(self) -> Self:
@@ -158,7 +154,23 @@ class SavedOutcomes(BaseModel):
             for call_number, fingerprint in enumerate(self.fingerprints)
         ):
             return "a call that is neither done nor waiting has a fingerprint"
-        return self._null_where_none_is_refused()
+        return None
+
+    def with_nulls_checked(self, takes_none: Mapping[str, tuple[bool, bool]]) -> Self:
+        """Refuses a ``null`` where the node can't have returned ``None``, and returns the outcomes otherwise.
+
+        Only the graph's codec knows the outputs' types, so it calls this once the lists agree.
+
+        Args:
+            takes_none: By output name, whether the output's type takes ``None``, and whether its items do:
+                ``(False, True)`` for ``Series[str | None]``.
+
+        Raises:
+            PydanticCustomError: ``saved_lists_disagree``, as ``_lists_agree`` raises it.
+        """
+        if (wrong := self._null_where_none_is_refused(takes_none)) is not None:
+            raise conductor_error("saved_lists_disagree", wrong)
+        return self
 
     def _calls_can_have_them(self) -> bool:
         """Says whether each call number under ``skipped``, ``skipped_items``, ``questions`` and ``none_inputs`` is
@@ -184,7 +196,9 @@ class SavedOutcomes(BaseModel):
             for n in self.none_inputs
         )
 
-    def _null_where_none_is_refused(self) -> str | None:
+    def _null_where_none_is_refused(
+        self, takes_none: Mapping[str, tuple[bool, bool]]
+    ) -> str | None:
         """Returns where a done call has ``null`` that the output's type, or its items', takes as no ``None``.
 
         A saved run writes ``SKIPPED`` as ``null``, so the codec takes ``null`` for every output and every item of
@@ -193,9 +207,9 @@ class SavedOutcomes(BaseModel):
         Say ``split`` returns ``Series[str]``, and its saved ``["a", null]`` lists no skipped item: it is refused.
         """
         for name, values in self.outputs.items():
-            takes_none, items_take_none = self.takes_none[name]
+            whole_takes_none, items_take_none = takes_none[name]
             # an output whose value and items may be None has nothing to refuse
-            if takes_none and items_take_none:
+            if whole_takes_none and items_take_none:
                 continue
             skipped = set(self.skipped.get(name, ()))
             skipped_items = self.skipped_items.get(name, {})
@@ -203,7 +217,7 @@ class SavedOutcomes(BaseModel):
                 # most values are not None, so a call's state is looked up only for a value that may be refused
                 if (
                     value is None
-                    and not takes_none
+                    and not whole_takes_none
                     and self.states[call_number] == SAVED_DONE
                     and call_number not in skipped
                 ):
@@ -301,8 +315,6 @@ class SavedRun(BaseModel):
         reusable: By node, the outcomes of the previous run that this run may still reuse.
         complete: The nodes that were complete when the run last stopped, so going on doesn't report them complete
             again.
-        outcomes_classes: In a graph's codec, the class of each node's ``outcomes``, by node.
-        reusable_classes: In a graph's codec, the class of each node's ``reusable`` entry, by node.
     """
 
     model_config = _SAVED
@@ -314,8 +326,6 @@ class SavedRun(BaseModel):
     outcomes: dict[str, SavedOutcomes]
     reusable: dict[str, SavedReusable]
     complete: list[str]
-    outcomes_classes: ClassVar[dict[str, type[SavedOutcomes]]]
-    reusable_classes: ClassVar[dict[str, type[SavedReusable]]]
 
     @field_validator("format")
     @classmethod

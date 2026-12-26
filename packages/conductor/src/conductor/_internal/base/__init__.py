@@ -72,7 +72,9 @@ from .pydantic_private import (
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
+    serializer_of_a_copy,
     validated_field_by_field,
+    validator_of_a_copy,
     with_described_classes,
     without_guessed_key,
 )
@@ -120,6 +122,8 @@ __all__ = [
     "parse_waiting_id",
     "parts_of",
     "place_text",
+    "serializer_of_a_copy",
+    "validator_of_a_copy",
     "writable_text",
     "write_waiting_id",
     "plain_json",

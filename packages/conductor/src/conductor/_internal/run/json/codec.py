@@ -1,9 +1,12 @@
-"""The codec of a graph: the pydantic model its saved runs are written and read with.
+"""The codec of a graph: what its saved runs are written and read with.
 
-``type.py`` declares every key of a saved run, with what holds for every graph. ``run_codec`` makes a subclass of
-each class there for one graph, with fields narrowed to what only that graph knows: the names of its nodes,
-inputs and outputs, and the type of each value. Reading a saved run through the codec checks all of that in
+``type.py`` declares every key of a saved run, with what holds for every graph. ``RunCodec`` takes the core schemas
+pydantic builds for those classes, and narrows some of their fields to what only one graph knows: the names of its
+nodes, inputs and outputs, and the type of each value. Reading a saved run through the codec checks all of that in
 one pass.
+
+Pydantic builds the classes' schemas once, for all graphs, so a host that compiles a graph for each run it starts
+pays only for the graph's own part.
 
 ``saved_type`` is the type an output's value is saved as, and ``where_in`` turns the place of an error in a
 saved run into text.
@@ -13,23 +16,26 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import is_dataclass
-from types import GenericAlias, MappingProxyType, NoneType, UnionType
-from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
+from dataclasses import dataclass, is_dataclass
+from types import MappingProxyType, NoneType, UnionType
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from pydantic import BaseModel, GetCoreSchemaHandler, NonNegativeInt, create_model
-from pydantic import Field as PydanticField
-from pydantic_core import CoreSchema, core_schema
+from pydantic import BaseModel, TypeAdapter
+from pydantic_core import CoreSchema, SchemaSerializer, SchemaValidator, core_schema
 
 from conductor._internal.base import (
     HOSTS_OWN_CLASSES,
+    JSON_CORE_CONFIG,
+    READ_BY_NAME,
     WRITE_BY_NAME,
     json_typed_dict_schema,
     parts_of,
     place_text,
     schemas_in,
+    serializer_of_a_copy,
     under_definitions,
     union_of,
+    validator_of_a_copy,
     with_definitions,
     with_schemas_in,
 )
@@ -49,8 +55,8 @@ def saved_type(output: Port) -> Type:
     return Type(union_of((output.whole.stored_hint, NoneType)))
 
 
-class _SavedValue:
-    """The hint a saved run declares one value with: a graph input, or an output's value on one call.
+def _value_schema(value_type: Type, *, output: bool) -> CoreSchema:
+    """Returns the core schema a saved run checks and writes one value with.
 
     A saved run is read strictly, as a value that enters a graph is (``read_as_argument``, ``read_as_output``). A
     graph input is checked by its type's argument check (``Type.argument_schema``), and an output's value by its
@@ -64,34 +70,21 @@ class _SavedValue:
     name, so a field with ``alias``, ``serialization_alias`` or ``validation_alias`` reads back as it was saved,
     whatever the class's config says.
 
-    This is a class used as the hint, rather than ``GetPydanticSchema`` inside ``Annotated``. Pydantic moves the
-    definitions of a schema a hint returns up beside the whole schema. For one that ``Annotated`` returns, it leaves
-    them in place, where a reference from elsewhere can't reach them.
-
-    Attributes:
-        schema: The core schema pydantic checks and writes the value with.
+    Args:
+        value_type: The value's type.
+        output: Whether it is an output's value on one call. Otherwise it is a graph input.
     """
-
-    __slots__ = ("schema",)
-
-    def __init__(self, value_type: Type, *, output: bool) -> None:
-        """Builds the hint of a value of ``value_type``: an output's value when ``output``, else a graph input."""
-        schema = _read_strictly(value_type.output_schema if output else value_type.argument_schema)
-        if _holds_a_model(schema):
-            as_json = core_schema.plain_serializer_function_ser_schema(
-                functools.partial(value_type.serializer.to_python, mode="json", **WRITE_BY_NAME)
-            )
-            # what pydantic defined beside the type stays beside it
-            inner, definitions = under_definitions(schema)
-            schema = with_definitions(
-                core_schema.chain_schema([inner], serialization=as_json), definitions
-            )
-        self.schema = schema
-
-    def __get_pydantic_core_schema__(
-        self, _source: Any, _handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        return self.schema
+    schema: CoreSchema = _read_strictly(
+        value_type.output_schema if output else value_type.argument_schema
+    )
+    if not _holds_a_model(schema):
+        return schema
+    as_json = core_schema.plain_serializer_function_ser_schema(
+        functools.partial(value_type.serializer.to_python, mode="json", **WRITE_BY_NAME)
+    )
+    # what pydantic defined beside the type stays beside it
+    inner, definitions = under_definitions(schema)
+    return with_definitions(core_schema.chain_schema([inner], serialization=as_json), definitions)
 
 
 #: The texts the codec's config writes a float that isn't finite as (``JSON_CONFIG``).
@@ -171,154 +164,250 @@ def _with_serialization(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     return inside
 
 
-class _ExactKeys:
-    """The hint of a JSON object with a fixed set of keys, each checked by its own hint.
+def _exact_keys(
+    required: Mapping[str, CoreSchema], optional: Mapping[str, CoreSchema] = MappingProxyType({})
+) -> CoreSchema:
+    """Returns the core schema of a JSON object with a fixed set of keys, each checked by its own schema.
 
     The object must have every key of ``required``, may have the keys of ``optional``, and may have no other key.
-    ``_ExactKeys({}, {"lines": a, "shout": b})`` accepts ``{}`` and ``{"shout": ...}``, and refuses
+    ``_exact_keys({}, {"lines": a, "shout": b})`` accepts ``{}`` and ``{"shout": ...}``, and refuses
     ``{"other": ...}``.
+    """
+    schema = json_typed_dict_schema(
+        {
+            **{name: core_schema.typed_dict_field(one) for name, one in required.items()},
+            **{
+                name: core_schema.typed_dict_field(one, required=False)
+                for name, one in optional.items()
+            },
+        },
+        extra_behavior="forbid",
+    )
+    # a typed dict reads its fields by its own config, and a saved run is read strictly
+    schema["config"] = {**schema.get("config", {}), "strict": True}
+    return schema
 
-    Pydantic builds the schema of each distinct hint once, and every key with that hint shares it. That matters for
-    size: a graph of 500 nodes has three such objects of 500 keys, nearly all with one hint.
+
+def _with_fields(schema: Mapping[str, Any], fields: Mapping[str, CoreSchema]) -> dict[str, Any]:
+    """Returns a copy of the core schema of a class of ``type.py``, with the fields in ``fields`` checked by the
+    schemas given there.
+
+    The class's validators, its config and its other fields stay, and so does the default of a field replaced. The
+    copy has no ``ref``, since it is no longer the schema that ``ref`` names.
+    """
+    copied = {key: value for key, value in schema.items() if key != "ref"}
+    if schema["type"] != "model-fields":  # a validator of the class around it, or the class itself
+        return {**copied, "schema": _with_fields(schema["schema"], fields)}
+    replaced = {}
+    for name, checked_by in fields.items():
+        field = schema["fields"][name]
+        declared = field["schema"]
+        inside = {**declared, "schema": checked_by} if declared["type"] == "default" else checked_by
+        replaced[name] = {**field, "schema": inside}
+    return {**copied, "fields": {**schema["fields"], **replaced}}
+
+
+@functools.cache
+def _declared(saved_class: type[BaseModel]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Returns the core schema pydantic built for a class of ``type.py``, and the definitions it uses, by ``ref``.
+
+    It is the same for every graph, and building it is most of the work, so it is built once.
+    """
+    return under_definitions(TypeAdapter(saved_class).core_schema)
+
+
+#: A call number, or the index of an item: a whole number from 0.
+_NUMBER = core_schema.int_schema(ge=0)
+
+
+@dataclass(frozen=True)
+class _SavedOutput:
+    """What a node's schemas in the codec depend on for one of its outputs.
 
     Attributes:
-        required: The hint of each key the object must have.
-        optional: The hint of each key the object may have.
+        name: The output's name.
+        type: The type its value on one call is saved as (``saved_type``).
+        is_series: Whether it is a ``Series``.
+        takes_none: Whether the output's type takes ``None``, and whether its items do.
     """
 
-    __slots__ = ("optional", "required")
+    name: str
+    type: Type
+    is_series: bool
+    takes_none: tuple[bool, bool]
+
+
+class RunCodec:
+    """Writes the saved runs of one graph, and reads them back.
+
+    ``SavedRun`` and the classes inside it say what holds for every graph. The codec's schema is theirs, with the
+    fields that depend on the graph narrowed to its own keys and types. For the README graph ``lines -> shout ->
+    join``, the codec only accepts a saved run whose ``graph`` is this graph's fingerprint. Its ``inputs`` must have
+    the one key ``text``, holding a ``str``. Its ``outcomes`` and ``reusable`` may have no keys but ``lines``,
+    ``shout`` and ``join``. Under ``shout``, ``outputs`` has the one key ``result``, a list of ``str | None``.
+
+    The codec makes no class of its own: what it reads is a ``SavedRun``, whatever the graph.
+    """
 
     def __init__(
-        self, required: Mapping[str, Any], optional: Mapping[str, Any] = MappingProxyType({})
+        self,
+        fingerprint: str,
+        inputs: Mapping[str, Type],
+        outputs: Mapping[str, Mapping[str, Port]],
     ) -> None:
-        self.required, self.optional = required, optional
+        """Builds the codec's schema.
 
-    def __get_pydantic_core_schema__(
-        self, _source: Any, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        hints = {
-            id(hint): hint for hint in (*self.required.values(), *self.optional.values())
-        }  # keyed by id, which is safe: each hint stays alive in required or optional
-        schemas = {key: handler.generate_schema(hint) for key, hint in hints.items()}
-        fields = {
-            name: core_schema.typed_dict_field(schemas[id(hint)])
-            for name, hint in self.required.items()
-        }
-        fields.update(
-            (name, core_schema.typed_dict_field(schemas[id(hint)], required=False))
-            for name, hint in self.optional.items()
-        )
-        schema = json_typed_dict_schema(fields, extra_behavior="forbid")
-        # a typed dict reads its fields by its own config, and a saved run is read strictly
-        schema["config"] = {**schema.get("config", {}), "strict": True}
-        return schema
+        Nodes whose outputs have the same names and types share one schema, which the run's schema refers to. A graph
+        of 500 nodes has most of them in common.
 
-
-def run_codec(
-    fingerprint: str,
-    inputs: Mapping[str, Type],
-    outputs: Mapping[str, Mapping[str, Port]],
-    nodes: Iterable[str],
-) -> type[SavedRun]:
-    """Builds the codec of one graph: a subclass of ``SavedRun`` whose fields have the graph's own keys and types.
-
-    For the README graph ``lines -> shout -> join``, the codec only accepts a saved run whose ``graph`` is this
-    graph's fingerprint. Its ``inputs`` must have the one key ``text``, holding a ``str``. Its ``outcomes`` and
-    ``reusable`` may have no keys but ``lines``, ``shout`` and ``join``. Under ``shout``, ``outputs`` has
-    the one key ``result``, a list of ``str | None``.
-
-    Each node gets a subclass of ``SavedOutcomes``, whose ``outputs``, ``skipped`` and ``skipped_items`` are keyed by
-    the node's outputs, and whose ``takes_none`` says which outputs, and which outputs' items, take ``None``. It also
-    gets a subclass of ``SavedReusable`` with the same fields, and ``item_indexes``. Nodes whose outputs have the
-    same names, types and ``takes_none`` share both classes. The codec keeps them by node in
-    ``outcomes_classes`` and ``reusable_classes``, and a run is written with them. So a run written and the run read
-    back from it use the same classes. Each class's name ends with the graph's fingerprint.
-
-    Args:
-        fingerprint: The graph's fingerprint.
-        inputs: The type of each graph input, by name.
-        outputs: The outputs of each function node, by the node's name in a saved run.
-        nodes: The name in a saved run of every function node.
-    """
-    # keyed by what a node's classes depend on: each output's name, its type, whether it is a Series, and whether
-    # it and its items take None
-    of_same_outputs: dict[
-        tuple[tuple[str, Type, bool, tuple[bool, bool]], ...],
-        tuple[type[SavedOutcomes], type[SavedReusable]],
-    ] = {}
-    outcomes_classes, reusable_classes = {}, {}
-    for node, node_outputs in outputs.items():
-        value_types = {name: saved_type(output) for name, output in node_outputs.items()}
-        takes_none = {
-            name: (output.whole.optional, output.type.optional)
-            for name, output in node_outputs.items()
-        }
-        same_outputs = tuple(
-            (name, value_types[name], output.is_series, takes_none[name])
-            for name, output in node_outputs.items()
-        )
-        if same_outputs not in of_same_outputs:
-            suffix = f"{len(of_same_outputs)}_{fingerprint}"
-            fields_of_node: dict[
-                str, Any
-            ] = {  # hints of several kinds: pydantic's create_model takes any hint
-                "outputs": _ExactKeys(
-                    {
-                        name: GenericAlias(list, (_SavedValue(value_type, output=True),))
-                        for name, value_type in value_types.items()
-                    }
-                ),
-                "skipped": (
-                    _ExactKeys({}, dict.fromkeys(node_outputs, list[NonNegativeInt])),
-                    PydanticField(default_factory=dict),
-                ),
-                "skipped_items": (
-                    _ExactKeys(
-                        {},
-                        {
-                            name: dict[NonNegativeInt, list[NonNegativeInt]]
-                            for name, output in node_outputs.items()
-                            if output.is_series
-                        },
-                    ),
-                    PydanticField(default_factory=dict),
-                ),
-            }
-            namespace = {"takes_none": MappingProxyType(takes_none)}
-            of_same_outputs[same_outputs] = (
-                create_model(
-                    f"SavedOutcomes_{suffix}",
-                    __base__=SavedOutcomes,
-                    __namespace__=namespace,
-                    **fields_of_node,
-                ),
-                create_model(
-                    f"SavedReusable_{suffix}",
-                    __base__=SavedReusable,
-                    __namespace__=namespace,
-                    **fields_of_node,
-                ),
+        Args:
+            fingerprint: The graph's fingerprint.
+            inputs: The type of each graph input, by name.
+            outputs: The outputs of each function node, by the node's name in a saved run.
+        """
+        run, definitions = _declared(SavedRun)
+        #: Every schema another one refers to, by its ``ref``: those pydantic made, and the nodes' (``_shared``).
+        self._definitions = dict(definitions)
+        given = {name: self._value(of_input, output=False) for name, of_input in inputs.items()}
+        # by what a node's schemas depend on: each output's name, its type, whether it is a Series, and whether it and
+        # its items take None
+        of_same_outputs: dict[tuple[_SavedOutput, ...], tuple[CoreSchema, CoreSchema]] = {}
+        outcomes, reusable = {}, {}
+        for node, node_outputs in outputs.items():
+            same_outputs = tuple(
+                _SavedOutput(
+                    name,
+                    saved_type(output),
+                    output.is_series,
+                    (output.whole.optional, output.type.optional),
+                )
+                for name, output in node_outputs.items()
             )
-        outcomes_classes[node], reusable_classes[node] = of_same_outputs[same_outputs]
-    names = tuple(nodes)
-    # a Literal of the node names, known once the graph is compiled
-    complete = list[Literal[names]] if names else Annotated[list[str], PydanticField(max_length=0)]  # type: ignore[valid-type]
-    fields_of_run: dict[str, Any] = {  # hints of several kinds, as in fields_of_node
-        "graph": Literal[fingerprint],
-        "inputs": _ExactKeys(
-            {name: _SavedValue(of_input, output=False) for name, of_input in inputs.items()}
-        ),
-        "outcomes": _ExactKeys({}, outcomes_classes),
-        "reusable": _ExactKeys({}, reusable_classes),
-        "complete": complete,
-    }
-    classes = {"outcomes_classes": outcomes_classes, "reusable_classes": reusable_classes}
-    return create_model(
-        f"SavedRun_{fingerprint}", __base__=SavedRun, __namespace__=classes, **fields_of_run
-    )
+            if same_outputs not in of_same_outputs:
+                fields = self._by_output(same_outputs)
+                takes_none = {output.name: output.takes_none for output in same_outputs}
+                number = len(of_same_outputs)
+                of_same_outputs[same_outputs] = (
+                    self._shared(SavedOutcomes, number, fields, takes_none),
+                    self._shared(SavedReusable, number, fields, takes_none),
+                )
+            outcomes[node], reusable[node] = of_same_outputs[same_outputs]
+        names = list(outputs)
+        self._schema = with_definitions(
+            _with_fields(  # type: ignore[arg-type]  # a core schema is a dict
+                run,
+                {
+                    "graph": core_schema.literal_schema([fingerprint]),
+                    "inputs": _exact_keys(given),
+                    "outcomes": _exact_keys({}, outcomes),
+                    "reusable": _exact_keys({}, reusable),
+                    "complete": core_schema.list_schema(core_schema.literal_schema(names))
+                    if names
+                    else core_schema.list_schema(max_length=0),
+                },
+            ),
+            self._definitions,
+        )
+
+    def _value(self, value_type: Type, *, output: bool) -> CoreSchema:
+        """Returns the schema of one value (``_value_schema``), its definitions put beside the whole schema's."""
+        schema, definitions = under_definitions(_value_schema(value_type, output=output))
+        self._definitions.update(definitions)
+        return schema  # type: ignore[return-value]  # a core schema is a dict
+
+    def _by_output(self, outputs: Sequence[_SavedOutput]) -> dict[str, CoreSchema]:
+        """Returns the schemas of the fields keyed by a node's outputs, for its ``outcomes`` and ``reusable`` alike."""
+        numbers = core_schema.list_schema(_NUMBER)
+        return {
+            "outputs": _exact_keys(
+                {
+                    output.name: core_schema.list_schema(self._value(output.type, output=True))
+                    for output in outputs
+                }
+            ),
+            "skipped": _exact_keys({}, {output.name: numbers for output in outputs}),
+            "skipped_items": _exact_keys(
+                {},
+                {
+                    output.name: core_schema.dict_schema(_NUMBER, numbers)
+                    for output in outputs
+                    if output.is_series
+                },
+            ),
+        }
+
+    def _shared(
+        self,
+        saved_class: type[SavedOutcomes],
+        number: int,
+        fields: Mapping[str, CoreSchema],
+        takes_none: Mapping[str, tuple[bool, bool]],
+    ) -> CoreSchema:
+        """Defines the schema of the nodes with one set of outputs, and returns a reference to it.
+
+        Args:
+            saved_class: ``SavedOutcomes`` or ``SavedReusable``.
+            number: Which set of outputs of the graph it is, for the definition's name.
+            fields: What ``_by_output`` returned for the outputs.
+            takes_none: By output name, whether the output's type takes ``None``, and whether its items do.
+        """
+        declared, definitions = _declared(saved_class)
+        self._definitions.update(definitions)
+        ref = f"{saved_class.__name__}:{number}"
+        self._definitions[ref] = core_schema.no_info_after_validator_function(  # type: ignore[assignment]
+            lambda saved: saved.with_nulls_checked(takes_none),
+            _with_fields(declared, fields),  # type: ignore[arg-type]  # a core schema is a dict
+            ref=ref,
+        )
+        return core_schema.definition_reference_schema(ref)
+
+    @functools.cached_property
+    def _validator(self) -> SchemaValidator:
+        return validator_of_a_copy(self._schema, JSON_CORE_CONFIG)
+
+    @functools.cached_property
+    def _serializer(self) -> SchemaSerializer:
+        return serializer_of_a_copy(self._schema, JSON_CORE_CONFIG)
+
+    def read(self, saved: str | bytes) -> SavedRun:
+        """Checks the JSON text of a saved run, and returns what it holds.
+
+        A field is saved under its name, never an alias (``_value_schema``), so it is read by its name.
+
+        Raises:
+            ValidationError: The text isn't a saved run of this graph.
+        """
+        read: SavedRun = self._validator.validate_json(saved, **READ_BY_NAME)
+        return read
+
+    def write(self, saved: SavedRun, include: Mapping[str, Any] | None = None) -> str:
+        """Returns a saved run as JSON text, without the keys whose value is their default.
+
+        Args:
+            saved: The run, as ``saved_run`` returns it.
+            include: The part of it to write, as pydantic's ``include`` picks one. ``None`` writes it all.
+
+        Raises:
+            PydanticSerializationError: A value can't be written as JSON.
+        """
+        return self._serializer.to_json(saved, include=include, exclude_defaults=True).decode()
+
+    def outputs_as_json(self, node: str, saved: SavedOutcomes) -> dict[str, list[Any]]:
+        """Returns the ``outputs`` of one node as JSON data, each value as ``write`` writes it.
+
+        Args:
+            node: The node's name in a saved run.
+            saved: The node's outcomes, as ``saved_outcomes`` returns them.
+        """
+        written: dict[str, list[Any]] = self._serializer.to_python(
+            SavedRun.model_construct(outcomes={node: saved}),
+            mode="json",
+            include={"outcomes": {node: {"outputs"}}},
+        )["outcomes"][node]["outputs"]
+        return written
 
 
-def where_in(codec: type[SavedRun], loc: Sequence[str | int]) -> str:
+def where_in(loc: Sequence[str | int]) -> str:
     """Returns the place of an error in a saved run as text, such as ``"outcomes.g.outputs.result.0"``.
 
     ``loc`` is the place as pydantic gives it. The text stops at the value found there, and doesn't go into the
@@ -327,11 +416,11 @@ def where_in(codec: type[SavedRun], loc: Sequence[str | int]) -> str:
     the value of ``g.result`` on call 0 is ``{"counts": {"ida": ...}}``. ``("inputs", "text")`` and
     ``("outcomes", "g", "states", 0)`` are kept whole. An empty ``loc`` gives ``"saved_run"``.
 
-    The steps are followed through the fields of ``codec``, the graph's codec. A value starts wherever a field
-    declares a value's hint, such as ``_SavedValue``, ``Any`` or ``str``.
+    The steps are followed through the fields of ``SavedRun``. A value starts wherever a field declares ``Any``, or a
+    type with nothing inside, such as ``str``.
     """
     kept: list[str] = []
-    hint: Any = codec
+    hint: Any = SavedRun
     for step in loc:
         hint = _inside(hint, step)
         if hint is None:
@@ -343,16 +432,13 @@ def where_in(codec: type[SavedRun], loc: Sequence[str | int]) -> str:
 def _inside(hint: Any, step: str | int) -> Any:
     """Returns the hint that ``step`` leads to inside ``hint``, or ``None`` when ``hint`` is a value's.
 
-    ``hint`` is one of the hints of a codec's fields. A step that a class or an ``_ExactKeys`` object doesn't
-    declare leads to ``Any``.
+    ``hint`` is one of the hints of the fields of ``SavedRun``. A step that a class doesn't declare leads to ``Any``.
     """
     if get_origin(hint) in (
         Union,
         UnionType,
     ):  # an optional key, ``X | None``: follow ``X``
         (hint,) = (member for member in get_args(hint) if member is not NoneType)
-    if isinstance(hint, _ExactKeys):
-        return {**hint.required, **hint.optional}.get(str(step), Any)
     origin, args = get_origin(hint) or hint, get_args(hint)
     if (fields_of_class := _fields_of(origin)) is not None:
         return fields_of_class.get(str(step), Any)
@@ -366,7 +452,8 @@ def _inside(hint: Any, step: str | int) -> Any:
 def _fields_of(hint: Any) -> dict[str, Any] | None:
     """Returns the hint of each field of ``hint`` by name, if it is a pydantic model or a dataclass.
 
-    It returns ``None`` for any other hint. A codec's classes are models, and ``Unanswered`` inside one is a dataclass.
+    It returns ``None`` for any other hint. The classes of a saved run are models, and ``Unanswered`` inside one is a
+    dataclass.
     """
     if isinstance(hint, type) and issubclass(hint, BaseModel):
         return {name: field.annotation for name, field in hint.model_fields.items()}
@@ -375,18 +462,16 @@ def _fields_of(hint: Any) -> dict[str, Any] | None:
     return None
 
 
-def codec_of(graph: Graph[Any]) -> type[SavedRun]:
-    """Returns the codec of ``graph``, the model its runs are written as JSON and read back with.
+def codec_of(graph: Graph[Any]) -> RunCodec:
+    """Returns the codec of ``graph``, which its runs are written as JSON and read back with.
 
     It is built the first time one of the graph's runs is written or read, and the ``Graph`` keeps it.
     """
-    blueprint = graph._blueprint
-    return run_codec(
+    return RunCodec(
         graph.fingerprint,
         inputs={name: port.whole for name, port in graph._inputs.items()},
         outputs={
             place_text(path): node.compiled_node.outputs
-            for path, node in blueprint.function_nodes.items()
+            for path, node in graph._blueprint.function_nodes.items()
         },
-        nodes=[place_text(path) for path in blueprint.function_nodes],
     )
