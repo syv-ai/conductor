@@ -69,6 +69,7 @@ from .place import (
     write_waiting_id,
 )
 from .pydantic_private import (
+    checks_only_a_limit,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -101,6 +102,7 @@ __all__ = [
     "WRITE_BY_NAME",
     "annotated",
     "canonical_json",
+    "checks_only_a_limit",
     "enum_members",
     "fields_of",
     "finite_json_text",

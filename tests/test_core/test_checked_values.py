@@ -59,6 +59,7 @@ from pydantic import (
     Tag,
     ValidationError,
     WrapValidator,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -1196,9 +1197,9 @@ def _fails_with(graph: Any) -> tuple[Any, ...]:
 @pytest.mark.parametrize(
     ("declared", "returned", "reader", "input_name", "loc"),
     [
-        (dict, {"other": 1}, _anything_in, "x", ("anything-in",)),
+        (dict, {"other": "a"}, _anything_in, "x", ("anything-in",)),
         (Any, 5, _anything_in, "x", ("anything-in",)),
-        (Any, {"other": 1}, _anything_in, "x", ("anything-in",)),
+        (Any, {"other": "a"}, _anything_in, "x", ("anything-in",)),
         (Series[dict], [{"name": "a"}, {"other": "b"}], _anything_in, "x", ("anything-in", 1)),
         (Series[dict], [{"name": "a"}, {"other": "b"}], _all_of, "values", ("all-of",)),
         (Series[Any], pl.DataFrame({"other": ["a", "b"]}), _anything_in, "x", ("anything-in", 0)),
@@ -1362,7 +1363,7 @@ def _with_them(word: str, values: Series[Any]) -> str:
 @pytest.mark.parametrize(
     ("returned", "declared", "reader", "input_name"),
     [
-        ({"other": 1}, dict, _with_it, "x"),
+        ({"other": "a"}, dict, _with_it, "x"),
         ([{"name": "a"}, {"other": "b"}], Series[dict], _with_them, "values"),
         (pl.DataFrame({"other": ["a"]}), Series[Any], _with_them, "values"),
     ],
@@ -2776,6 +2777,21 @@ class Grade(Enum):
         return _check(value, lambda _: cls.LOW)
 
 
+@host_type("computed_box", title="Computed box")
+class ComputedBox(BaseModel, frozen=True):
+    other: Any = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def shown(self) -> str:
+        return _check(self.other, str)
+
+
+@host_type("leaving_out_box", title="Leaving out box")
+class LeavingOutBox(BaseModel, frozen=True):
+    other: Any = Field(default=None, exclude_if=lambda value: _check(value, lambda _: False))
+
+
 class PairFields(NamedTuple):
     table: Table
     other: Any
@@ -2853,6 +2869,14 @@ _WITH_A_FUNCTION = {
     "written-for-its-choices": (
         tuple[Annotated[str, PlainSerializer(_check), Param(choices=["a"])], Table],
         ("a", _FRAME),
+    ),
+    "computed-for-its-choices": (
+        tuple[Annotated[ComputedBox, Param(choices=[{"other": "a"}])], Table],
+        ({"other": "a"}, _FRAME),
+    ),
+    "left-out-for-its-choices": (
+        tuple[Annotated[LeavingOutBox, Param(choices=[{"other": "a"}])], Table],
+        ({"other": "a"}, _FRAME),
     ),
     "beside-after": (tuple[Annotated[Any, AfterValidator(_check)], Table], (_FRAME, _FRAME)),
 }
@@ -2942,8 +2966,10 @@ def test_a_frame_a_table_read_in_a_member_of_a_union_that_lost_refuses_the_value
         (tuple[Annotated[int, Param(choices=[1])], Table | None], lambda t: (1, t)),
         (BranchBox, lambda t: {"inside": [{"table": t}]}),
         (ItemsBox, lambda t: [t]),
+        (Annotated[Series[Table], Param(min_length=1)], lambda t: [t]),
+        (list[Annotated[Table, Param(min_length=1)]], lambda t: [t]),
     ],
-    ids=["sequence", "mapping", "tuple", "tree", "root-model-of-items"],
+    ids=["sequence", "mapping", "tuple", "tree", "root-model-of-items", "limit", "limit-inside"],
 )
 def test_a_frame_inside_a_value_is_taken_where_the_type_runs_no_function_outside_its_tables(
     input_type: Any, around: Any
@@ -3048,6 +3074,15 @@ def test_a_list_of_frames_is_a_nodes_own_default():
     definition = node("count", title="Count", description="For a test.")(count)
     graph = Graph.compile(make_graph(definition), registry_of(definition))
     assert graph.run().outputs == {"result": 1}
+
+
+def test_a_run_given_tables_under_a_limit_runs_again():
+    @node("many", title="Many", description="For a test.")
+    def many(tables: Annotated[Series[Table], Param(min_length=1)]) -> int:
+        return len(tables)
+
+    run = Graph.compile(make_graph(many), registry_of(many)).run({"tables": [_ROWS]})
+    assert run.again().outputs == {"result": 1}
 
 
 def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():

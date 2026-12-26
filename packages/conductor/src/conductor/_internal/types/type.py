@@ -67,6 +67,7 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     JsonSchemaOfParts,
     annotated,
+    checks_only_a_limit,
     enum_members,
     forget_built_hints,
     looked_up,
@@ -1300,7 +1301,8 @@ def _reads_by_a_function(part: Mapping[str, Any]) -> bool:
 
     It is a validator of any kind, a class's own ``__init__``, ``__new__``, ``__post_init__`` or ``_missing_``, a
     function that picks a union's member, or one that makes a default from the fields before it. The check of a
-    ``Param``'s choices is conductor's own, which hands the value on as it is, and doesn't count.
+    ``Param``'s choices, which is conductor's, and of a limit, which is pydantic's, hand the value on as it is and don't
+    count.
     """
     match part:
         case (
@@ -1310,7 +1312,7 @@ def _reads_by_a_function(part: Mapping[str, Any]) -> bool:
         ):
             return True
         case {"function": _}:
-            return CHOICES not in part.get("metadata", {})
+            return CHOICES not in part.get("metadata", {}) and not checks_only_a_limit(part)
         case {"type": "tagged-union", "discriminator": discriminator}:
             return callable(discriminator)
         case {"type": "enum", "cls": cls}:

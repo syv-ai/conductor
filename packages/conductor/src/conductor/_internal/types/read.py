@@ -73,10 +73,11 @@ class FramesInside:
     "<key>"}``, and the table that is read there takes the frame itself by it (``frame_at``), and checks it as a frame
     given alone.
 
-    Two rules keep a key from ever reaching a host. A type whose reading runs a function outside its tables takes no
-    frame inside a value, so no function is given a key (``Type.runs_code_outside_its_tables``). And a value is taken
+    Two rules keep a key out of every value a host is given. A type whose reading runs a function outside its tables
+    takes no frame inside a value (``Type.runs_code_outside_its_tables``). And a value is taken
     only if every frame is found in it as the table read from it (``tables_in``). Each key is in one place, so none is
-    left then.
+    left then. A special method of a host's own object, such as ``__getattribute__`` or ``__len__``, may still see a key
+    in the object while it is read, before the value is refused.
     """
 
     _NAME = "conductor_frame"
