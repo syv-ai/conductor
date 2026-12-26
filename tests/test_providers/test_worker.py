@@ -2470,12 +2470,38 @@ async def test_an_answer_queued_during_a_resume_call_stopped_at_the_item_limit_s
         assert await _resume_calls(store, run_id) == 2
 
 
+async def test_a_run_has_no_time_limit_unless_the_host_sets_one(monkeypatch: MonkeyPatch) -> None:
+    """The clock moves on a day during the first node call. The next call is made all the same."""
+    registry, store, clock, passed = NodeRegistry(), MemoryStore(), time.monotonic, [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + passed[0])
+
+    @registry.node("long", title="Long", description="For a test.")
+    def long(text: str) -> str:
+        passed[0] += 24 * 60 * 60
+        return text
+
+    @registry.node("after", title="After", description="For a test.")
+    def after(text: str) -> str:
+        return text
+
+    async def status_with(**settings: Any) -> str:
+        worker = _worker(store, registry, **settings)
+        async with worker.serving():
+            run_id = await _started(worker, make_graph(long, after), {"text": "a"})
+            while (view := await store.view(run_id)).status == "running":
+                await asyncio.sleep(0.01)  # store.ended gives up by the clock this test moves
+        return view.status
+
+    assert await status_with() == "complete"
+    assert await status_with(timeout=300) == "timed_out"
+
+
 async def test_an_answer_queued_for_a_question_a_timed_out_resume_call_never_asked_is_refused_as_not_waiting() -> (
     None
 ):
     registry, graph, gate, inputs, waiting_id = asking(items=True)
     store = MemoryStore()
-    worker = _worker(store, registry, resume_timeout=0.2)
+    worker = _worker(store, registry, timeout=0.2)
     async with worker.serving():
         run_id = await _started(worker, graph, inputs)
         while await _resume_calls(store, run_id) == 0:  # its timeout counts from when it starts
@@ -3924,7 +3950,7 @@ async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends
         store,
         nodes_for=lambda metadata: registry,
         context=hold if fails == "context raises" else None,
-        resume_timeout=0.05 if fails == "the resume call times out" else None,
+        timeout=0.05 if fails == "the resume call times out" else None,
     )
     other = _worker(store, registry)
     async with holder.serving():
@@ -4738,8 +4764,8 @@ def test_a_max_runs_that_is_not_a_whole_number_of_one_or_more_is_refused_when_th
         ("max_items", 0, ("invalid_limit", "max_items")),
         ("checkpoint_every", -1, ("invalid_limit", "checkpoint_every")),
         ("checkpoint_every", True, ("invalid_limit", "checkpoint_every")),
-        ("resume_timeout", 0, ("invalid_limit", "timeout")),
-        ("resume_timeout", float("nan"), ("invalid_limit", "timeout")),
+        ("timeout", 0, ("invalid_limit", "timeout")),
+        ("timeout", float("nan"), ("invalid_limit", "timeout")),
     ],
 )
 def test_a_limit_a_run_refuses_is_refused_when_the_worker_is_made(
@@ -4770,9 +4796,9 @@ def test_a_lease_or_poll_that_is_not_seconds_above_zero_is_refused_when_the_work
         _worker(MemoryStore(), registry, **{setting: value})
 
 
-def test_a_worker_takes_checkpoint_every_zero_and_no_resume_timeout() -> None:
+def test_a_worker_takes_checkpoint_every_zero_and_no_timeout() -> None:
     registry, _ = _shout()
-    _worker(MemoryStore(), registry, checkpoint_every=0, resume_timeout=None, max_runs=None)
+    _worker(MemoryStore(), registry, checkpoint_every=0, timeout=None, max_runs=None)
 
 
 async def test_a_checkpoint_the_store_fails_to_write_stops_a_slow_node_at_once() -> None:

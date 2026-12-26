@@ -62,7 +62,9 @@ app.dependency_overrides[current_user] = header_user
 def _app_source() -> str:
     blocks = re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S)
     source = "\n".join(blocks)
-    settings = 'lease=0.6, checkpoint_every=0.05, resume_timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    settings = (
+        'lease=0.6, checkpoint_every=0.05, timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    )
     worker = '\nworker = Worker(\n    SqliteRunStore("runs.db"),\n'
     assert source.count(worker) == 1
     return "import os\n" + source.replace(worker, f"{worker}    {settings}\n", 1) + _TEST_SETTINGS

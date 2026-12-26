@@ -77,14 +77,14 @@ class ResumeSettings:
         context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
             context.
         checkpoint_every: The seconds between saves of a running run.
-        resume_timeout: The seconds one resume call may take; ``None`` for no limit.
+        timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """
 
     nodes_for: Callable[[Any], NodeRegistry[Any]]
     context: Callable[[str, Any, Event], Any] | None
     checkpoint_every: float
-    resume_timeout: float | None
+    timeout: float | None
     handing_back: AsyncioEvent
 
     def graph(self, stored: StoredRun, metadata: Any) -> Graph[Any]:
@@ -310,7 +310,7 @@ class HeldRun:
             )
             stream = run.stream(
                 context=context,
-                timeout=settings.resume_timeout,
+                timeout=settings.timeout,
                 hand_back=_AnySet(self._stop, settings.handing_back),
                 checkpoint_every=settings.checkpoint_every,
             )

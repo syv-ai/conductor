@@ -117,7 +117,7 @@ class Worker(Generic[M, X]):
         max_runs: int | None = None,
         lease: float = 30.0,
         checkpoint_every: float = 5.0,
-        resume_timeout: float | None = 300.0,
+        timeout: float | None = None,
         poll: float = 0.1,
         hold_runs: bool = False,
     ) -> None:
@@ -150,8 +150,8 @@ class Worker(Generic[M, X]):
                 made; once it lands, the next comes with the run as it is then. So a crash makes again
                 the calls going on and those since the last save that landed. ``0`` suits a few calls that cost
                 money, not a long series of cheap ones.
-            resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
-                limit.
+            timeout: The seconds one resume call may take before the run ends ``timed_out``, as ``run.resume`` takes
+                it. ``None``, the default, is no limit, so a long healthy run goes on until it is done.
             poll: The seconds between a follower's reads of new events.
             hold_runs: Whether a run waits for the host to let it start. With ``True``, every run this worker or its
                 ``writes`` would start is stored held: a new run, a run that takes an answer after it stopped, and a
@@ -159,15 +159,14 @@ class Worker(Generic[M, X]):
                 every worker on one store the same value, since each one holds only the runs started through it.
 
         Raises:
-            InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
-                ``check_limits`` checks it: ``invalid_limit``, whose ``limit`` names ``resume_timeout`` by the
-                run's own name for it, ``timeout``.
+            InvalidCallError: ``max_items``, ``checkpoint_every`` or ``timeout`` is a limit a run refuses, as
+                ``check_limits`` checks it: ``invalid_limit``.
             ValueError: ``max_runs`` isn't a whole number of 1 or more, or ``lease`` or ``poll`` isn't a finite
                 number of seconds above 0; a ``bool`` is neither. Or ``hold_runs`` isn't a ``bool``.
             TypeError: ``context`` can't be called as ``context(run_id, metadata, stop)``, or the store's ``update``
                 can't be given ``event`` as its fourth argument.
         """
-        check_limits(max_items=max_items, timeout=resume_timeout, checkpoint_every=checkpoint_every)
+        check_limits(max_items=max_items, timeout=timeout, checkpoint_every=checkpoint_every)
         # the worker's own settings, which no run has, are checked here
         if max_runs is not None and (type(max_runs) is not int or max_runs < 1):
             raise ValueError("max_runs must be a whole number of 1 or more, or None for no cap")
@@ -186,7 +185,7 @@ class Worker(Generic[M, X]):
             nodes_for=nodes_for,
             context=context,
             checkpoint_every=checkpoint_every,
-            resume_timeout=resume_timeout,
+            timeout=timeout,
             handing_back=AsyncioEvent(),
         )
         self._max_items = max_items
@@ -305,7 +304,7 @@ class Worker(Generic[M, X]):
         """How many calls the run ``create`` would start will make, from ``run.resume(only_costs_nothing=True)``,
         which calls only the nodes that cost nothing; nothing is stored.
 
-        The call is made as a stored run's is: with the metadata's context and this worker's ``resume_timeout`` and
+        The call is made as a stored run's is: with the metadata's context and this worker's ``timeout`` and
         ``max_items``. The context is given a new run id, as ``create`` would give the run, which no stored run has,
         and a stop event that is never set, since nothing cancels an estimate.
 
@@ -331,7 +330,7 @@ class Worker(Generic[M, X]):
             )
             context = self._settings.context_for(new_run_id(), checked, Event())
             return run.resume(
-                context=context, timeout=self._settings.resume_timeout, only_costs_nothing=True
+                context=context, timeout=self._settings.timeout, only_costs_nothing=True
             ).progress
 
         return await asyncio.to_thread(estimated)
