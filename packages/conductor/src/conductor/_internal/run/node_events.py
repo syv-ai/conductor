@@ -49,7 +49,7 @@ from __future__ import annotations
 import operator
 import time
 from collections import defaultdict
-from collections.abc import Callable, Set
+from collections.abc import Callable, Iterable
 from typing import Any, assert_never
 
 from conductor._internal.base import ItemIndexes, Loc, NodePath
@@ -220,19 +220,22 @@ class NodeEvents:
         """
         self.emit(NodeFailed(loc=node.node_path, cause=cause))
 
-    def nothing_is_ready(self, running: Set[BlueprintFunctionNode]) -> None:
+    def nothing_is_ready(
+        self, running: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
+    ) -> None:
         """No call is ready to be made. Sends ``NodeComplete`` for every node that is now complete.
 
         Only the nodes that got an outcome since the last check are looked at. A node that still has a call
         running, or a running node upstream, is left for a later check.
 
         Args:
-            running: The nodes with a call on a thread, waiting to start, or waiting to be retried.
+            running: The calls that are on a thread, waiting to start, or waiting to be retried.
         """
         if not self.changed:
             return
+        nodes_running = {node for node, _ in running}
         for node in sorted(self.changed, key=_POSITION):
-            if node in running or not all_upstream(node).isdisjoint(running):
+            if node in nodes_running or nodes_running & all_upstream(node):
                 continue
             self.changed.discard(node)
             if node in self.complete:
@@ -253,7 +256,7 @@ class NodeEvents:
         complete gets one last ``NodeProgress`` with its final count.
         """
         self.changed.update(self.nodes)
-        self.nothing_is_ready(frozenset())
+        self.nothing_is_ready(())
         for node in self.nodes:
             if node.loops and node in self.progress_count:
                 self._progress(node, last=True)

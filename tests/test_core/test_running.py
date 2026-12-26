@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import contextvars
 import gc
+import logging
 import math
 import threading
 import time
@@ -24,7 +25,8 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from decimal import Decimal
-from threading import Barrier, Condition, Thread, Timer
+from logging import Handler, LogRecord
+from threading import Barrier, Condition, Semaphore, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict, get_args
 
@@ -1944,6 +1946,219 @@ def test_retries_due_at_the_same_time_take_turns_with_the_calls_that_are_ready()
     assert graph.run({"n": list(range(8))}).status == "complete"
 
     assert made.index(("after", 0)) < made.index(("flaky", 7), 8), made
+
+
+def test_a_retry_that_is_due_is_made_before_the_last_ready_call_of_another_node():
+    """``flaky`` fails before the calls of ``plain``, which are all ready, and is due again at once."""
+    made = []
+
+    @node(
+        "flaky", title="Flaky", description="For a test.", policy=Policy(retries=1, retry_delay=0)
+    )
+    def flaky(xs: Series[int]) -> int:
+        made.append("flaky")
+        if made.count("flaky") == 1:
+            raise ExternalError("not yet")
+        return len(xs)
+
+    @node("plain", title="Plain", description="For a test.")
+    def plain(x: int) -> int:
+        made.append("plain")
+        return x
+
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            flaky,
+            plain,
+            edges=[("numbers.result", "flaky.xs"), ("numbers.result", "plain.x")],
+            outputs={"flaky": "flaky.result"},
+        ),
+        registry_of(numbers, flaky, plain),
+    )
+    assert graph.run({"n": list(range(20))}).status == "complete"
+
+    assert made.count("flaky") == 2 and made[-1] == "plain", made
+
+
+def test_calls_that_keep_coming_back_from_threads_dont_hold_back_a_ready_call():
+    """Each call of ``work`` fails, one at a time on a thread, and the run writes that to the log. The log waits for
+    the next call, so whenever the run has taken in one call, the next is back. ``other`` returns while the third is
+    logged, which makes ``after`` ready. It is called before the last of ``work``."""
+    made, third, back = [], ThreadEvent(), Semaphore(0)
+
+    class WaitsForTheNext(Handler):
+        def emit(self, record: LogRecord) -> None:
+            back.acquire(timeout=0.1)
+            time.sleep(0.005)  # the call has set ``back``, and is put on the run's queue
+
+    @node(
+        "work",
+        title="Work",
+        description="For a test.",
+        policy=Policy(attempt_timeout=BOUND, retries=1, retry_delay=0, retry_on=(ConnectionError,)),
+    )
+    def work(x: int) -> int:
+        made.append(x)
+        if x == 3:
+            third.set()
+        if x:
+            back.release()
+        if made.count(x) == 1:
+            raise ConnectionError("not yet")
+        return x
+
+    @node("other", title="Other", description="For a test.", policy=Policy(concurrency=2))
+    def other(xs: Series[int]) -> int:
+        third.wait(BOUND)
+        return len(xs)
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append("after")
+        return x
+
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            work,
+            other,
+            after,
+            edges=[
+                ("numbers.result", "work.x"),
+                ("numbers.result", "other.xs"),
+                ("other.result", "after.x"),
+            ],
+            outputs={"work": "work.result", "after": "after.result"},
+        ),
+        registry_of(numbers, work, other, after),
+    )
+    waits, logger = WaitsForTheNext(), logging.getLogger("conductor")
+    logger.addHandler(waits)
+    try:
+        assert graph.run({"n": list(range(20))}).status == "complete"
+    finally:
+        logger.removeHandler(waits)
+
+    assert made.index("after") < made.index(19), made
+
+
+def test_calls_that_end_in_another_run_dont_start_a_burst_of_waiting_calls():
+    """While this run is in ``long``, another run makes eight calls of ``gate``, and each tells this run that one
+    ended. This run's own eight calls of ``gate`` wait, and ``after`` is ready once ``long`` returns."""
+    held, in_long, other_done, made = ThreadEvent(), ThreadEvent(), ThreadEvent(), []
+
+    @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
+    def gate(x: int) -> int:
+        if x < 0:
+            held.set()
+            in_long.wait(BOUND)
+        else:
+            made.append("gate")
+        return x
+
+    @node("long", title="Long", description="For a test.")
+    def long(xs: Series[int]) -> int:
+        in_long.set()
+        other_done.wait(BOUND)
+        return len(xs)
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append("after")
+        return x
+
+    registry = registry_of(numbers, gate, long, after)
+    other = Graph.compile(make_graph(numbers, gate), registry)
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            gate,
+            long,
+            after,
+            edges=[
+                ("numbers.result", "gate.x"),
+                ("numbers.result", "long.xs"),
+                ("long.result", "after.x"),
+            ],
+            outputs={"gate": "gate.result", "after": "after.result"},
+        ),
+        registry,
+    )
+
+    def run_the_other() -> None:
+        other.run({"n": [-1] * 8})
+        other_done.set()
+
+    running = Thread(target=run_the_other)
+    running.start()
+    assert held.wait(BOUND)
+    assert graph.run({"n": list(range(8))}).status == "complete"
+    running.join()
+
+    assert made.count("gate") == 8 and made.index("after") <= 1, made
+
+
+class _SetAtTheNthAsk(ThreadEvent):
+    """An event that is set from the ``nth`` time it is asked, or, with ``passing``, lets that many seconds go by then
+    and is never set."""
+
+    def __init__(self, nth: int, passing: float = 0) -> None:
+        super().__init__()
+        self.nth, self.passing, self.asked = nth, passing, 0
+
+    def is_set(self) -> bool:
+        self.asked += 1
+        if self.passing:
+            if self.asked == self.nth:
+                time.sleep(self.passing)
+            return False
+        return self.asked >= self.nth
+
+
+@pytest.mark.parametrize("how", ["cancelled", "running", "timed_out"])
+def test_a_run_ends_whenever_it_is_stopped(how: str):
+    """A run asks whether to stop before each call and between them. Whichever ask is the first to say so, by a cancel,
+    a hand back or the run's ``timeout``, the run ends, with calls ready, waiting and due again."""
+
+    def ended(nth: int) -> str:
+        failed = set()
+
+        @node(
+            "flaky",
+            title="Flaky",
+            description="For a test.",
+            policy=Policy(retries=1, retry_delay=0),
+        )
+        def flaky(x: int) -> int:
+            if x not in failed:
+                failed.add(x)
+                raise ExternalError("not yet")
+            return x
+
+        prepared = Graph.compile(
+            make_graph(numbers, flaky), registry_of(numbers, flaky)
+        ).with_inputs({"n": [0, 1, 2, 3]})
+        statuses: list[str] = []
+
+        def run() -> None:
+            if how == "cancelled":
+                statuses.append(prepared.resume(cancel=_SetAtTheNthAsk(nth)).status)
+            elif how == "running":
+                statuses.append(_events(prepared, hand_back=_SetAtTheNthAsk(nth))[-1].run.status)
+            else:
+                cancel = _SetAtTheNthAsk(nth, passing=0.11)
+                statuses.append(prepared.resume(cancel=cancel, timeout=0.1).status)
+
+        running = Thread(target=run, daemon=True)  # so one that hangs doesn't hold the tests
+        running.start()
+        running.join(BOUND)
+        assert statuses, f"the run never ended, stopped at ask {nth}"
+        return statuses[0]
+
+    stopped = [ended(nth) for nth in range(1, 31)]
+
+    assert stopped[0] == how and set(stopped) == {how, "complete"}, stopped
 
 
 def _failed_beside_a_call_that_hangs() -> tuple[Run, float, bool]:

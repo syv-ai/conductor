@@ -102,8 +102,7 @@ class RunningCalls:
                 self._turns_taken.wait_for(lambda: not parked & self._turns)
 
     def turned_away(self, waiter: Waiter) -> None:
-        """Notes that ``waiter`` is busy, with other news than a call ending or with a call of its own, so it isn't
-        waited for."""
+        """Notes that ``waiter`` was woken by other news, not a call ending, so it is busy and isn't waited for."""
         with self._lock:
             self._take_turn(waiter)
 
