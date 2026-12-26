@@ -392,7 +392,11 @@ _TOO_LONG = "a duration in it is longer than Python can hold, or in a unit with 
 #: Why a table can't keep a column with a cell that is nested too deep, or has no end.
 _TOO_DEEP = f"a cell in it has more than {_MOST_NESTED} lists and objects inside one another, or holds itself"
 
-#: What to do about a column with such a cell.
+#: Why a table can't keep a column of a type that is nested too deep itself, whatever its cells are. One that holds
+#: itself in a field has no polars type, since each object in it has another one.
+_TYPE_TOO_DEEP = f"its type has more than {_MOST_NESTED} lists and objects inside one another, as one with a field of the type itself has"
+
+#: What to do about a column with a cell that is nested too deep.
 _NEST_LESS = f"Nest its cells at most {_MOST_NESTED} deep"
 
 #: What is wrong with a column that has a date Python has no year for.
@@ -577,6 +581,8 @@ def _column_of(name: str, cells: list[Any], cell: CellType, outside: int = 0) ->
     column ``[{"amount": 1.0}, None]``. ``outside`` is how many such types the cells are inside.
     """
     if cell.fields:
+        if outside == _MOST_NESTED:
+            raise _NotEqualError(_TYPE_TOO_DEEP)
         parts = [
             _column_of(field, [cell.field_of(one, field) for one in cells], field_type, outside + 1)
             for field, field_type in cell.fields.items()

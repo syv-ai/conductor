@@ -2192,6 +2192,13 @@ def _nested(depth: int) -> Any:
     return cell
 
 
+def _nested_objects(depth: int) -> Any:
+    cell: Any = 1
+    for _ in range(depth):
+        cell = {"a": cell}
+    return cell
+
+
 def _nested_dtype(depth: int) -> Any:
     dtype: Any = pl.Int64
     for level in range(depth):
@@ -2245,6 +2252,72 @@ def test_a_cell_is_kept_as_deep_as_the_limit_and_refused_one_deeper(
     assert error["type"] == "table_cell_not_kept"
     assert "more than 20 lists and objects inside one another" in error["msg"]
     assert "Nest its cells at most 20 deep" in error["msg"]
+
+
+class Linked(TypedDict):
+    value: int
+    next: "Linked | None"
+
+
+class Left(TypedDict):
+    right: "Right | None"
+
+
+class Right(TypedDict):
+    left: "Left | None"
+
+
+def _struct_type(depth: int) -> Any:
+    """A type with ``depth`` objects inside one another, and ``Any`` in the innermost."""
+    hint: Any = Any
+    for _ in range(depth):
+        hint = TypedDict("Struct", {"a": hint})  # type: ignore[misc]  # the type is a test's parameter
+    return hint
+
+
+@pytest.mark.parametrize(
+    ("column", "cell"),
+    [
+        (Linked, {"value": 1, "next": {"value": 2, "next": None}}),
+        (Linked | None, None),
+        (Left, {"right": {"left": None}}),
+        (_struct_type(MOST_NESTED + 1), _nested_objects(MOST_NESTED + 1)),
+    ],
+    ids=["a field of itself", "a blank cell", "a field of itself by another", "21 objects"],
+)
+def test_a_column_whose_own_type_has_no_end_is_refused_for_its_type(column: Any, cell: Any):
+    """Its cells may be small, so advice to nest them less would be wrong."""
+    error = _refusal(column, _rows(cell))
+
+    assert error["type"] == "table_cell_not_kept"
+    assert "its type has more than 20 lists and objects inside one another" in error["msg"]
+    assert "Give the column a type a table keeps" in error["msg"]
+    assert "Nest its cells" not in error["msg"]
+
+
+def test_a_column_whose_type_has_as_many_objects_as_the_limit_is_kept():
+    cell = _nested_objects(MOST_NESTED)
+
+    kept = _table_of(_struct_type(MOST_NESTED)).validate_python(_rows(cell))
+
+    assert kept["cell"].to_list() == [cell]
+
+
+class Branch(TypedDict):
+    kids: "list[Branch]"
+
+
+def test_each_level_of_a_tree_counts_its_object_and_its_list():
+    def tree(levels: int) -> Any:
+        cell: Any = {"kids": []}
+        for _ in range(levels - 1):
+            cell = {"kids": [cell]}
+        return cell
+
+    kept = _table_of(Branch).validate_python(_rows(tree(10)))
+
+    assert kept["cell"].to_list() == [tree(10)]
+    assert "Nest its cells at most 20 deep" in _refusal(Branch, _rows(tree(11)))["msg"]
 
 
 @pytest.mark.timeout(20)
