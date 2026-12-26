@@ -252,9 +252,10 @@ class HostWrites(Generic[M]):
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, one that ended early, a held one, and a running one that is free for any worker to take.
-        So no resume after a cancel makes a failed call again. Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
-        which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
-        hears the cancel, unless it takes a decline queued first. Its ``run_cancelled`` keeps ``reason`` in
+        So no resume after a cancel makes a failed call again. Any other running run is asked to stop: one a worker
+        holds, its lease running or run out, and a free one that holds a queue, which only a resume call can give it.
+        It ends ``cancelled`` when the worker that holds it, or takes it next, hears the cancel, unless it takes a
+        decline queued first. Its ``run_cancelled`` keeps ``reason`` in
         ``ctx.reason``: the first cancel's, when a second comes while the first is pending. A cancelled run has ended
         for good, as a declined one has: nothing waits in it, and nothing resumes it.
 

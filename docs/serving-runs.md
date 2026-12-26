@@ -16,7 +16,7 @@ The test suite runs this page as written: two uvicorn workers on one SQLite file
 
 ## The smallest app
 
-You need three things: a store, which keeps the runs, a worker, which does the real work, and the router, which puts routes in front of it.
+You need three things: a store, which keeps the runs, a worker, which does the real work, and the router, which puts routes in front of it. Save this as `app.py`. It has one node, which asks a person to approve an invoice:
 
 ```python
 from collections.abc import Callable
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Annotated
 
-from conductor import NodeRegistry
+from conductor import Ask, NodeRegistry
 from conductor_providers import SqliteRunStore, Worker
 from conductor_providers.fastapi import run_router
 from fastapi import Depends, FastAPI
@@ -52,6 +52,13 @@ def own_runs(user: Annotated[str, Depends(current_user)]) -> Callable[[dict[str,
 
 
 registry = NodeRegistry(context_type=HostContext)  # yours: your nodes
+
+
+@registry.node("approve", title="Approve", description="Asks a person to approve an invoice.", asks=True)
+def approve(invoice: str) -> bool:
+    raise Ask(f"Approve {invoice}?")
+
+
 worker = Worker(
     SqliteRunStore("runs.db"),
     nodes_for=lambda metadata: registry,
@@ -61,20 +68,62 @@ app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
 ```
 
-`SqliteRunStore` makes the file and its tables if they aren't there. Keep the file on a local disk, since SQLite can't share one over a network. The table `runs` has a column for each field of a `StoredRun`, so SQL of yours can read it, such as to list one user's runs, and delete old ones that aren't `running`.
+A client starts a run by sending a graph. An editor would build one. Here, `make_graph` makes a graph of the one node, and this prints it as JSON, in a Python shell after `from app import approve`:
 
-Start it with `uvicorn app:app`, and drive a run with `curl`:
+```python
+from conductor import make_graph
+
+print(make_graph(approve).model_dump_json())  # {"inputs":{"invoice":{}},"nodes":{"approve":{"node":"approve","inputs":{"invoice":{"graph_input":"invoice"}}}},"outputs":{"result":{"node":"approve","output":"result"}}}
+```
+
+Start the app with `uvicorn app:app`, and drive a run with `curl`:
 
 ```bash
-curl -X POST localhost:8000/runs -H 'content-type: application/json' -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
-# {"id": "8f1c...", "status": "running", "waiting": [], ...}
-curl localhost:8000/runs/8f1c...
-# {"status": "waiting", "waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~3fa2c0d1"}], ...}
-curl -X POST localhost:8000/runs/8f1c.../answers -H 'content-type: application/json' -d '{"answers": {"approve~3fa2c0d1": true}}'
-# {"status": "running", ...}; a moment later GET says "complete", with the run's outputs
+curl -X POST localhost:8000/runs -H 'content-type: application/json' -d '{"graph": {"inputs":{"invoice":{}},"nodes":{"approve":{"node":"approve","inputs":{"invoice":{"graph_input":"invoice"}}}},"outputs":{"result":{"node":"approve","output":"result"}}}, "inputs": {"invoice": "A-17"}}'
+# {"waiting": [], "outputs": null, ..., "id": "9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b", ..., "status": "running", ...}
+RUN=9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b  # the id you got
+curl localhost:8000/runs/$RUN
+# {"waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~cf7f06c9"}], ..., "status": "waiting", ...}
+curl -X POST localhost:8000/runs/$RUN/answers -H 'content-type: application/json' -d '{"answers": {"approve~cf7f06c9": true}}'
+# {"waiting": [], ..., "status": "running", ...}
+curl localhost:8000/runs/$RUN
+# {"waiting": [], "outputs": {"result": true}, ..., "status": "complete", ...}
 ```
 
 A waiting id names the call (`approve`) and, after the `~`, the question it asked. To answer later, such as from a link in an email, keep the id without its `~` part, which answers whatever question waits on that call, or read the id from the run again when the person comes back: every id a waiting run lists can be answered, also after a deploy. A whole id you kept may be out of date by then. A deploy that changes the node's code gives the question a new id, even when it reads the same, and the run lists that one once it goes on. An answer by the old one is then refused as `answer_stale`, with the new id in `ctx.current`.
+
+### The SQLite store
+
+`SqliteRunStore` makes the file and its tables if they aren't there. Keep the file on a local disk, since SQLite can't share one over a network. The table `runs` has a column for each field of a `StoredRun`, and `events` has `run_id`, `seq` and `body`. SQL of yours may read both, such as to list one user's runs by the `metadata` they keep:
+
+```python
+import sqlite3
+from contextlib import closing
+
+
+def runs_of(path: str, user: str) -> list[tuple[str, str]]:
+    """The user's runs, each as its id and its status."""
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute(
+            "SELECT id, status FROM runs WHERE json_extract(metadata, '$.user') = ?", (user,)
+        ).fetchall()
+```
+
+Your SQL may also delete a run that isn't `running`. Delete its events with it, in one transaction. If they stay, a new run under the same id begins with the old run's events:
+
+```python
+def delete_run(path: str, run_id: str) -> bool:
+    """Deletes a run that has stopped, and its events; False for one that is running or isn't there."""
+    with closing(sqlite3.connect(path, timeout=30, isolation_level=None)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        deleted = connection.execute("DELETE FROM runs WHERE id = ? AND status != 'running'", (run_id,)).rowcount
+        if deleted:
+            connection.execute("DELETE FROM events WHERE run_id = ?", (run_id,))
+        connection.execute("COMMIT")
+    return bool(deleted)
+```
+
+Leave every other write to the worker.
 
 ## Who sees which run
 

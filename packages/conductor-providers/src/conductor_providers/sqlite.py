@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
 import sqlite3
 import time
 from collections.abc import Callable
@@ -72,7 +73,7 @@ class SqliteRunStore:
 
     The table ``runs`` has a column for each field of ``StoredRun``, and ``events`` has ``run_id``, ``seq`` and
     ``body``. A host may read both with SQL of its own, such as to list the runs of one user, and delete runs that
-    aren't ``running``, with their events. Every other write goes through a ``Worker``.
+    aren't ``running``, each with its events in one transaction. Every other write goes through a ``Worker``.
 
     For columns of your own beside a run's, writes in your own transactions, or another database, write a ``RunStore``
     of your own.
@@ -86,7 +87,7 @@ class SqliteRunStore:
     """
 
     def __init__(self, path: str | PathLike[str]) -> None:
-        self._path = path
+        self._path: str | PathLike[str] = path
         with closing(self._connection()) as connection:
             if _switched_to_wal(connection) != "wal":
                 raise ValueError(
@@ -94,6 +95,8 @@ class SqliteRunStore:
                     "of a file on a local disk"
                 )
             connection.executescript(_TABLES)
+        # a later os.chdir leaves the store on the file it opened
+        self._path = os.path.abspath(path)
 
     def _connection(self) -> Connection:
         """A new connection, on which each statement is a transaction of its own but after a ``BEGIN``."""

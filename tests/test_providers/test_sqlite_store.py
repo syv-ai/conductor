@@ -6,10 +6,14 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import json
+import re
 import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from sqlite3 import Connection
 from subprocess import PIPE, Popen
 from typing import Any
 
@@ -17,8 +21,11 @@ import pytest
 from conductor import NodeRegistry, make_graph
 from conductor_providers import RunStore, RunView, SqliteRunStore, StoredRun, Worker
 from conductor_providers.testing import check_run_store
+from pytest import MonkeyPatch
 
 from tests.test_providers.in_memory import EVERY_RUN
+
+PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
 #: Opens the file when every process has said it is ready, then moves the run on ``10`` times, each with an event, and
 #: adds an event of its own after each. A write that loses to another process's is worked out again.
@@ -131,3 +138,67 @@ def test_a_database_its_connections_cant_share_is_refused(path: str) -> None:
     """Each call opens a connection of its own, so each would find an empty database."""
     with pytest.raises(ValueError, match="give SqliteRunStore the path of a file"):
         SqliteRunStore(path)
+
+
+async def test_the_store_stays_on_its_file_when_the_process_changes_directory(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    store = SqliteRunStore("runs.db")
+    await store.create(_row("run"))
+    (tmp_path / "elsewhere").mkdir()
+
+    monkeypatch.chdir(tmp_path / "elsewhere")
+
+    assert await store.get("run") == _row("run")
+    assert list(Path.cwd().iterdir()) == []
+
+
+async def test_the_sweep_finds_the_runs_due_by_an_index(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Without one, each sweep reads past every run ever stored. The plan is asked of the statement the store runs."""
+    path, connect, ran = tmp_path / "runs.db", sqlite3.connect, list[str]()
+    store = SqliteRunStore(path)
+
+    def traced(*args: Any, **kwargs: Any) -> Connection:
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(ran.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    assert await store.expired(0.0) == []
+    monkeypatch.undo()
+
+    (statement,) = ran
+    with closing(connect(path)) as connection:
+        plan = connection.execute(f"EXPLAIN QUERY PLAN {statement}").fetchall()
+    assert [step for *_, step in plan] == [
+        "SEARCH runs USING INDEX runs_lease_until (lease_until<?)"
+    ]
+
+
+async def test_the_pages_sql_lists_a_users_runs_and_deletes_a_stopped_one_with_its_events(
+    tmp_path: Path,
+) -> None:
+    blocks = re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S)
+    page: dict[str, Any] = {}
+    for block in blocks:
+        if "def runs_of(" in block or "def delete_run(" in block:
+            exec(compile(block, "serving runs: SQL", "exec"), page)  # noqa: S102
+    path = str(tmp_path / "runs.db")
+    store = SqliteRunStore(path)
+    for run_id, user in (("r1", "anna"), ("r2", "bo")):
+        row = dataclasses.replace(_row(run_id, owner="w"), metadata=json.dumps({"user": user}))
+        await store.create(row)
+        assert await store.add_event(run_id, "w", '"old"')
+
+    assert page["runs_of"](path, "anna") == [("r1", "running")]
+    assert page["delete_run"](path, "r1") is False
+    assert await store.update("r1", 0, {"status": "complete"})
+    assert page["delete_run"](path, "r1") is True
+    assert page["delete_run"](path, "r1") is False
+    assert page["runs_of"](path, "anna") == []
+
+    await store.create(_row("r1"))
+    assert (await store.events("r1", -1), len(await store.events("r2", -1))) == ([], 1)

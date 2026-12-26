@@ -68,8 +68,8 @@ class Worker(Generic[M, X]):
     """Starts, answers, declines, resumes and cancels the runs kept in one store, on as many processes as share it.
 
     ``run_router`` is a thin layer of routes over one worker. With routes of your own, you call the worker as the
-    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it or ``load`` it whole, ``answer``, ``decline``, ``resume`` or
-    ``cancel`` it, follow its ``events``, or start a new run from it with ``again``. Each method that acts on a run
+    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it or ``load`` it whole, ``answer``,
+    ``decline``, ``resume`` or ``cancel`` it, follow its ``events``, or start a new run from it with ``again``. Each method that acts on a run
     takes its id, reads the run itself, and returns the run as it is after the call. When another call writes the run
     between this call's read and its write, the run is read again, and the call goes by what it is then.
 
@@ -567,7 +567,8 @@ class Worker(Generic[M, X]):
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, one that ended early (``failed``, ``stopped`` or ``timed_out``), a held one, and a running
-        one free for any worker to take, such as after a host's own ``writes.answer``. No resume call is made, so this needs no serving worker.
+        one free for any worker to take, such as after a host's own ``writes.answer``. No resume call is
+        made, so this needs no serving worker.
 
         Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one
         that holds replies queued while a worker held it, which only a resume call can give it. The cancel is written
@@ -672,8 +673,8 @@ class Worker(Generic[M, X]):
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or a host wrote it in its own
         transaction and nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged
-        and left for the next call, and the others are taken. A run taken from a worker that held it is logged at INFO. Once this worker resumes ``max_runs`` runs, the rest are
-        left due, and a full worker doesn't ask the store at all."""
+        and left for the next call, and the others are taken. A run taken from a worker that held it is
+        logged at INFO. Once this worker resumes ``max_runs`` runs, the rest are left due, and a full worker doesn't ask the store at all."""
         if self._full:
             return
         for row in await self._due():
