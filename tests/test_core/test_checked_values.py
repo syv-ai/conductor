@@ -2417,3 +2417,178 @@ def test_an_enum_of_numbers_is_a_type_and_refuses_true_alone_and_in_a_list():
     )
     for hint, value in ((Level, True), (list[Level], [True])):
         assert _refused_reasons(hint, value) == ["bool_is_not_a_number"], hint
+
+
+# -- a number written as text is never taken as a date -----------------------------------------------------------
+
+
+class Dated(TypedDict):
+    day: datetime.date
+
+
+Day = TypeAliasType("Day", datetime.date)
+
+#: Texts pydantic takes as a count of seconds or milliseconds since 1970, for a date or a datetime.
+NUMBERS_AS_TEXT = [
+    *("0", "20260102", "1767312000000", "-86400", "+5", "1.5", ".5", "5.", " 5", "5 ", "    -5"),
+    *("5e3", "1E+5", "-1.e3", "1e-3", "12e-5"),
+    # a dash after four characters, as a date's year has
+    *("1.5e-3", "1.0E-5", "+.9e-9", "-12e-5", "123e-3"),
+]
+
+
+def _through_an_any_output(hint: Any, value: Any) -> Run[None]:
+    """Gives ``value`` to an input of the type ``hint`` by an edge from an output that says nothing of it."""
+
+    def take(value: Any) -> str:
+        return repr(value)
+
+    take.__annotations__["value"] = hint
+    return _feeding(value, Any, node("take", title="Take", description="For a test.")(take))
+
+
+def _answering(hint: Any, value: Any) -> Run[None]:
+    def ask() -> Any:
+        raise Ask("When?")
+
+    ask.__annotations__["return"] = hint
+    asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run()
+    return run.with_answers(run.waiting[0].id, value)
+
+
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+@pytest.mark.parametrize("hint", [datetime.date, datetime.datetime], ids=["date", "datetime"])
+def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str):
+    """Pydantic would read ``"20260102"`` for a ``datetime`` as 1970-08-23."""
+    _, local_registry = _taking(hint)
+    entry = {"take": {"node": "take", "inputs": {"value": {"constant": text}}}}
+    declared = {"take": {"node": "take", "inputs": {"value": {"graph_input": "value"}}}}
+    problems = [
+        *Graph.compile({"nodes": entry}, local_registry).problems,
+        *Graph.compile(
+            {"inputs": {"value": {"default": text}}, "nodes": declared}, local_registry
+        ).problems,
+        _through_an_any_output(hint, text).cause,
+    ]
+    for given_by in (_taken, _answering):
+        with pytest.raises(InvalidCallError) as refused:
+            given_by(hint, text)
+        problems += refused.value.problems
+
+    assert [problem.type for problem in problems if problem is not None] == [
+        "invalid_value",
+        "invalid_value",
+        "invalid_edge_value",
+        "invalid_input",
+        "invalid_answer",
+    ]
+    for problem in problems:
+        assert problem is not None and problem.ctx["errors"] == [
+            {
+                "type": "number_is_not_a_date",
+                "loc": [],
+                "msg": "a number written as text is not a date",
+            }
+        ]
+
+
+@pytest.mark.parametrize(
+    ("hint", "value", "loc"),
+    [
+        (datetime.date | None, "0", []),
+        (Day, "0", []),
+        (list[Day], ["2026-01-02", "0"], [1]),
+        (Series[datetime.date], ["0"], [0]),
+        (tuple[datetime.date, ...], ["0"], [0]),
+        (dict[str, datetime.date], {"a": "0"}, []),
+        (dict[datetime.date, int], {"0": 1}, []),
+        (dict[Day, int], {"0": 1}, []),
+        (dict[datetime.datetime, int], {"1.5e-3": 1}, []),
+        (Dated, {"day": "0"}, ["day"]),
+        (Table[Dated], [{"day": "2026-01-02"}, {"day": "0"}], [1, "day"]),
+        (Table[Dated], [{"day": "1.0e-5"}], [0, "day"]),
+        (
+            Table[Dated],
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+        (
+            Table,
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+    ],
+    ids=str,
+)
+def test_a_number_written_as_text_is_not_a_date_at_any_depth(hint: Any, value: Any, loc: Any):
+    graph, _ = _taking(hint)
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({"value": value})
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "number_is_not_a_date"
+    assert error["loc"] == loc
+
+
+@pytest.mark.parametrize(
+    ("hint", "text", "read"),
+    [
+        (datetime.date, "2026-01-02", datetime.date(2026, 1, 2)),
+        (datetime.date, "0001-01-01", datetime.date(1, 1, 1)),
+        (datetime.datetime, "2026-01-02T03:04", datetime.datetime(2026, 1, 2, 3, 4)),
+        (datetime.datetime, "2026-01-02 03:04:05", datetime.datetime(2026, 1, 2, 3, 4, 5)),
+        (
+            datetime.datetime,
+            "2026-01-02T03:04:05Z",
+            datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+        ),
+        (dict[datetime.date, int], {"2026-01-02": 1}, {datetime.date(2026, 1, 2): 1}),
+    ],
+    ids=str,
+)
+def test_a_dates_own_text_is_taken_and_a_saved_run_of_it_reads_back(
+    hint: Any, text: Any, read: Any
+):
+    graph, _ = _taking(hint)
+    run = graph.run({"value": text})
+
+    assert run.outputs == {"result": read}
+    saved = run.to_json()
+    assert Run.from_json(saved, graph).outputs == run.outputs
+    assert Run.from_json(saved, graph).to_json() == saved
+
+
+def test_a_number_written_as_text_is_read_as_the_number_of_a_union_with_one():
+    assert _through_an_any_output(datetime.date | int, "0").outputs == {"result": "0"}
+    with pytest.raises(InvalidCallError):
+        _taken(datetime.date | int, "0")
+
+
+def test_a_saved_run_with_a_number_as_the_text_of_a_date_is_refused():
+    graph, _ = _taking(datetime.date)
+    saved = graph.run({"value": "2026-01-02"}).to_json().replace("2026-01-02", "0")
+
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(saved, graph)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "saved_run_unreadable"
+    assert problem.ctx["errors"][0]["type"] == "number_is_not_a_date"
+
+
+@pytest.mark.parametrize("hint", [datetime.time, datetime.timedelta], ids=["time", "timedelta"])
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+def test_a_number_written_as_text_is_no_time_and_no_duration(hint: Any, text: str):
+    with pytest.raises(InvalidCallError):
+        _taken(hint, text)
+    assert _through_an_any_output(hint, text).status == "failed"
+
+
+def test_a_field_of_a_hosts_own_model_reads_a_number_as_a_date_by_its_own_rule():
+    @host_type("stamped", title="Stamped")
+    class Stamped(BaseModel, frozen=True):
+        at: datetime.date
+
+    assert _taken(Stamped, {"at": "0"}).at == datetime.date(1970, 1, 1)

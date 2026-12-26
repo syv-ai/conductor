@@ -206,6 +206,15 @@ def bool_is_not_a_number() -> PydanticCustomError:
     return conductor_error("bool_is_not_a_number", "a yes or no is not a number")
 
 
+def number_is_not_a_date() -> PydanticCustomError:
+    """The refusal of a number written as text, such as ``"20260102"``, where a ``date`` or a ``datetime`` is due.
+
+    Pydantic takes such a text as a count of seconds or milliseconds since 1970, so ``"20260102"`` would be
+    1970-08-23. The rules a type's check is built with refuse it (``with_rules``).
+    """
+    return conductor_error("number_is_not_a_date", "a number written as text is not a date")
+
+
 def set_has_no_order() -> PydanticCustomError:
     """The refusal of a set where a value is read from its JSON form, written into a graph record, or given for a
     ``Series``.
@@ -544,9 +553,8 @@ class InvalidCallError(ValidationError, ConductorError):
     ``ValidationError``: one is a developer's fault and the other a node's failure, not a refused value.
 
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.with_forgotten``, ``run.outputs``,
-    ``Run.from_json``, ``Graph.compile`` (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade``
-    and ``make_graph``.
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
     from a caller, isn't raised. Compiling puts its problems in ``graph.problems``, and a run keeps the problem as

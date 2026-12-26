@@ -1771,13 +1771,16 @@ def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread
 
 
 def _during_a_burst(
-    gate: Callable[[], bool], *others: NodeDefinition, edges: list[tuple[str, str]]
+    gate: Callable[[], bool],
+    *others: NodeDefinition,
+    edges: list[tuple[str, str]],
+    up_to: list[str] | None = None,
 ) -> Run:
     """Runs a graph in which eight waiting calls of a node with ``concurrency=1`` are made one after another on the
     scheduler's own thread, each by calling ``gate``, and returns the run.
 
     Another run holds the node's one place until this run has tried every call it can. ``others`` are the nodes beside
-    it, and ``edges`` wires them, from ``numbers.result`` with the eight items.
+    it, and ``edges`` wires them, from ``numbers.result`` with the eight items. The run goes ``up_to`` the nodes named.
     """
     held, all_tried = ThreadEvent(), ThreadEvent()
 
@@ -1809,9 +1812,9 @@ def _during_a_burst(
     holding = Thread(target=holder.run, args=({"x": -1},))
     holding.start()
     assert held.wait(BOUND)
-    run = graph.run({"n": list(range(8))})
+    run = graph.run({"n": list(range(8))}, up_to=up_to)
     holding.join()
-    assert run.status == "complete", run.cause
+    assert run.status == ("complete" if up_to is None else "ready"), run.cause
     return run
 
 
@@ -1859,6 +1862,22 @@ def test_a_ready_call_starts_before_the_last_of_another_nodes_waiting_calls():
     )
 
     assert any(run.outputs["gate"])
+
+
+def test_a_burst_of_waiting_calls_makes_no_call_of_a_node_outside_up_to():
+    """``after`` has an item ready after each ``gate`` call, and is on the scheduler's own thread as ``gate`` is."""
+    called = []
+
+    @node("after", title="After", description="For a test.", policy=Policy(concurrency=1))
+    def after(x: bool) -> bool:
+        called.append(x)
+        return x
+
+    run = _during_a_burst(
+        lambda: True, after, edges=[("gate.result", "after.x")], up_to=["gate", "z"]
+    )
+
+    assert (run.results["gate"]["result"], called) == ([True] * 8, [])
 
 
 def test_calls_on_the_scheduler_thread_take_turns_with_another_nodes_waiting_calls():
@@ -2380,7 +2399,7 @@ def test_a_series_reused_over_the_item_limit_starts_its_node_before_it_completes
         return line.upper()
 
     graph = Graph.compile(make_graph(lines, shout), registry_of(lines, shout))
-    again = graph.run({"text": "a\nb\nc"}).with_inputs(max_items=2)
+    again = graph.run({"text": "a\nb\nc"}).with_max_items(2).with_inputs()
 
     async def events() -> list[Any]:
         return [event async for event in again.stream()]

@@ -567,6 +567,64 @@ def test_graph_inputs_come_in_the_order_of_the_nodes_by_id_and_never_by_name():
     assert list(graph.inputs) == ["zed", "mode", "alpha"]
 
 
+def _in_every_order() -> Graph[None]:
+    """A graph whose outputs come in another order by name, by the record and by the ids of their nodes.
+
+    ``a`` reads from ``z``, so ``z`` runs first. ``z`` declares its outputs as its hook gives them.
+    """
+    return Graph.compile(
+        {
+            "inputs": {"text": {}},
+            "nodes": {
+                "a": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "z", "output": "vat"}]}},
+                },
+                "z": {
+                    "node": "columns",
+                    "inputs": {
+                        "names": {"constant": ["vat", "net"]},
+                        "text": {"graph_input": "text"},
+                    },
+                },
+            },
+            "outputs": {
+                "after": {"node": "a", "output": "result"},
+                "again": {"node": "z", "output": "net"},
+                "net": {"node": "z", "output": "net"},
+                "vat": {"node": "z", "output": "vat"},
+            },
+        },
+        REGISTRY,
+    )
+
+
+def test_graph_outputs_come_in_the_order_of_the_nodes_and_of_each_nodes_own_outputs():
+    """Two that read the same output go by name, since nothing else tells them apart."""
+    graph = _in_every_order()
+    run = graph.run({"text": "x"})
+
+    order = ["vat", "again", "net", "after"]
+    assert list(graph.outputs) == order
+    assert list(graph.describe().outputs) == order
+    assert list(run.outputs) == order
+    assert list(json.loads(run.outputs_to_json())) == order
+
+
+def test_a_subgraph_nodes_outputs_come_in_the_order_of_its_graphs_outputs():
+    inner = subgraph("box", title="Box", description="For a test.")(_in_every_order().record)
+    registry = NodeRegistry()
+    registry.add_subregistry(REGISTRY)
+    registry.add(inner)
+    graph = Graph.compile(make_graph(inner), registry)
+    (listed,) = (each for each in registry.describe().nodes if each.id == "box")
+
+    order = ["vat", "again", "net", "after"]
+    assert [output.name for output in graph.describe().nodes["box"].outputs] == order
+    assert [output.name for output in listed.outputs] == order
+    assert list(graph.outputs) == order
+
+
 def test_the_graph_outputs_are_the_outputs_the_record_declares_and_no_other():
     graph = Graph.compile(
         {
