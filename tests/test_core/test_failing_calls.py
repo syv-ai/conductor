@@ -9,6 +9,7 @@ import time
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import timedelta
 from threading import TIMEOUT_MAX, Lock, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Any
@@ -28,6 +29,7 @@ from conductor import (
 )
 from conductor.events import NodeEmitted, NodeRetry
 from pydantic import BaseModel, ValidationError
+from pytest import LogCaptureFixture
 
 #: The longest any test here waits for a run, a thread or an event.
 BOUND = 10.0
@@ -488,3 +490,75 @@ def test_a_problem_a_package_declares_can_say_how_long_to_wait():
 
     assert (error.retry_after, error.problems[0].type) == (12.5, "quota_used")
     assert ExternalError.from_problem(quota_used(limit=5)).retry_after is None
+
+
+class _SetsItItself(ExternalError):
+    """A host's own error, which had a ``retry_after`` before ``ExternalError`` did."""
+
+    def __init__(self, message: str, wait: Any, *, before: bool = False) -> None:
+        if before:
+            self.retry_after = wait
+        super().__init__(message)
+        if not before:
+            self.retry_after = wait
+
+
+class _ReadsIt(ExternalError):
+    """A host's own error with a ``retry_after`` nothing can set. A negative wait raises."""
+
+    def __init__(self, message: str, wait: Any) -> None:
+        super().__init__(message)
+        self.wait = wait
+
+    @property
+    def retry_after(self) -> Any:  # type: ignore[override]
+        if self.wait == -1:
+            raise KeyError("no header")
+        return self.wait
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        lambda: _SetsItItself("Busy.", 0.2),
+        lambda: _SetsItItself("Busy.", 0.2, before=True),
+        lambda: _ReadsIt("Busy.", 0.2),
+    ],
+)
+def test_a_retry_after_a_subclass_gives_itself_is_waited_for(error: Callable[[], ExternalError]):
+    assert _retry_delay_after(error) == 0.2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        lambda: _SetsItItself("Busy.", "30"),
+        lambda: _SetsItItself("Busy.", timedelta(seconds=30)),
+        lambda: _SetsItItself("Busy.", float("nan")),
+        lambda: _SetsItItself("Busy.", -5),
+        lambda: _ReadsIt("Busy.", "30"),
+        lambda: _ReadsIt("Busy.", -1),
+    ],
+)
+def test_a_subclass_whose_retry_after_is_no_number_of_seconds_is_retried_by_the_policy(
+    error: Callable[[], ExternalError], caplog: LogCaptureFixture
+):
+    assert _retry_delay_after(error) == 0.01
+    assert "the policy's delay holds" in caplog.text
+
+
+def _retry_delay_after(error: Callable[[], ExternalError]) -> float:
+    """Returns the delay of the one retry of a call that raises ``error()`` the first time, once its run is complete."""
+    attempts: list[str] = []
+
+    def busy_once(text: str) -> str:
+        attempts.append(text)
+        if len(attempts) == 1:
+            raise error()
+        return text
+
+    policy = Policy(retries=1, retry_delay=0.01)
+    events = _stream(_graph(busy_once, policy).with_inputs({"text": "a"}))
+    assert (events[-1].status, len(attempts)) == ("complete", 2)
+    (retry,) = [event for event in events if isinstance(event, NodeRetry)]
+    return retry.delay

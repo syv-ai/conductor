@@ -759,6 +759,9 @@ class ExternalError(NodeError):
 
     Don't raise it for a bug in the node or for a value it can't use. Trying again would only fail the same way.
 
+    A subclass may set ``retry_after`` itself, or have it as a property. One that isn't a number of seconds of 0 or more
+    is logged as a warning, and the policy's own delay holds.
+
     Attributes:
         retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
 
@@ -766,6 +769,8 @@ class ExternalError(NodeError):
         pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or ``ctx`` has a value that
             isn't JSON. It is raised from the node's own ``raise``, so the call fails with ``execution_failed``.
     """
+
+    retry_after: float | None = None
 
     def __init__(
         self,
@@ -776,7 +781,9 @@ class ExternalError(NodeError):
         retry_after: float | None = None,
     ) -> None:
         super().__init__(message, code=code, ctx=ctx)
-        self.retry_after = _RETRY_AFTER.validate_python(retry_after)
+        # set only when it is given, so what a subclass set or declares itself stands
+        if retry_after is not None:
+            self.retry_after = _RETRY_AFTER.validate_python(retry_after)
 
     @classmethod
     def from_problem(cls, problem: Problem, *, retry_after: float | None = None) -> Self:
@@ -792,8 +799,29 @@ class ExternalError(NodeError):
                 has a value that isn't JSON.
         """
         error = super().from_problem(problem)
-        error.retry_after = _RETRY_AFTER.validate_python(retry_after)
+        if retry_after is not None:
+            error.retry_after = _RETRY_AFTER.validate_python(retry_after)
         return error
+
+
+def seconds_to_wait(error: BaseException) -> float | None:
+    """Returns how many seconds the next attempt waits after ``error``, or ``None`` for the policy's own delay.
+
+    That is the ``retry_after`` of an ``ExternalError``. A subclass may have set it to anything, or read it from
+    somewhere that raises. That is no reason to fail a call that can be tried again, so it is logged as a warning, and
+    the result is ``None``.
+    """
+    if not isinstance(error, ExternalError):
+        return None
+    try:
+        return _RETRY_AFTER.validate_python(error.retry_after)
+    except Exception as wrong:
+        LOGGER.warning(
+            "the retry_after of %s isn't a number of seconds of 0 or more, so the policy's delay holds",
+            type(error).__name__,
+            exc_info=wrong,
+        )
+        return None
 
 
 def author_code_problem(

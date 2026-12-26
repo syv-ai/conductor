@@ -168,6 +168,7 @@ from conductor._internal.problem import (
     Problem,
     author_code_problem,
     run_problems,
+    seconds_to_wait,
 )
 from conductor._internal.utils import comma_separated, plural
 
@@ -1245,9 +1246,8 @@ class Scheduler:
         node, item_indexes, policy = attempt.node, attempt.item_indexes, attempt.node.policy
         if attempt.number >= policy.retries or not self.going:
             return False
-        if isinstance(error, ExternalError) and error.retry_after is not None:
-            delay = error.retry_after
-        else:
+        delay = None if isinstance(error, Problem) else seconds_to_wait(error)
+        if delay is None:
             # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap below brings down.
             delay = policy.retry_delay * 2.0 ** min(attempt.number, 1023)
         delay = min(delay, LONGEST_WAIT)
