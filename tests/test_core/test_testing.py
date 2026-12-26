@@ -5,8 +5,9 @@ node that breaks one.
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 import polars as pl
 import pytest
@@ -16,6 +17,7 @@ from conductor import (
     Context,
     ExternalError,
     GraphRecord,
+    NodeError,
     NodeRegistry,
     Param,
     Series,
@@ -305,6 +307,43 @@ def test_an_older_version_whose_input_no_value_can_be_made_up_for_upgrades_witho
         return value
 
     assert found(registry_of(relay)) == []
+
+
+def _narrowed(names: list[Literal["a", "b"]]) -> int:
+    return len(names)
+
+
+def _at_least_two(names: Annotated[list[str], Param(min_length=2)]) -> int:
+    return len(names)
+
+
+def _as_before(names: list[str]) -> int:
+    return len(names)
+
+
+def _only_known(values: Mapping[str, Any]) -> dict[str, Any]:
+    if not set(values.get("names", ())) <= {"a", "b"}:
+        raise NodeError("a name must be a or b")
+    return dict(values)
+
+
+@pytest.mark.parametrize(
+    ("newest", "upgrade"),
+    [
+        (_narrowed, Upgrade()),
+        (_at_least_two, Upgrade()),
+        (_as_before, Upgrade(rewrite=_only_known)),
+    ],
+    ids=["narrower-items", "a-longer-list", "a-rewrite-that-knows-its-names"],
+)
+def test_an_older_versions_list_that_an_edge_can_give_is_not_made_up(newest, upgrade):
+    """No made-up item could be right for them all, and the upgrade is sound: its list comes from the graph."""
+    older = node("count", title="Count v1", description="For a test.")(_as_before)
+    count = node(
+        "count", title="Count", description="For a test.", replaces=older, upgrade=upgrade
+    )(newest)
+
+    assert found(registry_of(count)) == []
 
 
 def test_an_older_subgraph_whose_input_gets_no_value_upgrades_without_an_example():
