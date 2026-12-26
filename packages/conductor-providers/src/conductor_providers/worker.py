@@ -259,7 +259,9 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            The run, a ``cancelled`` or ``declined`` one with its cause.
+            The run, a ``cancelled`` or ``declined`` one with its cause. One exception: a run that was cancelled while
+            its last call went on has every outcome, so the ``Run`` is ``complete``. The stored run is ``cancelled``,
+            as ``read`` says.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or the run can't be loaded on its metadata's nodes,
