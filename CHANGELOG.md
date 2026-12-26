@@ -59,6 +59,14 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **A Python value nested too deep for JSON is refused with a problem, with the reason (fix).** A value more than about 1,000 lists or objects deep, given as a graph input, an answer, a constant or a graph input's default, raised a bare `RecursionError`. One about 200 to 250 deep was refused, but as `finite_number`. And a list too deep for a `JsonValue` input was `invalid_input_list_for_one_value`, as if the type took no list. Now each is refused as any value with no JSON form is, with `no_json_form` in `ctx.errors`. What was taken is still taken: pydantic reads JSON text about 200 deep.
 - **`run.outputs_to_json()` and `run.results_to_json()` refuse a value nested too deep for JSON as `run_unwritable` (fix)**, naming the output, as the reference says. They raised a bare `ValueError`, also for a value that holds itself.
 - **The reference says more about saving a stream, large problems and graph inputs.** It has the loop that saves a stream, before it starts and at each `run_checkpoint`, and never at a `node_complete`, which may come first. It says that `ctx.errors` has no limit and how a host cuts it, that `graph.inputs` and `graph.outputs` come in one order, the order the nodes run in, and that a `GraphInputRecord` with no default has `pydantic.MISSING`. `docs/serving-runs.md` says when a host runs each run in a process of its own instead of on the provider's worker.
+- **A problem's code says which fix is a person's, and `ctx` has no English phrase that stands for one (breaking).** Some codes covered mistakes that are fixed in different ways, two pairs named one mistake twice, and a few sentences were in `ctx`, where a host can't translate them. What is refused is unchanged. This table has every code and `ctx` key that changed. A host that words problems itself, or tests for a code, follows it; one that shows `msg` changes nothing:
+
+  | 3.0 code, and when | 4.0 code | What changed in `ctx` |
+  |---|---|---|
+  | `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs |
+
+  A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
+- **`unknown_input` no longer lists the node's inputs (breaking).** The list came once per wrong name, so a graph's problems grew by names times inputs: 1,000 wrong names on a node of 1,000 inputs were 15 MB of JSON. `graph.describe()` has the inputs of a node with a wrong name, as it does of any.
 
 ## [3.0.1]
 

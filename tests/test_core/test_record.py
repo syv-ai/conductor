@@ -750,6 +750,29 @@ def test_a_constant_for_an_input_the_node_does_not_have_is_unknown_input():
     ) == [("unknown_input", ("u", "colour"))]
 
 
+def test_each_unknown_input_is_as_small_however_many_inputs_the_node_has():
+    """A problem per wrong name that listed the node's inputs would grow with the names times the inputs."""
+
+    def written(inputs: int) -> int:
+        wide = {f"in{index}": str for index in range(inputs)}
+
+        @node("wide", title="Wide", description="For a test.", compute_added_inputs=lambda: wide)
+        def takes_many(**values: str) -> int:
+            return len(values)
+
+        record = {
+            "nodes": {
+                "w": {"node": "wide", "inputs": {f"no{n}": {"constant": ""} for n in range(9)}}
+            }
+        }
+        found = Graph.compile(record, registry_of(takes_many)).problems
+        unknown = [problem for problem in found if problem.type == "unknown_input"]
+        assert len(unknown) == 9
+        return sum(len(problem.model_dump_json()) for problem in unknown)
+
+    assert written(200) == written(2)
+
+
 def test_a_required_input_with_no_entry_gets_no_value_on_any_node():
     first = GraphRecord.model_validate({"nodes": {"u": {"node": "upper"}}})
     later = GraphRecord.model_validate(

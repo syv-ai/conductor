@@ -201,7 +201,7 @@ def test_a_problem_dumps_to_json_and_reads_back():
         "type": "unknown_input",
         "loc": ["s", "facter"],
         "msg": told.msg,
-        "ctx": {"node_id": "s", "input": "facter", "inputs": ["value", "factor"]},
+        "ctx": {"node_id": "s", "input": "facter"},
     }
     assert Problem.model_validate(dumped) == told
 
@@ -289,7 +289,7 @@ def test_a_refused_run_lists_each_problem_with_its_place_and_code():
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' has no input 'facter'. Its inputs are value, factor."
+        == "1 problem(s):\n  s.facter — unknown_input: 's' has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node."
     )
 
 

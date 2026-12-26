@@ -2295,11 +2295,7 @@ def test_an_inner_input_a_hook_reads_is_not_offered_so_a_constant_for_it_on_the_
         },
         OUTSIDE,
     ).problems
-    assert (problem.type, problem.loc, problem.ctx["inputs"]) == (
-        "unknown_input",
-        ("p", "mode"),
-        [],
-    )
+    assert (problem.type, problem.loc) == ("unknown_input", ("p", "mode"))
 
 
 def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_names():

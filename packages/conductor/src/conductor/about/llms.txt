@@ -635,7 +635,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 **Other codes.**
 
 - `unknown_node` and `unknown_version`.
-- `unknown_input`: an entry names an input the node lacks.
+- `unknown_input`: an entry names an input the node lacks. It doesn't list the inputs the node has, which `graph.describe()` shows, since a node with many wrong names would list them for each.
 - `unknown_output`: an edge names an output, or a field of an output, that the node doesn't give. For a graph output it is `graph_output_not_found`.
 - `type_mismatch`: an edge between types that don't meet.
 - `union_members_alike_bound`: the edges bind a type variable to a union JSON writes alike, like `str | date` (see "A node for any type").
@@ -1465,7 +1465,7 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 
 **How a sentence is filled.** Every kind has one wording: filled from a problem's `ctx`, its `sentence` is the `msg` of each problem it makes. Each `{key}` takes its value as Python's `str` writes it. So a whole float keeps its `.0`: `timeout`'s `{seconds}` is `30.0` for `30.0`, where a JavaScript host writes `30` (`timeout.seconds`, `run_timed_out.timeout`). There are two other cases:
 
-- a list is its items joined by `, `, or `none` when it is empty: `unknown_input`'s `{inputs}` is `value, factor` for `["value", "factor"]`;
+- a list is its items joined by `, `, or `none` when it is empty: `unknown_graph_input`'s `{inputs}` is `value, factor` for `["value", "factor"]`;
 - a text whose field has a full stop or a comma right after it drops the full stops it ends with, so they don't double: `invalid_input`'s `{reason}.` is `too small.` for `"too small."`.
 
 A key that may be left out has no field. A host's own sentence is filled the same way, in its own words for `, ` and `none`.

@@ -1039,23 +1039,25 @@ def union_members_alike_bound(
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_input(node_id: str, input: str, /, *, inputs: list[str]) -> str:
+def unknown_input(node_id: str, input: str, /) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
-    To fix it, use one of the inputs in ``ctx.inputs``. If a newer version of the node renamed the input,
-    ``registry.upgrade`` moves the constant to the new name.
+    The problem doesn't list the node's inputs, since a node with many wrong names would then list them for each one.
+    ``graph.describe()`` has them.
+
+    To fix it, use the name of one of the node's inputs, or remove the entry. If a newer version of the node renamed the
+    input, ``registry.upgrade`` moves the constant to the new name.
 
     Args:
         node_id: The node.
         input: The name that isn't an input of the node.
-        inputs: The node's inputs.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
             "u": {"node": "upper", "inputs": {"txt": {"constant": "a"}, "text": {"graph_input": "text"}}}
         }, "outputs": {"result": {"node": "u", "output": "result"}}})
     """
-    return f"'{node_id}' has no input '{input}'. Its inputs are {comma_separated(inputs)}."
+    return f"'{node_id}' has no input '{input}'. Use the name of one of its inputs, or remove '{input}' from the node."
 
 
 @COMPILE_PROBLEMS.problem

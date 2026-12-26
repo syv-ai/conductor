@@ -479,7 +479,7 @@ class Compiler:
             edges: For each input that edges lead to, by name, the outputs they come from (``_edges_into``).
         """
         for name in sorted(node_record.inputs.keys() - ports.keys()):
-            self.problems.append(compile_problems.unknown_input(node_id, name, inputs=list(ports)))
+            self.problems.append(compile_problems.unknown_input(node_id, name))
         # an input that takes only a constant is in constants, refused where edges lead to it, so it binds no type
         sources = {
             name: self._sources(node_id, name, edges[name])
