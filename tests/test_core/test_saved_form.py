@@ -1484,3 +1484,118 @@ def test_a_model_that_uses_a_typed_dict_twice_reads_it_by_its_own_config() -> No
     saved["outcomes"]["line"]["outputs"]["result"][0]["net"]["value"] = "eight"
     with pytest.raises(InvalidCallError):
         Run.from_json(json.dumps(saved), graph)
+
+
+def _returning(**returned: tuple[Any, Any]) -> Graph[None]:
+    """Returns the graph of a node by each name, which returns the value given beside its type."""
+
+    def giving(name: str, hint: Any, value: Any) -> Any:
+        def give() -> Any:
+            return value
+
+        give.__annotations__ = {"return": hint}
+        return node(name, title="Give", description="For a test.")(give)
+
+    registry = registry_of(*(giving(name, *of) for name, of in returned.items()))
+    return Graph.compile({"nodes": {name: {"node": name} for name in returned}}, registry)
+
+
+@host_type(id="invoice-totals", title="Invoice totals")
+@dataclass(frozen=True)
+class InvoiceTotals:
+    net: Amount
+    gross: Amount
+
+
+@host_type(id="unbuilt-totals", title="Unbuilt totals")
+class UnbuiltTotals(BaseModel, frozen=True, defer_build=True):
+    """Pydantic builds it when one is first made, which a process that only reads a saved run hasn't done."""
+
+    net: Amount
+    gross: Amount
+
+
+@pytest.mark.parametrize("of", [InvoiceTotals, UnbuiltTotals])
+def test_a_class_with_no_validator_of_its_own_reads_a_typed_dict_it_uses_twice_by_its_config(
+    of: Any,
+) -> None:
+    """A plain dataclass keeps no validator, and a model none until it is built. Neither is strict, so each reads
+    ``"8"`` as the number it was, as a model does that is built."""
+    graph = _returning(totals=(of | None, None))
+    saved = json.loads(graph.run().to_json())
+    result = saved["outcomes"]["totals"]["outputs"]["result"]
+    result[0] = {"net": {"value": "8"}, "gross": {"value": "10"}}
+
+    read = Run.from_json(json.dumps(saved), graph)
+
+    assert read.results["totals"]["result"] == of(net={"value": 8}, gross={"value": 10})
+    assert json.loads(read.to_json()) == saved
+
+    result[0]["net"]["value"] = "eight"
+    with pytest.raises(InvalidCallError):
+        Run.from_json(json.dumps(saved), graph)
+
+
+class Consent(TypedDict):
+    given: bool
+
+
+@host_type(id="consent-form", title="Consent form")
+@dataclass(frozen=True)
+class ConsentForm:
+    guardian: Consent
+    child: Consent
+
+
+class FormAndConsent(TypedDict):
+    form: ConsentForm
+    own: Consent
+
+
+def test_a_typed_dict_beside_a_dataclass_that_uses_it_too_is_read_strictly() -> None:
+    """Only what is inside a host's own class is read by the class's config, so ``"no"`` beside it is no ``bool``."""
+    yes = Consent(given=True)
+    value = FormAndConsent(form=ConsentForm(guardian=yes, child=yes), own=yes)
+    graph = _returning(consent=(FormAndConsent, value))
+    run = graph.run()
+    saved = json.loads(run.to_json())
+    assert Run.from_json(json.dumps(saved), graph).results == run.results
+
+    saved["outcomes"]["consent"]["outputs"]["result"][0]["own"]["given"] = "no"
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(json.dumps(saved), graph)
+
+    assert refused.value.problems[0].type == "saved_run_unreadable"
+
+
+class FullName(TypedDict):
+    text: str
+
+
+@host_type(id="couple", title="Couple")
+class Couple(BaseModel, frozen=True, str_strip_whitespace=True, str_max_length=3):
+    one: FullName
+    other: FullName
+
+
+class Names(TypedDict):
+    first: FullName
+    second: FullName
+
+
+@pytest.mark.parametrize(("names", "couple"), [("a", "b"), ("b", "a")])
+def test_two_values_that_use_one_typed_dict_are_each_read_by_their_own_config(
+    names: str, couple: str
+) -> None:
+    """``Couple`` strips its texts and limits their length. The texts of the other node, which returns the same
+    ``TypedDict`` outside it, are read back as they were, whichever node comes first."""
+    ida, bo = FullName(text=" Ida Holm "), FullName(text="\tBo")
+    of_couple = Couple(one={"text": " Ida "}, other=bo)
+    graph = _returning(**{names: (Names, Names(first=ida, second=bo)), couple: (Couple, of_couple)})
+    run = graph.run()
+
+    read = Run.from_json(run.to_json(), graph)
+
+    assert read.results[names]["result"] == {"first": ida, "second": bo}
+    assert read.results == run.results
+    assert read.to_json() == run.to_json()

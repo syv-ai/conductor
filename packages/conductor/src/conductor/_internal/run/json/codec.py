@@ -89,14 +89,21 @@ def _value_schema(value_type: Type, *, output: bool) -> CoreSchema:
 _NOT_FINITE = ["NaN", "Infinity", "-Infinity"]
 
 
+#: Ends the name of a definition that is read strictly.
+_STRICT = ":strict"
+
+
 def _read_strictly(schema: Mapping[str, Any]) -> Any:
     """Returns a copy of a value's core schema that a saved run reads strictly, and that reads a float that isn't
     finite back from its text.
 
     The codec's config is strict, and so is the config of each ``TypedDict`` inside the value here, since a
-    ``TypedDict`` reads its fields by its own config. A host's own model or dataclass is left as it is: pydantic
-    reads it by the validator its class keeps, so by its own config, as conductor's rules leave its fields to it
-    (``with_rules``).
+    ``TypedDict`` reads its fields by its own config. A host's own model or dataclass is left as it is, and read by
+    its own config, as conductor's rules leave its fields to it (``with_rules``).
+
+    A type that the value uses twice, such as a ``TypedDict``, is defined once beside it, and one definition may be
+    used both inside a host's class and outside. So each is declared twice: as it is, which a host's class refers to,
+    and read strictly, under a name of its own (``_STRICT``), which the rest of the value refers to.
 
     Read strictly, a ``float`` takes only a number, but the codec writes ``inf`` as ``"Infinity"``. So each
     ``float`` here first reads a number strictly, or one of ``"NaN"``, ``"Infinity"`` and ``"-Infinity"`` laxly, as
@@ -130,18 +137,45 @@ def _read_strictly(schema: Mapping[str, Any]) -> Any:
             ref=schema.get("ref"),
             serialization=schema.get("serialization", core_schema.simple_ser_schema("float")),
         )
+    if kind == "definition-ref":
+        return {**schema, "schema_ref": schema["schema_ref"] + _STRICT}
     if kind == "definitions":
         inner, declared = under_definitions(schema)
         # the wrapper is copied, so any other key it has, like its metadata, is kept
         return {
             **schema,
             "schema": _read_strictly(inner),
-            "definitions": [_read_strictly(one) for one in declared.values()],
+            "definitions": [
+                *declared.values(),
+                *({**_read_strictly(one), "ref": ref + _STRICT} for ref, one in declared.items()),
+            ],
         }
     walked = with_schemas_in(schema, lambda inside, _key: _read_strictly(inside))
     if "config" in walked:
         walked["config"] = {**walked["config"], "strict": True}
     return walked
+
+
+def _named_apart(schema: Mapping[str, Any], number: int) -> dict[str, Any]:
+    """Returns a copy of a value's core schema whose definitions have names no other value's have: each ``ref``, and
+    each reference to it, ends in ``number``.
+
+    Pydantic builds a ``TypedDict`` under the config of the class around it, but names its definition by the
+    ``TypedDict`` alone. So one in a model with ``str_strip_whitespace=True`` and the same one in another node's output
+    are two schemas of one name, and a codec that has both would read both values by one of them.
+
+    A reference may also be in how a value is written, so ``serialization`` and ``computed_fields`` are copied too.
+    """
+    copied = with_schemas_in(schema, lambda inside, _key: _named_apart(inside, number))
+    for name in ("ref", "schema_ref"):
+        if name in copied:
+            copied[name] = f"{copied[name]}#{number}"
+    if "serialization" in copied:
+        copied["serialization"] = _named_apart(copied["serialization"], number)
+    for key in ("definitions", "computed_fields"):
+        if key in copied:
+            copied[key] = [_named_apart(one, number) for one in copied[key]]
+    return copied
 
 
 def _holds_a_model(schema: CoreSchema) -> bool:
@@ -269,8 +303,11 @@ class RunCodec:
             outputs: The outputs of each function node, by the node's name in a saved run.
         """
         run, definitions = _declared(SavedRun)
-        #: Every schema another one refers to, by its ``ref``: those pydantic made, and the nodes' (``_shared``).
+        #: Every schema another one refers to, by its ``ref``: those pydantic made, the values' (``_value``) and
+        #: the nodes' (``_shared``).
         self._definitions = dict(definitions)
+        #: The schema of each value, by its type and whether it is an output's. Equal types share one.
+        self._values: dict[tuple[Type, bool], CoreSchema] = {}
         given = {name: self._value(of_input, output=False) for name, of_input in inputs.items()}
         # by what a node's schemas depend on: each output's name, its type, whether it is a Series, and whether it and
         # its items take None
@@ -314,9 +351,13 @@ class RunCodec:
 
     def _value(self, value_type: Type, *, output: bool) -> CoreSchema:
         """Returns the schema of one value (``_value_schema``), its definitions put beside the whole schema's."""
-        schema, definitions = under_definitions(_value_schema(value_type, output=output))
-        self._definitions.update(definitions)
-        return schema  # type: ignore[return-value]  # a core schema is a dict
+        if (value_type, output) not in self._values:
+            schema, definitions = under_definitions(
+                _named_apart(_value_schema(value_type, output=output), number=len(self._values))
+            )
+            self._definitions.update(definitions)
+            self._values[value_type, output] = schema  # type: ignore[assignment]  # a core schema is a dict
+        return self._values[value_type, output]
 
     def _by_output(self, outputs: Sequence[_SavedOutput]) -> dict[str, CoreSchema]:
         """Returns the schemas of the fields keyed by a node's outputs, for its ``outcomes`` and ``reusable`` alike."""
