@@ -530,6 +530,8 @@ def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fi
     )
     assert problems(graph) == [("unknown_output_field", ("s", "email"))]
     assert graph.problems[0].ctx == {
+        "node_id": "s",
+        "input": "email",
         "source": "r.result.phone",
         "field": "phone",
     }

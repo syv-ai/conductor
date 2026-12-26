@@ -30,6 +30,7 @@ import conductor
 import polars as pl
 import pytest
 from conductor import (
+    PROBLEMS,
     SKIPPED,
     Ask,
     CallCount,
@@ -65,6 +66,7 @@ from conductor.events import (
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from tests.test_core.nodes import registry_of
+from tests.test_core.sentences import filled
 
 PACKAGES = Path(__file__).resolve().parents[2] / "packages"
 LIBRARY = Path(conductor.__file__).parent
@@ -243,7 +245,8 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
     assert {problem.type for problem in graph.problems} == {"unknown_output", "unknown_input"}
     for problem in graph.problems:
         assert "{" not in problem.msg
-        assert all(value in problem.msg for value in problem.ctx.values() if isinstance(value, str))
+        (kind,) = (kind for kind in PROBLEMS if kind.code == problem.type)
+        assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
 def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
@@ -263,7 +266,7 @@ def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     (found,) = graph.problems
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output",
-        {"source": "a.reslt"},
+        {"node_id": "b", "input": "value", "source": "a.reslt"},
         "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
     )
 

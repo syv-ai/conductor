@@ -112,6 +112,29 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
         assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
 
 
+#: The kinds of a graph's problem. What a hook gave is left out: its reason may name a port that no node can have.
+_OF_A_GRAPH = [
+    kind
+    for kind in PROBLEMS
+    if kind.section == "Compiling a graph" and kind.code != "compute_hook_returned_invalid"
+]
+
+
+@pytest.mark.parametrize("kind", _OF_A_GRAPH, ids=[kind.code for kind in _OF_A_GRAPH])
+def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_in_ctx(
+    kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A host finds the port a message names under one set of keys, whatever the kind, with no text to split."""
+    monkeypatch.chdir(tmp_path)
+    for problem in run_problem_example(kind.code).made:
+        if len(problem.loc) != 2 or not re.search(
+            rf"['.]{re.escape(str(problem.loc[1]))}'", problem.msg
+        ):
+            continue
+        ports = [problem.ctx.get(key) for key in ("input", "output", "parameter")]
+        assert problem.ctx["node_id"] == problem.loc[0] and problem.loc[1] in ports
+
+
 @pytest.mark.parametrize(
     "saved",
     [
