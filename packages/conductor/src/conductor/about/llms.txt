@@ -635,7 +635,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 **Other codes.**
 
 - `unknown_node` and `unknown_version`.
-- `unknown_input`: an entry names an input the node lacks.
+- `unknown_input`: an entry names an input the node lacks. `registry.describe()` has the inputs it declares, also when a hook failed and `graph.describe()` shows none.
 - `unknown_output`: an edge names an output that the node doesn't give. For a graph output it is `graph_output_not_found`. An edge that names a field the output's value doesn't have is `unknown_output_field`, or `unknown_output_field_of_whole_table_or_list` for a whole table or list.
 - `type_mismatch`: an edge between types that don't meet.
 - `union_members_alike_bound`: the edges bind a type variable to a union JSON writes alike, like `str | date` (see "A node for any type").
@@ -1471,7 +1471,13 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 
 A key that may be left out has no field. A host's own sentence is filled the same way, in its own words for `, ` and `none`.
 
-**A problem says which name is wrong, never every name that is right.** The host has those: `registry.describe()` lists the nodes, `graph.describe()` a graph's inputs and nodes and each node's inputs and outputs, and an output's `json_schema` its fields or columns. A list of them would come once per wrong name, and a caller from outside may choose how many wrong names a call has. So a list in `ctx` is the fault itself, such as `several_edges_into_one_input`'s `sources`, or comes at most once however many names are wrong: `cannot_move_to_version`'s `versions` and, when a node is declared, `hook_parameter_unknown`'s `inputs`.
+**A problem says which name is wrong, never every name that is right.** The host has those, and most messages say where:
+
+- `registry.describe()` lists the nodes, and the inputs and outputs the newest version of each declares.
+- `graph.describe()` lists a graph's inputs and nodes, and each node's inputs and outputs as they are in the graph, those a hook added among them. A node whose hook failed, or wasn't called for a value it reads, shows none: use `registry.describe()` for the inputs it declares. For a node inside a subgraph, describe the subgraph's own graph.
+- An output's `json_schema` names its fields or columns. A host's class that writes a JSON schema of its own may leave its fields out, and then only the class has them.
+
+A list of them would come once per wrong name, and a caller from outside may choose how many wrong names a call has. So a list in `ctx` is the fault itself, such as `several_edges_into_one_input`'s `sources`, or comes at most once however many names are wrong: `cannot_move_to_version`'s `versions` and, when a node is declared, `hook_parameter_unknown`'s `inputs`.
 
 A key that may be left out is absent when it doesn't apply, never `null`. A problem whose sentence names its node or a node's input or output has them in `ctx`, as `node_id`, `input` and `output`, so a sentence is filled from `ctx` alone. A graph input a call names is `ctx.name` (`invalid_input`, `missing_input`, `unknown_graph_input`).
 

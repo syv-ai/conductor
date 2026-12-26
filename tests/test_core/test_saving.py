@@ -1546,6 +1546,23 @@ def test_saving_a_run_whose_node_has_outcomes_and_reusable_outcomes_names_the_ou
     assert (problem.type, problem.ctx["where"]) == ("run_unwritable", "odd.result")
 
 
+def test_a_graph_input_a_node_changed_is_named_and_the_message_is_true_of_it():
+    """A graph input is read from its JSON, so it has no JSON form only once a node has put something in it."""
+
+    @node("fill", title="Fill", description="For a test.")
+    def fill(given: dict[str, Any]) -> int:
+        given["held"] = _Opaque()
+        return len(given)
+
+    run = Graph.compile(make_graph(fill), registry_of(fill)).run({"given": {}})
+    with pytest.raises(InvalidCallError) as refused:
+        run.to_json()
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx) == ("run_unwritable", {"where": "given"})
+    assert "Let no node return one, or put one into a value it is given" in problem.msg
+
+
 def test_an_input_with_no_json_form_is_refused_where_it_is_given_so_every_run_can_be_saved():
     @node("take", title="Take", description="For a test.")
     def take(value: Any) -> str:

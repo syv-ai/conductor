@@ -1425,7 +1425,7 @@ def test_with_inputs_refuses_every_problem_at_once():
         ("unknown_graph_input", ("inputs", "typo")),
     ]
     assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}' from the call."
+        f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
         for name in ("text", "typo")
     ]
 

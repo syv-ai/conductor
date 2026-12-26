@@ -641,7 +641,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
     ``make_graph``. A node inside a subgraph isn't one of the graph's own. Its subgraph node is, so ``"loud"`` is
     taken and ``"loud/shout"`` isn't.
 
-    To fix it, name one of the graph's nodes, which ``graph.describe()`` lists, or leave the id out.
+    To fix it, name one of the graph's nodes, which its record has under ``nodes``, or leave the id out.
 
     Args:
         loc: ``"forget"`` or ``"up_to"`` and the id, for an id given in one of them. Otherwise the id alone.
@@ -651,7 +651,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
         done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
-    return f"'{node_id}' isn't a node of this graph. Use the id of one of its nodes."
+    return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph."
 
 
 @CALL_PROBLEMS.problem
@@ -912,7 +912,7 @@ def unknown_graph_input(*loc: str | int, name: str) -> str:
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
     """
-    return f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}' from the call."
+    return f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
 
 
 @CALL_PROBLEMS.problem
@@ -1097,7 +1097,8 @@ def saved_run_unreadable(
 def run_unwritable(*loc: str | int, where: str) -> str:
     """A run has a value that can't be written as JSON.
 
-    ``ctx.where`` names the output. In the example, ``cut_emoji`` returns a text with half of an emoji's pair, a lone
+    ``ctx.where`` names the output, or the graph input. A graph input is read from its JSON, so it has none only once
+    a node has put something in it, or when its type fails to write it. In the example, ``cut_emoji`` returns a text with half of an emoji's pair, a lone
     surrogate, which JSON can't write. A value may also hold an object pydantic can't write, lists inside one another
     hundreds deep, or ``SKIPPED``, such as an item of a list typed ``Any``. Conductor doesn't say which: the value isn't
     searched, and what pydantic says of it may quote it.
@@ -1109,7 +1110,8 @@ def run_unwritable(*loc: str | int, where: str) -> str:
 
     When every input and output can be written, the fault is in a node's own words: ``run_unwritable_message``.
 
-    To fix it, make the node return a value JSON can write. Return ``SKIPPED`` only as a branch's whole value or an
+    To fix it, make each node return a value JSON can write, and change no value it is given: a node that needs another
+    value makes a copy. Give each value a type pydantic can write. Return ``SKIPPED`` only as a branch's whole value or an
     item of a ``Series``.
 
     Args:
@@ -1128,8 +1130,8 @@ def run_unwritable(*loc: str | int, where: str) -> str:
     """
     return (
         f"The run can't be written as JSON: the value at '{where}' has no JSON form. JSON can't write half of an "
-        "emoji's pair in a text, an object pydantic can't write, lists hundreds deep, or SKIPPED inside a value. "
-        "Make the node return a value without them."
+        "emoji's pair in a text, an object or a type pydantic can't write, lists hundreds deep, or SKIPPED inside "
+        "a value. Let no node return one, or put one into a value it is given, and use types pydantic can write."
     )
 
 

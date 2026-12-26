@@ -287,7 +287,7 @@ def graph_output_not_found(*, output: str, source: str) -> str:
     """
     return (
         f"The graph output '{output}' reads '{source}', but that node has no such output. Name one of the node's "
-        "outputs, or remove the graph output."
+        "outputs, which its graph's describe() lists, or remove the graph output."
     )
 
 
@@ -758,7 +758,7 @@ def type_mismatch_missing_column(
     """
     return (
         f"'{node_id}.{input}' needs the column '{column}' ({column_type}), and '{source}' doesn't have it. "
-        "Add the column in a node in between, or wire a table that has it."
+        "Add the column in a node in between, or wire a table whose type has it."
     )
 
 
@@ -1040,8 +1040,9 @@ def union_members_alike_bound(
 def unknown_input(node_id: str, input: str, /) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
-    The problem doesn't list the node's inputs, since a node with many wrong names would then list them for each one.
-    ``graph.describe()`` has them.
+    ``registry.describe()`` has the inputs the node's newest version declares. ``graph.describe()`` has those of the
+    version in the graph and those its hook added, but shows none for a node whose hook failed, or wasn't called for a
+    value it reads. That value may be what the wrong name was meant for.
 
     To fix it, use the name of one of the node's inputs, or remove the entry. If a newer version of the node renamed the
     input, ``registry.upgrade`` moves the constant to the new name.
@@ -1055,7 +1056,10 @@ def unknown_input(node_id: str, input: str, /) -> str:
             "u": {"node": "upper", "inputs": {"txt": {"constant": "a"}, "text": {"graph_input": "text"}}}
         }, "outputs": {"result": {"node": "u", "output": "result"}}})
     """
-    return f"'{node_id}' has no input '{input}'. Use the name of one of its inputs, or remove '{input}' from the node."
+    return (
+        f"'{node_id}' has no input '{input}'. Use the name of one of its inputs, or remove '{input}' from the node. "
+        "registry.describe() has the inputs a node's newest version declares."
+    )
 
 
 @COMPILE_PROBLEMS.problem
@@ -1074,9 +1078,7 @@ def unknown_node(*loc: str | int, node: str) -> str:
             "m": {"node": "send-mail"}
         }})
     """
-    return (
-        f"The registry has no node '{node}'. Add it to the registry, or use one the registry has."
-    )
+    return f"The registry has no node '{node}'. Add it to the registry, or use one that registry.describe() lists."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1085,7 +1087,8 @@ def unknown_output(*loc: str | int, source: str) -> str:
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
-    To fix it, wire from one of the node's outputs, which ``graph.describe()`` lists, or remove the edge.
+    To fix it, wire from one of the node's outputs, or remove the edge. ``graph.describe()`` lists them, for the graph
+    the edge is in: inside a subgraph, that is the subgraph's own graph.
 
     Args:
         loc: The node the edge leads into, and the input.
@@ -1097,7 +1100,7 @@ def unknown_output(*loc: str | int, source: str) -> str:
             "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "text"}]}}}
         }, "outputs": {"result": {"node": "b", "output": "result"}}})
     """
-    return f"'{source}' isn't an output of its node. Wire from one of the node's outputs, or remove the edge."
+    return f"'{source}' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1107,8 +1110,9 @@ def unknown_output_field(*loc: str | int, source: str, field: str) -> str:
     An edge may name one field of the value an output gives, like ``node.output.field``. The fields are those the
     output's type declares. A text or a number has none.
 
-    To fix it, read one of those fields, which the output's ``json_schema`` in ``graph.describe()`` names, or wire the
-    whole output. In the example, ``a.result`` is a text.
+    To fix it, read one of those fields, or wire the whole output. The output's ``json_schema`` in
+    ``graph.describe()`` names them, unless the host's class writes a JSON schema of its own without them. In the
+    example, ``a.result`` is a text.
 
     Args:
         loc: The node the edge leads into, and the input.

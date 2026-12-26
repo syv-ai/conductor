@@ -79,7 +79,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `invalid_edge_value`, with `no_such_field` in `ctx.errors` | `invalid_edge_value_no_such_field` | `input` and `field` only: no `reason`, no `errors` |
   | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
   | `invalid_edge_value`, of a value the input's type refuses | `invalid_edge_value` | it never has `field` |
-  | `run_unwritable`, of a graph input or an output | `run_unwritable`, reworded | no `reason`, which was the same text for every one |
+  | `run_unwritable`, of an output, or of a graph input that a node changed in place or whose type fails to write it | `run_unwritable`, reworded | no `reason`, which was the same text for every one |
   | `run_unwritable`, with `ctx.where` `the run`: a `NodeError` or an `Ask` has a text JSON can't write | `run_unwritable_message`, at `("saved_run",)` | empty |
   | `invalid_limit` | `invalid_limit`, reworded | `expected` in place of `must_be`, written as code: `int >= 1` for `max_items`, `0 < float < inf` for `timeout`, `0 <= float < inf` for `checkpoint_every`, and `asyncio.Event \| threading.Event` for `cancel` and `hand_back` |
   | `invalid_record`, `invalid_record_from_make_graph` and `invalid_record_from_upgrade`, of the record as a whole | the same | `where` is `record`, where it was `the record` |

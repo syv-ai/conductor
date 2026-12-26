@@ -259,7 +259,7 @@ def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output",
         {"source": "a.reslt"},
-        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, or remove the edge.",
+        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
     )
 
 
@@ -289,7 +289,7 @@ def test_a_refused_run_lists_each_problem_with_its_place_and_code():
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node."
+        == "1 problem(s):\n  s.facter — unknown_input: 's' has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. registry.describe() has the inputs a node's newest version declares."
     )
 
 

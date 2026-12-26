@@ -209,7 +209,7 @@ def test_a_table_without_a_column_the_input_names_says_which():
     }
     assert (
         found.msg
-        == "'report.table' needs the column 'amount' (float), and 'read.result' doesn't have it. Add the column in a node in between, or wire a table that has it."
+        == "'report.table' needs the column 'amount' (float), and 'read.result' doesn't have it. Add the column in a node in between, or wire a table whose type has it."
     )
 
 
