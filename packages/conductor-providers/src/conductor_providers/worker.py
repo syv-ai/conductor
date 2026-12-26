@@ -416,8 +416,8 @@ class Worker(Generic[M, X]):
         call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
         outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
         or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
-        nothing. The
-        queue's rules are in ``python -m conductor.about answers-and-declines``.
+        nothing. An id the run's view lists is taken also after a deploy has changed the code of the node that asked,
+        by a run that isn't running. The queue's rules are in ``python -m conductor.about answers-and-declines``.
 
         Args:
             run_id: The run's id.
@@ -672,15 +672,23 @@ class Worker(Generic[M, X]):
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or a host wrote it in its own
         transaction and nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged
-        and left for the next call, and the others are taken. Once this worker resumes ``max_runs`` runs, the rest are
+        and left for the next call, and the others are taken. A run taken from a worker that held it is logged at INFO. Once this worker resumes ``max_runs`` runs, the rest are
         left due, and a full worker doesn't ask the store at all."""
         if self._full:
             return
         for row in await self._due():
             if self._full:
                 break
+            owner = row.stored.owner
             try:
-                await self._claim(row, row.state)
+                taken = await self._claim(row, row.state)
+                # a run with no owner was handed back or just stored, which is no takeover
+                if owner is not None and taken is not None and taken.stored.owner != owner:
+                    log.info(
+                        "run %s was taken over from a worker whose lease ran out, and goes on from its last checkpoint",
+                        row.stored.id,
+                        extra={"run_id": row.stored.id},
+                    )
             except Exception:
                 log.exception(
                     "run %s, whose lease ran out, was not taken over; the next sweep tries again",

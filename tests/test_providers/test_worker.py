@@ -749,6 +749,33 @@ async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_li
         gate.set()
 
 
+# -- taking a run over ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("owner", ["a-dead-worker", None])
+async def test_a_takeover_logs_one_line_with_the_runs_id_and_a_run_handed_back_logs_none(
+    owner: str | None, caplog: LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "conductor_providers")
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    left = left_running(
+        "r1", graph, Graph.compile(graph, registry).with_inputs(inputs), owner=owner
+    )
+    await store.create(left)
+
+    async with _worker(store, registry).serving():
+        assert (await store.ended("r1")).status == "waiting"
+
+    logged = [
+        (record.levelname, vars(record)["run_id"], "taken over" in record.getMessage())
+        for record in caplog.records
+        if record.name == "conductor_providers"
+    ]
+    assert logged == ([("INFO", "r1", True)] if owner else [])
+
+
 # -- loading a run --------------------------------------------------------------------------------
 
 
@@ -2317,55 +2344,110 @@ async def test_an_answer_pydantic_cant_write_itself_is_queued_as_its_json_and_ta
     )
 
 
-async def test_a_waiting_run_whose_node_stops_asking_in_a_deploy_takes_an_answer_at_its_current_id_and_completes() -> (
+def _registry_of_a_release(asks: str) -> NodeRegistry[None]:
+    """Returns the nodes ``lines`` and ``approve`` as one release of a host has them.
+
+    ``asks`` is the question ``approve`` asks, so another question is another release of its code. With ``""`` it asks
+    nothing.
+    """
+    registry = NodeRegistry()
+
+    @registry.node("lines", title="Lines", description="For a test.")
+    def lines(text: str) -> Series[str]:
+        return text.splitlines()
+
+    if asks == "Approve":
+
+        @registry.node("approve", title="Approve", description="For a test.", asks=True)
+        def approve(line: str) -> bool:
+            raise Ask(f"Approve {line}?")
+
+    elif asks:
+
+        @registry.node("approve", title="Approve", description="For a test.", asks=True)
+        def approve(line: str) -> bool:  # type: ignore[no-redef]
+            raise Ask(f"Is {line} all right?")
+
+    else:
+
+        @registry.node("approve", title="Approve", description="For a test.")
+        def approve(line: str) -> bool:  # type: ignore[no-redef]
+            return True
+
+    return registry
+
+
+async def _waits_over_a_deploy(
+    asks: str,
+) -> tuple[MemoryStore, Worker[Any, Any], str, list[str]]:
+    """Returns a run that asked about two lines in one release, on a worker of the next, where ``approve`` asks
+    ``asks``: the store, the worker, the run's id and the two waiting ids its row lists."""
+    before, store = _registry_of_a_release("Approve"), MemoryStore()
+    async with (worker := _worker(store, before)).serving():
+        run_id = await _started(
+            worker, make_graph(before["lines"], before["approve"]), {"text": "a\nb"}
+        )
+        listed = [waiting.id for waiting in (await store.ended(run_id)).waiting]
+    return store, _worker(store, _registry_of_a_release(asks)), run_id, listed
+
+
+@pytest.mark.parametrize("asks", ["Is it all right", ""], ids=["asks otherwise", "asks nothing"])
+async def test_a_run_that_waits_over_a_deploy_takes_an_answer_by_the_ids_its_row_lists(
+    asks: str,
+) -> None:
+    """The deploy changed the code of the node that asked, so the run waits under new ids, and its row keeps the old
+    ones, also after a resume. A host has only the row to read, and what it shows is the question that still waits."""
+    store, worker, run_id, listed = await _waits_over_a_deploy(asks)
+    async with worker.serving():
+        await worker.resume(run_id, allows=EVERY_RUN)
+        view = await worker.read(run_id, allows=EVERY_RUN)
+        assert [waiting.id for waiting in view.waiting] == listed
+        now = [waiting.id for waiting in (await worker.load(run_id, allows=EVERY_RUN)).waiting]
+        assert not {*now} & {*listed}
+
+        await worker.answer(run_id, {listed[0]: False}, allows=EVERY_RUN)
+        partly = await store.ended(run_id)
+        assert (partly.status, [waiting.id for waiting in partly.waiting]) == ("waiting", now[1:])
+        await worker.answer(run_id, {partly.waiting[0].id: True}, allows=EVERY_RUN)
+        assert (await store.ended(run_id)).outputs == {"result": [False, True]}
+
+
+async def test_a_run_that_waits_over_a_deploy_takes_a_decline_by_the_id_its_row_lists() -> None:
+    store, worker, run_id, listed = await _waits_over_a_deploy("Is it all right")
+
+    declined = await worker.decline(run_id, listed[1], reason="No", allows=EVERY_RUN)
+
+    assert declined.cause is not None
+    assert (declined.status, declined.cause.loc, declined.cause.ctx) == (
+        "declined",
+        ("approve", 1),
+        {"reason": "No"},
+    )
+
+
+async def test_a_refused_answer_over_a_deploy_names_the_id_it_was_sent_under_and_writes_nothing() -> (
     None
 ):
-    """A deploy that makes a node stop asking leaves a waiting run's questions waiting, so the row shows what can
-    still be answered. The old id is ``answer_stale``, whose ``ctx.current`` the person answers, and the run goes on."""
+    """The client finds the question by the id it read. An id the row doesn't list is out of date as before, and so is
+    a listed one sent beside the question's id now."""
+    store, worker, run_id, listed = await _waits_over_a_deploy("Is it all right")
+    now = [waiting.id for waiting in (await worker.load(run_id, allows=EVERY_RUN)).waiting]
+    row = store.rows[run_id]
 
-    def registry_that(asks: bool) -> NodeRegistry[None]:
-        registry = NodeRegistry()
-
-        @registry.node("lines", title="Lines", description="For a test.")
-        def lines(text: str) -> Series[str]:
-            return text.splitlines()
-
-        if asks:
-
-            @registry.node("approve", title="Approve", description="For a test.", asks=True)
-            def approve(line: str) -> bool:
-                raise Ask(f"Approve {line}?")
-
-        else:
-
-            @registry.node("approve", title="Approve", description="For a test.")
-            def approve(line: str) -> bool:  # type: ignore[no-redef]
-                return True
-
-        return registry
-
-    current = {"registry": registry_that(asks=True)}
-    store = MemoryStore()
-    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: current["registry"])
-    registry = current["registry"]
-    async with worker.serving():
-        waits = await _started(
-            worker, make_graph(registry["lines"], registry["approve"]), {"text": "a\nb"}
-        )
-        first, second = (await store.ended(waits)).waiting
-        current["registry"] = registry_that(asks=False)
-        with pytest.raises(InvalidCallError) as stale:
-            await worker.answer(waits, {first.id: True, second.id: False}, allows=EVERY_RUN)
-        assert (await store.view(waits)).waiting == [first, second]
-
-        now = {
-            problem.ctx["waiting_id"]: problem.ctx["current"] for problem in stale.value.problems
-        }
-        await worker.answer(waits, {now[first.id]: True, now[second.id]: False}, allows=EVERY_RUN)
-        ended = await store.ended(waits)
-
-    assert [problem.type for problem in stale.value.problems] == ["answer_stale", "answer_stale"]
-    assert ended.status == "complete" and ended.outputs == {"result": [True, False]}
+    for answers, refusals in (
+        ({listed[0]: "yes"}, [("invalid_answer", listed[0])]),
+        ({listed[0]: True, "approve@0": True}, [("answer_given_twice", "approve@0")]),
+        ({"approve@0": True, listed[0]: True}, [("answer_given_twice", listed[0])]),
+        ({"approve@1~00000000": True, listed[0]: True}, [("answer_stale", "approve@1~00000000")]),
+        ({listed[0]: True, now[0]: True}, [("answer_stale", listed[0])]),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            await worker.answer(run_id, answers, allows=EVERY_RUN)
+        assert [
+            (problem.type, problem.ctx["waiting_id"]) for problem in refused.value.problems
+        ] == refusals
+        assert f"'{now[0]}' names" not in str(refused.value)
+    assert store.rows[run_id] == row
 
 
 async def test_a_decline_to_a_complete_run_is_not_waiting_and_to_a_stale_id_answer_stale() -> None:

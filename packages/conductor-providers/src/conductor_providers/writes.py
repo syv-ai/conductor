@@ -15,7 +15,7 @@ such as so many at once per user.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, Generic
 
 from conductor import (
@@ -32,7 +32,12 @@ from conductor import (
 from pydantic import TypeAdapter
 
 from conductor_providers.held_run import ResumeSettings
-from conductor_providers.state import RunState, outcome_of, reason_in
+from conductor_providers.state import (
+    RunState,
+    listed_waiting_ids,
+    outcome_of,
+    reason_in,
+)
 from conductor_providers.store import (
     ANY_WORKER,
     HELD,
@@ -43,8 +48,11 @@ from conductor_providers.store import (
     run_write,
 )
 
+#: Each of conductor's kinds of problem, by its code. Calling one makes the problem, from its ``loc`` and its ``ctx``.
+_KINDS = {kind.code: kind for kind in PROBLEMS}
+
 #: conductor's refusal of an argument of the wrong type, which names the function the caller called.
-_INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
+_INVALID_ARGUMENT = _KINDS["invalid_argument"]
 
 _NODES = NodeRegistry()
 
@@ -189,7 +197,12 @@ class HostWrites(Generic[M]):
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
-        answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
+        run = self._settings.loaded(stored, row.metadata, graph)
+        answered = _replied_to(
+            stored,
+            answers.keys(),
+            lambda now: run.with_answers({now.get(key, key): one for key, one in answers.items()}),
+        )
         running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
         return run_write(
             stored.rev,
@@ -225,8 +238,11 @@ class HostWrites(Generic[M]):
         reason = _checked_reason("decline", reason, waiting_id)
         if row.queues:
             return run_write(stored.rev, state=row.state.with_queued(declines={waiting_id: reason}))
-        declined = self._settings.loaded(stored, row.metadata).with_decline(
-            waiting_id, reason=reason
+        run = self._settings.loaded(stored, row.metadata)
+        declined = _replied_to(
+            stored,
+            [waiting_id],
+            lambda now: run.with_decline(now.get(waiting_id, waiting_id), reason=reason),
         )
         stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
@@ -292,6 +308,65 @@ class HostWrites(Generic[M]):
             rev=0,
             **written.changes,
         )
+
+
+def _replied_to(
+    stored: StoredRun, waiting_ids: Collection[str], reply: Callable[[Mapping[str, str]], Run[Any]]
+) -> Run[Any]:
+    """The run in ``stored`` once it takes a reply, which may name its questions by the ids the row lists.
+
+    A waiting id covers the code of the node that asked. So once a deploy changes that code, a run waits under other
+    ids than its row lists, and conductor refuses those as ``answer_stale``. But a host reads the row, not the run. What
+    it lists is of the run it keeps, so the question a listed id was shown for is the one that waits at that call now,
+    with the same inputs. So a reply by a listed id is given to that question. Any other id is refused as conductor
+    refuses it.
+
+    Args:
+        stored: The run's row as read.
+        waiting_ids: The ids the reply was sent under.
+        reply: Gives the run the reply. It takes the ids to give in place of those sent, by the id sent.
+
+    Raises:
+        InvalidCallError: The run refuses the reply, each problem under the id the reply was sent under.
+    """
+    try:
+        return reply({})
+    except InvalidCallError as refused:
+        now = {
+            str(problem.ctx["waiting_id"]): str(problem.ctx["current"])
+            for problem in refused.problems
+            if problem.type == "answer_stale"
+        }
+        if not now:
+            raise
+        listed = listed_waiting_ids(stored.outcome)
+        # a question sent two answers, under its listed id and its id now, takes neither
+        now = {
+            sent: current
+            for sent, current in now.items()
+            if sent in listed and current not in waiting_ids
+        }
+        if not now:
+            raise
+    try:
+        return reply(now)
+    except InvalidCallError as refused:
+        sent_as = {current: sent for sent, current in now.items()}
+        problems = [_under_the_id_sent(problem, sent_as) for problem in refused.problems]
+    raise InvalidCallError(problems)
+
+
+def _under_the_id_sent(problem: Problem, sent_as: Mapping[str, str]) -> Problem:
+    """``problem`` with the waiting id the host sent, so it finds the question it is about in what it read.
+
+    Args:
+        problem: conductor's refusal of an answer or a decline.
+        sent_as: The id the host sent, by the id the reply was given to the run under.
+    """
+    sent = sent_as.get(str(problem.ctx.get("waiting_id")))
+    if sent is None:
+        return problem
+    return _KINDS[problem.type](*problem.loc, **{**problem.ctx, "waiting_id": sent})
 
 
 def _checked_waiting_id(waiting_id: str) -> str:
