@@ -33,6 +33,7 @@ from conductor import (
     Series,
     Source,
     Table,
+    Upgrade,
     host_type,
     make_graph,
     node,
@@ -761,6 +762,33 @@ def test_a_constant_for_an_input_the_node_does_not_have_is_unknown_input():
             }
         )
     ) == [("unknown_input", ("u", "colour"))]
+
+
+def test_an_input_only_a_newer_version_has_is_refused_naming_the_version_that_was_read():
+    """A node saved without a version is version 1, so a draft that uses version 2's name has to name the version."""
+
+    @node("greet", title="Greet v1", description="For a test.")
+    def greet_v1(name: str) -> str:
+        return name
+
+    @node(
+        "greet",
+        title="Greet",
+        description="For a test.",
+        replaces=greet_v1,
+        upgrade=Upgrade(renamed_inputs={"name": "person"}),
+    )
+    def greet(person: str) -> str:
+        return person
+
+    draft: dict[str, Any] = {"node": "greet", "inputs": {"person": {"constant": "Ann"}}}
+
+    found = Graph.compile({"nodes": {"g": draft}}, registry_of(greet)).problems
+    (unknown,) = (problem for problem in found if problem.type == "unknown_input")
+    assert unknown.ctx == {"node_id": "g", "input": "person", "version": 1}
+    assert "'g' is version 1 of its node" in unknown.msg
+
+    assert not Graph.compile({"nodes": {"g": {**draft, "version": 2}}}, registry_of(greet)).problems
 
 
 def test_each_unknown_input_is_as_small_however_many_inputs_the_node_has():

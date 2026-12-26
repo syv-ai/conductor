@@ -1040,19 +1040,24 @@ def union_members_alike_bound(
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_input(node_id: str, input: str, /) -> str:
+def unknown_input(node_id: str, input: str, /, *, version: int) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
     ``registry.describe()`` has the inputs the node's newest version declares. ``graph.describe()`` has those of the
     version in the graph and those its hook added, but shows none for a node whose hook failed, or wasn't called for a
     value it reads. That value may be what the wrong name was meant for.
 
-    To fix it, use the name of one of the node's inputs, or remove the entry. If a newer version of the node renamed the
-    input, ``registry.upgrade`` moves the constant to the new name.
+    The inputs are those of the version the record names, and a node that names none is version 1. So a name that only a
+    newer version has is refused too, and ``ctx.version`` says which one was read.
+
+    To fix it, use the name of one of that version's inputs, or remove the entry. Where the name is a newer version's,
+    write that ``version`` on the node. If a newer version of the node renamed the input, ``registry.upgrade`` moves the
+    constant to the new name.
 
     Args:
         node_id: The node.
         input: The name that isn't an input of the node.
+        version: The version of the node definition the node was read as.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -1060,8 +1065,9 @@ def unknown_input(node_id: str, input: str, /) -> str:
         }, "outputs": {"result": {"node": "u", "output": "result"}}})
     """
     return (
-        f"'{node_id}' has no input '{input}'. Use the name of one of its inputs, or remove '{input}' from the node. "
-        "registry.describe() has the inputs a node's newest version declares."
+        f"'{node_id}' is version {version} of its node, which has no input '{input}'. Use the name of one of its inputs, "
+        f"or remove '{input}' from the node. A node saved without a version is version 1, and registry.describe() has "
+        "the inputs of the newest."
     )
 
 

@@ -472,7 +472,7 @@ def test_each_problem_behind_a_check_is_one_problem_with_its_message_and_its_cod
         (
             "example_not_compiled",
             "unknown_input",
-            "'pair' has no input 'lft'. Use the name of one of its inputs, or remove 'lft' from the node. registry.describe() has the inputs a node's newest version declares.",
+            "'pair' is version 1 of its node, which has no input 'lft'. Use the name of one of its inputs, or remove 'lft' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest.",
         ),
         (
             "example_not_compiled",

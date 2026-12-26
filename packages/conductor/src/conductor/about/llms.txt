@@ -644,7 +644,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 **Other codes.**
 
 - `unknown_node` and `unknown_version`.
-- `unknown_input`: an entry names an input the node lacks. `registry.describe()` has the inputs it declares, also when a hook failed and `graph.describe()` shows none.
+- `unknown_input`: an entry names an input the node lacks at the version its record names, `ctx.version`, which is 1 for a node saved without one. `registry.describe()` has the inputs the newest version declares, also when a hook failed and `graph.describe()` shows none.
 - `unknown_output`: an edge names an output that the node doesn't give. For a graph output it is `graph_output_not_found`. An edge that names a field the output's value doesn't have is `unknown_output_field`, or `unknown_output_field_of_whole_table_or_list` for a whole table or list.
 - `type_mismatch`: an edge between types that don't meet.
 - `union_members_alike_bound`: the edges bind a type variable to a union JSON writes alike, like `str | date` (see "A node for any type").

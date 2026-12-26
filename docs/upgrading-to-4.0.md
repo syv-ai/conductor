@@ -178,7 +178,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 
 | 3.0 code, and when | 4.0 code | What changed in `ctx` |
 |---|---|---|
-| `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs |
+| `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs. New `version`, the version the node was read as |
 | `unknown_output`, of an output the node doesn't have | `unknown_output`, reworded | no `outputs`, and it never has `field`. New `node_id` and `input` |
 | `unknown_output`, with `ctx.field` | `unknown_output_field` | `field` is always there. No `outputs`, which had each field as `node.output.field`. New `node_id` and `input` |
 | `unknown_output_field_of_whole_table_or_list` | the same | no `outputs`, no `fields`. New `node_id` and `input` |
