@@ -66,7 +66,7 @@ repos:
 
       - id: touch/public-surface
         name: What a host sees
-        files: '^(packages/conductor/src/conductor/(__init__|widgets|events)\.py|packages/conductor/src/conductor/(testing|about)/|packages/conductor/src/conductor/_internal/problem/|packages/conductor-providers/src/|README\.md$|docs/|CHANGELOG\.md$|skills/)'
+        files: '^(packages/conductor/src/conductor/(__init__|widgets|events)\.py|packages/conductor/src/conductor/(testing|about|\.agents/skills)/|packages/conductor/src/conductor/_internal/problem/|packages/conductor-providers/src/|README\.md$|docs/|CHANGELOG\.md$)'
         stages: [touch]
         context:
           - "@conventions/commits-and-docs.md#docs-are-part-of-the-change"
