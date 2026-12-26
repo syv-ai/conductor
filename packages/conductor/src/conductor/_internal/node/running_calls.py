@@ -7,6 +7,8 @@ graph that uses ``fetch`` in two places. They still make at most two calls of ``
 
 from __future__ import annotations
 
+import time
+from collections.abc import Hashable
 from threading import Condition, Lock
 from typing import Protocol
 
@@ -44,21 +46,27 @@ class RunningCalls:
     something else. If no run was parked, it doesn't wait at all.
 
     The run that starts a call calls ``finish`` once when the call is over. A run that ends calls ``stop_waiting``.
+
+    A call that ran past its ``attempt_timeout`` can't be stopped, so it keeps its place until its function returns.
+    ``full_since`` lets a run that waits tell whether every place is held by such calls. It goes by when each call
+    started, so it holds for a call whose run has ended.
     """
 
     def __init__(self) -> None:
         self._lock = Lock()
         self._turns_taken = Condition(self._lock)  # notified when a run is taken out of ``_turns``
-        self._running = 0
+        # when each running call started, by ``time.monotonic()``, the last to start at the end
+        self._running: dict[Hashable, float] = {}
         self._waiting: dict[Waiter, None] = {}  # a dict keeps the order they asked in
         self._turns: set[Waiter] = (
             set()
         )  # parked runs that a finish woke, and that haven't yet asked, left or turned away
 
-    def try_start(self, concurrency: int, waiter: Waiter) -> bool:
-        """Counts one more running call, if fewer than ``concurrency`` are running.
+    def try_start(self, call: Hashable, concurrency: int, waiter: Waiter) -> bool:
+        """Counts ``call`` as running, if fewer than ``concurrency`` calls are.
 
         Args:
+            call: The call to start. Any object that stands for it alone.
             concurrency: The most calls of the node that may run at once, from its ``Policy``.
             waiter: The run asking. If the call can't start now, the run is kept and woken when a call ends.
 
@@ -67,22 +75,30 @@ class RunningCalls:
         """
         with self._lock:
             self._take_turn(waiter)
-            if self._running < concurrency:
-                self._running += 1
+            if len(self._running) < concurrency:
+                self._running[call] = time.monotonic()
                 self._waiting.pop(waiter, None)
                 return True
             self._waiting[waiter] = None
             return False
 
-    def finish(self, give_parked_runs_a_turn: bool = False) -> None:
-        """Counts one call less, and wakes every run waiting to start one.
+    def full_since(self, concurrency: int) -> float | None:
+        """Returns the ``time.monotonic()`` at which the last place was taken, or ``None`` while one is free."""
+        with self._lock:
+            if len(self._running) < concurrency:
+                return None
+            return self._running[next(reversed(self._running))]
+
+    def finish(self, call: Hashable, give_parked_runs_a_turn: bool = False) -> None:
+        """Counts ``call`` out, and wakes every run waiting to start one.
 
         Args:
+            call: The call that is over, as ``try_start`` was given it.
             give_parked_runs_a_turn: Whether to wait until each parked run it woke has asked, left or turned to
                 something else. ``True`` for a node that is called one item at a time, not on pool threads.
         """
         with self._lock:
-            self._running -= 1
+            del self._running[call]
             waiting = list(self._waiting)
             parked = (
                 {waiter for waiter in waiting if waiter.parked}
