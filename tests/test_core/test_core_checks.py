@@ -214,7 +214,7 @@ def test_a_half_finished_graph_record_compiles_with_every_problem_and_refuses_to
         ("edge_names_missing_node", ("approve", "amount")),
         ("invalid_value", ("rep", "times")),
         ("unknown_node", ("mystery",)),
-        ("unknown_output", ("rep", "text")),
+        ("unknown_output_field", ("rep", "text")),
     ], found
     try:
         graph.run({"text": CSV})
