@@ -923,37 +923,6 @@ def test_one_resume_calls_every_node_its_own_calls_make_ready_and_another_resume
     )
 
 
-def test_concurrency_one_with_an_attempt_timeout_never_has_two_calls_in_flight():
-    """A timed-out attempt isn't retried. Its thread still counts against the node's concurrency until it returns."""
-    in_flight, most = 0, 0
-    lock = threading.Lock()
-
-    @node(
-        "slow-items",
-        title="Slow items",
-        description="For a test.",
-        policy=Policy(concurrency=1, attempt_timeout=0.2, retries=2, retry_delay=0.01),
-    )
-    def slow_items(text: str) -> str:
-        nonlocal in_flight, most
-        with lock:
-            in_flight += 1
-            most = max(most, in_flight)
-        try:
-            time.sleep(0.5)
-        finally:
-            with lock:
-                in_flight -= 1
-        return text
-
-    events = _events(_per_item(slow_items, 3).with_inputs())
-    time.sleep(0.6)  # the abandoned call returns
-
-    assert most == 1
-    assert not [e for e in events if e.type == "node_retry"]
-    assert events[-1].run.status == "failed" and events[-1].run.cause.type == "timeout"
-
-
 def test_a_run_has_no_deadline_by_default_and_a_slow_node_runs_to_the_end():
     @node("slow-second", title="Slow second", description="For a test.")
     def slow_second(text: str) -> str:

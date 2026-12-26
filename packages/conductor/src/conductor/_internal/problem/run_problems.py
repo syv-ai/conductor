@@ -507,9 +507,10 @@ def run_timed_out(*, timeout: float) -> str:
 
 @RUN_PROBLEMS.problem
 def timeout(*loc: str | int, seconds: float) -> str:
-    """One call of a node took longer than its ``Policy(attempt_timeout=)``.
+    """One call of a node took longer than its ``Policy(attempt_timeout=)``, on every attempt its ``retries`` allow.
 
-    A call that timed out isn't retried, whatever its ``Policy(retries=)`` says.
+    A call that never began has it too, when it waited that long for a place among the node's ``concurrency`` calls
+    while calls that had timed out, and whose functions still ran, held every one.
 
     To fix it, increase the node's ``attempt_timeout``, or make the call faster.
 
@@ -527,6 +528,6 @@ def timeout(*loc: str | int, seconds: float) -> str:
         why_it_stopped(Graph.compile(make_graph(stuck), registry).run({"text": "a"}))
     """
     return (
-        f"The node didn't return within {seconds} seconds, and a timed-out call isn't retried."
-        " Its Policy(attempt_timeout=) sets how long it may take."
+        f"The node didn't return within {seconds} seconds. Its Policy(attempt_timeout=) sets how long an attempt may "
+        "take, and Policy(retries=) how many more are made."
     )

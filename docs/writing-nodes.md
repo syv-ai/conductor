@@ -750,7 +750,7 @@ Any other exception fails the node too. Its traceback goes to the `conductor` lo
 
 ### Retries
 
-Raise `ExternalError`, a kind of `NodeError`, when something outside failed: a timeout, a rate limit, a server error. Only that is retried, as often as the node's `Policy` says. A bug fails the same way every time, so it is never retried:
+Raise `ExternalError`, a kind of `NodeError`, when something outside failed: a timeout, a rate limit, a server error. That is retried, as often as the node's `Policy` says. A bug fails the same way every time, so it is never retried:
 
 ```python
 from conductor import ExternalError, Policy
@@ -773,8 +773,8 @@ print(run.status, len(attempts))  # complete 3
 The call failed twice and worked the third time. `Policy` has a few more settings:
 
 - `retry_on` lists exception classes of your client to retry as well, as if they were an `ExternalError`.
-- `attempt_timeout` gives up on a call that takes too long. The call isn't stopped, though: it keeps running on its thread, and the run goes on without it. So give a slow client a timeout of its own too.
-- `concurrency` is how many calls of the node may run at once, across the whole process: every graph that uses the node, and every run going on. `Policy(concurrency=4)` keeps a service's quota however many runs a server has open. Don't set it on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever.
+- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too, and make sure a node that pays or sends something can't do it twice, such as with an idempotency key. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
+- `concurrency` is how many calls of the node may run at once, across the whole process: every graph that uses the node, and every run going on. `Policy(concurrency=4)` keeps a service's quota however many runs a server has open. Don't set it on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever. An attempt given up at its `attempt_timeout` counts until its function returns.
 
 By default a node has no such limit, so a server with ten runs open may call it ten times at once. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
 
