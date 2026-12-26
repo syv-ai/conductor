@@ -804,24 +804,35 @@ class ExternalError(NodeError):
         return error
 
 
-def seconds_to_wait(error: BaseException) -> float | None:
+def seconds_to_wait(error: BaseException, logged: set[type[BaseException]]) -> float | None:
     """Returns how many seconds the next attempt waits after ``error``, or ``None`` for the policy's own delay.
 
     That is the ``retry_after`` of an ``ExternalError``. A subclass may have set it to anything, or read it from
     somewhere that raises. That is no reason to fail a call that can be tried again, so it is logged as a warning, and
     the result is ``None``.
+
+    Args:
+        error: What an attempt raised.
+        logged: The classes a warning was logged for. Each is logged once, and added.
     """
     if not isinstance(error, ExternalError):
         return None
+    raised: Exception | None = None
     try:
         return _RETRY_AFTER.validate_python(error.retry_after)
-    except Exception as wrong:
+    except ValidationError:
+        pass
+    # reading it is the host's own code, so its traceback helps
+    except Exception as reading:
+        raised = reading
+    if type(error) not in logged:
+        logged.add(type(error))
         LOGGER.warning(
             "the retry_after of %s isn't a number of seconds of 0 or more, so the policy's delay holds",
             type(error).__name__,
-            exc_info=wrong,
+            exc_info=raised,
         )
-        return None
+    return None
 
 
 def author_code_problem(

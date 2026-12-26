@@ -348,6 +348,27 @@ def test_a_call_waits_its_own_attempt_timeout_however_long_the_places_have_been_
     assert 0.3 <= time.monotonic() - asked < BOUND / 2
 
 
+def test_a_wait_behind_the_longest_attempt_timeout_goes_on_until_the_place_is_free(
+    release: ThreadEvent,
+):
+    """Two such timeouts together are more than a thread can wait, and nothing else could end the second run's wait."""
+    began = ThreadEvent()
+
+    def holds(text: str) -> str:
+        began.set()
+        release.wait(BOUND)
+        return text
+
+    graph = _graph(holds, Policy(concurrency=1, attempt_timeout=TIMEOUT_MAX))
+    first = Thread(target=lambda: graph.run({"text": "a"}))
+    first.start()
+    assert began.wait(BOUND)
+    Timer(0.3, release.set).start()
+
+    assert graph.run({"text": "b"}).outputs == {"result": "b"}
+    first.join(BOUND)
+
+
 def test_a_wait_goes_on_once_a_given_up_attempt_returns(release: ThreadEvent):
     calls: list[str] = []
     began = ThreadEvent()
@@ -545,6 +566,24 @@ def test_a_subclass_whose_retry_after_is_no_number_of_seconds_is_retried_by_the_
 ):
     assert _retry_delay_after(error) == 0.01
     assert "the policy's delay holds" in caplog.text
+
+
+def test_a_wrong_retry_after_is_logged_once_per_class_and_run_with_a_traceback_only_if_reading_it_raised(
+    caplog: LogCaptureFixture,
+):
+    def busy(letter: str) -> str:
+        raise _SetsItItself("Busy.", "30") if letter == "a" else _ReadsIt("Busy.", -1)
+
+    policy = Policy(retries=2, retry_delay=0.0, on_failure="skip")
+    graph = _graph(busy, policy, per_item=True)
+    for _ in range(2):
+        caplog.clear()
+        graph.run({"letters": "aabb"})
+        odd = [each for each in caplog.records if "retry_after" in each.getMessage()]
+        assert [(each.args, each.exc_info is not None) for each in odd] == [
+            (("_SetsItItself",), False),
+            (("_ReadsIt",), True),
+        ]
 
 
 def _retry_delay_after(error: Callable[[], ExternalError]) -> float:

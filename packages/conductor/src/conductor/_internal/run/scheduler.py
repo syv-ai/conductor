@@ -79,8 +79,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    When attempts past their ``attempt_timeout`` hold every place of a node, whichever runs made them, no call of it can
    start, and nobody knows for how long. So once a call has waited ``attempt_timeout`` seconds for a place while that is
-   so, the run ends ``failed`` with ``timeout`` (``_end_if_waiting_too_long``). It does with ``on_failure="skip"`` too: the calls that wait have
-   not failed at their work, and a later ``resume()`` makes them.
+   so, the run ends ``failed`` with ``timeout`` (``_end_if_waiting_too_long``). It does with ``on_failure="skip"`` too:
+   the calls that wait have not failed at their work, and a later ``resume()`` makes them.
 
    What the given-up attempt still emits and returns counts until the next attempt begins. If its function returns
    before that, the call has its outcome, and the retry is dropped. From then on it is ignored.
@@ -420,6 +420,11 @@ class Scheduler:
         self.deadlines: list[_Timer] = []
         #: The retries to make, a heap too.
         self.retries: list[_Timer] = []
+        #: The ``time.monotonic()`` before which no call can have waited too long for a place, and ``inf`` when none
+        #: waits. ``_end_if_waiting_too_long`` looks then, and moves it on.
+        self.wait_ends_at = math.inf
+        #: The classes of ``ExternalError`` whose ``retry_after`` this run has logged as wrong, each once.
+        self.wrong_retry_after: set[type[BaseException]] = set()
         #: Gives each timer its ``order``.
         self.timer_order = itertools.count()
 
@@ -810,6 +815,10 @@ class Scheduler:
         """
         if self.going:
             attempt.waiting_since = time.monotonic()
+            if attempt.node.policy.attempt_timeout is not None:
+                self.wait_ends_at = min(
+                    self.wait_ends_at, attempt.waiting_since + attempt.node.policy.attempt_timeout
+                )
             self.running[(attempt.node, attempt.item_indexes)] = attempt
             self.waiting_to_start.setdefault(attempt.node, deque()).append(attempt)
 
@@ -908,20 +917,29 @@ class Scheduler:
 
         It does whatever the node's ``Policy`` says. The call never began, so it didn't fail at its work, and it isn't
         skipped. Nor is it, or any other that waits, lost: none has an outcome, so a later ``resume()`` makes them.
+
+        The nodes with waiting calls may be many, so they are only looked at from ``wait_ends_at`` on.
         """
+        now = time.monotonic()
+        if now < self.wait_ends_at:
+            return
+        self.wait_ends_at = math.inf
         for node, waiting in self.waiting_to_start.items():
-            if self._waits_until(node) <= time.monotonic():
+            waits_until = self._waits_until(node, now)
+            if waits_until <= now:
                 self._fail(node, self._timeout(waiting[0]))
                 return
+            self.wait_ends_at = min(self.wait_ends_at, waits_until)
 
-    def _waits_until(self, node: BlueprintFunctionNode) -> float:
-        """Returns the ``time.monotonic()`` until which the first call of ``node`` that waits for a place goes on
-        waiting.
+    def _waits_until(self, node: BlueprintFunctionNode, now: float) -> float:
+        """Returns the earliest ``time.monotonic()`` at which the first call of ``node`` that waits for a place can have
+        waited too long.
 
         That is ``attempt_timeout`` seconds after every attempt that holds a place has passed its own
-        ``attempt_timeout``, or after the call began to wait, if that was later. It is ``inf`` while a place is free,
-        and for a node that sets no ``attempt_timeout`` or no ``concurrency``. Any attempt that starts or returns
-        moves it, so a wait behind attempts that are still wanted never ends this way.
+        ``attempt_timeout``, or after the call began to wait, if that was later. Any attempt that starts or returns only
+        makes it later, so a wait behind attempts that are still wanted never ends this way. While a place is free, it is
+        at least ``attempt_timeout`` from ``now``. It is ``inf`` for a node that sets no ``attempt_timeout`` or no
+        ``concurrency``.
 
         It goes by when the attempts started, not by whether their runs gave up on them. A run that ended, or is busy
         with a call of its own, gives up on nothing.
@@ -931,7 +949,7 @@ class Scheduler:
             return math.inf
         full_since = self._count_of(node).full_since(concurrency)
         if full_since is None:
-            return math.inf
+            return now + attempt_timeout
         waiting_since = self.waiting_to_start[node][0].waiting_since
         return max(full_since + attempt_timeout, waiting_since) + attempt_timeout
 
@@ -1096,13 +1114,13 @@ class Scheduler:
         Then it takes in everything that came meanwhile (``_take_news``).
         """
         due = min(
-            itertools.chain(
-                (timers[0].when for timers in (self.deadlines, self.retries) if timers),
-                map(self._waits_until, self.waiting_to_start),
-            ),
-            default=math.inf,
+            [
+                self.wait_ends_at,
+                *(timers[0].when for timers in (self.deadlines, self.retries) if timers),
+            ]
         )
-        timeout = None if due == math.inf else due - time.monotonic()
+        # Two attempt_timeouts together may be more than a thread can wait. It then only looks again too early.
+        timeout = None if due == math.inf else min(due - time.monotonic(), LONGEST_WAIT)
         if self.stop is not None:
             timeout = (
                 _SECONDS_BETWEEN_STOP_CHECKS
@@ -1246,7 +1264,9 @@ class Scheduler:
         node, item_indexes, policy = attempt.node, attempt.item_indexes, attempt.node.policy
         if attempt.number >= policy.retries or not self.going:
             return False
-        delay = None if isinstance(error, Problem) else seconds_to_wait(error)
+        delay = (
+            None if isinstance(error, Problem) else seconds_to_wait(error, self.wrong_retry_after)
+        )
         if delay is None:
             # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap below brings down.
             delay = policy.retry_delay * 2.0 ** min(attempt.number, 1023)

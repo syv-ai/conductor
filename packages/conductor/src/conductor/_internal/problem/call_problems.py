@@ -1157,6 +1157,6 @@ def run_unwritable_message(*loc: str | int) -> str:
         refused(lambda: half.to_json())
     """
     return (
-        "The run can't be written as JSON, though each of its inputs and outputs can. An Ask in it has "
-        "a text JSON can't write, such as half of an emoji's pair. Fix the text the node gives it."
+        "The run can't be written as JSON, though each of its inputs and outputs can. An Ask in it has a text JSON "
+        "can't write, such as half of an emoji's pair. Fix the text the node gives it."
     )
