@@ -335,16 +335,18 @@ class RunCheckpoint(_EventWithRun):
     A host that saves each copy loses little if its process dies. ``Run.from_json`` loads the copy back, and
     ``run.resume()`` makes only the calls that have no outcome in it.
 
-    It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes after a call's
-    outcome is written, once at least that many seconds have passed since the stream started or since the last
-    copy. Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"``
-    gives ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on. With
-    ``checkpoint_every=0``, a copy comes after every outcome recorded.
+    It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes once a call's outcome
+    was written since the last copy, and at least that many seconds have passed since that copy or since the stream
+    started. So an outcome written sooner is in the copy that comes when the seconds have passed, also while the run
+    only waits for a call on a thread. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
+
+    Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"`` gives
+    ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on.
 
     A copy costs the whole run, so while the run goes on, none is made while the last one waits to be taken. A copy
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
-    until the save is done. One that fell due meanwhile comes as soon as the host has taken the last, with the run
-    as it is then: at the next outcome, or within a moment while the run waits for a call.
+    until the save is done. One that fell due meanwhile comes once the host has taken the last, with the run as it is
+    then.
 
     With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on threads. The
     run may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes
@@ -356,7 +358,7 @@ class RunCheckpoint(_EventWithRun):
     copy has the outcomes of those calls, and another process can go on with it.
 
     Calls only run on threads for a node whose ``Policy`` has a ``concurrency`` above 1 or an ``attempt_timeout``.
-    Every other call is made one at a time, on the stream's own thread.
+    Every other call is made one at a time, on the stream's own thread, and no copy comes until it returns.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.
 
