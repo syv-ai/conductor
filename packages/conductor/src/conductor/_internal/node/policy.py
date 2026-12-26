@@ -6,7 +6,6 @@ again. ``Deprecation`` is a notice, shown in an editor, that a version of the no
 
 from __future__ import annotations
 
-import functools
 import threading
 from typing import Final
 
@@ -79,19 +78,6 @@ class Policy:
     retry_on: tuple[type[BaseException], ...] = ()
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
-
-    @functools.cached_property
-    def most_at_once(self) -> int:
-        """How many calls may run at once: ``concurrency``, or 1 when it is ``None``.
-
-        With ``None``, the 1 counts within one run and one place in a graph, not across the process.
-        """
-        return 1 if self.concurrency is None else self.concurrency
-
-    @functools.cached_property
-    def threaded(self) -> bool:
-        """Whether calls are made on threads: when several may run at once, or each attempt has a time limit."""
-        return self.most_at_once > 1 or self.attempt_timeout is not None
 
 
 class Deprecation(ConductorModel):

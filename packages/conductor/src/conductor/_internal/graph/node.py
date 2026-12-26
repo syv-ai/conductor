@@ -27,7 +27,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from conductor._internal.ask import AskValidator
 from conductor._internal.base import SKIPPED, NodePath, Source, place_text, short_hash
-from conductor._internal.node import FunctionDefinition, ReturnValidator, SubgraphDefinition
+from conductor._internal.node import (
+    FunctionDefinition,
+    ReturnValidator,
+    SubgraphDefinition,
+    code_text,
+)
 from conductor._internal.port import Port, PortDescription
 
 from .input import Edge, Input, path_in_outer_graph
@@ -213,7 +218,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
             )
         ]
         branches = [name for name, output in self.outputs.items() if output.is_branch]
-        code = definition.code_text
+        code = code_text(definition)
         # Each loop is written with place_text, like "e/split.result", not with repr. Waiting-call ids and saved
         # runs contain the hash, so it should change only when that text does.
         own = tuple([place_text(node, output) for node, output in self.loops])

@@ -234,7 +234,7 @@ def check_limits(
     So a wrong setting fails there, rather than in every run. A limit left out, or ``None``, isn't checked. The
     rules are a run's own: ``max_items`` is a whole number of 1 or more, ``timeout`` seconds above 0, and
     ``checkpoint_every`` seconds of 0 or more. So ``check_limits(timeout=0)`` raises, and
-    ``check_limits(checkpoint_every=0)`` doesn't (provisional).
+    ``check_limits(checkpoint_every=0)`` doesn't.
 
     Raises:
         InvalidCallError: One ``invalid_limit`` for each limit refused, as ``graph.run`` and ``run.stream``
