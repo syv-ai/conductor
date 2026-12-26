@@ -1023,7 +1023,7 @@ A new version is also how a run made from a previous one stops reusing a node's 
 
 ## Test the whole registry
 
-Calling a node tests its body. `check_registry` tests what a call can't show: an upgrade that breaks a saved graph, a hook that fails, a body that changes the value it was given, an example that fails. It returns every problem at once:
+Calling a node tests its body. `check_registry` tests what a call can't show: an upgrade that breaks a saved graph, a hook that fails, a body that changes the value it was given, an example that fails, a `Context` your runs don't give. It returns every problem at once:
 
 ```python
 from conductor.testing import check_registry

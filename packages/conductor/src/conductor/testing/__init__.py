@@ -19,6 +19,11 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
 
 - ``hook_failed``: a ``compute_added_inputs`` or ``compute_outputs`` hook fails when it is called with the node's
   defaults and made-up values. ``example_hook_failed``: it fails on an example.
+- ``context_does_not_fit``: the node asks for a ``Context[X]`` that the registry's ``context_type`` isn't.
+  ``context_does_not_fit_missing_member``: ``X`` is a ``Protocol``, and the class lacks some of its members. No graph
+  on the registry can use the node. A registry that names no ``context_type`` isn't checked for this, since it may be
+  meant for another one that names it, as a package of nodes is. To check such nodes, add them to a registry that
+  names a class.
 - ``needs_example``: a check that needs no example, of the node's hooks or of an older version's upgrade, can't
   make up a value for a required input that takes only a constant.
 - ``subgraph_broken``: a subgraph's own graph doesn't compile on the registry's nodes, so ``registry.describe()``
@@ -31,8 +36,9 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
 - ``example_for_no_node``: an example names a node or a version that isn't in the registry. Its ``loc`` is
   ``(node_id,)`` when the example gives no version.
 
-These codes are ``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees
-them when a test fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
+The two about the context are the codes a graph with such a node gets, in ``PROBLEMS``. The others are
+``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees them when a test
+fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
 
 A node that calls ``emit`` hands its values to a stream. Called directly, as in a unit test, it has no stream, so
 ``emit`` drops them. ``emitted(registry)`` collects them instead::
@@ -56,6 +62,7 @@ import polars as pl
 from pydantic import BaseModel, ValidationError
 from typing_extensions import sentinel
 
+from conductor._internal.context import ContextParameter
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
     EventValidator,
@@ -223,7 +230,8 @@ def _version_problems(
     """Checks one version of a node.
 
     A subgraph's own graph is compiled first, as it is. One with problems is ``subgraph_broken``, and its examples
-    aren't run, since each would fail on the same problems. Then, with no examples, only a function's hooks are
+    aren't run, since each would fail on the same problems. Nor are those of a node whose ``Context`` doesn't fit
+    (``_context_problem``). Then, with no examples, only a function's hooks are
     checked. With examples, each one is run.
     """
     if isinstance(version, SubgraphDefinition):
@@ -235,6 +243,8 @@ def _version_problems(
                 )
                 for p in graph_problems
             ]
+    elif (unfit := _context_problem(version, registry)) is not None:
+        return [unfit, *([] if given else _hook_problems(version, registry))]
     if not given:
         return _hook_problems(version, registry)
     return [
@@ -242,6 +252,26 @@ def _version_problems(
         for example in given
         for problem in _run_problems(version, registry, example, context)
     ]
+
+
+def _context_problem(
+    version: FunctionDefinition[..., Any], registry: NodeRegistry[Any]
+) -> Problem | None:
+    """Checks that a node's ``Context[X]`` fits the registry's ``context_type``, as compiling a graph with it does.
+
+    A registry that names no class is let be: nothing says whether its nodes are meant for another registry, which
+    names one.
+
+    Returns:
+        ``None`` when it fits. Otherwise the problem a graph would get, at the node and its version.
+    """
+    context = context_parameter(version)
+    if context is None or registry.context_type is None:
+        return None
+    unfit = context.fit(version.id, registry.context_type)
+    if unfit is None:
+        return None
+    return unfit.model_copy(update={"loc": (version.id, version.version)})
 
 
 def _one_node_graph(
@@ -303,7 +333,8 @@ def _upgrade_problems(
 
     The node is put in a graph at the older version, with ``values``, an example's or made-up ones, as constants.
     Each required input that gets no value, such as one of type ``T`` that no value can be made up for, is a graph
-    input. Then ``registry.upgrade`` moves it to the newest version, and the result is compiled.
+    input. Then ``registry.upgrade`` moves it to the newest version, and the result is compiled. A ``Context`` that
+    doesn't fit is no fault of the upgrade, and is left out here (``_context_problem``).
     """
     newest = registry[older.id].version
     try:
@@ -326,6 +357,7 @@ def _upgrade_problems(
             loc=list(p.loc),
         )
         for p in behind
+        if p.type not in ContextParameter.unfit_codes
     ]
 
 

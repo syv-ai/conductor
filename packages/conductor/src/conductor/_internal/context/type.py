@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, ClassVar, TypeVar
 
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema
@@ -99,10 +99,18 @@ class ContextParameter:
     Attributes:
         name: The parameter's name. No input of the node may have the same name.
         cls: The class inside ``Context[...]``: the registry's class, a base of it, or a ``Protocol``.
+        unfit_codes: The codes of the problems ``fit`` gives.
     """
 
     name: str
     cls: type
+    unfit_codes: ClassVar[frozenset[str]] = frozenset(
+        {
+            compile_problems.context_does_not_fit.code,
+            compile_problems.context_does_not_fit_missing_member.code,
+            compile_problems.context_does_not_fit_no_context_type.code,
+        }
+    )
 
     def fit(self, node_id: str, context_type: type | None) -> Problem | None:
         """Checks whether the registry's context class, ``context_type``, is what this parameter asks for.
