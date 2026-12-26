@@ -69,7 +69,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
    on the call thread left it (``variables``).
 
    When an attempt fails and the policy retries the error, the attempt is made again after ``retry_delay`` seconds,
-   doubled for each attempt before it. It doesn't count as running while it waits.
+   doubled for each attempt before it, or after the ``retry_after`` of an ``ExternalError``. It doesn't count as
+   running while it waits.
 
    An attempt that is still on its thread after ``attempt_timeout`` seconds is given up. The call is retried like any
    other that failed, and fails once its retries are used up (``_time_out``). Python can't stop a thread, so the
@@ -1197,7 +1198,8 @@ class Scheduler:
     def _make_again(self, attempt: _Attempt, error: BaseException | Problem) -> bool:
         """Sets a timer to make the call of ``attempt`` again, if its node has retries left and the run goes on.
 
-        The delay is ``retry_delay`` seconds, doubled for each attempt before this one, up to ``LONGEST_WAIT``.
+        The delay is ``retry_delay`` seconds, doubled for each attempt before this one, or the ``retry_after`` of an
+        ``ExternalError`` that has one. It is never longer than ``LONGEST_WAIT``.
 
         Args:
             attempt: The attempt that failed.
@@ -1209,8 +1211,12 @@ class Scheduler:
         node, item_indexes, policy = attempt.node, attempt.item_indexes, attempt.node.policy
         if attempt.number >= policy.retries or not self.going:
             return False
-        # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap brings down.
-        delay = min(policy.retry_delay * 2.0 ** min(attempt.number, 1023), LONGEST_WAIT)
+        if isinstance(error, ExternalError) and error.retry_after is not None:
+            delay = error.retry_after
+        else:
+            # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap below brings down.
+            delay = policy.retry_delay * 2.0 ** min(attempt.number, 1023)
+        delay = min(delay, LONGEST_WAIT)
         retry = _Attempt(
             node, item_indexes, attempt.arguments, attempt.fingerprint, attempt.number + 1
         )

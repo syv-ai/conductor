@@ -770,7 +770,9 @@ run = Graph.compile(make_graph(fetch), registry).run({"url": "https://example.co
 print(run.status, len(attempts))  # complete 3
 ```
 
-The call failed twice and worked the third time. `Policy` has a few more settings:
+The call failed twice and worked the third time. If the service says how long to wait, pass it on: `raise ExternalError("Too many requests.", retry_after=30.0)` makes the next attempt wait 30 seconds in place of the policy's delay. It is still one of the policy's `retries`.
+
+`Policy` has a few more settings:
 
 - `retry_on` lists exception classes of your client to retry as well, as if they were an `ExternalError`.
 - `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too, and make sure a node that pays or sends something can't do it twice, such as with an idempotency key. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.

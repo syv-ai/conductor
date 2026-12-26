@@ -14,16 +14,18 @@ from typing import Any
 
 import pytest
 from conductor import (
+    ExternalError,
     Graph,
     NodeRegistry,
     Policy,
+    ProblemCatalogue,
     Run,
     Series,
     emit,
     make_graph,
 )
 from conductor.events import NodeEmitted, NodeRetry
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 #: The longest any test here waits for a run, a thread or an event.
 BOUND = 10.0
@@ -298,3 +300,77 @@ def test_a_stop_ends_the_wait_for_a_retry(release: ThreadEvent, stop: str):
     last = asyncio.run(asyncio.wait_for(stopped(), BOUND))
     ended = {"cancel": "cancelled", "hand_back": "running", "timeout": "timed_out"}[stop]
     assert last.run.status == ended
+
+
+# -- an ExternalError that says how long to wait -----------------------------------------------------
+
+
+def _asked_to_wait(retry_after: Any, policy: Policy) -> tuple[list[Any], list[float]]:
+    """Streams a node whose first attempt raises with ``retry_after``. Returns the events and when each attempt was."""
+    attempts: list[float] = []
+
+    def busy_once(text: str) -> str:
+        attempts.append(time.monotonic())
+        if len(attempts) == 1:
+            raise ExternalError("Too many requests.", retry_after=retry_after)
+        return text
+
+    return _stream(_graph(busy_once, policy).with_inputs({"text": "a"})), attempts
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "retry_delay", "waited"), [(0.3, 0.0, 0.3), (0, 60.0, 0.0), (None, 0.2, 0.2)]
+)
+def test_the_next_attempt_waits_as_long_as_the_service_said(
+    retry_after: float | None, retry_delay: float, waited: float
+):
+    events, attempts = _asked_to_wait(retry_after, Policy(retries=1, retry_delay=retry_delay))
+
+    assert events[-1].run.status == "complete"
+    assert [event.delay for event in events if isinstance(event, NodeRetry)] == [waited]
+    assert waited <= attempts[1] - attempts[0] < waited + BOUND / 2
+
+
+def test_a_retry_after_counts_as_one_of_the_policys_retries():
+    events, attempts = _asked_to_wait(60.0, Policy(retries=0))
+
+    assert (events[-1].status, events[-1].cause.type, len(attempts)) == (
+        "failed",
+        "external_failed",
+        1,
+    )
+
+
+@pytest.mark.parametrize("retry_after", [-1, float("nan"), float("inf"), "30", True])
+def test_a_retry_after_that_is_no_number_of_seconds_is_refused_where_the_error_is_made(
+    retry_after: Any,
+):
+    with pytest.raises(ValidationError):
+        ExternalError("Too many requests.", retry_after=retry_after)
+
+    events, attempts = _asked_to_wait(retry_after, Policy(retries=1))
+    assert (events[-1].cause.type, len(attempts)) == ("execution_failed", 1)
+
+
+def test_a_retry_after_too_long_for_a_thread_to_wait_is_cut_to_what_it_can():
+    cancel = ThreadEvent()
+
+    def busy(text: str) -> str:
+        cancel.set()
+        raise ExternalError("Too many requests.", retry_after=1e300)
+
+    run = _graph(busy, Policy(retries=1)).run({"text": "a"}, cancel=cancel, timeout=BOUND)
+    assert run.status == "cancelled"
+
+
+def test_a_problem_a_package_declares_can_say_how_long_to_wait():
+    problems = ProblemCatalogue()
+
+    @problems.problem
+    def quota_used(*, limit: int) -> str:
+        return f"The service takes {limit} calls a minute."
+
+    error = ExternalError.from_problem(quota_used(limit=5), retry_after=12.5)
+
+    assert (error.retry_after, error.problems[0].type) == (12.5, "quota_used")
+    assert ExternalError.from_problem(quota_used(limit=5)).retry_after is None
