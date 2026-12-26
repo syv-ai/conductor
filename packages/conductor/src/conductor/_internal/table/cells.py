@@ -23,8 +23,9 @@ makes every column from cells, does two things:
 
 1. It makes each cell plain (``_plain``): a model the dict of its fields, a tuple a list, a datetime with a time zone
    the same instant in UTC. A host's own code runs in this step only.
-2. It lets polars pick the column's type, and checks that polars gives back each cell equal (``_check_equal``). So
-   ``[1, 1.5]`` becomes ``[1.0, 1.5]``, and ``[1, "x"]`` is refused (``table_cell_not_kept`` again).
+2. It checks that the objects in a column have the same keys (``_check_same_keys``), lets polars pick the column's
+   type, and checks that polars gives back each cell equal (``_check_equal``). So ``[1, 1.5]`` becomes ``[1.0, 1.5]``,
+   and ``[1, "x"]`` is refused (``table_cell_not_kept`` again).
 
 A cell a caller, a frame or a table's JSON gives for a declared column is also read by the column's type, from the
 cell's JSON, where a date is text. So the same rule holds one step earlier: a value JSON has no kind for must be of the
@@ -515,7 +516,10 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
         column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
-    plain = cells if _are_plain(cells) else [cell.plain(one) for one in cells]
+    plain = cells
+    if not _are_plain(cells):
+        plain = [cell.plain(one) for one in cells]
+        _check_same_keys(plain)
     column = pl.Series(name, plain, strict=False)
     # polars keeps cells it has no one type for as Python objects, which would all compare equal
     if column.dtype == pl.Object:
@@ -675,19 +679,40 @@ def _plain_numpy(value: Any) -> Any:
     return plain
 
 
+def _check_same_keys(cells: list[Any]) -> None:
+    """Checks that the objects at one place in the plain ``cells`` all have the same keys, at any depth.
+
+    A place is a cell itself, an item of the lists there, or the value of one key. Polars gives every object at a place
+    each key any of them has, so objects of different keys wouldn't come back equal. They are refused before polars has
+    them: 4,000 objects with a key each are 16 million cells to polars.
+
+    Raises:
+        _NotEqualError: Two objects at one place have different keys.
+    """
+    classes = set(map(type, cells))
+    if dict in classes:
+        objects = [one for one in cells if type(one) is dict]
+        keys = objects[0].keys()
+        if any(one.keys() != keys for one in objects):
+            raise _NotEqualError("two objects in it have different keys")
+        for key in keys:
+            _check_same_keys([one[key] for one in objects])
+    if list in classes:
+        _check_same_keys([part for one in cells if type(one) is list for part in one])
+
+
 def _check_equal(given: Any, kept: Any) -> None:
     """Checks that ``kept``, what polars gave back, is ``given``, a plain value, at any depth.
 
     It is the rule of what a table's cell may become. A number may change its class where Python says that the two are
-    equal, so ``1`` may become ``1.0``. But a ``bool`` is no number, though ``True == 1`` in Python, and a dict must
-    keep its keys, in any order. A ``nan`` is a ``nan``, though it equals nothing.
+    equal, so ``1`` may become ``1.0``. But a ``bool`` is no number, though ``True == 1`` in Python. A ``nan`` is a
+    ``nan``, though it equals nothing. A dict keeps its keys, since the dicts beside it have the same
+    (``_check_same_keys``).
 
     Raises:
         _NotEqualError: It isn't, naming the class of the value and what it became, and no value.
     """
     if type(given) is dict and type(kept) is dict:
-        if given.keys() != kept.keys():
-            raise _NotEqualError("two objects in it have different keys")
         for key, part in given.items():
             _check_equal(part, kept[key])
     elif type(given) is list and type(kept) is list:

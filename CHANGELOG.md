@@ -4,6 +4,15 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [3.0.1]
+
+- **A table with objects of different keys in one column is refused at a cost that follows its size (fix).** Polars gave every object the keys of all the others before the column was refused, so 4,000 objects with a key each, 55 KB of JSON, took 1.3 GB. The keys are now compared before polars has the column, at any depth. A column with two faults, one of them such keys, may name the keys as `ctx.reason` where it named the other, and then has `table_cell_not_kept` in `ctx.errors` where it could have `column_not_saved`.
+- **Rows of a bare `Table` that each have columns of their own take half the memory they took in 3.0.0 (fix)**, as much as in 2.x.
+- **A row that isn't an object is refused in a run with "Input should be an object" again (fix)**, `dict_type`, where 3.0.0 said "Input should be a valid dictionary". A `timedelta` column of a table's JSON given with Python values says "duration", not "timedelta". One change of 3.0.0's stays, which its entries left out: a wrong cell in a `json` column of a table's JSON, for a declared column, is refused in the words for JSON everywhere, "an object", "a valid array" and "a valid duration", where 2.x said "a valid dictionary", "a valid list" or "a valid tuple" and "a valid timedelta". The codes are the same.
+- **The reference says in which mode a table's own JSON is read.** It said that no cell changes its value at any door, but a `pydantic.TypeAdapter` reads, unless the call is given `strict=True`, `true` in an `int` column as 1 and `0` in a `date` column as 1970-01-01, and an edge from an output of type `Any` reads the `0` so too. `graph.run` reads strictly. What is read hasn't changed.
+- **The reference says that a `float` column of a table gives a whole number no float holds as the nearest one**, so its last digits may be lost, as any `float` does.
+- **`table-collect` and `series-stack` keep every cell's value, or refuse the column (fix, provisional).** In `syv-conductor-nodes` they changed cells before conductor's rule for a table's cells saw them: `[{"a": 1}, 5]` became `[{"a": 1}, None]`, `[1, "x"]` became `["1", "x"]`, `[True, 1]` became `[1, 1]`, `2**53 + 1` beside `0.5` lost its last digit, `Decimal("0.1")` beside `0.5` became a float, a date beside a datetime became a datetime, a text beside bytes became bytes, a `timedelta` stacked over a number became a number, and objects of different keys got each other's keys. Now the call fails with `invalid_output`, with `table_cell_not_kept` in `ctx.errors` and the column's name. A graph that relied on it gives the column one type in the node before, or collects the values as a list with `series-collect`. Cells that stay equal are kept as before, such as `1` beside `2.5`. Some columns that failed the call are now kept, such as an enum or a model beside `None`, and times in different zones. In `series-stack`, a table with no values in a column no longer decides its type beside one with values: a text column with no rows, or of only `None`, over `[1]` gives `1`, where it gave `"1"`, and a float column of only `None` over `[1]` gives a whole number, where it gave `1.0`. A column of only empty lists, whose tables give their items different types, may have items of no type, where polars picked one.
+
 ## [3.0.0]
 
 [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
@@ -1001,7 +1010,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/syv-ai/conductor/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/syv-ai/conductor/compare/v2.12.0...v3.0.0
 [2.12.0]: https://github.com/syv-ai/conductor/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/syv-ai/conductor/compare/v2.10.0...v2.11.0
