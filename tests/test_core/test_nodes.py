@@ -2264,6 +2264,40 @@ def test_a_port_a_hook_declares_wrong_keeps_the_declarations_code_and_never_its_
     assert "secret-default" not in problem.model_dump_json() and "'count'" in problem.msg
 
 
+@node("a-node", title="A node", description="For a test.")
+def a_node() -> int:
+    return 1
+
+
+class _NamesANode(TypedDict):
+    count: "a_node"  # type: ignore[valid-type]
+
+
+@host_type("unfinished", title="Unfinished")
+class _Unfinished(BaseModel, frozen=True):
+    count: "NoSuchType"  # type: ignore[name-defined]  # noqa: F821
+
+
+@pytest.mark.parametrize(
+    "names_no_type",
+    [_NamesANode, Series[_NamesANode], list[_NamesNothing], _Unfinished, Series["NoSuchType"]],  # type: ignore[name-defined]  # noqa: F821
+    ids=[
+        "a-node",
+        "a-node-in-a-series",
+        "nothing-in-a-list",
+        "nothing-in-a-model",
+        "nothing-in-a-series",
+    ],
+)
+def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(names_no_type: Any):
+    """A type may name another as text. A text that names something else, or nothing, is found when it is read."""
+    [problem] = _computing(lambda: {"count": names_no_type}).problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == (
+        "compute_hook_returned_invalid",
+        "type_not_supported",
+    )
+
+
 @pytest.mark.parametrize(
     "not_a_type",
     [5, "str", object(), [int], {"a": int}, {int}],

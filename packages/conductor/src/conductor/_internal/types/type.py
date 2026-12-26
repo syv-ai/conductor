@@ -654,6 +654,10 @@ class Type:
                 else read
             )
             adapter = TypeAdapter(given, config=JSON_CONFIG)
+        # pydantic takes a dataclass's instance for a class, and looks for the name a class has
+        except AttributeError:
+            _ = self.id  # naming the type refuses each part that is no type
+            raise
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
             raise NodeDeclarationError(
@@ -665,6 +669,9 @@ class Type:
             raise NodeDeclarationError(
                 declaration_problems.type_not_supported(type=self.id)
             ) from None
+        # a name written as text that is found nowhere, in the hint itself or in a field of a host's class
+        if not adapter.pydantic_complete:
+            raise NodeDeclarationError(declaration_problems.type_not_supported(type=self.id))
         # a StringConstraints that sets more than a pattern is pydantic's, and held to its type as a Param's limits are
         for constraints in (other for other in others if isinstance(other, StringConstraints)):
             given = [
