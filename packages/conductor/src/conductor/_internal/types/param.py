@@ -57,6 +57,7 @@ from conductor._internal.base import (
     plain_json,
     union_of,
     value_parts,
+    with_keys,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -70,7 +71,6 @@ from conductor._internal.widget import Widget
 from .choice import check_one_of, declared_choices, pick_texts
 from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members
 from .host_type import NotBlank
-from .json_schema import with_keys
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
 #: of that name is its value. ``Param(ge=0)`` is handed over as ``Ge(ge=0)``, and ``Param(pattern="x")`` as

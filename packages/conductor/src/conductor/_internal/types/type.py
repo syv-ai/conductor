@@ -65,6 +65,7 @@ from conductor._internal.base import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
+    JsonSchemaOfParts,
     annotated,
     enum_members,
     forget_built_hints,
@@ -102,7 +103,7 @@ from .hint import (
     union_members,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import DescribedJsonSchema, JsonSchemaOfParts, takes_null
+from .json_schema import DescribedJsonSchema, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 

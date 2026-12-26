@@ -7,8 +7,6 @@ leaves such a limit out. ``DescribedJsonSchema`` writes it beside the rest, unde
     {"type": "string", "format": "date", "x-limits": {"ge": "2026-01-01"}}
 
 A program that doesn't know the key ignores it, as JSON Schema asks of every key a reader doesn't know.
-
-A host may write the JSON schema of a type itself. ``JsonSchemaOfParts`` takes one that has definitions of its own.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
 
-from pydantic.json_schema import CoreRef, GenerateJsonSchema, JsonRef, JsonSchemaValue
+from pydantic.json_schema import JsonRef, JsonSchemaValue
 from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
@@ -27,11 +25,11 @@ from pydantic_core.core_schema import (
 )
 
 from conductor._internal.base import (
+    JsonSchemaOfParts,
     enum_members,
     guessed_limit,
-    json_hash,
     plain_json,
-    with_described_classes,
+    with_keys,
     without_guessed_key,
 )
 
@@ -73,19 +71,6 @@ _FLAG_LETTERS = {
 }
 
 
-def with_keys(written: JsonSchemaValue, added: Mapping[str, Any]) -> JsonSchemaValue:
-    """Returns the JSON schema ``written`` with the keys ``added``.
-
-    A schema that is a ``$ref``, like an enum's, is put in an ``allOf`` before anything is added beside it. JSON
-    Schema draft-07 ignores every key beside a ``$ref``, so a form reading ``{"$ref": ..., "enum": ["red"]}`` that
-    way would offer every member; ``{"allOf": [{"$ref": ...}], "enum": ["red"]}`` means the same in every draft.
-    """
-    if added and "$ref" in written:
-        rest = {key: value for key, value in written.items() if key != "$ref"}
-        written = {"allOf": [{"$ref": written["$ref"]}], **rest}
-    return {**written, **added}
-
-
 def takes_null(written: JsonSchemaValue) -> bool:
     """Returns whether the JSON schema ``written`` takes ``null``.
 
@@ -119,54 +104,6 @@ def takes_null(written: JsonSchemaValue) -> bool:
         )
 
     return taken(written, frozenset())
-
-
-class JsonSchemaOfParts(GenerateJsonSchema):
-    """Pydantic's JSON schema generator, changed to take a schema a host wrote with definitions of its own.
-
-    A host describes a type of its own with a whole JSON schema, such as another model's ``model_json_schema()``::
-
-        {"properties": {"start": {"$ref": "#/$defs/Point"}}, "$defs": {"Point": {"type": "object"}}}
-
-    Pydantic knows only the definitions it wrote, and raises a ``KeyError`` for the ``$ref``. So the host's become
-    definitions of the whole schema, where a ``$ref`` is looked up. Two that share a name and differ get longer names,
-    as two models of one name do.
-    """
-
-    def generate_inner(self, schema: Any) -> JsonSchemaValue:
-        """Returns the schema of one part of a type, with the definitions a host wrote in it made the whole's."""
-        written = super().generate_inner(with_described_classes(schema, self._shared))
-        if "ref" in schema:
-            name = self.json_to_defs_refs[JsonRef(written["$ref"])]
-            if name in self.definitions:
-                self.definitions[name] = self._shared(self.definitions[name])
-        return self._shared(written)
-
-    def _shared(self, written: JsonSchemaValue) -> JsonSchemaValue:
-        """Returns ``written`` without its ``$defs``, which are added to the whole schema's definitions."""
-        own = written.get("$defs")
-        if own is None:
-            return written
-        told_apart = json_hash(own, 8)
-        names, refs = {}, {}
-        for name in own:
-            names[name], ref = self.get_cache_defs_ref_schema(CoreRef(f"{name}:{told_apart}"))
-            refs[f"#/$defs/{name}"] = ref["$ref"]
-
-        def renamed(part: Any) -> Any:
-            # a discriminator's mapping names a definition by the same text as a $ref does
-            if isinstance(part, str):
-                return refs.get(part, part)
-            if isinstance(part, dict):
-                return {key: renamed(value) for key, value in part.items()}
-            if isinstance(part, list | tuple):
-                return [renamed(item) for item in part]
-            return part
-
-        for name, definition in own.items():
-            self.definitions[names[name]] = renamed(definition)
-        rest = renamed({key: value for key, value in written.items() if key != "$defs"})
-        return with_keys({"$ref": rest.pop("$ref")}, rest) if "$ref" in rest else rest
 
 
 class DescribedJsonSchema(JsonSchemaOfParts):

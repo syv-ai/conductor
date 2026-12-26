@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, TypedDict
 import polars as pl
 import pytest
 from annotated_types import Interval
-from conductor import JSON_CONFIG, Param, Series, Table, host_type, node
+from conductor import JSON_CONFIG, NodeRegistry, Param, Series, Table, host_type, node
 from jsonschema import Draft202012Validator
 from pydantic import (
     AfterValidator,
@@ -246,6 +246,71 @@ def test_a_class_may_describe_itself_by_a_schema_with_definitions_of_its_own(wri
 
     assert described.is_valid([{"start": 1, "children": []}])
     assert not described.is_valid([{"start": "a", "children": 1}])
+
+
+def of(**written: Any) -> Any:
+    """Returns a type a host describes with the JSON schema ``written``."""
+    return Annotated[dict, WithJsonSchema(written)]
+
+
+POINT = {"Point": {"type": "integer", "properties": {"x": {"type": "integer"}}}}
+
+#: Schemas with a ``$ref`` that is no plain name of a definition. Each is right on its own, but for the last.
+UNUSUAL_REFS = {
+    "root": {"type": "object", "properties": {"kids": {"$ref": "#"}}},
+    "definitions": {"$ref": "#/definitions/Point", "definitions": POINT},
+    "deeper": {"properties": {"x": {"$ref": "#/$defs/Point/properties/x"}}, "$defs": POINT},
+    "escaped": {"properties": {"x": {"$ref": "#/$defs/a~1b"}}, "$defs": {"a/b": {"type": "null"}}},
+    "anchor": {"$ref": "#p", "$defs": {"Point": {"$anchor": "p", "type": "integer"}}},
+    "nowhere": {"$ref": "#/$defs/Gone"},
+}
+
+
+@pytest.mark.parametrize("written", UNUSUAL_REFS.values(), ids=UNUSUAL_REFS)
+def test_a_ref_only_the_hosts_own_schema_can_follow_is_kept_as_it_is_written(written):
+    assert schema_of(of(**written)) == written
+    assert schema_of(list[of(**written)]) == {"type": "array", "items": written}
+
+    host = host_class("Drawn", core_schema.any_schema(), lambda handler: dict(written))
+    reference = {**written}
+    if "$ref" in reference:
+        reference["allOf"] = [{"$ref": reference.pop("$ref")}]
+    assert schema_of(host) == reference
+
+
+def test_only_a_ref_is_changed_where_two_definitions_share_a_name():
+    """A text that reads like a ``$ref`` is the host's own, but in a discriminator's mapping it names a schema."""
+
+    def named(kind: str) -> Any:
+        return of(
+            properties={
+                "const": {"$ref": "#/$defs/Point"},
+                "said": {"const": "#/$defs/Point", "description": "#/$defs/Point"},
+                "either": {"discriminator": {"mapping": {"p": "#/$defs/Point"}}},
+            },
+            **{"$defs": {"Point": {"type": kind}}},
+        )
+
+    first, second = schema_of(tuple[named("integer"), named("string")])["prefixItems"]
+
+    refs = {part["properties"]["const"]["$ref"] for part in (first, second)}
+    assert len(refs) == 2 and "#/$defs/Point" not in refs
+    for part in (first, second):
+        assert part["properties"]["said"] == {
+            "const": "#/$defs/Point",
+            "description": "#/$defs/Point",
+        }
+        mapping = part["properties"]["either"]["discriminator"]["mapping"]
+        assert mapping == {"p": part["properties"]["const"]["$ref"]}
+
+
+def test_an_event_type_may_hold_a_type_with_definitions_of_its_own():
+    """A registry checks that its events can be written as JSON, with the same generator."""
+
+    class Moved(BaseModel):
+        by: SPAN  # type: ignore[valid-type]
+
+    assert NodeRegistry(event_type=Moved).event_type is Moved
 
 
 def host_class(name: str, schema: Any, described: Any = None) -> Any:

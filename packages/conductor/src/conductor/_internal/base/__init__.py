@@ -9,6 +9,7 @@ validator. Every package may use them, so this one imports nothing from conducto
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
+- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
 - ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
   doesn't keep.
@@ -49,6 +50,7 @@ from .json import (
     without_root,
     writable_text,
 )
+from .json_schema import JsonSchemaOfParts, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -89,6 +91,7 @@ __all__ = [
     "SKIPPED",
     "ConductorModel",
     "ItemIndexes",
+    "JsonSchemaOfParts",
     "Loc",
     "Name",
     "NodePath",
@@ -131,5 +134,6 @@ __all__ = [
     "with_definitions",
     "with_schemas_in",
     "with_described_classes",
+    "with_keys",
     "without_guessed_key",
 ]
