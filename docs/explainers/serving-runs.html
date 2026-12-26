@@ -496,7 +496,7 @@ body { margin: 0; }
   </div>
   <div class="idea">
     <div>
-      <p class="term">A <b>store</b> you write.</p>
+      <p class="term">A <b>store</b>, <code>SqliteRunStore</code> or one you write.</p>
       <p class="muted">Its async methods act on one row per run. Every change to a row is a compare-and-set on its <code>rev</code>.</p>
       <pre data-lang="py" data-run="no">class RunStore(Protocol):
     async def create(self, run)
@@ -691,7 +691,7 @@ for fault in await check_run_store(ForgetsTheRev()):
     print("ForgetsTheRev:", fault)</pre>
       <pre class="out">DictStore: []
 ForgetsTheRev: update: wrote at rev 2 while the run was at rev 3; write only while the run is at the rev given, and give False otherwise</pre>
-      <p class="small"><code>add_event</code> has to check the owner and append in one statement. A worker whose lease ran out may still be adding events while another takes the run over, and its events must not land among the new owner's. <a href="../serving-runs/#writing-a-store">Serving runs over HTTP</a> has a SQLite store that does this in one <code>INSERT ... WHERE EXISTS</code>, and the suite runs that page's store through <code>check_run_store</code>.</p>
+      <p class="small"><code>add_event</code> has to check the owner and append in one statement. A worker whose lease ran out may still be adding events while another takes the run over, and its events must not land among the new owner's. <a href="../serving-runs/#writing-a-store">Serving runs over HTTP</a> has a SQLite store that does this in one <code>INSERT ... WHERE EXISTS</code>, as <code>SqliteRunStore</code> does, and the suite runs both through <code>check_run_store</code>.</p>
     </div>
   </div>
 </section>
@@ -1351,7 +1351,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
   <div class="section-head">
     <p class="eyebrow">Where to go next</p>
     <h2 id="next-h">Read the package in this order</h2>
-    <p class="muted">Read <code>store.py</code> and <code>state.py</code> first, then <code>worker.py</code> and <code>held_run.py</code>, then <code>fastapi/router.py</code> and <code>fastapi/bodies.py</code>, with <code>problems.py</code> and <code>testing.py</code> beside them. They are in <code>packages/conductor-providers/src/conductor_providers/</code>. <code>docs/serving-runs.md</code> is the guide, and the suite runs its code as written.</p>
+    <p class="muted">Read <code>store.py</code> and <code>state.py</code> first, with <code>sqlite.py</code> for a store in full, then <code>worker.py</code> and <code>held_run.py</code>, then <code>fastapi/router.py</code> and <code>fastapi/bodies.py</code>, with <code>problems.py</code> and <code>testing.py</code> beside them. They are in <code>packages/conductor-providers/src/conductor_providers/</code>. <code>docs/serving-runs.md</code> is the guide, and the suite runs its code as written.</p>
     <div class="links">
       <a href="overview.html">Back to the overview</a>
     </div>

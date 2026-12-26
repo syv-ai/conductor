@@ -880,7 +880,7 @@ print(run.outputs)</pre>
 
     <article class="choice">
       <h3>The core stands alone.</h3>
-      <p><a href="serving-runs.html">Serving runs</a> shows the store a host writes.</p>
+      <p><a href="serving-runs.html">Serving runs</a> shows the store a host may write.</p>
     </article>
 
     <article class="choice">
@@ -1053,7 +1053,7 @@ print(run.outputs)</pre>
     cols: [
       { head: "packages", mods: [
         { id: "conductor_providers", where: PROVIDERS_AT + "__init__.py", what: "The <code>Worker</code> and the <code>RunStore</code> it keeps runs in.", read: page("Serving runs"),
-          uses: ["worker", "store", "state", "problems"] },
+          uses: ["worker", "sqlite", "store", "state", "problems"] },
         { id: "fastapi", where: PROVIDERS_AT + "fastapi/__init__.py", what: "<code>run_router</code>: a worker's runs over HTTP.", read: page("Serving runs", "routes"), uses: ["fastapi/router"] },
       ] },
       { head: "", mods: [file("fastapi/router", "<code>run_router</code>: the HTTP routes over a worker.", ["fastapi/bodies", "problems", "state", "store", "worker", "conductor"], "routes")] },
@@ -1061,8 +1061,9 @@ print(run.outputs)</pre>
       { head: "", mods: [
         file("held_run", "<code>HeldRun</code>: one worker's lease on one run.", ["problems", "store", "conductor", "conductor.events"], "leases"),
         file("testing", "<code>check_run_store</code>: one test of your store.", ["state", "store", "conductor"], "the-store", true),
+        file("sqlite", "<code>SqliteRunStore</code>: a store in one file.", ["store"], "the-store"),
       ] },
-      { head: "", mods: [file("store", "<code>RunStore</code>, which the host writes, and the row it keeps.", ["problems", "state", "conductor", "conductor.events"], "the-store")] },
+      { head: "", mods: [file("store", "<code>RunStore</code>, what a store does, and the row it keeps.", ["problems", "state", "conductor", "conductor.events"], "the-store")] },
       { head: "", mods: [file("state", "The JSON the worker keeps in a run's row.", ["problems", "conductor"], "row")] },
       { head: "", mods: [
         file("problems", "The worker's three problem codes.", ["conductor"], "routes"),

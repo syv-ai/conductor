@@ -459,6 +459,7 @@ This holds for 3.0. A 2.x process must not share a table with either.
 
 ## What you can take away
 
+- Your copy of the guide's SQLite store. `SqliteRunStore`, from `conductor_providers`, reads the tables that one made, `runs` and `events`. Keep your own if you added columns, or write runs in your own transactions.
 - A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
 - The second call after `worker.create` and `worker.again`.
 - A `try` around `worker.resume` for a run that another worker had finished already.

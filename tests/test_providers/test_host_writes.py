@@ -1186,14 +1186,11 @@ def _one_table_section(
     """The Python of the page's sections on writing a store and on one table, run as one module, with ``worker`` as
     the page's worker."""
     text = PAGE.read_text()
-    sections = (
-        text[text.index("## Writing a store") : text.index("## The smallest app")],
-        text[text.index("## One table") :],
-    )
+    sections = text[text.index("## Writing a store") :]
     page = ModuleType("serving_runs_one_table")
     monkeypatch.setitem(sys.modules, page.__name__, page)
     page.__dict__["worker"] = worker
-    source = "\n".join(re.findall(r"```python\n(.*?)```", "".join(sections), re.S))
+    source = "\n".join(re.findall(r"```python\n(.*?)```", sections, re.S))
     exec(compile(source, "serving runs: one table", "exec"), page.__dict__)  # noqa: S102
     return page
 

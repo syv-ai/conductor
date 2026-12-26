@@ -4,9 +4,12 @@ A ``Worker`` starts, answers, declines, resumes and cancels the runs kept in one
 can serve runs against one store: each takes over the runs of a worker that died, and a worker that shuts down hands
 its runs back::
 
-    worker = Worker(store, nodes_for=lambda metadata: registry)
+    worker = Worker(SqliteRunStore("runs.db"), nodes_for=lambda metadata: registry)
     async with worker.serving():
         run = await worker.create(graph, {"text": "hi"}, {"user": "anna"}, allows=lambda metadata: True)
+
+``SqliteRunStore`` keeps the runs in one file, for processes on one machine. For another database, or for columns of
+your own beside a run's, write a ``RunStore``.
 
 Nothing here needs a web framework. ``conductor_providers.fastapi`` has the HTTP routes over a worker, and needs
 ``syv-conductor-providers[fastapi]``. ``conductor_providers.testing`` has the checks for a store of your own.
@@ -21,6 +24,7 @@ One that keeps runs in a table of its own makes its writes to them in its own tr
 
 from conductor_providers.log import current_run_id, run_id_filter
 from conductor_providers.problems import SERVING_PROBLEMS
+from conductor_providers.sqlite import SqliteRunStore
 from conductor_providers.state import RunOutcome, RunView
 from conductor_providers.store import (
     RunChanges,
@@ -35,6 +39,7 @@ from conductor_providers.writes import HostWrites
 __all__ = [
     "Worker",
     "RunStore",
+    "SqliteRunStore",
     "StoredRun",
     "RunChanges",
     "HostWrites",

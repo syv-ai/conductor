@@ -8,170 +8,15 @@ uv add "syv-conductor-providers[fastapi]"
 
 `conductor_providers` has the worker and the store, and `conductor_providers.fastapi` the routes. Only the routes need FastAPI: leave out `[fastapi]` if you call the worker from another framework, or from none.
 
+A worker keeps each run as a row in a store. `SqliteRunStore` is one that comes with the package, in a file that every process on the machine can share. For a database of your own, such as Postgres, or for columns of your own beside a run's, you [write a store](#writing-a-store): six small methods.
+
 The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
 
 **When to run your own instead.** The worker calls nodes on threads of its own process, so it can't stop a node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
 
-## Writing a store
-
-You need three things: a store, a worker and the router. The store comes first. It is a small class you write over your database.
-
-The worker keeps each run as one row of ten columns, a `StoredRun`. Your store does six things with rows: `create` one, `get` one, `update` one, list the `expired` ones, `add_event` and read the `events`.
-
-There is one rule that matters. `update(run_id, rev, changes)` writes only while the row is still at the `rev` it was given, and then moves `rev` on by one. That is what lets several workers share one run safely: of two writes made from the same read, the second loses.
-
-Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `owner` is a new id, 32 hex digits, each time a worker takes the run, so it names that take and not the worker. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
-
-The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
-
-Here is a store on SQLite, good for one machine with several workers. One on Postgres looks the same.
-
-```python
-import asyncio
-import dataclasses
-import sqlite3
-from contextlib import closing
-from typing import Any
-
-from conductor_providers import RunChanges, StoredRun
-
-#: A StoredRun's ten columns, by name, so a table may have columns of yours beside them
-COLUMNS = ", ".join(field.name for field in dataclasses.fields(StoredRun))
-
-
-class SqliteRunStore:
-    def __init__(self, path: str) -> None:
-        self.path = path
-        with closing(self.connect()) as connection:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript(
-                "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, graph TEXT, metadata TEXT, run TEXT, status TEXT,"
-                " state TEXT, outcome TEXT, rev INTEGER, owner TEXT, lease_until REAL);"  # a StoredRun's fields, in order
-                "CREATE TABLE IF NOT EXISTS events (run_id TEXT, seq INTEGER, body TEXT, PRIMARY KEY (run_id, seq));"
-            )
-
-    def connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=30, isolation_level=None)  # each statement commits
-
-    async def sql(self, statement: str, *args: Any) -> list[Any]:
-        """One statement, off the event loop."""
-
-        def execute() -> list[Any]:
-            with closing(self.connect()) as connection:
-                return connection.execute(statement, args).fetchall()
-
-        return await asyncio.to_thread(execute)
-
-    async def create(self, run: StoredRun) -> None:
-        await self.sql(f"INSERT INTO runs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
-
-    async def get(self, run_id: str) -> StoredRun | None:
-        found = await self.sql(f"SELECT {COLUMNS} FROM runs WHERE id = ?", run_id)
-        return StoredRun(*found[0]) if found else None
-
-    async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
-        assignments = "".join(f"{name} = ?, " for name in changes)
-
-        def write() -> bool:  # the row and its event in one transaction: both land, or neither does
-            with closing(self.connect()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                changed = connection.execute(
-                    f"UPDATE runs SET {assignments}rev = rev + 1 WHERE id = ? AND rev = ?", (*changes.values(), run_id, rev)
-                ).rowcount
-                if changed and event is not None:
-                    connection.execute(
-                        "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?",
-                        (run_id, run_id, event),
-                    )
-                connection.execute("COMMIT")
-                return bool(changed)
-
-        return await asyncio.to_thread(write)
-
-    async def expired(self, now: float) -> list[StoredRun]:
-        return [StoredRun(*values) for values in await self.sql(f"SELECT {COLUMNS} FROM runs WHERE lease_until < ?", now)]
-
-    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
-        added = await self.sql(  # numbered after what is there, and only while `owner` holds the run
-            "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?"
-            " WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND owner = ?) RETURNING seq",
-            run_id, run_id, body, run_id, owner,
-        )
-        return bool(added)
-
-    async def events(self, run_id: str, after: int) -> list[tuple[int, str]]:
-        found = await self.sql("SELECT seq, body FROM events WHERE run_id = ? AND seq > ? ORDER BY seq", run_id, after)
-        return [(seq, body) for seq, body in found]
-```
-
-A store raises only when the database fails, since the worker takes an exception for an outage. It never deletes a run whose `status` is `running`. Deleting old runs is up to you.
-
-Each method is one statement, at READ COMMITTED, or your database's default where it has none, as SQLite's; an `update` with an event is one transaction. No stronger isolation is needed: the `rev` compare-and-set makes every `update` correct, and `add_event` is made correct by its owner check, inside its one statement. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours.
-
-A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits `resume_here`, below, but not `check_run_store`.
-
-A run's `run` column can be megabytes. Once a run is `complete`, `cancelled` or `declined` (`RUN_ENDED_FOR_GOOD`), nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
-
-`update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
-
-Test your store with one line, on an empty database of the test's own. `check_run_store` gives one plain message per fault it finds, such as `"update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given"`.
-
-```python
-from pathlib import Path
-
-from conductor_providers.testing import check_run_store
-
-
-async def test_run_store(tmp_path: Path) -> None:
-    assert await check_run_store(SqliteRunStore(str(tmp_path / "check.db"))) == []
-```
-
-The check creates its runs with the metadata `{"user": "Zoë"}`, under ids the worker would give them: a random UUID as 32 hex digits, such as `"9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b"`, which a UUID column takes as well as a text one. A store keyed by a UUID column must give each id back as it was written, in that 32-hex form, such as `UUID(value).hex` in Python or `replace(id::text, '-', '')` in SQL (a plain cast to text, `str(UUID)` or `uuid::text`, gives the hyphenated form): the worker finds a run by the id it wrote, and the check reports an id given back in another form. Each row it writes is one the worker writes, so a store that reads a run's `outcome` as a `RunOutcome`, as `WaitingSinceStore` below does, passes too. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
-
-### Reading what waits
-
-Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), and `outputs`, the graph's outputs by name once the run is complete and `None` before. Each `Waiting` carries the inputs of the call that asks, so `outcome` can be megabytes, and the worker writes it only when it may have changed: each time the run stops, each time it takes an answer while no worker holds it, at the first checkpoint of each resume call, and at a later checkpoint once another call has asked. Any other `update` leaves `outcome` out of `changes`, and the row must keep the one it has: write the columns `changes` has, and never `NULL` for one it doesn't have. `check_run_store` and `check_run_writes` check that. How far a run is changes with every call, so it isn't in `outcome`: `RunView.of_row(row).progress` gives it, from [a row you read](#reading-a-run-from-your-table). `state` is the worker's own, and can change in any release.
-
-Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. It notes each call once, the first time an outcome lists it, and never deletes a note. A call that was answered never asks again in its run, so its note is never needed again. A waiting id ends in `~` and a hash of the call, which a deploy that changes the node's code changes. So the note is keyed by the call, the part before the `~`, and the question keeps waiting since the same time across the deploy. `overdue` reads the run's current `outcome` too, so an answered question, or one whose run ended, drops out on its own.
-
-```python
-import json
-import time
-
-from conductor_providers import RunOutcome
-
-
-class WaitingSinceStore(SqliteRunStore):
-    def __init__(self, path: str) -> None:
-        super().__init__(path)
-        with closing(self.connect()) as connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS waiting_since (run_id TEXT, call TEXT, since REAL, PRIMARY KEY (run_id, call))"
-            )
-
-    async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
-        written = await super().update(run_id, rev, changes, event)
-        if written and "outcome" in changes:  # each call is noted once, when an outcome first lists it
-            waiting = RunOutcome.model_validate_json(changes["outcome"]).waiting
-            calls = json.dumps([question.id.split("~")[0] for question in waiting])
-            await self.sql("INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), calls)
-        return written
-
-    async def overdue(self, seconds: float) -> list[tuple[str, str]]:
-        """The questions that wait now and started waiting more than `seconds` ago, as (run id, waiting id)."""
-        noted = {(run_id, call): since for run_id, call, since in await self.sql("SELECT * FROM waiting_since")}
-        found = []
-        for run_id, outcome in await self.sql("SELECT id, outcome FROM runs WHERE status = 'waiting'"):
-            for question in RunOutcome.model_validate_json(outcome).waiting:
-                since = noted.get((run_id, question.id.split("~")[0]))
-                if since is not None and since < time.time() - seconds:
-                    found.append((run_id, question.id))
-        return found
-```
-
 ## The smallest app
 
-With a store in hand, you need two more things: a worker, which does the real work, and the router, which puts routes in front of it.
+You need three things: a store, which keeps the runs, a worker, which does the real work, and the router, which puts routes in front of it.
 
 ```python
 from collections.abc import Callable
@@ -180,7 +25,7 @@ from threading import Event
 from typing import Annotated
 
 from conductor import NodeRegistry
-from conductor_providers import Worker
+from conductor_providers import SqliteRunStore, Worker
 from conductor_providers.fastapi import run_router
 from fastapi import Depends, FastAPI
 
@@ -215,6 +60,8 @@ worker = Worker(
 app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
 ```
+
+`SqliteRunStore` makes the file and its tables if they aren't there. Keep the file on a local disk, since SQLite can't share one over a network. The table `runs` has a column for each field of a `StoredRun`, so SQL of yours can read it, such as to list one user's runs, and delete old ones that aren't `running`.
 
 Start it with `uvicorn app:app`, and drive a run with `curl`:
 
@@ -327,6 +174,7 @@ A node that takes the run's context as its first parameter gets what your `conte
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
 ```python
+import sqlite3
 from contextlib import closing
 
 from conductor import Context
@@ -499,6 +347,163 @@ async def approve_in_a_test(store: SqliteRunStore, graph: GraphRecord, inputs: d
     return await resume_here(worker, "r1")  # complete
 ```
 
+## Writing a store
+
+Write a store of your own when your runs belong in your own database: on Postgres, in a table with columns of yours, or [written in your own transactions](#one-table-the-hosts-writes-in-its-own-transaction). On one machine with none of that, `SqliteRunStore` does the job. A store is a small class over your database.
+
+The worker keeps each run as one row of ten columns, a `StoredRun`. Your store does six things with rows: `create` one, `get` one, `update` one, list the `expired` ones, `add_event` and read the `events`.
+
+There is one rule that matters. `update(run_id, rev, changes)` writes only while the row is still at the `rev` it was given, and then moves `rev` on by one. That is what lets several workers share one run safely: of two writes made from the same read, the second loses.
+
+Your store only looks at four columns: `id`, `rev`, `owner` and `lease_until`. `owner` is a new id, 32 hex digits, each time a worker takes the run, so it names that take and not the worker. `status` and `metadata` are there for your own queries, such as a page of the runs that wait for one person. The rest is JSON the worker writes and reads. Keep it as text, or as `jsonb`: anything that reads back as the same JSON value.
+
+The ten columns are what conductor reads and writes, not a table it owns. They can be ten columns of a table of yours, beside columns of your own. `metadata` is written once, by `create`, and conductor only reads it after that. How you keep it is your business: a projection of typed columns of your own, such as a SELECT expression or a view, is fine, as long as `get` and `expired` give back the same JSON value `create` was given.
+
+Here is one on SQLite, for a table you make yourself. One on Postgres looks the same.
+
+```python
+import asyncio
+import dataclasses
+import sqlite3
+from contextlib import closing
+from typing import Any
+
+from conductor_providers import RunChanges, StoredRun
+
+#: A StoredRun's ten columns, by name, so a table may have columns of yours beside them
+COLUMNS = ", ".join(field.name for field in dataclasses.fields(StoredRun))
+
+
+class OwnRunStore:
+    def __init__(self, path: str) -> None:
+        self.path = path
+        with closing(self.connect()) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(
+                "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, graph TEXT, metadata TEXT, run TEXT, status TEXT,"
+                " state TEXT, outcome TEXT, rev INTEGER, owner TEXT, lease_until REAL);"  # a StoredRun's fields, in order
+                "CREATE TABLE IF NOT EXISTS events (run_id TEXT, seq INTEGER, body TEXT, PRIMARY KEY (run_id, seq));"
+            )
+
+    def connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=30, isolation_level=None)  # each statement commits
+
+    async def sql(self, statement: str, *args: Any) -> list[Any]:
+        """One statement, off the event loop."""
+
+        def execute() -> list[Any]:
+            with closing(self.connect()) as connection:
+                return connection.execute(statement, args).fetchall()
+
+        return await asyncio.to_thread(execute)
+
+    async def create(self, run: StoredRun) -> None:
+        await self.sql(f"INSERT INTO runs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", *dataclasses.astuple(run))
+
+    async def get(self, run_id: str) -> StoredRun | None:
+        found = await self.sql(f"SELECT {COLUMNS} FROM runs WHERE id = ?", run_id)
+        return StoredRun(*found[0]) if found else None
+
+    async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
+        assignments = "".join(f"{name} = ?, " for name in changes)
+
+        def write() -> bool:  # the row and its event in one transaction: both land, or neither does
+            with closing(self.connect()) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                changed = connection.execute(
+                    f"UPDATE runs SET {assignments}rev = rev + 1 WHERE id = ? AND rev = ?", (*changes.values(), run_id, rev)
+                ).rowcount
+                if changed and event is not None:
+                    connection.execute(
+                        "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?",
+                        (run_id, run_id, event),
+                    )
+                connection.execute("COMMIT")
+                return bool(changed)
+
+        return await asyncio.to_thread(write)
+
+    async def expired(self, now: float) -> list[StoredRun]:
+        return [StoredRun(*values) for values in await self.sql(f"SELECT {COLUMNS} FROM runs WHERE lease_until < ?", now)]
+
+    async def add_event(self, run_id: str, owner: str, body: str) -> bool:
+        added = await self.sql(  # numbered after what is there, and only while `owner` holds the run
+            "INSERT INTO events SELECT ?, COALESCE((SELECT MAX(seq) + 1 FROM events WHERE run_id = ?), 0), ?"
+            " WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND owner = ?) RETURNING seq",
+            run_id, run_id, body, run_id, owner,
+        )
+        return bool(added)
+
+    async def events(self, run_id: str, after: int) -> list[tuple[int, str]]:
+        found = await self.sql("SELECT seq, body FROM events WHERE run_id = ? AND seq > ? ORDER BY seq", run_id, after)
+        return [(seq, body) for seq, body in found]
+```
+
+A store raises only when the database fails, since the worker takes an exception for an outage. It never deletes a run whose `status` is `running`. Deleting old runs is up to you.
+
+Each method is one statement, at READ COMMITTED, or your database's default where it has none, as SQLite's; an `update` with an event is one transaction. No stronger isolation is needed: the `rev` compare-and-set makes every `update` correct, and `add_event` is made correct by its owner check, inside its one statement. Under SERIALIZABLE, two workers racing for one run don't get a `False` for the loser: the database refuses one with a serialization error, which reaches the worker as `StoreFailedError`, and the run waits for its lease to run out. So never run the worker's store connection inside a SERIALIZABLE transaction of yours.
+
+A serving worker calls your store from several tasks at once, so the store must take calls at once: through a pool of connections, or one connection behind a lock. `check_run_store` can't see your isolation level, but it sends updates at one `rev`, and events, at once, and reports any call that raises. So run it on a store as you serve with it. A store on one connection inside a savepoint that never commits suits [`resume_here`](#your-own-routes), but not `check_run_store`.
+
+A run's `run` column can be megabytes. Once a run is `complete`, `cancelled` or `declined` (`RUN_ENDED_FOR_GOOD`), nothing resumes it, and you may move its `run` text to other storage, such as object storage. `get` must still give it back: `worker.again` and `create(..., previous=)` load it, and fail with `saved_run_unreadable` when `get` gives anything else. A reader of `outcome`, such as `worker.read` and every view the routes answer with, never needs `run`. Keep `run` in place for a run that may still be answered or resumed.
+
+`update` can carry one event, which it appends in the same transaction, only when the row is written. That is how a run's `run_end` lands with the row that says how the run stopped: both, or neither. Number it as `add_event` does, and don't check the owner for it, since the `rev` already decides which writer wins. `check_run_store` tests both halves. A store whose `update` has no `event` parameter is refused with a `TypeError` when the worker is made.
+
+Test your store with one line, on an empty database of the test's own. `check_run_store` gives one plain message per fault it finds, such as `"update: wrote at rev 1 while the run was at rev 2; write only while the run is at the rev given"`.
+
+```python
+from pathlib import Path
+
+from conductor_providers.testing import check_run_store
+
+
+async def test_run_store(tmp_path: Path) -> None:
+    assert await check_run_store(OwnRunStore(str(tmp_path / "check.db"))) == []
+```
+
+The check creates its runs with the metadata `{"user": "Zoë"}`, under ids the worker would give them: a random UUID as 32 hex digits, such as `"9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b"`, which a UUID column takes as well as a text one. A store keyed by a UUID column must give each id back as it was written, in that 32-hex form, such as `UUID(value).hex` in Python or `replace(id::text, '-', '')` in SQL (a plain cast to text, `str(UUID)` or `uuid::text`, gives the hyphenated form): the worker finds a run by the id it wrote, and the check reports an id given back in another form. Each row it writes is one the worker writes, so a store that reads a run's `outcome` as a `RunOutcome`, as `WaitingSinceStore` below does, passes too. If your store keeps metadata in columns of its own, give it metadata it can keep, as you would give `worker.create`: `check_run_store(store, metadata=Member(user="anna", team="a"))`.
+
+### Reading what waits
+
+Of the JSON columns, your store may read one: `outcome`. Read it with `RunOutcome.model_validate_json(changes["outcome"])`. It has `waiting`, the questions that wait for a person (each a `Waiting`, with the `id` to answer it by), and `outputs`, the graph's outputs by name once the run is complete and `None` before. Each `Waiting` carries the inputs of the call that asks, so `outcome` can be megabytes, and the worker writes it only when it may have changed: each time the run stops, each time it takes an answer while no worker holds it, at the first checkpoint of each resume call, and at a later checkpoint once another call has asked. Any other `update` leaves `outcome` out of `changes`, and the row must keep the one it has: write the columns `changes` has, and never `NULL` for one it doesn't have. `check_run_store` and `check_run_writes` check that. How far a run is changes with every call, so it isn't in `outcome`: `RunView.of_row(row).progress` gives it, from [a row you read](#reading-a-run-from-your-table). `state` is the worker's own, and can change in any release.
+
+Here the store notes when each question started waiting, so you can hold a question to a limit on how long it may wait. It notes each call once, the first time an outcome lists it, and never deletes a note. A call that was answered never asks again in its run, so its note is never needed again. A waiting id ends in `~` and a hash of the call, which a deploy that changes the node's code changes. So the note is keyed by the call, the part before the `~`, and the question keeps waiting since the same time across the deploy. `overdue` reads the run's current `outcome` too, so an answered question, or one whose run ended, drops out on its own.
+
+```python
+import json
+import time
+
+from conductor_providers import RunOutcome
+
+
+class WaitingSinceStore(OwnRunStore):
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        with closing(self.connect()) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS waiting_since (run_id TEXT, call TEXT, since REAL, PRIMARY KEY (run_id, call))"
+            )
+
+    async def update(self, run_id: str, rev: int, changes: RunChanges, event: str | None = None) -> bool:
+        written = await super().update(run_id, rev, changes, event)
+        if written and "outcome" in changes:  # each call is noted once, when an outcome first lists it
+            waiting = RunOutcome.model_validate_json(changes["outcome"]).waiting
+            calls = json.dumps([question.id.split("~")[0] for question in waiting])
+            await self.sql("INSERT OR IGNORE INTO waiting_since SELECT ?, value, ? FROM json_each(?)", run_id, time.time(), calls)
+        return written
+
+    async def overdue(self, seconds: float) -> list[tuple[str, str]]:
+        """The questions that wait now and started waiting more than `seconds` ago, as (run id, waiting id)."""
+        noted = {(run_id, call): since for run_id, call, since in await self.sql("SELECT * FROM waiting_since")}
+        found = []
+        for run_id, outcome in await self.sql("SELECT id, outcome FROM runs WHERE status = 'waiting'"):
+            for question in RunOutcome.model_validate_json(outcome).waiting:
+                since = noted.get((run_id, question.id.split("~")[0]))
+                if since is not None and since < time.time() - seconds:
+                    found.append((run_id, question.id))
+        return found
+```
+
 ## One table: the host's writes in its own transaction
 
 Conductor owns ten columns, not a table. Your runs can live in a table of your own, with typed columns of yours beside the ten, such as who asked for a run and how urgent it is. Then a run is one row you can query, join and index like any other.
@@ -511,7 +516,7 @@ Two kinds of write reach that row:
 Here the store keeps runs in a table that has two columns of yours, `requested_by` and `priority`, created before the store's own `CREATE TABLE IF NOT EXISTS`, which then does nothing:
 
 ```python
-class TicketStore(SqliteRunStore):
+class TicketStore(OwnRunStore):
     def __init__(self, path: str) -> None:
         with closing(sqlite3.connect(path)) as connection:  # your table: your columns beside conductor's ten
             connection.execute(
