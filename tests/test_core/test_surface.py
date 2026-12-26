@@ -644,7 +644,10 @@ def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_s
         event.loc[0]: event for event in _streamed_events() if isinstance(event, NodeComplete)
     }
 
-    assert _strict(by_node["f"].model_dump_json()) == {
+    completed = by_node["f"].model_copy(update={"at": None, "seconds": 1.5})
+    assert _strict(completed.model_dump_json()) == {
+        "at": None,
+        "seconds": 1.5,
         "type": "node_complete",
         "loc": ["f"],
         "count": {
@@ -677,9 +680,9 @@ def test_an_event_that_hands_over_the_run_equals_one_with_the_same_record_and_no
     checkpoint = next(event for event in streamed if isinstance(event, RunCheckpoint))
 
     assert checkpoint.run.status == "running" and streamed[-1].run.status == "complete"
-    assert checkpoint == RunCheckpoint()
-    assert streamed[-1] == RunEnd(status="complete")
-    assert len({streamed[-1], RunEnd(status="complete")}) == 1
+    assert checkpoint == RunCheckpoint(at=checkpoint.at)
+    by_hand = RunEnd(at=streamed[-1].at, status="complete")
+    assert streamed[-1] == by_hand and len({streamed[-1], by_hand}) == 1
 
 
 def test_every_streamed_event_equals_mock_any():

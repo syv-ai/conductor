@@ -932,8 +932,8 @@ def fetch(line: str) -> str:
 
 async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
     if event.type in ("node_retry", "run_end"):
-        print(event.model_dump(mode="json", exclude={"cause": {"msg", "ctx"}}))</pre>
-      <p class="small">The <code>exclude</code> leaves out each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
+        print(event.model_dump(mode="json", exclude={"at": True, "cause": {"msg", "ctx"}}))</pre>
+      <p class="small">The <code>exclude</code> leaves out when each event happened, and each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
 <pre class="out">{'loc': ['fetch'], 'type': 'node_retry', 'attempt': 1, 'retries': 2, 'delay': 0.01, 'cause': {'type': 'external_failed', 'loc': ['fetch', 0]}}
 {'loc': ['fetch'], 'type': 'node_retry', 'attempt': 2, 'retries': 2, 'delay': 0.02, 'cause': {'type': 'external_failed', 'loc': ['fetch', 0]}}
 {'type': 'run_end', 'status': 'complete', 'cause': None}</pre>
@@ -1091,9 +1091,10 @@ graph = chain(lines, shout, join)
 </script>
 <pre data-lang="py">async def follow():
     async for event in graph.with_inputs({"text": "a\nb"}).stream():
-        print(event.model_dump(mode="json"))
+        print(event.model_dump(mode="json", exclude={"at", "seconds"}))
 
 asyncio.run(follow())</pre>
+      <p class="small">The <code>exclude</code> leaves out the times, which differ from run to run: <code>at</code>, when each event happened, and the <code>seconds</code> of a <code>node_complete</code>, how long the node's calls took.</p>
 <pre class="out">{'type': 'run_start', 'waiting': []}
 {'loc': ['lines'], 'type': 'node_start'}
 {'loc': ['shout'], 'type': 'node_start'}

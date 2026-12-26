@@ -18,6 +18,7 @@ import sys
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
 from subprocess import Popen
@@ -295,13 +296,21 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
             served.open_the_gate()
             seen = await following
 
+            # each frame says when it happened, as text in UTC
+            assert all(
+                datetime.fromisoformat(frame["at"]).utcoffset() == timedelta(0) for frame in seen
+            )
             assert seen[0]["type"] == "run_start" and seen[-1] == {
+                "at": seen[-1]["at"],
                 "type": "run_end",
                 "status": "waiting",
                 "cause": None,
             }
             completed = next(frame for frame in seen if frame["type"] == "node_complete")
+            assert completed["seconds"] > 0
             assert completed == {
+                "at": completed["at"],
+                "seconds": completed["seconds"],
                 "type": "node_complete",
                 "loc": ["gate"],
                 "count": {

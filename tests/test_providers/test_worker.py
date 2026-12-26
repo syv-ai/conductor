@@ -3498,9 +3498,49 @@ async def test_a_resume_call_that_raised_outside_a_node_fails_the_run_with_a_cau
             (),
             {"error": "ConnectionError"},
         )
-        assert await store.stored_events(run_id) == [
-            {"type": "run_end", "status": "failed", "cause": failed.cause.model_dump(mode="json")}
-        ]
+        (end,) = await store.stored_events(run_id)
+        assert (end["type"], end["status"], end["cause"]) == (
+            "run_end",
+            "failed",
+            failed.cause.model_dump(mode="json"),
+        )
+
+
+async def test_a_runs_run_end_says_when_the_run_ended_however_long_its_write_takes() -> None:
+    """Another writer moves the row on just before the run's end is written, so the write is worked out twice. Both
+    have the time the call ended, not the time of the write."""
+
+    class LosesTheFirstEnd(MemoryStore):
+        """Moves the row's ``rev`` on under the first write that carries an event."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.ends: list[str] = []
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if event is not None:
+                self.ends.append(event)
+                if len(self.ends) == 1:
+                    assert await super().update(run_id, rev, {})
+            return await super().update(run_id, rev, changes, event)
+
+    registry, store = NodeRegistry(), LosesTheFirstEnd()
+
+    @registry.node("stamp", title="Stamp", description="For a test.")
+    def stamp(text: str) -> str:
+        return text
+
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(stamp), {"text": "a"})
+        await store.ended(run_id)
+
+    stored = await store.stored_events(run_id)
+    lost, landed = store.ends
+    assert lost == landed and json.loads(landed) == stored[-1]
+    assert all(event["at"] is not None for event in stored)
 
 
 class Tenant:
@@ -3535,9 +3575,12 @@ async def test_a_run_conductor_refuses_to_resume_fails_with_its_first_problem_an
             ("stamp", "tenant"),
         )
         assert failed.cause.ctx["needs"] == "Tenant"
-        assert await store.stored_events(run_id) == [
-            {"type": "run_end", "status": "failed", "cause": failed.cause.model_dump(mode="json")}
-        ]
+        (end,) = await store.stored_events(run_id)
+        assert (end["type"], end["status"], end["cause"]) == (
+            "run_end",
+            "failed",
+            failed.cause.model_dump(mode="json"),
+        )
         (logged,) = [
             record.getMessage() for record in caplog.records if run_id in record.getMessage()
         ]
@@ -3884,8 +3927,9 @@ async def test_a_value_a_node_emits_is_stored_and_followed_and_reads_back_typed_
     stored = await store.stored_events(run_id)
     (body,) = [body for body in followed if json.loads(body)["type"] == "node_emitted"]
     assert [event["type"] for event in stored] == [json.loads(body)["type"] for body in followed]
-    assert TypeAdapter(EventOf[PageRead]).validate_json(body) == NodeEmitted(
-        loc=("read",), call=("read",), event=PageRead(page=1)
+    read_back = TypeAdapter(EventOf[PageRead]).validate_json(body)
+    assert read_back == NodeEmitted(
+        at=read_back.at, loc=("read",), call=("read",), event=PageRead(page=1)
     )
 
 

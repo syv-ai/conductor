@@ -22,9 +22,9 @@ Take this example graph::
     NodeComplete(shout, count=CallCount(finished=3, waiting=0, skipped=0, none_input=0, known=3, total=3))
     NodeComplete(join, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1))
 
-The scheduler reports nine kinds of news: a call is about to be made, the next outcome is reused from the previous
-run, an outcome was recorded, a call emitted a value, a call will be retried, a call failed, a call is waited for, no
-call is ready, and the scheduler has ended.
+The scheduler reports ten kinds of news: a call is about to be made, the next outcome is reused from the previous
+run, an attempt at a call took some time, an outcome was recorded, a call emitted a value, a call will be retried, a
+call failed, a call is waited for, no call is ready, and the scheduler has ended.
 From those, ``NodeEvents`` makes:
 
 - ``NodeStart``, once per node. It comes before the node's first call, or with its first outcome that isn't
@@ -44,8 +44,8 @@ From those, ``NodeEvents`` makes:
 - ``NodeRetry``, passed on as the scheduler reports it, and ``NodeEmitted``, passed on as a
   call hands a value to ``emit``.
 
-Nothing here starts a thread. The only clock it reads is the one that spaces out ``NodeProgress`` and the checks for
-``NodeComplete`` while a call is waited for.
+Nothing here starts a thread. It reads two clocks: the computer's, for each event's ``at``, and a monotonic one that
+spaces out ``NodeProgress`` and the checks for ``NodeComplete`` while a call is waited for.
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ import operator
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from typing import Any, assert_never
 
 from conductor._internal.base import ItemIndexes, Loc, NodePath
@@ -98,6 +99,8 @@ class NodeEvents:
         checked_at: When they were last checked, by ``time.monotonic()``, or when this object was made.
         reused: How many outcomes each node took from the previous run, for ``NodeComplete.reused``. A subgraph
             node has the outcomes of the nodes inside it.
+        seconds: How long the calls of each node took in this call, for ``NodeComplete.seconds``. A subgraph node
+            has the time of the nodes inside it.
         progress_at: When each node last had ``NodeProgress``, by ``time.monotonic()``.
         progress_count: The count in each node's last ``NodeProgress``.
     """
@@ -139,6 +142,7 @@ class NodeEvents:
         self.changed = with_outcomes - complete_before
         self.checked_at = time.monotonic()
         self.reused: defaultdict[BlueprintNode, int] = defaultdict(int)
+        self.seconds: defaultdict[BlueprintNode, float] = defaultdict(float)
         self.progress_at: dict[BlueprintFunctionNode, float] = {}
         self.progress_count: dict[BlueprintFunctionNode, CallCount] = {}
 
@@ -148,7 +152,7 @@ class NodeEvents:
             if node.parent is not None:
                 self.call_starts(node.parent)
             self.started.add(node)
-            self.emit(NodeStart(loc=node.node_path))
+            self.emit(NodeStart(at=datetime.now(UTC), loc=node.node_path))
 
     def outcome_reused(self, node: BlueprintFunctionNode) -> None:
         """The next outcome recorded for ``node`` is reused from the previous run.
@@ -158,6 +162,16 @@ class NodeEvents:
         around: BlueprintNode | None = node
         while around is not None:
             self.reused[around] += 1
+            around = around.parent
+
+    def call_took(self, node: BlueprintFunctionNode, seconds: float) -> None:
+        """An attempt at a call of ``node`` ran for ``seconds``.
+
+        Adds them for the ``NodeComplete`` of ``node`` and of each subgraph node around it.
+        """
+        around: BlueprintNode | None = node
+        while around is not None:
+            self.seconds[around] += seconds
             around = around.parent
 
     def outcome_recorded(
@@ -182,6 +196,7 @@ class NodeEvents:
                 self.call_starts(node)
                 self.emit(
                     NodeWaiting(
+                        at=datetime.now(UTC),
                         loc=node.node_path,
                         waiting=waiting_of(node, item_indexes, outcome, self.outcomes),
                     )
@@ -200,6 +215,7 @@ class NodeEvents:
         """
         self.emit(
             NodeRetry(
+                at=datetime.now(UTC),
                 loc=node.node_path,
                 attempt=attempt,
                 retries=node.policy.retries,
@@ -222,7 +238,11 @@ class NodeEvents:
         ``call`` names the call, as a ``Problem`` does. Unlike the other methods, this one is called from whatever
         thread the call runs on. It reads none of this object's state, and the listener takes events from any thread.
         """
-        self.emit(emitted_as.model_construct(loc=node.node_path, call=call, event=event))
+        self.emit(
+            emitted_as.model_construct(
+                at=datetime.now(UTC), loc=node.node_path, call=call, event=event
+            )
+        )
 
     def call_failed(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed with ``cause``, and won't be retried.
@@ -230,7 +250,7 @@ class NodeEvents:
         The run then fails, or ends as the host asked if it had asked the run to stop by then. A run goes on after a
         call whose node's ``Policy`` says ``on_failure="skip"``.
         """
-        self.emit(NodeFailed(loc=node.node_path, cause=cause))
+        self.emit(NodeFailed(at=datetime.now(UTC), loc=node.node_path, cause=cause))
 
     def call_waited_for(
         self, calls_left: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
@@ -279,7 +299,7 @@ class NodeEvents:
             self.complete.add(node)
             if node.loops and node in self.progress_count:
                 self._progress(node, last=True)
-            self.emit(NodeComplete(loc=node.node_path, count=count, reused=self.reused[node]))
+            self._node_complete(node, count)
             self._complete_subgraphs_around(node, announce=True)
 
     def scheduler_ended(self) -> None:
@@ -307,7 +327,7 @@ class NodeEvents:
         count = call_count(self.outcomes, node)
         if self.progress_count.get(node) != count:
             self.progress_at[node], self.progress_count[node] = now, count
-            self.emit(NodeProgress(loc=node.node_path, count=count))
+            self.emit(NodeProgress(at=datetime.now(UTC), loc=node.node_path, count=count))
 
     def _complete_subgraphs_around(self, node: BlueprintNode, announce: bool) -> None:
         """Marks the subgraph node around ``node`` as complete, once every node inside it is.
@@ -323,11 +343,17 @@ class NodeEvents:
         ):
             self.complete.add(subgraph)
             if announce:
-                self.emit(
-                    NodeComplete(
-                        loc=subgraph.node_path,
-                        count=call_count(self.outcomes, subgraph),
-                        reused=self.reused[subgraph],
-                    )
-                )
+                self._node_complete(subgraph, call_count(self.outcomes, subgraph))
             subgraph = subgraph.parent
+
+    def _node_complete(self, node: BlueprintNode, count: CallCount) -> None:
+        """Sends the ``NodeComplete`` of ``node``, whose calls are counted in ``count``."""
+        self.emit(
+            NodeComplete(
+                at=datetime.now(UTC),
+                loc=node.node_path,
+                count=count,
+                reused=self.reused[node],
+                seconds=self.seconds[node],
+            )
+        )

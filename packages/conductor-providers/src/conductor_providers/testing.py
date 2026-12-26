@@ -39,6 +39,7 @@ import inspect
 import json
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from conductor import CallCount, Graph, NodeRegistry, Run, make_graph
@@ -97,25 +98,22 @@ def _echoing(text: str) -> Run[Any]:
 
 
 #: A ``run_start`` event, as a run's stream writes it.
-_RUN_START = RunStart(waiting=()).model_dump_json()
+_RUN_START = RunStart(at=datetime.now(UTC), waiting=()).model_dump_json()
 
 #: A ``run_end`` event of a run that completed, as a run's stream writes it.
-_RUN_END = RunEnd(status="complete").model_dump_json()
+_RUN_END = RunEnd(at=datetime.now(UTC), status="complete").model_dump_json()
 
 
 def _node_complete(node: str) -> str:
     """The ``node_complete`` event of ``node``'s one call, as a run's stream writes it."""
     count = CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1)
-    return NodeComplete(loc=(node,), count=count).model_dump_json()
+    return NodeComplete(
+        at=datetime.now(UTC), loc=(node,), count=count, seconds=0.25
+    ).model_dump_json()
 
 
 #: What the row of a check's run takes once a cancel ends it at once, as ``HostWrites.cancel`` writes one no worker holds.
 _CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None, "{}")
-
-#: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
-_CANCELLED_END = RunEnd(
-    status=_CANCELLED.state.status, cause=_CANCELLED.state.cause
-).model_dump_json()
 
 
 def _cancel(rev: int) -> RunWrite:
@@ -509,13 +507,14 @@ async def _an_update_with_an_event_writes_both_or_neither(
     ):
         return []  # the check of update reports it
     stop = _cancel(run.rev + 1)
+    assert stop.event is not None, "a write that stops a run carries its run_end"
     if not await guarded("update", store.update(run.id, stop.rev, stop.changes, stop.event)):
         return [
             "update: gave False for an update with an event at the run's rev; write the changes, append the event "
             "and give True while the run is at the rev given"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, _RUN_START), (1, _CANCELLED_END)]
+        [(0, _RUN_START), (1, stop.event)]
     ):
         return [
             "update: an update with an event, at the run's rev, did not append the event numbered after the run's "
@@ -709,13 +708,14 @@ async def _an_event_lands_with_its_write(
     if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):
         return []  # check_run_store reports it
     stop = _cancel(run.rev)
+    assert stop.event is not None, "a write that stops a run carries its run_end"
     if not await _applied(apply, run.id, stop):
         return [
             "apply: gave False for a write with an event at the run's rev; write the changes, insert the event and "
             "give True while the run is at the write's rev"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, _RUN_START), (1, _CANCELLED_END)]
+        [(0, _RUN_START), (1, stop.event)]
     ):
         return [
             "apply: a write with an event, at the run's rev, did not append the event numbered after the run's "
