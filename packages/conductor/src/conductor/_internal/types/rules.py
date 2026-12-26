@@ -313,9 +313,11 @@ def _guarded(number: Any) -> CoreSchema:
 
 
 def _date_or_none(value: Any) -> str | None:
-    """Returns ``None`` for a number written as text, and ``_A_DATE`` for any other value, for pydantic to check."""
-    # a date's own text has a dash after its year, as no number pydantic takes has, so few texts are tried as a number
-    if not isinstance(value, str | bytes) or value[4:5] in ("-", b"-"):
+    """Returns ``None`` for a number written as text, and ``_A_DATE`` for any other value, for pydantic to check.
+
+    ``float`` reads every text pydantic takes as a number, and no date's own text.
+    """
+    if not isinstance(value, str | bytes):
         return _A_DATE
     try:
         float(value)

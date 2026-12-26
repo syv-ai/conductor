@@ -326,7 +326,7 @@ class Attachment(BaseModel):
 **A number written as text is not a date.** Pydantic reads such a text as a count of seconds or milliseconds since 1970, so `"20260102"` would be 1970-08-23 for a `datetime`, and `"0"` 1970-01-01 for a `date`. Conductor refuses it with `number_is_not_a_date` in `ctx.errors`: "a number written as text is not a date". It is provisional.
 
 - It is refused wherever a value is checked by a type, at any depth: from a caller (`invalid_input`), as a constant or a default (`invalid_value`), in an answer (`invalid_answer`), from an edge whose output is `Any` (`invalid_edge_value`), in a table's rows and its own JSON, as a dict's key, and in a saved run (`saved_run_unreadable`).
-- A sign, a decimal point, an exponent and spaces make it no less a number: `"-5"`, `"1.5"`, `"5e3"` and `" 5"` are refused so too.
+- A sign, a decimal point, an exponent and spaces make it no less a number: `"-5"`, `"1.5"`, `"5e3"` and `" 5"` are refused so too. In a union with a number, the text is read as the number where the number's own check takes it: `"0"` for `date | int` from an `Any` output is `0`.
 - A date's own text is taken as before: `"2026-01-02"` for a `date`, and `"2026-01-02T03:04"`, `"2026-01-02 03:04:05"` or `"2026-01-02T03:04:05Z"` for a `datetime`. A `time` and a `timedelta` take no number written as text either, by pydantic's own check.
 - The fields of a host's own model or dataclass follow its own rules, so pydantic still reads `"0"` as a date there. A `pydantic.TypeAdapter` of a host's does too.
 - It is about text. A JSON number given for a date is refused in a run by pydantic's own strict check (`date_type`, `datetime_type`), but an edge from an output of type `Any` is lax, and reads the number `0` as 1970-01-01.

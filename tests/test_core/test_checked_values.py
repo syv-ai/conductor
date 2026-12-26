@@ -2384,7 +2384,12 @@ class Dated(TypedDict):
 Day = TypeAliasType("Day", datetime.date)
 
 #: Texts pydantic takes as a count of seconds or milliseconds since 1970, for a date or a datetime.
-NUMBERS_AS_TEXT = ["0", "20260102", "1767312000000", "-86400", "+5", "1.5", ".5", "5."]
+NUMBERS_AS_TEXT = [
+    *("0", "20260102", "1767312000000", "-86400", "+5", "1.5", ".5", "5.", " 5", "5 ", "    -5"),
+    *("5e3", "1E+5", "-1.e3", "1e-3", "12e-5"),
+    # a dash after four characters, as a date's year has
+    *("1.5e-3", "1.0E-5", "+.9e-9", "-12e-5", "123e-3"),
+]
 
 
 def _through_an_any_output(hint: Any, value: Any) -> Run[None]:
@@ -2454,8 +2459,10 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
         (dict[str, datetime.date], {"a": "0"}, []),
         (dict[datetime.date, int], {"0": 1}, []),
         (dict[Day, int], {"0": 1}, []),
+        (dict[datetime.datetime, int], {"1.5e-3": 1}, []),
         (Dated, {"day": "0"}, ["day"]),
         (Table[Dated], [{"day": "2026-01-02"}, {"day": "0"}], [1, "day"]),
+        (Table[Dated], [{"day": "1.0e-5"}], [0, "day"]),
         (
             Table[Dated],
             {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
@@ -2506,6 +2513,12 @@ def test_a_dates_own_text_is_taken_and_a_saved_run_of_it_reads_back(
     saved = run.to_json()
     assert Run.from_json(saved, graph).outputs == run.outputs
     assert Run.from_json(saved, graph).to_json() == saved
+
+
+def test_a_number_written_as_text_is_read_as_the_number_of_a_union_with_one():
+    assert _through_an_any_output(datetime.date | int, "0").outputs == {"result": "0"}
+    with pytest.raises(InvalidCallError):
+        _taken(datetime.date | int, "0")
 
 
 def test_a_saved_run_with_a_number_as_the_text_of_a_date_is_refused():
