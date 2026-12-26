@@ -292,6 +292,8 @@ While a worker resumes `max_runs` runs, neither its sweep nor any of its methods
 
 **What a follower sees.** A run's stored events are a sequence of streams, each opened by `run_start`, one per resume call. So after a takeover a node whose call was going on gets a second `node_start`, and the values that call emitted may come again. A reader that shows the calls going on starts afresh at each `run_start`. A write of yours can add a `run_end` with no `run_start` before it: a decline of a run that isn't running, or a cancel of a run no worker holds, with nothing queued.
 
+**When things happened.** Each stored event has `at`, the time it happened, such as `"2026-12-26T09:30:00.250000Z"`, by the clock of the process that made it. A `node_complete` has `seconds`, how long the node's calls took, added up without the waits between retries. It counts only the calls of its own resume call, so after a takeover, or after a person answered, the time spent before is missing. An event that 3.0 stored has neither key, and `TypeAdapter(Event)` reads both as `None`. Order events by their number, since the clocks of two workers may differ.
+
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
 **The upgrade from 3.0.** Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
@@ -587,7 +589,7 @@ Each method of `worker.writes` takes the action's arguments and, all but `create
 
 **Check access yourself.** `worker.writes` takes no `allows`: it works on the row you give it. So test the metadata of each row you read, as your `run_filter` does, before you write, and that of a `previous` run too.
 
-A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling the graph and writing its new run as JSON cost, a few milliseconds for a graph of ten nodes, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
+A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, but for the `at` in its `event`, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling the graph and writing its new run as JSON cost, a few milliseconds for a graph of ten nodes, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
 
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
 

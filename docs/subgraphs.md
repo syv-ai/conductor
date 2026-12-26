@@ -303,7 +303,7 @@ Everything that happens inside is reported with a `loc`. The `loc` starts with t
 - `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
-- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four.
+- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
 In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 

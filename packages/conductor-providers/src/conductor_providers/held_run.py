@@ -428,8 +428,8 @@ class HeldRun:
         written meanwhile is never written over. It is worked out under the lock, so no renewal lands between
         working it out and writing it. It runs on a thread, so other runs on this worker go on meanwhile. The call's
         ``run_end``, as ``RunState.ended_with`` keeps it, goes to ``GuardedStore.update``, which writes it with the
-        row in one ``update``, so it lands once, with the write that lands. Once the run stops, the store writes the
-        state's own instead: a decline queued meanwhile ends the run ``declined``, though the call's own ``run_end``
+        row in one ``update``, so it lands once, with the write that lands. When the run stops another way than the
+        call ended, the store writes the state's own instead: a decline queued meanwhile ends the run ``declined``, though the call's own ``run_end``
         said ``waiting``. A run another worker took is left as it is. A run that is to go on as the worker shuts
         down is handed back for another worker, and its call keeps no ``run_end``.
 

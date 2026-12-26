@@ -430,7 +430,7 @@ def test_an_emitted_value_reads_back_as_json_through_event_and_typed_through_eve
     typed = TypeAdapter(EventOf[ReadEvent]).validate_json(body)
 
     assert as_json == NodeEmitted(
-        loc=("read",), call=("read", 0), event={"type": "page_read", "page": 1}
+        at=sent.at, loc=("read",), call=("read", 0), event={"type": "page_read", "page": 1}
     )
     assert typed == sent and isinstance(typed, NodeEmitted) and typed.event == PageRead(page=1)
 

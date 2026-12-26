@@ -4,9 +4,9 @@ A host that keeps runs in a table of its own makes some writes to them in its ow
 own: it creates a run, answers or declines what waits in one, cancels one, or admits a held one. ``worker.writes``
 has a function for each. Each is plain, sync Python. It takes the action's arguments and, but for a new run, the row
 the host read, as a ``StoredRun``. It returns what to write: the ``StoredRun`` to insert, or a ``RunWrite`` to apply.
-It reads and writes nothing itself, and the same arguments always give the same write, so a transaction that is tried
-again just calls it again. The worker's own ``create``, ``answer``, ``decline``, ``cancel`` and ``admit`` call the same
-functions, so each rule is written once.
+It reads and writes nothing itself, and the same arguments always give the same write, but for when its ``run_end``
+was made (``at``). So a transaction that is tried again just calls it again. The worker's own ``create``, ``answer``,
+``decline``, ``cancel`` and ``admit`` call the same functions, so each rule is written once.
 
 With the worker's ``hold_runs``, each write that would start a run holds it instead: the run is ``running``, with no
 lease at all, so no worker takes it until the host admits it. That is how a host starts runs under limits of its own,

@@ -3004,9 +3004,8 @@ def test_a_stream_offers_checkpoints_and_resuming_the_last_one_repeats_only_the_
         saved, start = None, time.monotonic()
         async for event in graph.with_inputs({"n": list(range(400))}).stream(checkpoint_every=0.05):
             if event.type == "run_checkpoint":
-                assert event.run.status == "running" and event.model_dump(mode="json") == {
-                    "type": "run_checkpoint"
-                }
+                assert event.run.status == "running"
+                assert set(event.model_dump(mode="json")) == {"at", "type"}
                 saved = event.run.to_json()
             if time.monotonic() - start > 0.25 and saved is not None:
                 break  # the process dies here
