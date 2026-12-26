@@ -27,6 +27,7 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     NodeRegistry,
+    Run,
     RunProgress,
     check_limits,
 )
@@ -67,7 +68,7 @@ class Worker(Generic[M, X]):
     """Starts, answers, declines, resumes and cancels the runs kept in one store, on as many processes as share it.
 
     ``run_router`` is a thin layer of routes over one worker. With routes of your own, you call the worker as the
-    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it, ``answer``, ``decline``, ``resume`` or
+    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it or ``load`` it whole, ``answer``, ``decline``, ``resume`` or
     ``cancel`` it, follow its ``events``, or start a new run from it with ``again``. Each method that acts on a run
     takes its id, reads the run itself, and returns the run as it is after the call. When another call writes the run
     between this call's read and its write, the run is read again, and the call goes by what it is then.
@@ -239,6 +240,34 @@ class Worker(Generic[M, X]):
             StoreFailedError: A method of the host's store raised.
         """
         return RunView.of_row((await self._row(run_id, allows)).stored)
+
+    async def load(self, run_id: str, *, allows: Callable[[M], bool]) -> Run[X]:
+        """The run itself, as the store has it, for what its view leaves out: what each node gave, and every answer.
+
+        ``(await worker.load(run_id, allows=allows)).results`` shows what the nodes gave so far, whatever the run's
+        status, and ``.asked`` who was asked what and what they replied. The run is compiled on the nodes of its
+        metadata and read whole, which can be megabytes. ``read`` costs far less, so call that for a run's status, what
+        waits in it and its outputs.
+
+        It is a copy to read. While a worker resumes the run it is as of its last checkpoint, without the replies
+        queued since. Its ``status`` says what calls are left to it, so that of a run going on is ``ready`` or
+        ``waiting``: ``read`` says where the stored run is. To change the stored run, call the worker. A ``resume()`` of
+        the copy calls nodes, and stores nothing.
+
+        Args:
+            run_id: The run's id.
+            allows: The request's run filter.
+
+        Returns:
+            The run, a ``cancelled`` or ``declined`` one with its cause.
+
+        Raises:
+            InvalidCallError: No run has the id (``no_such_run``), or the run can't be loaded on its metadata's nodes,
+                with the problems of its graph or the ones ``Run.from_json`` gives.
+            StoreFailedError: A method of the host's store raised.
+        """
+        row = await self._row(run_id, allows)
+        return await self._settings.load(row, row.metadata)
 
     async def create(
         self,

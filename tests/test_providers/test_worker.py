@@ -749,6 +749,89 @@ async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_li
         gate.set()
 
 
+# -- loading a run --------------------------------------------------------------------------------
+
+
+async def test_load_gives_what_each_node_gave_for_a_run_in_any_state() -> None:
+    registry, store, gate = NodeRegistry(), MemoryStore(), ThreadEvent()
+
+    @registry.node("fetch", title="Fetch", description="For a test.")
+    def fetch(url: str) -> str:
+        return f"the page at {url}"
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(text: str) -> bool:
+        raise Ask("Go on?")
+
+    @registry.node("send", title="Send", description="For a test.", policy=Policy(concurrency=2))
+    def send(ok: bool, text: str) -> str:
+        gate.wait(5)
+        if text == "bad":
+            raise NodeError("There is no mail server.", code="no_server")
+        return "sent"
+
+    fetched = {"result": "the page at a"}
+    worker = _worker(store, registry, checkpoint_every=0)
+
+    async def loaded(run_id: str) -> tuple[Run, str]:
+        view = await worker.read(run_id, allows=EVERY_RUN)
+        return await worker.load(run_id, allows=EVERY_RUN), view.status
+
+    graph = make_graph(fetch, approve, send, inputs={"send": "send.text"})
+    async with worker.serving():
+        ids = {
+            name: await _started(worker, graph, {"url": "a", "send": name})
+            for name in ("sent", "bad", "declined", "cancelled")
+        }
+        for run_id in ids.values():
+            await store.ended(run_id)
+            run, status = await loaded(run_id)
+            assert (run.status, status, run.results["fetch"]) == ("waiting", "waiting", fetched)
+            asked = run.waiting[0].id
+        await worker.decline(ids["declined"], asked, reason="No", allows=EVERY_RUN)
+        await worker.cancel(ids["cancelled"], reason="Closed", allows=EVERY_RUN)
+        for name in ("sent", "bad"):
+            await worker.answer(ids[name], {asked: True}, allows=EVERY_RUN)
+        run, status = await loaded(ids["sent"])
+        assert (status, run.results["approve"]) == ("running", {"result": True})
+        gate.set()
+        for name, ends in (("sent", "complete"), ("bad", "failed")):
+            assert (await store.ended(ids[name])).status == ends
+
+    found = {name: await loaded(run_id) for name, run_id in ids.items()}
+    assert {name: run.results["fetch"] for name, (run, _) in found.items()} == dict.fromkeys(
+        ids, fetched
+    )
+    assert {name: (run.status, status) for name, (run, status) in found.items()} == {
+        "sent": ("complete", "complete"),
+        "bad": ("failed", "failed"),
+        "declined": ("declined", "declined"),
+        "cancelled": ("cancelled", "cancelled"),
+    }
+    assert found["sent"][0].results["send"] == {"result": "sent"}
+    reasons = [found[name][0].cause for name in ("declined", "cancelled")]
+    assert [cause and cause.ctx["reason"] for cause in reasons] == ["No", "Closed"]
+
+
+async def test_load_refuses_a_run_the_request_may_not_see_and_one_its_nodes_cant_read() -> None:
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, graph, inputs)
+        await store.ended(run_id)
+
+    for asked_for, by, allows, code in (
+        ("nothing", worker, EVERY_RUN, "no_such_run"),
+        (run_id, worker, lambda metadata: False, "no_such_run"),
+        (run_id, _worker(store, NodeRegistry()), EVERY_RUN, "unknown_node"),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            await by.load(asked_for, allows=allows)
+        assert {problem.type for problem in refused.value.problems} == {code}
+
+
 # -- a cancel -------------------------------------------------------------------------------------
 
 

@@ -471,6 +471,16 @@ async def print_events(run_id: str) -> None:
         print(number, body)
 ```
 
+A view has the graph's outputs, and only once the run is complete. To see what each node gave, also in a run that waits or failed, load the run itself. It is a `Run`, compiled on the nodes of its metadata, and as of the last checkpoint while a worker resumes it:
+
+```python
+async def steps(run_id: str) -> dict[str, dict[str, object]]:
+    run = await worker.load(run_id, allows=lambda metadata: True)
+    return run.results  # by node id, then by output name
+```
+
+It reads the whole run, which can be megabytes, so use `worker.read` for a run's status, what waits in it and its outputs. What you load is a copy: `run.resume()` on it calls nodes and stores nothing.
+
 Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to start or resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
 
 A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Write the run with `worker.writes` and your store, then call `resume_here(worker, run_id)` from `conductor_providers.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
