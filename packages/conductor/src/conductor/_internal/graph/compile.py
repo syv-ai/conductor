@@ -77,7 +77,6 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
     RequiredBranch,
-    Switch,
 )
 from .order import node_order
 from .type import Definitions, Graph
@@ -97,15 +96,14 @@ class _InputPlans:
         inputs: The compiled input of each input, by name.
         loops: The loops the node is in, outermost first. In the example, ``shout`` is in the loop over
             ``lines.result``.
-        required_branches: What the node needs to be called: the branches that must be taken upstream, and a
-            ``Switch`` for each node switched off it reads only from, and its own if it is switched off.
+        required_branches: The branches that must be taken upstream for the node to be called.
         bound: The type each type variable (like ``T``) of the node's inputs gets from the edges into the node.
             ``None`` for a node with no type variables, which is nearly every node.
     """
 
     inputs: dict[str, Input]
     loops: tuple[tuple[NodePath, str], ...]
-    required_branches: frozenset[RequiredBranch | Switch]
+    required_branches: frozenset[RequiredBranch]
     bound: Mapping[TypeVar, Any] | None
 
 
@@ -534,7 +532,7 @@ class Compiler:
             inputs[name] = MissingInput(inputs[name].port)
         loops, inputs, problems = node_loops(node_id, inputs)
         self.problems += problems
-        needs = required_branches(node_id, node_record.off, inputs, self.nodes)
+        needs = required_branches(inputs, self.nodes)
         return _InputPlans(inputs, loops, needs, bound)
 
     def _edge_input(self, node_id: str, port: Port, sources: list[Edge] | None) -> Input:

@@ -1,11 +1,13 @@
 """The branches a compiled node needs taken before it is called, and the edges that can't be wired together.
 
 A branch is an output of a function node whose default is ``SKIPPED``: a call either returns a value there or skips
-it. What reads only from a branch not taken isn't called. A node switched off in the record counts as one that needs
-a branch never taken (``Switch``). ``RequiredBranch`` and ``Switch`` are in ``node.py``.
+it. What reads only from a branch not taken isn't called. ``RequiredBranch`` is in ``node.py``.
 
 Several edges may lead into one input only when they are different branches of one node, so at most one of them
 has a value on a call.
+
+Compiling asks what a node needs. Whether an output may be skipped on a run is another question, which ``no_value.py``
+answers: a node that joins two of a node's three branches needs neither of them, and is skipped when the third is taken.
 
 Each function is given the nodes compiled so far, by id, and reads each upstream node's
 ``branches_required_for``.
@@ -19,7 +21,7 @@ from conductor._internal.base import place_text
 from conductor._internal.problem import Problem, compile_problems
 
 from .input import CollectingInput, Edge, Input, inside_a_subgraph_node
-from .node import CompiledNode, RequiredBranch, Switch
+from .node import CompiledNode, RequiredBranch
 
 
 def conflicting_edges(
@@ -82,23 +84,19 @@ def conflicting_edges(
 
 
 def required_branches(
-    node_id: str, off: bool, inputs: Mapping[str, Input], nodes: Mapping[str, CompiledNode]
-) -> frozenset[RequiredBranch | Switch]:
-    """Returns what a node with these ``inputs`` needs to be called.
+    inputs: Mapping[str, Input], nodes: Mapping[str, CompiledNode]
+) -> frozenset[RequiredBranch]:
+    """Returns the branches a node with these ``inputs`` needs to be called.
 
     For each input, those are the branches that every edge into it needs. A collecting input needs only the
     branches taken outside the loop it collects. A branch taken per item inside the loop just leaves items out of
     the list. The node is still called.
 
-    A node the record switches off (``off``) also needs its own ``Switch``.
-
     Args:
-        node_id: The node.
-        off: Whether the record switches the node off.
         inputs: The compiled input of each input of the node, by name.
         nodes: The nodes compiled so far, by id: every node an edge into ``inputs`` comes from.
     """
-    needed: set[RequiredBranch | Switch] = {Switch((node_id,))} if off else set()
+    needed: set[RequiredBranch] = set()
     for node_input in inputs.values():
         if not node_input.sources:
             continue
@@ -110,30 +108,19 @@ def required_branches(
     return frozenset(needed)
 
 
-def _required_for(
-    edge: Edge, nodes: Mapping[str, CompiledNode]
-) -> frozenset[RequiredBranch | Switch]:
+def _required_for(edge: Edge, nodes: Mapping[str, CompiledNode]) -> frozenset[RequiredBranch]:
     """Returns the branches that must be taken for the output ``edge`` reads to have a value."""
     return nodes[edge.wired_to.node].branches_required_for(edge.wired_to.output)
 
 
-def _drawn_here(branches: frozenset[RequiredBranch | Switch]) -> frozenset[RequiredBranch | Switch]:
+def _drawn_here(branches: frozenset[RequiredBranch]) -> frozenset[RequiredBranch]:
     """Returns the branches of nodes drawn in the graph being compiled, leaving out those inside subgraph nodes."""
     return frozenset(branch for branch in branches if not inside_a_subgraph_node(branch.node))
 
 
-def _never_together(
-    a: frozenset[RequiredBranch | Switch], b: frozenset[RequiredBranch | Switch]
-) -> bool:
+def _never_together(a: frozenset[RequiredBranch], b: frozenset[RequiredBranch]) -> bool:
     """Whether two sets of required branches can never both be taken.
 
-    That's so when ``a`` needs one branch of a node and ``b`` a different branch of the same node. A ``Switch`` is
-    no branch, so only the branches are compared.
+    That's so when ``a`` needs one branch of a node and ``b`` a different branch of the same node.
     """
-    return any(
-        x.node == y.node and x.output != y.output
-        for x in a
-        if isinstance(x, RequiredBranch)
-        for y in b
-        if isinstance(y, RequiredBranch)
-    )
+    return any(x.node == y.node and x.output != y.output for x in a for y in b)

@@ -1,8 +1,9 @@
-"""Tests that ``graph.outputs`` says which outputs of a complete run may be ``None``.
+"""Tests that ``graph.outputs`` says which outputs of a complete run may be ``None`` or skipped.
 
 A node isn't called when an input whose type doesn't take ``None`` gets it, and its outputs are then ``None``. So an
 output typed ``int`` may be ``None`` on a run, because of a node upstream. ``graph.outputs`` describes such an output
-as one typed ``int | None``.
+as one typed ``int | None``. An output may also be missing because a run took another branch, and is described as one
+that may be skipped.
 
 The sample nodes return ``None`` for 0: ``find`` in place of a number, ``find-list`` in place of a list, and so on.
 ``double`` takes an ``int``, so it isn't called for a ``None``. Most tests compile a graph, look at a description, and
@@ -100,6 +101,20 @@ def row(n: int) -> Row:
 @_node("route")
 def route(n: int) -> Way:
     return Way(odd=n, seen=n) if n % 2 else Way(even=n, seen=n)
+
+
+@dataclass
+class Third:
+    low: int = SKIPPED
+    middle: int = SKIPPED
+    high: int = SKIPPED
+
+
+@_node("thirds")
+def thirds(n: int) -> Third:
+    if n % 3 == 0:
+        return Third(low=n)
+    return Third(middle=n) if n % 3 == 1 else Third(high=n)
 
 
 @_node("numbers")
@@ -207,6 +222,9 @@ EVEN_AND_ODD: dict[str, dict[str, str | list[str]]] = {
     "r: route": {"n": "f.result"},
 }
 ITEMS: dict[str, dict[str, str | list[str]]] = {"l: numbers": {"n": "x"}}
+THIRDS: dict[str, dict[str, str | list[str]]] = {"r: thirds": {"n": "x"}}
+#: ``high`` of the first node goes on to the two branches of a second.
+TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "r.high"}}
 
 
 @pytest.mark.parametrize(
@@ -260,6 +278,48 @@ ITEMS: dict[str, dict[str, str | list[str]]] = {"l: numbers": {"n": "x"}}
         pytest.param(
             {"r: route": {"n": "x"}, "f: find": {"n": "r.even"}, "d: double": {"n": "f.result"}},
             "d.result", SKIPPED_OR_NONE, 1, None, id="a-skip-wins",
+        ),
+        pytest.param(
+            {**THIRDS, "m: double": {"n": ["r.low", "r.middle", "r.high"]}},
+            "m.result", NEVER, 2, 4, id="every-branch-joined",
+        ),
+        pytest.param(
+            {**THIRDS, "m: double": {"n": ["r.low", "r.middle"]}},
+            "m.result", MAY_BE_SKIPPED, 2, None, id="two-of-three-branches-joined",
+        ),
+        pytest.param(
+            {**THIRDS, "m: double": {"n": ["r.low", "r.middle"]}, "d: double": {"n": "m.result"}},
+            "d.result", MAY_BE_SKIPPED, 2, None, id="after-two-of-three",
+        ),
+        pytest.param(
+            {**TREE, "m: double": {"n": ["r.low", "r.middle", "again.even", "again.odd"]}},
+            "m.result", NEVER, 2, 4, id="branches-of-branches-joined",
+        ),
+        pytest.param(
+            {**TREE, "m: double": {"n": ["r.low", "r.middle", "again.odd"]}},
+            "m.result", MAY_BE_SKIPPED, 2, None, id="one-branch-of-a-branch-left-open",
+        ),
+        pytest.param(
+            {**TREE, "j: double": {"n": ["again.even", "again.odd"]},
+             "m: double": {"n": ["r.low", "r.middle", "j.result"]}},
+            "m.result", NEVER, 2, 8, id="joined-in-two-steps",
+        ),
+        pytest.param(
+            {**TREE, "o: double": {"n": "again.odd"}, "m: double": {"n": ["r.low", "r.middle", "o.result"]}},
+            "m.result", MAY_BE_SKIPPED, 2, None, id="skipped-on-the-way-to-the-join",
+        ),
+        pytest.param(
+            {**ITEMS, "r: thirds": {"n": "l.result"}, "m: double": {"n": ["r.low", "r.middle"]}},
+            "m.result", MAY_BE_SKIPPED, 3, [0, 2, None], id="two-of-three-per-item",
+        ),
+        pytest.param(
+            {**ITEMS, "r: thirds": {"n": "l.result"}, "t: total": {"values": ["r.low", "r.middle"]}},
+            "t.result", NEVER, 3, 1, id="collecting-two-of-three",
+        ),
+        pytest.param(
+            {**THIRDS, "m: double": {"n": ["r.low", "r.middle"]}, "l: numbers": {"n": "n"},
+             "a: add": {"n": "l.result", "m": "m.result"}, "t: total": {"values": "a.result"}},
+            "t.result", MAY_BE_SKIPPED, 2, None, id="collecting-what-two-of-three-give-every-item",
         ),
         pytest.param(ITEMS, "l.result", NEVER, 0, [], id="a-list"),
         pytest.param({"l: gaps": {"n": "x"}}, "l.result", ITEMS_MAY_BE_NONE, 2, [None, 1], id="a-list-of-maybes"),
@@ -389,6 +449,9 @@ _add_subgraph("two-ways", compile_wired(
 _add_subgraph("doubled-list", compile_wired(
     {"l: find-list": {"n": "n"}, "a: add": {"n": "l.result", "m": "m"}}, "a.result"
 ))  # fmt: skip
+_add_subgraph("two-of-three", compile_wired(
+    {"r: thirds": {"n": "n"}, "m: double": {"n": ["r.low", "r.middle"]}}, "m.result"
+))  # fmt: skip
 _add_subgraph("around", compile_wired({"in: doubled": {"n": "n"}}, "in.d_result"))
 
 
@@ -423,6 +486,26 @@ def test_only_what_reads_the_input_inside_may_be_none():
     assert said(graph.outputs["s_e_result"]) == MAY_BE_SKIPPED
     assert said(graph.outputs["s_o_result"]) == NEVER
     assert graph.run({"x": 0}).outputs == {"s_e_result": None, "s_o_result": 0}
+
+
+def test_an_output_of_a_subgraph_is_skipped_only_with_an_input_it_reads():
+    """``two-ways`` reads ``m`` for its second output alone, so a branch into ``n`` leaves that one be."""
+    graph = compile_wired(
+        {**THIRDS, "s: two-ways": {"n": "r.low", "m": "x"}}, "s.e_result", "s.o_result"
+    )
+    assert said(graph.outputs["s_e_result"]) == MAY_BE_SKIPPED
+    assert said(graph.outputs["s_o_result"]) == NEVER
+    assert graph.run({"x": 1}).outputs == {"s_e_result": None, "s_o_result": 2}
+
+
+def test_two_of_three_branches_joined_inside_a_subgraph_may_be_skipped():
+    """The way left open inside shows on the subgraph node, in its palette entry and in the graph around it."""
+    graph = compile_wired(
+        {"s: two-of-three": {"n": "x"}, "d: double": {"n": "s.m_result"}}, "d.result"
+    )
+    (port,) = graph.describe().nodes["s"].outputs
+    assert (said(port), said(graph.outputs["d_result"])) == (MAY_BE_SKIPPED, MAY_BE_SKIPPED)
+    assert graph.run({"x": 2}).outputs == {"d_result": None}
 
 
 def test_a_loop_inside_a_subgraph_says_whether_the_list_or_its_items_may_be_none():
@@ -486,6 +569,10 @@ def test_a_graph_with_a_problem_is_described_all_the_same():
     assert said(graph.outputs["result"]) == NEVER
 
 
+#: The branches of each node that has some.
+BRANCHES = (("even", "odd"), ("low", "middle", "high"))
+
+
 def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
     """Returns a graph of up to ten nodes wired at random, with every output a graph output. A node whose edges don't
     compile is left out."""
@@ -505,8 +592,13 @@ def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
         for port in ports[definition].inputs:
             source = chance.choice(places)
             field = chance.choice([".sure", ".maybe"]) if source in of_rows else ""
-            joined = [source, source.replace(".even", ".odd")]
-            given[port.name] = joined if source.endswith(".even") and not field else source + field
+            node_id, _, output = source.partition(".")
+            branches = next((names for names in BRANCHES if output in names), ())
+            if len(branches) > 1 and chance.random() < 0.6:
+                ways = chance.sample(branches, chance.randint(2, len(branches)))
+                given[port.name] = [f"{node_id}.{way}" for way in ways]
+            else:
+                given[port.name] = source + field
         added = {**wired, f"n{index}: {definition}": given}
         outputs = [f"n{index}.{port.name}" for port in ports[definition].outputs]
         try:
@@ -530,7 +622,8 @@ def _nones(value: Any, levels: int) -> Iterator[int]:
 
 @pytest.mark.parametrize("seed", range(40))
 def test_a_run_gives_only_what_the_outputs_say(seed: int):
-    """Whatever the graph, a run gives ``None`` only where the description says it may."""
+    """Whatever the graph, a run gives ``None`` only where the description says it may, and skips no output that is
+    ``required``."""
     chance = Random(seed)
     nodes = [node.id for node in REGISTRY.describe().nodes if not node.asks and node.id != "height"]
     graph = _random_graph(chance, nodes)

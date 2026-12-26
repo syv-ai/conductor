@@ -9,7 +9,10 @@ The rules are the ones a run follows (``RunOutcomes`` in ``run/outcomes.py``), a
 
 - An output may be ``None`` when its own type takes ``None``, or when its node may be left out because an input whose
   type doesn't take ``None`` may get it.
-- A branch of a node left out that way is skipped, not ``None``. So is what reads only the branches of that node.
+- A branch of a node left out that way is skipped, not ``None``. A branch may be skipped on any call too, since the
+  node may take another, and every output of a node switched off is. So is what reads one of them.
+- An input that joins branches is skipped only when none of them is taken. So one that joins every branch of a node
+  always gets a value, and one that joins two of three may be skipped (``_joined``).
 - An input that collects a loop leaves out what is missing per item. It gets no list at all only when the list
   looped over may be ``None``, or when something outside the loop may leave out every item.
 
@@ -19,19 +22,20 @@ depth 1 the question is what one call of ``shout`` gives. At depth 0 it is what 
 A question about a node inside a subgraph may have the depth ``NOT_INSIDE``: no item is known, not even in the loops
 around the subgraph node, so only what the subgraph node's inputs get has an answer.
 
-A branch not taken is another matter. ``branches.py`` works those out when the graph is compiled, since compiling
-checks edges by them. Nothing here is worked out until a host asks for ``graph.outputs``.
+``branches.py`` has another question about branches, which compiling asks: which of them a node needs, so that two
+edges may share an input. Nothing here is worked out until a host asks for ``graph.outputs``.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Literal, NamedTuple, assert_never
 
 from conductor._internal.base import NodePath
 
 from .input import CollectingInput, ConstantInput, Edge, EdgeInput, GraphInput, Input, MissingInput
-from .node import CompiledNode, CompiledSubgraphNode
+from .node import CompiledNode, CompiledSubgraphNode, RequiredBranch
 
 #: The depth of a question about a node inside a subgraph, asked from outside the loops the subgraph node is in.
 NOT_INSIDE = -1
@@ -48,17 +52,18 @@ class GraphInputGets(NamedTuple):
     gets: Literal["none", "skipped"]
 
 
-#: Why there may be no value somewhere. ``"type"`` is an output upstream, or the place itself, whose type takes ``None``.
-Reason = GraphInputGets | Literal["type"]
+#: Why there may be no value somewhere: a branch may not be taken, a graph input may get none, or ``"inside"``, anything
+#: else in the graph, such as an output whose type takes ``None`` or a node switched off. Only the first two are named,
+#: since a join asks which branches are left out, and a subgraph node what its inputs get.
+Reason = RequiredBranch | GraphInputGets | Literal["inside"]
 
 
 class NoValue(NamedTuple):
-    """Why a place in a graph may have no value. A place with no reasons always has one, but for a branch not taken.
+    """Why a place in a graph may have no value. A place with no reasons always has one.
 
     Attributes:
         none: The reasons it may be ``None``.
-        skipped: The reasons it may be skipped because of a ``None``: a node that takes a branch is left out, so it
-            takes none.
+        skipped: The reasons it may be skipped.
     """
 
     none: frozenset[Reason] = frozenset()
@@ -72,20 +77,24 @@ class NoValue(NamedTuple):
         )
 
     def with_inputs(self, inputs: Mapping[str, NoValue]) -> NoValue:
-        """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get."""
+        """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get.
+
+        A branch inside is just ``"inside"`` there, since no edge of that graph can join it with the others.
+        """
 
         def from_outside(reasons: frozenset[Reason]) -> frozenset[Reason]:
             return _union(
-                frozenset([reason])
-                if isinstance(reason, str)
-                else getattr(inputs[reason.name], reason.gets)
+                getattr(inputs[reason.name], reason.gets)
+                if isinstance(reason, GraphInputGets)
+                else _INSIDE
                 for reason in reasons
             )
 
         return NoValue(from_outside(self.none), from_outside(self.skipped))
 
 
-_TAKES_NONE = NoValue(none=frozenset(["type"]))
+_INSIDE: frozenset[Reason] = frozenset(["inside"])
+_TAKES_NONE = NoValue(none=_INSIDE)
 
 
 class NoValues:
@@ -141,18 +150,26 @@ class NoValues:
             depth: In how many of the loops around the node the item is known. More than there are is all of them.
         """
         node = self._nodes[path[0]]
+        if node.off:
+            return NoValue(skipped=_INSIDE)
         around = min(depth, len(node.loops))
         if isinstance(node, CompiledSubgraphNode):
             inside = depth - len(node.loops) if around == len(node.loops) else NOT_INSIDE
             found = self._inside[node.id].output(path[1:], output, inside)
             return found.with_inputs(self._inputs[node.id, around])
         port, call = node.outputs[output], self._calls[node.id, around]
-        # a type says what one call returns, so nothing about every item of a loop
-        may_return_none = around == len(node.loops) and port.whole.optional
-        own = _TAKES_NONE.none if may_return_none else frozenset[Reason]()
-        if port.is_branch:
-            return NoValue(own, call.skipped | call.none)
-        return NoValue(call.none | own, call.skipped)
+        # a node decides what it returns, and which branch it takes, per call, and never for every item of a loop
+        returned = (
+            _INSIDE if around == len(node.loops) and port.whole.optional else frozenset[Reason]()
+        )
+        if not port.is_branch:
+            return NoValue(call.none | returned, call.skipped)
+        not_taken = (
+            frozenset([RequiredBranch(path, output, around)])
+            if around == len(node.loops)
+            else frozenset[Reason]()
+        )
+        return NoValue(returned, call.skipped | call.none | not_taken)
 
     def _input(self, node_input: Input, depth: int) -> NoValue:
         """Returns why an input may get no value for one call, when the item is known in ``depth`` loops."""
@@ -162,9 +179,11 @@ class NoValues:
             case GraphInput(name=name):
                 return self._graph_inputs.get(name, NoValue())
             case EdgeInput(sources=edges):
-                return _any_of(self._edge(edge, depth) for edge in edges)
+                return self._joined([self._edge(edge, depth) for edge in edges])
             case CollectingInput(port=port, series=series, loops=loops, sources=edges):
-                every_item = _any_of(self._edge(edge, min(depth, len(loops))) for edge in edges)
+                every_item = self._joined(
+                    [self._edge(edge, min(depth, len(loops))) for edge in edges]
+                )
                 # further out, the run asks only what every item gets
                 collected = self.output(*series, depth) if depth >= len(loops) else NoValue()
                 none = collected.none if port.keeps_none_items else collected.none | every_item.none
@@ -182,13 +201,60 @@ class NoValues:
         value = self.output(edge.node, edge.output, depth)
         if edge.per_item or depth < own_depth or wired_to.field is None:
             return value
-        return _any_of([value, _TAKES_NONE]) if edge.type.optional else value
+        return NoValue(value.none | _INSIDE, value.skipped) if edge.type.optional else value
 
+    def _joined(self, edges: list[NoValue]) -> NoValue:
+        """Returns why an input may get no value from ``edges``, which come from different branches.
 
-def _any_of(places: Iterable[NoValue]) -> NoValue:
-    """Returns the reasons of every one of ``places``."""
-    none, skipped = zip(*places, strict=True)
-    return NoValue(_union(none), _union(skipped))
+        On one call, the other edges are skipped when an edge's branch is taken. So a reason that takes the value from
+        that edge then takes it from the input. A branch not taken is such a reason only when no other edge has a
+        value instead: when every edge needs it, or when the edges leave a way open that none of them is on.
+        """
+        if len(edges) == 1:
+            return edges[0]
+        # further out than the branches are taken, an edge with no reasons has a value for some item
+        if NoValue() in edges:
+            return NoValue()
+        ways = [
+            frozenset(reason for reason in edge.skipped if isinstance(reason, RequiredBranch))
+            for edge in edges
+        ]
+        needed_by_all = ways[0].intersection(*ways[1:])
+        left_open = not self._one_is_always_taken([way - needed_by_all for way in ways])
+        return NoValue(
+            _union(edge.none for edge in edges),
+            _union(edge.skipped - way for edge, way in zip(edges, ways, strict=True))
+            | needed_by_all
+            | (_INSIDE if left_open else frozenset()),
+        )
+
+    def _one_is_always_taken(self, ways: list[frozenset[RequiredBranch]]) -> bool:
+        """Whether every call goes one of ``ways``, each the branches that must be taken on it.
+
+        Say ``route`` has the branches ``a`` and ``b``, and ``again`` reads ``b`` and has ``c`` and ``d``. The ways
+        ``{a}``, ``{b, c}`` and ``{b, d}`` leave nothing open. Without the last, a call that takes ``b`` and ``d`` goes
+        none of them. It looks for a node every way needs a branch of, and asks the same of the ways on each of
+        that node's branches, until a way needs nothing more.
+        """
+        # no call takes two branches of one node
+        possible = [way for way in ways if len({branch.node for branch in way}) == len(way)]
+        to_ask = [possible]
+        while to_ask:
+            asked = to_ask.pop()
+            if frozenset() in asked:
+                continue
+            needing = Counter(branch.node for way in asked for branch in way)
+            node = next((node for node, count in needing.items() if count == len(asked)), None)
+            if node is None:
+                return False
+            by_branch: dict[str, list[frozenset[RequiredBranch]]] = {
+                name: [] for name, port in self._nodes[node[0]].outputs.items() if port.is_branch
+            }
+            for way in asked:
+                (taken,) = (branch for branch in way if branch.node == node)
+                by_branch[taken.output].append(way - {taken})
+            to_ask += by_branch.values()
+        return True
 
 
 def _union(reasons: Iterable[frozenset[Reason]]) -> frozenset[Reason]:

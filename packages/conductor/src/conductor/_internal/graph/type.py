@@ -186,8 +186,8 @@ class Graph[C]:
         Each is described as the output of the node behind it, under the graph output's name. In the example,
         ``result`` is ``join``'s ``result``, a ``str``.
 
-        An output that needs a branch may be skipped on a run, so it is described as one that may be skipped:
-        ``"required": false``, with no ``default``.
+        An output that some branch taken leaves out may be skipped on a run, so it is described as one that may be
+        skipped: ``"required": false``, with no ``default``.
 
         An output may be ``None`` on a run when its type takes ``None``, or when its node is left out because an
         input that doesn't take ``None`` may get it (``no_value.py``). It is described as an output of type
@@ -220,9 +220,7 @@ class Graph[C]:
                 for depth, place in enumerate((*edge.loops, (edge.node, edge.output)))
             ]
             is_series = bool(loops) or port.is_series
-            skipped = bool(node.branches_required_for(output)) or any(
-                place.skipped for place in (whole, *inside)
-            )
+            skipped = any(place.skipped for place in (whole, *inside))
             changed: dict[str, object] = {
                 "is_series": is_series,
                 "loops": loops,

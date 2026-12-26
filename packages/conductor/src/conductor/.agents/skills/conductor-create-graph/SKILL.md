@@ -73,7 +73,7 @@ A graph declares what it takes and returns, the way a function declares its para
 
 A graph input or output may also carry a `title`, a `description` and the host's `display` (`{"text": {"title": "Text to split"}}`, `{"result": {"node": "join", "output": "result", "title": "Joined"}}`). `graph.inputs`, `graph.outputs` and a subgraph node's ports show them, and a port without its own shows the node port's. They aren't in `graph.fingerprint`, so relabelling a port keeps saved runs.
 
-A graph output whose node may be left out, because an input that doesn't take `None` may get it, is described in `graph.outputs` as an `X | None` one: `null` in its `json_schema`, and `"required": false, "default": null`. In a list, `null` in the `json_schema` is an item, and `"default": null` the whole list. An output that may be skipped has `"required": false` and no `default`.
+A graph output whose node may be left out, because an input that doesn't take `None` may get it, is described in `graph.outputs` as an `X | None` one: `null` in its `json_schema`, and `"required": false, "default": null`. In a list, `null` in the `json_schema` is an item, and `"default": null` the whole list. An output that may be skipped has `"required": false` and no `default`, and so has one that joins some of a node's branches and not all.
 
 ## What an input gets
 
