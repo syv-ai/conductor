@@ -34,7 +34,7 @@ from conductor_providers.fastapi.bodies import (
 )
 from conductor_providers.fastapi.problems import (
     STATUS,
-    new_item_limit_while_running,
+    new_item_limit_not_taken,
     no_such_run,
     run_not_resumable,
 )
@@ -80,7 +80,7 @@ class RefusalRoute(APIRoute):
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
     ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``
-    and ``new_item_limit_while_running``, and 422 for every other code. A request FastAPI refuses, such as a
+    and ``new_item_limit_not_taken``, and 422 for every other code. A request FastAPI refuses, such as a
     header that isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused
     value in: a refusal never quotes what the request sent (``python -m conductor.about errors``).
 
@@ -241,7 +241,7 @@ def run_router(
     @router.post(
         "/runs/{run_id}/resume",
         status_code=202,
-        responses=_refusals(no_such_run, run_not_resumable, new_item_limit_while_running),
+        responses=_refusals(no_such_run, run_not_resumable, new_item_limit_not_taken),
     )
     async def resume_run(
         run_id: str,

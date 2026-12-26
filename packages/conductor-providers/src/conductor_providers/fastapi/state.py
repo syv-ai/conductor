@@ -398,7 +398,7 @@ class RunState(BaseModel):
         """This state once the run has stopped, given what was queued meanwhile, in the order it came.
 
         ``python -m conductor.about answers-and-declines`` has the queue's rules. A reply whose check raises
-        something other than a refusal (a fault in a host's type) is logged and refused as ``raised_outside_a_node``.
+        something other than a refusal is logged and refused as ``raised_outside_a_node``.
         So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is

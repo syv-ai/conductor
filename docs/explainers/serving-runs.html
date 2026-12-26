@@ -1264,7 +1264,7 @@ GET /runs/{id}, four of its keys:
 waiting ids: ['approve~60a01e27']
 GET as bo 404 [('no_such_run', {})]
 GET unknown id 404 [('no_such_run', {})]
-POST resume, new limit 409 [('run_not_resumable', {'status': 'waiting'})]
+POST resume, new limit 409 [('new_item_limit_not_taken', {'status': 'waiting'})]
 POST answers, wrong type 422 [('invalid_answer', {'waiting_id': 'approve~60a01e27', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]})]
 POST declines, stale id 422 [('answer_stale', {'waiting_id': 'approve~00000000', 'current': 'approve~60a01e27'})]
 POST declines 202 declined
@@ -1273,8 +1273,8 @@ GET after the decline declined answer_declined {'reason': 'Over budget'} waiting
 event types: ['run_start', 'node_start', 'node_waiting', 'run_end', 'run_end']
 responses of /runs/{run_id} ['200', '404', '422']
 responses of /runs/{run_id}/resume ['202', '404', '409', '422']
-SERVING_PROBLEMS: ['no_such_run', 'run_not_resumable', 'new_item_limit_while_running', 'raised_outside_a_node']
-STATUS: {'no_such_run': 404, 'run_not_resumable': 409, 'new_item_limit_while_running': 409}</pre>
+SERVING_PROBLEMS: ['no_such_run', 'run_not_resumable', 'new_item_limit_not_taken', 'raised_outside_a_node']
+STATUS: {'no_such_run': 404, 'run_not_resumable': 409, 'new_item_limit_not_taken': 409}</pre>
     </div>
   </div>
 </section>

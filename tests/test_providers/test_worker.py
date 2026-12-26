@@ -711,9 +711,9 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
 @pytest.mark.parametrize(
     ("status", "max_items", "refusal"),
     [
-        ("running", 5, ("new_item_limit_while_running", {})),
-        ("waiting", 5, ("run_not_resumable", {"status": "waiting"})),
-        ("complete", 5, ("run_not_resumable", {"status": "complete"})),
+        ("running", 5, ("new_item_limit_not_taken", {"status": "running"})),
+        ("waiting", 5, ("new_item_limit_not_taken", {"status": "waiting"})),
+        ("complete", 5, ("new_item_limit_not_taken", {"status": "complete"})),
     ],
 )
 async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_limit(
