@@ -1125,7 +1125,7 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=), o
 - A problem never quotes a value a graph carries: a graph input or its default, a constant, an output, an answer or a value in a saved run. Where a fault is inside one, its `loc` and message say where by list indexes, declared fields and positions, never by the value's own dict keys: a record's fault inside a constant stops at `constant`. A port name, a hook's included, is what a developer wrote, even when the hook builds it from a constant, so a problem may name it.
 - A problem never quotes an exception's text either. A node's or a hook's exception other than a `NodeError` goes to `logging.getLogger("conductor")` with its traceback, and only its class name reaches `ctx.error`. That holds for a failed call (`execution_failed`), a hook that raises (`compute_hook_raised`), an argument a question can't write as JSON (`question_unwritable`) and an `Upgrade`'s rewrite that raises in `registry.upgrade` (`cannot_move_to_version_raised`, while a rewrite's `NodeError` is `cannot_move_to_version_rewrite_failed`), which `check_registry` reports as `upgrade_broken`.
 - Two keys of a problem's `ctx` say why on every kind that has them. `ctx.error` is only a developer's code (a `NodeError`'s, as in `compute_hook_failed`) or an exception's class name. Every refusal of a value, whether a caller's, a person's, a record's, a saved run's or what a node, a hook or a rewrite returned, says why in `ctx.errors`: a list of errors, each with a `type` that is a stable code (pydantic's, such as `greater_than_equal`, or conductor's, such as `several_branches_given`), a `loc` inside the value by list indexes and declared fields, a `msg` and maybe a `ctx`, none quoting the value. A host translates by `ctx.errors[].type`. No kind has both keys.
-- `ctx.errors` has no limit: a list of 100,000 wrong items gives a problem of 7 MB. No kind's `sentence` is filled from it, so a host that stores problems may cut it in a problem that has it: `problem.model_copy(update={"ctx": {**problem.ctx, "errors": problem.ctx["errors"][:20]}})`.
+- `ctx.errors` has no limit: a list of 100,000 wrong items gives a problem of 7 MB. A sentence reads only the first, so a host that stores problems may cut it in a problem that has it: `problem.model_copy(update={"ctx": {**problem.ctx, "errors": problem.ctx["errors"][:20]}})`.
 - A type's own check is held to the same rule. In a problem's `reason` and `ctx.errors`, each error keeps its `type`, and its message is kept only when pydantic or conductor wrote it: a type's limits (`greater_than`), its choices (`literal_error`) or a missing column (`column_missing`). The one type conductor changes is a table's missing column: it is `column_missing` in every form of a table, a list of rows as well as a frame, where pydantic would say `missing`. Any other message, such as one a validator raised (`value_error`), a custom error a host's validator raised, whatever type it gives, or one of pydantic's that quotes the value (`uuid_parsing`, `union_tag_invalid`), is replaced by "The value did not pass its type's own check", with no final period, as pydantic's own messages have none. A message counts as pydantic's only when pydantic writes the same text for the error's type and `ctx`, so a host's error that gives the type `value_error` is replaced too. An error whose message is kept keeps the keys of its `ctx` that the message is made from, which are the type's, such as `{"ge": 3}` for `greater_than_equal`, so a host can write its own message by the code; one whose message is replaced has no `ctx`. Its `loc` is the steps inside the value that the type declares: a list's index and a declared field. A dict's key is part of the value, so the `loc` stops at it: `dict[str, int]` refusing `{"k": "x"}` gives `[]`.
 - A problem may name what a developer or a host wrote: node ids, input and output names, field names, places (`invalid_place`), waiting ids (`not_waiting`, `answer_stale`), the limits a type declares (`param_limit_not_supported`), a host's own `reason` (`answer_declined`, and `run_cancelled` from a cancel of the providers' worker) and where JSON text stops being JSON (`invalid_record`, `json_invalid`). A `NodeError` keeps its message and its `ctx`, since its developer wrote them for people.
 
@@ -1439,29 +1439,41 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 ### Problem and error codes
 
-A `Problem`'s `type` is a stable code. A host translates by it, filling its sentence from `ctx`, or shows `msg` where "When to show `msg` as it is" below says so.
+A `Problem`'s `type` is a stable code. Its `msg` is English, for whoever builds the graph. A host that shows problems to the people who use what is built, or in another language, gives its own sentences ("A host's own sentences").
 
-- `PROBLEMS` holds every kind of problem a graph or a run reports, in `graph.problems`, an `InvalidCallError` or `run.cause`, so a host meets them. `PROBLEMS.codes` is every code, for a test that pins your translations to it.
+- `PROBLEMS` holds every kind of problem a graph or a run reports, in `graph.problems`, an `InvalidCallError` or `run.cause`, so a host meets them. `PROBLEMS.codes` is every code.
 - `DECLARATION_PROBLEMS` holds the kinds a `NodeDeclarationError` carries, which only a node's developer meets, when the module that declares the node is imported. It carries one kind of `PROBLEMS` too, `ask_not_declared`, which a run can also stop on.
 - `conductor.testing.REGISTRY_CHECK_PROBLEMS` holds the kinds `check_registry` returns, which a developer meets when a test fails (see "conductor.testing").
 - Neither of the last two is in `PROBLEMS.codes`.
 - Any other code is a node's own, from a `NodeError`, or one a package declares on its own catalogue. `conductor_nodes.PROBLEMS` is the catalogue of every code the ready-made nodes of `syv-conductor-nodes` fail with, such as `not_json` and `division_by_zero`, and `conductor_providers.fastapi.SERVING_PROBLEMS` is the worker's.
 - `python -m conductor.about problems` prints every code, the declaration codes and `check_registry`'s among them. Each comes with its message, an example, what its `ctx` keys mean and how to fix it.
 
-A host's text for a code can't be worked out from conductor. So this test is how its catalogue stays complete when conductor adds a code:
+**A host's own sentences.** `catalogue.with_sentences(sentences, errors=...)` returns a new catalogue with the host's sentences, as `registry.with_titles` returns a new registry, and `catalogue.words(problem)` writes a problem in them. The catalogue it is called on is left as it is, so one server has one for each language:
 
 ```python
-from conductor import DECLARATION_PROBLEMS, PROBLEMS
-from conductor.testing import REGISTRY_CHECK_PROBLEMS
+from conductor import PROBLEMS, Problem
 
-
-def test_translations_match_the_codes(translations: dict[str, str], own_codes: set[str]) -> None:
-    assert PROBLEMS.codes <= translations.keys()  # every code conductor writes is translated
-    known = PROBLEMS.codes | DECLARATION_PROBLEMS.codes | REGISTRY_CHECK_PROBLEMS.codes
-    assert translations.keys() - own_codes <= known  # every other translation names a real code
+danish = PROBLEMS.with_sentences(
+    {"missing_input": "'{name}' skal udfyldes.", "invalid_input": "'{name}' kan ikke bruges: {reason}."},
+    errors={"greater_than_equal": "mindst {ge}, tak"},
+)
+missing = Problem(type="missing_input", loc=("inputs", "age"), msg="The graph input 'age' is required. Give it in the call.", ctx={"name": "age"})
+print(danish.words(missing))  # 'age' skal udfyldes.
+print(sorted(PROBLEMS.codes - {"missing_input", "invalid_input"})[:2])  # ['answer_declined', 'answer_given_twice']: not worded yet
 ```
 
-`own_codes` lists the host's own `NodeError` codes. A package's catalogue goes in the same test: a host that uses the ready-made nodes asserts `PROBLEMS.codes | conductor_nodes.PROBLEMS.codes <= translations.keys()`, and adds `conductor_nodes.PROBLEMS.codes` to `known`.
+- A code the host leaves out keeps conductor's sentence, so a host words only what its people meet. `PROBLEMS.codes - sentences.keys()` is what it left out.
+- `{reason}` is the first error of `ctx.errors`, as in `msg`, in the host's words for that error's `type`. An error it leaves out keeps its own text. The words stand in conductor's sentences too, for a code the host left out. They are part of a sentence, so they need no final full stop.
+- An error's code is one of pydantic's, one of conductor's in the table below, or one a type of the host's own raises, as `pydantic_core.PydanticCustomError("not_an_iban", ...)` does. The error of a type's own check has no `ctx`, which may quote the value, so its words have no field. The words for `value_error` also stand for each such error with no words of its own.
+- An empty list, and a key that may be left out and is, are `–` in a host's sentence. A list's items are joined by `, `. Any other value is the one in `ctx`, so `{input}` is the input's name, not the title `with_titles` gave it.
+- The host's mistakes raise one `TypeError` that lists them all: a problem's code no kind of the catalogue has, a `{key}` that isn't in the `ctx` of the problem or the error, and a brace that is no such field. A code in `errors` that neither pydantic nor conductor has is taken for one of the host's own, so a misspelt one isn't found.
+- `words` takes any problem and never raises. It gives `problem.msg` where no sentence says the same: for a code no kind has, a message a node wrote itself (`NodeError("...")`), and a problem an earlier version saved with another message or another `ctx`.
+- `ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, conductor_providers.fastapi.SERVING_PROBLEMS)` is one catalogue of the kinds of them all. A host's own catalogue goes in too. Sentences given before come along. Two catalogues with different words for one error raise a `TypeError`.
+- Each kind's own `sentence` stays conductor's, and so does every `msg`: a problem is worded where it is shown.
+
+The codes of the errors conductor raises itself, with the keys a host's words may use:
+
+<!-- error codes -->
 
 **How a kind of problem is declared.** A kind of problem is declared once, by a function of a `ProblemCatalogue`. `PROBLEMS` is the catalogue of conductor's core. Each kind has:
 
@@ -1504,7 +1516,7 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 - a list is its items joined by `, `, or `none` when it is empty: `several_edges_into_one_input`'s `{sources}` is `a.result, b.result` for `["a.result", "b.result"]`;
 - a text whose field has a full stop or a comma right after it drops the full stops it ends with, so they don't double: `invalid_input`'s `{reason}.` is `too small.` for `"too small."`.
 
-A key that may be left out has no field. A host's own sentence is filled the same way, in its own words for `, ` and `none`.
+A key that may be left out has no field. `words` fills a host's sentence so too, with `–` for `none`. A host that fills sentences outside Python, such as in a browser, does it by this rule. It sends the problem, and shows `msg` for the ones `words` would.
 
 **A problem says which name is wrong, never every name that is right.** The host has those, and most messages say where:
 
@@ -1514,11 +1526,11 @@ A key that may be left out has no field. A host's own sentence is filled the sam
 
 A list of them would come once per wrong name, and a caller from outside may choose how many wrong names a call has. So a list in `ctx` is the fault itself, such as `several_edges_into_one_input`'s `sources`, or comes at most once however many names are wrong: `cannot_move_to_version`'s `versions` and, when a node is declared, `hook_parameter_unknown`'s `inputs`.
 
-A key that may be left out is absent when it doesn't apply, never `null`. A problem whose sentence names its node or a node's input or output has them in `ctx`, as `node_id`, `input` and `output`, so a sentence is filled from `ctx` alone. The output an edge comes from is `ctx.source`, as text, `"a.result"`. A failed call's problem names no node, since its `loc` does. A graph input a call names is `ctx.name` (`invalid_input`, `missing_input`, `unknown_graph_input`).
+A key that may be left out is absent when it doesn't apply, never `null`. A problem whose sentence names its node or a node's input or output has them in `ctx`, as `node_id`, `input` and `output`, so a sentence needs nothing but `ctx`. The output an edge comes from is `ctx.source`, as text, `"a.result"`. A failed call's problem names no node, since its `loc` does. A graph input a call names is `ctx.name` (`invalid_input`, `missing_input`, `unknown_graph_input`).
 
-**A node's own message.** A node that raises `NodeError(message)` or `ExternalError(message)` writes the message itself, so no kind made it. Without a `code=` of its own the problem is `node_error` or `external_failed`, with the node's `ctx`. So show a `node_error`'s `msg` as it is; its `sentence` is a fallback for a host that can't. Conductor's own `external_failed` has `ctx.error` and its `sentence` as its `msg`; a node's has the message and the `ctx` the node gave.
+**A node's own message.** A node that raises `NodeError(message)` or `ExternalError(message)` writes the message itself, so no kind made it. Without a `code=` of its own the problem is `node_error` or `external_failed`, with the node's `ctx`. Conductor's own `external_failed` has `ctx.error` and its `sentence` as its `msg`; a node's has the message and the `ctx` the node gave.
 
-**When to show `msg` as it is.** A `Problem` read from JSON is read as it is, whatever its code. So a run saved by an earlier version keeps the codes, messages and `ctx` that version wrote, and a code may have meant more then than it does now. So before a host uses its own sentence for a problem, it fills conductor's `sentence` for the code from the problem's `ctx`. If that gives the problem's `msg`, the host's own sentence for the code says the same, and the host uses it. If it gives another text, or no kind has the code, or `ctx` has no value for a field, the host shows `msg`. That holds for a problem of any version, and for a message a node wrote itself. Compare in Python: a JavaScript host writes a whole float without its `.0`, so its fill isn't the `msg`.
+**An earlier version's problem.** A `Problem` read from JSON is read as it is, whatever its code. So a run saved by an earlier version keeps the codes, messages and `ctx` that version wrote, and a code may have meant more then than it does now. `words` tells such a problem, and a node's own message, by one test: conductor's `sentence` for the code, filled from the problem's `ctx`, isn't the problem's `msg`.
 
 A host that wants `ctx` typed validates it itself with pydantic, against the kind's `ctx_type`.
 

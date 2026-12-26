@@ -87,10 +87,70 @@ This works after you edit the graph too. `edited_graph.with_inputs(..., previous
 
 ## When something fails
 
-Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes and translates by `type`.
+Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes by `type`, and may [word it itself](#in-your-own-words).
 
 - Compiling puts its problems in `graph.problems`.
 - A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed.
 
 Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.
+
+## In your own words
+
+The titles your nodes declare and the messages conductor writes are for whoever builds the graph, and conductor's are in English. A server whose users read several languages keeps a registry and a catalogue of problems for each. `registry.with_titles` and `PROBLEMS.with_sentences` return new ones and change nothing, so the languages don't touch each other:
+
+```python
+from typing import Annotated
+
+import conductor_nodes
+from conductor import PROBLEMS, Graph, InvalidCallError, NodeRegistry, Param, ProblemCatalogue, make_graph
+
+registry = NodeRegistry()
+
+
+@registry.node("discount", title="Discount", description="Takes some percent off a price.")
+def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, le=50)]) -> float:
+    return price * (100 - percent) / 100
+
+
+every_problem = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS)  # and SERVING_PROBLEMS, and your own
+DANISH = {"missing_input": "'{name}' mangler.", "invalid_input": "'{name}' er forkert: {reason}."}
+
+REGISTRIES = {
+    "en": registry,
+    "da": registry.with_titles(nodes={"discount": {"title": "Rabat", "inputs": {"percent": {"title": "Procent"}}}}),
+}
+WORDS = {
+    "en": every_problem,
+    "da": every_problem.with_sentences(DANISH, errors={"less_than_equal": "det må højst være {le}"}),
+}
+
+record = make_graph(discount)
+
+
+def start(inputs: dict[str, object], language: str) -> list[str]:
+    graph = Graph.compile(record, REGISTRIES[language])
+    try:
+        graph.run(inputs)
+    except InvalidCallError as refused:
+        return [WORDS[language].words(problem) for problem in refused.problems]
+    return []
+
+
+print(REGISTRIES["da"].describe().nodes[0].title)  # Rabat
+print(start({"percent": 80}, "da"))  # ["'price' mangler.", "'percent' er forkert: det må højst være 50."]
+print(start({"price": 200.0, "percent": 80}, "en")[0])
+# The value given for 'percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
+```
+
+`words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A `{name}` or an `{input}` is the name in the graph, not its title: an editor that marks the field a problem's `loc` names can say "this field" instead. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
+
+A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
+
+```python
+LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input"}  # yours: a list of codes
+
+
+def test_every_problem_has_danish_words() -> None:
+    assert every_problem.codes - DANISH.keys() == LEFT_IN_ENGLISH
+```

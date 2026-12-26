@@ -121,6 +121,13 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **Why a table doesn't keep a column is a code, not an English phrase (breaking).** An error of a refused column in `ctx.errors` had the type `table_cell_not_kept` whatever was wrong, and said why only in English, in its message and its `ctx.reason`. Now its `type` says why: `cell_changed`, `cell_keys_differ`, `cells_without_one_type`, `cell_nested_too_deep` and fourteen more, which the reference lists under "Types". Its `ctx` has the `column`, the `cell` and, for some, `given`, `became` or `key`, and no `reason`. So a host can say it in its own words. Code that looks for `table_cell_not_kept` in `ctx.errors` looks for these.
 - **`table_cell_not_kept` and `param_limit_value_invalid` have `ctx.errors` (additive).** These two problems of a declaration said why in `ctx.reason` alone. The first has one of the codes above, the second `limit_value_invalid`. `ctx.reason` stays, the error's message as it is everywhere.
 - **`input_given_two_ways` names its input as other problems do (breaking).** `ctx.node_id` is new, and `ctx.input` is the input's name alone: `{"node_id": "shout", "input": "text"}`, where it was `{"input": "shout.text"}`. The message is the same.
+- **A host gives its own sentences for problems, in as many languages as it needs (additive).** `PROBLEMS.with_sentences({"missing_input": "'{name}' skal udfyldes."}, errors={"greater_than_equal": "det skal være mindst {ge}"})` returns a new catalogue, as `registry.with_titles` returns a new registry, and `danish.words(problem)` writes a problem in it. Conductor's own words stand for each code and each error left out, also inside `{reason}`. A code no kind has, and a `{key}` the problem's or the error's `ctx` doesn't have, are refused at once. An error of the host's own type is worded by its own code, or by the words for `value_error`. A problem an earlier version saved with another message, and a message a node wrote itself, are shown as they are. `ProblemCatalogue.joined` takes conductor's catalogues and the host's together, with the sentences they have, and refuses two with different words for one error.
+
+  | Before | After |
+  |---|---|
+  | a function that fills a sentence from `ctx`, and one that shows `msg` where conductor's own sentence doesn't give it | `danish.words(problem)` |
+
+- **`Problem.msg` is for whoever builds the graph.** Its docstring and the README said it was for a person. It says what is wrong and how to fix it, in English, as it did.
 
 ## [3.0.1]
 

@@ -51,6 +51,7 @@ from conductor._internal.problem import (
     cell_type_not_kept,
     conductor_error,
     declaration_problems,
+    in_conductors_words,
     raised_again,
     shape_error,
 )
@@ -618,7 +619,7 @@ def _read(
                 continue
             dtype, kept = dtypes[column]
             said = fault["msg"].replace("{", "{{").replace("}", "}}")
-            named = conductor_error(
+            named = in_conductors_words(
                 fault["type"],
                 said
                 + " (the column is {column_type}, where a {kept_type} column is taken as it is)",

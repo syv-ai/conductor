@@ -867,7 +867,7 @@ def unknown_shelf(room: str, shelf: str, /) -> str:
   <div class="stack">
     <p class="eyebrow">How a kind of problem is declared</p>
     <h2 id="messages-h">A host that writes its own messages</h2>
-    <p class="muted">The message is in English. A host that shows another language looks up the kind by <code>type</code>, and fills its own sentence from <code>ctx</code>. The kind's <code>sentence</code> is the English template, with a slot for each <code>ctx</code> value it reads. Filled from <code>ctx</code> it gives the message: a list is its items joined by commas, and a text before a full stop drops its own, as the reference's "How a sentence is filled" says. <code>type_mismatch</code> has only texts in its <code>ctx</code>, so <code>str.format</code> fills it. A problem saved by an earlier version may say something else than its kind does now: the reference's "When to show <code>msg</code> as it is" says how to tell.</p>
+    <p class="muted">The message is in English, for whoever builds the graph. A host that shows people another language gives its own sentences by code, with a slot for each <code>ctx</code> value it wants. <code>with_sentences</code> returns a new catalogue, so a server has one for each language, and <code>words</code> writes a problem in it. A code the host leaves out keeps conductor's own <code>sentence</code>. A problem saved by an earlier version, which may say something else than its kind does now, and a message a node wrote itself, are shown as they are.</p>
   </div>
   <div class="stack">
     <pre data-lang="py">(problem,) = Graph.compile(record, registry).problems
@@ -876,8 +876,10 @@ kind = kinds[problem.type]
 print(kind.section)
 print(kind.sentence)
 
-DANISH = {"type_mismatch": "'{source}' giver {got}, men '{node_id}.{input}' tager {expected}."}
-print(DANISH[problem.type].format(**problem.ctx))</pre>
+danish = PROBLEMS.with_sentences(
+    {"type_mismatch": "'{source}' giver {got}, men '{node_id}.{input}' tager {expected}."}
+)
+print(danish.words(problem))</pre>
     <pre class="out">Compiling a graph
 '{source}' gives {got}, but '{node_id}.{input}' takes {expected}. Wire an output that gives {expected}, or convert the value in a node in between.
 'c.result' giver int, men 'u.text' tager str.</pre>
@@ -1392,7 +1394,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { id: "ctx", title: "A keyword-only parameter is a key of ctx.", text: "It has its own type, and it is always given.", show: ["ctx", "ctxbox"] },
     { id: "opt", title: "A key that defaults to None may be left out.", text: "Then it is missing from ctx, not null. No other default is allowed.", show: ["opt", "ctxbox"] },
     { id: "rest", title: "*loc: str | int is the rest of loc.", text: "These are the parts the message doesn't use. They go to loc only. Most of a run's problems use it, since a call's [item indexes](series-and-tables.html#indexes) aren't in the message.", show: ["loc"] },
-    { id: "msg", title: "What it returns is the message, and its sentence is worked out.", text: "The return type must be str. Calling the function once with a {key} slot for each value gives the kind's sentence, which a host can use as a template.", show: ["msg"] },
+    { id: "msg", title: "What it returns is the message, and its sentence is worked out.", text: "The return type must be str. Calling the function once with a {key} slot for each value gives the kind's sentence, which a host can replace with its own.", show: ["msg"] },
   ];
   const sigRules = $("#sig-rules"), sigOut = $("#sig-out"), sigSvg = $("#sig-svg");
   RULES.forEach((r, i) => {

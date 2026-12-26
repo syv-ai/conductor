@@ -55,22 +55,15 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, P
 from pydantic_core.core_schema import ErrorType
 
 from conductor._internal.base import place_text, plain_json, writable_text
+from conductor._internal.utils import comma_separated
 
+from .error_codes import OWN_CHECK_FAILED, OWN_ERRORS, QUOTING_KEYS
 from .run_problems import external_failed, node_error
 from .type import Problem
 
 #: The ``conductor`` logger, where conductor logs what code a developer wrote raised, and what a host may want to
 #: know about a run. Every module of conductor logs through it.
 LOGGER = logging.getLogger("conductor")
-
-#: The message that replaces one that might quote the value. Like pydantic's own, it has no final period, since a
-#: problem's message quotes it as its reason.
-_VALIDATOR_PREFIX = "The value did not pass its type's own check"
-
-#: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
-#: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
-#: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
-_QUOTING_KEYS = frozenset({"error", "tag", "encoding_error", "tz_actual"})
 
 #: The ``ctx`` that marks a pydantic error whose message conductor wrote to quote no value. ``conductor_error`` adds it
 #: to an error conductor raises, and a schema's ``custom_error_context`` gives it to the error the schema reports.
@@ -82,20 +75,37 @@ def conductor_error(
 ) -> PydanticCustomError:
     """Makes a pydantic error whose message conductor wrote.
 
-    Every pydantic error conductor raises is made here, whether it refuses a value, a graph record or what a node returned.
+    Every fault conductor finds itself is made here, whether it refuses a value, a graph record or what a node returned.
     Conductor writes ``message`` to name only what a developer or a host wrote, such as a column of a row type, and
     never a value. So ``value_free_errors`` keeps it, where it replaces the message of an error a host's validator
     raised.
 
     Args:
-        error_type: The error's type, like ``"column_missing"``.
+        error_type: The error's code, one of ``OWN_ERRORS``, like ``"column_missing"``.
         message: The message, a template with ``{key}`` for each key of ``ctx``.
         ctx: The values the message is made from.
 
     Returns:
         The error to raise.
+
+    Raises:
+        LookupError: ``OWN_ERRORS`` doesn't declare the code, or ``ctx`` lacks a key it says the code has.
     """
-    return PydanticCustomError(error_type, message, {**(ctx or {}), **OWN_MESSAGE})
+    given = ctx or {}
+    if missing := set(OWN_ERRORS[error_type]) - given.keys():
+        raise LookupError(f"the ctx of '{error_type}' lacks {comma_separated(sorted(missing))}")
+    return in_conductors_words(error_type, message, given)
+
+
+def in_conductors_words(
+    code: str, message: str, ctx: Mapping[str, Any] = MappingProxyType({})
+) -> PydanticCustomError:
+    """Makes a pydantic error whose message conductor wrote for a fault someone else named, by that fault's code.
+
+    It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
+    faults are made by ``conductor_error``.
+    """
+    return PydanticCustomError(code, message, {**ctx, **OWN_MESSAGE})
 
 
 def is_conductor_error(fault: ErrorDetails) -> bool:
@@ -276,7 +286,7 @@ def _value_free(fault: ErrorDetails) -> dict[str, Any]:
         return shape_error(own)
     if _message_holds_no_value(fault):
         return _written_error(fault["type"], [], fault["msg"], _ctx_its_message_reads(fault))
-    return _written_error(fault["type"], [], _VALIDATOR_PREFIX, {})
+    return _written_error(fault["type"], [], OWN_CHECK_FAILED, {})
 
 
 def shape_error(
@@ -444,7 +454,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     if is_conductor_error(fault):
         return True
     ctx = fault.get("ctx", {})
-    if _QUOTING_KEYS & ctx.keys():
+    if QUOTING_KEYS & ctx.keys():
         return False
     known: InitErrorDetails = {"type": cast(ErrorType, fault["type"]), "loc": (), "input": None}
     if ctx:

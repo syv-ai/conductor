@@ -14,6 +14,9 @@ in one module for each section of the problems page:
 
 Code that reports a problem imports the module and calls the kind, like ``compile_problems.cycle(node_id)``.
 
+A host's own sentences are kept by a catalogue (``ProblemCatalogue.with_sentences``). ``sentences.py`` checks and fills
+them, and ``error_codes.py`` lists the codes of the errors in ``ctx.errors``.
+
 The exceptions conductor raises live here too, in ``errors.py``, which says who meets which one and when. Every code,
 with an example of each, is on the problems page: ``python -m conductor.about problems``.
 """
@@ -21,6 +24,7 @@ with an example of each, is on the problems page: ``python -m conductor.about pr
 from . import call_problems, compile_problems, declaration_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
+from .error_codes import OWN_ERRORS
 from .errors import (
     LOGGER,
     OWN_MESSAGE,
@@ -38,6 +42,7 @@ from .errors import (
     cell_of_another_type,
     cell_type_not_kept,
     conductor_error,
+    in_conductors_words,
     is_conductor_error,
     no_json_form,
     number_is_not_a_date,
@@ -56,6 +61,7 @@ __all__ = [
     "LOGGER",
     "NodeDeclarationError",
     "NodeError",
+    "OWN_ERRORS",
     "OWN_MESSAGE",
     "PROBLEMS",
     "Problem",
@@ -72,6 +78,7 @@ __all__ = [
     "cell_of_another_type",
     "cell_type_not_kept",
     "conductor_error",
+    "in_conductors_words",
     "is_conductor_error",
     "no_json_form",
     "number_is_not_a_date",

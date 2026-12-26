@@ -15,7 +15,16 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, GraphRecord, NodeError, Problem, ProblemKind, make_graph
+from conductor import (
+    PROBLEMS,
+    Graph,
+    GraphRecord,
+    NodeError,
+    Problem,
+    ProblemCatalogue,
+    ProblemKind,
+    make_graph,
+)
 from conductor.about import fill_placeholders
 from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables
 from pytest import MonkeyPatch
@@ -229,3 +238,15 @@ def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
     assert [
         kind.code for kind in conductor_nodes.PROBLEMS if f"### `{kind.code}`" not in filled
     ] == []
+
+
+def test_a_host_words_a_nodes_failure_in_the_catalogue_it_joins_with_conductors() -> None:
+    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+        {"division_by_zero": "Man kan ikke dele med 0."}
+    )
+    failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run(
+        {"a": 1.0, "b": 0.0}
+    )
+
+    assert failed.cause is not None
+    assert worded.words(failed.cause) == "Man kan ikke dele med 0."

@@ -1,0 +1,300 @@
+"""A host's own sentences for problems: ``ProblemCatalogue.with_sentences`` and ``words``."""
+
+import json
+from typing import Annotated, Any
+
+import pytest
+from conductor import (
+    DECLARATION_PROBLEMS,
+    PROBLEMS,
+    Graph,
+    InvalidCallError,
+    NodeError,
+    Param,
+    Problem,
+    ProblemCatalogue,
+    Run,
+    Table,
+    make_graph,
+    node,
+)
+from pydantic import AfterValidator, JsonValue
+from pydantic_core import PydanticCustomError
+
+from tests.test_core.doc_examples import run_problem_example
+from tests.test_core.nodes import registry_of
+
+DANISH = PROBLEMS.with_sentences(
+    {
+        "missing_input": "'{name}' skal udfyldes.",
+        "invalid_input": "'{name}' kan ikke bruges: {reason}.",
+        "answer_declined": "Afvist: {reason}.",
+        "not_a_chain": "Mangler: {inputs}, {outputs}.",
+    },
+    errors={"greater_than_equal": "det skal være mindst {ge}", "int_type": "Skriv et helt tal."},
+)
+
+
+def _refused(hint: Any, value: Any) -> Problem:
+    """The problem of a graph input of type ``hint`` that is given ``value``."""
+
+    @node("takes", title="Takes", description="For a test.")
+    def takes(age: hint) -> str:  # type: ignore[valid-type]
+        return ""
+
+    with pytest.raises(InvalidCallError) as refused:
+        Graph.compile(make_graph(takes), registry_of(takes)).run({"age": value})
+    (problem,) = refused.value.problems
+    return problem
+
+
+AGE = Annotated[int, Param(ge=18)]
+
+
+def test_a_problem_is_worded_by_the_hosts_sentence_and_its_reason_by_the_hosts_words() -> None:
+    assert DANISH.words(_refused(AGE, 3)) == "'age' kan ikke bruges: det skal være mindst 18."
+
+
+def test_words_that_end_in_a_full_stop_do_not_double_the_sentences() -> None:
+    assert DANISH.words(_refused(AGE, "x")) == "'age' kan ikke bruges: Skriv et helt tal."
+
+
+def test_an_error_the_host_has_no_words_for_keeps_its_own() -> None:
+    refused = _refused(Annotated[int, Param(le=99)], 120)
+
+    assert (
+        DANISH.words(refused) == "'age' kan ikke bruges: Input should be less than or equal to 99."
+    )
+
+
+def test_a_code_the_host_has_no_sentence_for_keeps_conductors_with_the_hosts_words_in_it() -> None:
+    """So ``errors=`` alone gives an error other words in conductor's own sentences."""
+    plain = PROBLEMS.with_sentences(errors={"greater_than_equal": "it must be {ge} or more"})
+    refused = _refused(AGE, 3)
+
+    assert plain.words(refused) == (
+        "The value given for 'age' isn't valid: it must be 18 or more. Give a value of the input's type."
+    )
+    assert PROBLEMS.words(refused) == refused.msg
+
+
+@pytest.mark.parametrize("kind", PROBLEMS, ids=lambda kind: kind.code)
+def test_conductors_catalogue_words_each_problem_as_its_message(kind: Any) -> None:
+    for problem in run_problem_example(kind.code).made:
+        assert PROBLEMS.words(problem) == problem.msg
+
+
+def test_an_empty_list_and_a_key_left_out_are_a_dash_in_a_hosts_sentence() -> None:
+    kinds = {kind.code: kind for kind in PROBLEMS}
+
+    assert DANISH.words(kinds["answer_declined"]("ask", reason=None)) == "Afvist: –."
+    assert DANISH.words(kinds["answer_declined"]("ask", reason="for dyrt")) == "Afvist: for dyrt."
+    chain = kinds["not_a_chain"]("b", before="a", inputs=[], outputs=["x", "y"])
+    assert DANISH.words(chain) == "Mangler: –, x, y."
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        Problem(
+            type="missing_input",
+            loc=("inputs", "text"),
+            msg="'text' is required; give it a value.",
+            ctx={"name": "text"},
+        ),
+        Problem(type="missing_input", msg="The graph input 'a' is required. Give it in the call."),
+        Problem(type="gone_since", msg="It was so.", ctx={"name": "text"}),
+        NodeError("The case is locked.", code="missing_input").problems[0],
+        NodeError("The case is locked.").problems[0],
+    ],
+    ids=["another message", "another ctx", "a code that is gone", "a node's code", "a node's"],
+)
+def test_a_problem_no_sentence_here_says_the_same_as_is_its_message(problem: Problem) -> None:
+    """An earlier version saved it, or a node wrote it."""
+    assert DANISH.words(problem) == problem.msg
+
+
+def test_an_older_problem_without_a_key_the_hosts_sentence_names_is_its_message() -> None:
+    """Conductor's sentence for the code is the same, but doesn't name ``node_id``, which is new."""
+    worded = PROBLEMS.with_sentences({"edge_names_missing_node": "{node_id} mangler {missing}."})
+    (now,) = run_problem_example("edge_names_missing_node").made[:1]
+    older = now.model_copy(
+        update={"ctx": {key: now.ctx[key] for key in ("missing", "source", "target")}}
+    )
+
+    assert worded.words(now) == f"{now.ctx['node_id']} mangler {now.ctx['missing']}."
+    assert worded.words(older) == now.msg
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        None,
+        "greater_than_equal",
+        5,
+        [],
+        {},
+        ["greater_than_equal"],
+        [{"msg": "no type"}],
+        [{"type": 5}],
+        [{"type": None, "ctx": {"ge": 1}}],
+        [{"type": "greater_than_equal"}],
+        [{"type": "greater_than_equal", "ctx": None}],
+        [{"type": "greater_than_equal", "ctx": [18]}],
+        [{"type": "greater_than_equal", "ctx": {"gt": 18}}],
+        [[]],
+        [None],
+    ],
+    ids=json.dumps,
+)
+def test_a_problem_read_with_any_errors_is_worded_with_its_reason(errors: JsonValue) -> None:
+    """A saved problem is read as it is, so its ``ctx.errors`` may be anything."""
+    now = _refused(AGE, 3)
+    saved = Problem.model_validate_json(
+        now.model_copy(update={"ctx": {**now.ctx, "errors": errors}}).model_dump_json()
+    )
+
+    assert DANISH.words(saved) == f"'age' kan ikke bruges: {now.ctx['reason']}."
+
+
+def test_the_cause_of_a_saved_run_is_worded_once_the_run_is_read_back() -> None:
+    @node("wait", title="Wait", description="For a test.")
+    def wait(text: str) -> str:
+        raise KeyError(text)
+
+    graph = Graph.compile(make_graph(wait), registry_of(wait))
+    worded = PROBLEMS.with_sentences({"execution_failed": "Trinnet fejlede ({error})."})
+    run = Run.from_json(graph.run({"text": "x"}).to_json(), graph)
+
+    assert run.cause is not None
+    assert worded.words(run.cause) == "Trinnet fejlede (KeyError)."
+
+
+# --- an error of a host's own type -----------------------------------------------------------------------------------
+
+
+def _an_iban(text: str) -> str:
+    if not text.startswith("DK"):
+        raise PydanticCustomError("not_an_iban", "{text} is no IBAN", {"text": text})
+    if len(text) > 4:
+        raise ValueError(text)
+    return text
+
+
+IBAN = Annotated[str, AfterValidator(_an_iban)]
+
+
+def test_an_error_of_a_hosts_own_type_is_worded_by_its_own_code() -> None:
+    worded = DANISH.with_sentences(errors={"not_an_iban": "det er ikke et IBAN-nummer"})
+
+    assert (
+        worded.words(_refused(IBAN, "SE1")) == "'age' kan ikke bruges: det er ikke et IBAN-nummer."
+    )
+
+
+@pytest.mark.parametrize("given", ["SE1", "DK123"], ids=["a code of its own", "a ValueError"])
+@pytest.mark.parametrize("words", [{}, {"not_an_iban": "{text} er ikke et IBAN-nummer"}])
+def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_that_fit(
+    given: str, words: dict[str, str]
+) -> None:
+    """The error of a type's own check comes without its ``ctx``, which may quote the value."""
+    worded = DANISH.with_sentences(errors={"value_error": "værdien er forkert", **words})
+
+    assert worded.words(_refused(IBAN, given)) == "'age' kan ikke bruges: værdien er forkert."
+
+
+# --- what with_sentences takes ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sentences", "errors", "said"),
+    [
+        ({"mising_input": "x"}, {}, "'mising_input' is no code of this catalogue, which has miss"),
+        ({"zzzz": "x"}, {}, "'zzzz' is no code of this catalogue"),
+        ({"missing_input": "{nam}"}, {}, r"has \{nam\}, and the ctx of 'missing_input' has name"),
+        ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has no keys"),
+        ({"missing_input": "{name!r}"}, {}, "a brace that is no field"),
+        ({"missing_input": "{}"}, {}, "a brace that is no field"),
+        ({}, {"greater_than_equal": "{gt}"}, r"has \{gt\}, and the ctx of .* has ge"),
+        ({}, {"cell_changed": "{reason}"}, "has column, cell, given, became"),
+        ({}, {"value_error": "{error}"}, "has no keys"),
+        ({}, {"not_an_iban": "{text"}, "a brace that is no field"),
+    ],
+)
+def test_a_sentence_that_could_not_be_filled_is_refused_where_it_is_given(
+    sentences: dict[str, str], errors: dict[str, str], said: str
+) -> None:
+    with pytest.raises(TypeError, match=said):
+        PROBLEMS.with_sentences(sentences, errors=errors)
+
+
+def test_every_fault_is_named_at_once() -> None:
+    with pytest.raises(TypeError, match=r"'nope'.*\{a\}.*\{b\}.*\{c\}"):
+        PROBLEMS.with_sentences(
+            {"nope": "x", "missing_input": "{a} {b}"}, errors={"missing": "{c}"}
+        )
+
+
+def test_a_new_catalogue_is_given_and_later_sentences_go_on_top() -> None:
+    again = DANISH.with_sentences({"missing_input": "Udfyld '{name}'."})
+    (missing,) = run_problem_example("missing_input").made
+    name = missing.ctx["name"]
+
+    assert PROBLEMS.words(missing) == missing.msg
+    assert DANISH.words(missing) == f"'{name}' skal udfyldes."
+    assert again.words(missing) == f"Udfyld '{name}'."
+    assert again.words(_refused(AGE, 3)) == DANISH.words(_refused(AGE, 3))
+    assert (again.codes, again.sections) == (PROBLEMS.codes, PROBLEMS.sections)
+
+
+# --- several catalogues ----------------------------------------------------------------------------------------------
+
+
+def test_joined_catalogues_take_sentences_for_the_kinds_of_each_and_bring_those_they_have() -> None:
+    house = ProblemCatalogue()
+
+    @house.problem
+    def door_locked(*, door: str) -> str:
+        return f"The door {door} is locked. Ask for the key."
+
+    joined = ProblemCatalogue.joined(DANISH, DECLARATION_PROBLEMS, house).with_sentences(
+        {"door_locked": "Døren {door} er låst."}
+    )
+    (missing,) = run_problem_example("missing_input").made
+
+    assert joined.words(door_locked(door="A")) == "Døren A er låst."
+    assert joined.words(missing) == DANISH.words(missing)
+
+
+def test_two_catalogues_with_different_words_for_one_error_are_not_joined() -> None:
+    other = DECLARATION_PROBLEMS.with_sentences(errors={"greater_than_equal": "mindst {ge}"})
+    same = DECLARATION_PROBLEMS.with_sentences(
+        errors={"greater_than_equal": "det skal være mindst {ge}"}
+    )
+
+    ProblemCatalogue.joined(DANISH, same)
+    with pytest.raises(TypeError, match="greater_than_equal: two of the catalogues"):
+        ProblemCatalogue.joined(DANISH, other)
+
+
+# --- the codes of errors ---------------------------------------------------------------------------------------------
+
+
+def test_the_words_for_a_tables_refused_column_are_filled_from_its_error() -> None:
+    worded = DANISH.with_sentences(
+        errors={"cell_changed": "kolonnen {column} har både {given} og {became}"}
+    )
+
+    assert worded.words(_refused(Table, [{"a": 1}, {"a": "x"}])) == (
+        "'age' kan ikke bruges: kolonnen a har både int og str."
+    )
+
+
+def test_a_declarations_problems_are_worded_too() -> None:
+    worded = DECLARATION_PROBLEMS.with_sentences(
+        {"table_cell_not_kept": "{column}: {reason}."},
+        errors={"cell_type_not_in_tables": "{cell} kan ikke stå i en tabel"},
+    )
+    (problem,) = run_problem_example("table_cell_not_kept").made
+
+    assert worded.words(problem) == "points: dict[str, int] kan ikke stå i en tabel."

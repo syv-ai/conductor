@@ -220,45 +220,26 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | any code with `table_cell_not_kept` in `ctx.errors` | the same | that error's `type` says why a table doesn't keep the column, such as `cell_changed`, `cell_keys_differ` or `cell_nested_too_deep`, and its `ctx` has no `reason`. `python -m conductor.about types` lists the codes |
 | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
-- **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names the codes you have no sentence for.
+- **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [In your own words](OVERVIEW.md#in-your-own-words) names the codes you have no sentence for.
 - **Four are gone:** `ask_not_declared_in_source`, `invalid_decline_reason`, `new_item_limit_while_running` and `run_not_resumable`.
-- **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. Search your sentences for the keys in the last column, and write those sentences without them.
+- **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. `with_sentences`, below, refuses each such sentence and names the key.
 - **`several_edges_into_one_input` is unchanged**, but [more graphs](#graphs) have it.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.
 
-**A problem that 3.0 saved keeps its 3.0 code, message and `ctx`.** That goes for a saved run, a row of the runs table and a stored event. So use a sentence of your own only where conductor's sentence for the code, filled from the problem's `ctx`, gives the problem's `msg`. Everywhere else, show `msg`:
+**A problem that 3.0 saved keeps its 3.0 code, message and `ctx`.** That goes for a saved run, a row of the runs table and a stored event. `words` shows such a problem's `msg` where your sentence no longer says the same.
+
+**Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. A sentence with a `{key}` its code no longer has is refused at import, so this finds the ones the table changes:
 
 ```python
-import re
-from re import Match
-
 import conductor_nodes
-from conductor import PROBLEMS, Problem
+from conductor import PROBLEMS, Problem, ProblemCatalogue
 from conductor_providers.fastapi import SERVING_PROBLEMS
 
-# leave out the catalogue of a package you don't use
-SENTENCES = {kind.code: kind.sentence for catalogue in (PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS) for kind in catalogue}
-DANISH = {"unknown_graph_input": "Grafen har intet input '{name}'.", "timeout": "Trinnet tog over {seconds} sekunder."}  # yours
-
-
-def filled(sentence: str, ctx: Mapping[str, object]) -> str:
-    def value(field: Match[str]) -> str:
-        found = ctx[field[1]]
-        if isinstance(found, list):
-            return ", ".join(map(str, found)) or "none"
-        ends = sentence[field.end() : field.end() + 1] in (".", ",")
-        return found.rstrip(".") if isinstance(found, str) and ends else str(found)
-
-    return re.sub(r"\{(\w+)\}", value, sentence)
-
-
-def words(problem: Problem) -> str:
-    try:
-        same = filled(SENTENCES[problem.type], problem.ctx) == problem.msg
-    except KeyError:  # no such code any more, or its ctx has other keys now
-        same = False
-    return filled(DANISH[problem.type], problem.ctx) if same and problem.type in DANISH else problem.msg
-
+# leave out the catalogue of a package you don't use, and add your own
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
+    {"unknown_graph_input": "Grafen har intet input '{name}'.", "invalid_input": "'{name}' er forkert: {reason}."},
+    errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
+)
 
 saved_by_3_0 = Problem(
     type="unknown_graph_input",
@@ -266,8 +247,10 @@ saved_by_3_0 = Problem(
     msg="The graph has no input 'txet'. Its inputs are text.",
     ctx={"name": "txet", "inputs": ["text"]},
 )
-print(words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
+print(danish.words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
 ```
+
+[In your own words](OVERVIEW.md#in-your-own-words) shows a server with two languages.
 
 ## What behaves differently
 

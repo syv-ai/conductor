@@ -20,7 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
-from tests.test_core.sentences import filled, wrong_fills
+from tests.test_core.sentences import wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -181,11 +181,11 @@ def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sente
 ) -> None:
     """Conductor 2 made each of these. Its ``ctx`` fills the kind's sentence, which then says less, or something false.
 
-    The fill isn't the ``msg``, and that is how the reference tells a host to show the ``msg`` as it is.
+    So a host's own sentence for the code isn't used for it either, and its ``msg`` is shown.
     """
-    [kind] = [kind for kind in PROBLEMS if kind.code == saved.type]
+    worded = PROBLEMS.with_sentences({saved.type: "Noget andet."})
 
-    assert filled(kind.sentence, saved.ctx) != saved.msg
+    assert worded.words(saved) == saved.msg
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

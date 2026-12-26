@@ -3,12 +3,13 @@
 The reference has two pages. ``llms.txt`` has the rules, and ``problems.md`` has every problem conductor can report.
 
 Both pages are templates, filled in from the code when they are read. That way nothing on them is a copy of something
-in the code. Two kinds of line get replaced:
+in the code. Three kinds of line get replaced:
 
 - ``<!-- names: conductor.events -->`` becomes the names the module exports, in the order of its ``__all__``. Each
   name comes with the first paragraph of its docstring.
 - ``<!-- problems: conductor.PROBLEMS -->`` becomes every kind of problem in that catalogue. Each entry is written
   from the function that declares the kind: its docstring, its example, its message and its ``ctx`` keys.
+- ``<!-- error codes -->`` becomes the code of every error conductor raises itself, with the keys of its ``ctx``.
 
 From a shell::
 
@@ -34,11 +35,12 @@ from dataclasses import dataclass
 from importlib import import_module
 from importlib.resources import files
 
-from conductor._internal.problem import ProblemCatalogue, ProblemKind
+from conductor._internal.problem import OWN_ERRORS, ProblemCatalogue, ProblemKind
 
 _HEADING = re.compile(r"^(##+) (.+)$", re.MULTILINE)
 _NAMES = re.compile(r"^<!-- names: ([\w.]+) -->$", re.MULTILINE)
 _PROBLEMS = re.compile(r"^<!-- problems: ([\w.]+)\.(\w+) -->$", re.MULTILINE)
+_ERROR_CODES = "<!-- error codes -->"
 _ARGUMENT = re.compile(r"^    (\w+): ", re.MULTILINE)
 _DOCSTRING_SECTION = re.compile(r"^(Args|Example):\n", re.MULTILINE)
 
@@ -183,10 +185,19 @@ def _problems(catalogue: ProblemCatalogue) -> str:
     return "\n\n".join(out)
 
 
+def _error_codes() -> str:
+    """Lists the codes of the errors conductor raises itself, as a Markdown table, with the keys of each one's ``ctx``."""
+    rows = [
+        f"| `{code}` | {', '.join(f'`{key}`' for key in keys) or 'none'} |"
+        for code, keys in OWN_ERRORS.items()
+    ]
+    return "\n".join(["| code | `ctx` |", "|---|---|", *rows])
+
+
 def fill_placeholders(page: str) -> str:
     """Fills in a page's placeholders.
 
-    Each ``names`` and ``problems`` placeholder line is replaced by the list or the entries it stands for.
+    Each ``names``, ``problems`` and ``error codes`` placeholder line is replaced by what it stands for.
 
     Args:
         page: The page's Markdown text.
@@ -194,6 +205,7 @@ def fill_placeholders(page: str) -> str:
     Returns:
         The page with every placeholder filled in.
     """
+    page = page.replace(_ERROR_CODES, _error_codes())
     page = _NAMES.sub(lambda line: _names(line[1]), page)
     return _PROBLEMS.sub(lambda line: _problems(getattr(import_module(line[1]), line[2])), page)
 

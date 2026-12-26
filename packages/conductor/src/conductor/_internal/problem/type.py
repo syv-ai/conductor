@@ -17,8 +17,8 @@ and calling a kind makes a ``Problem``::
     # Problem(type="input_has_no_value", loc=("upper", "text"), msg="'text' gets no value. Wire an edge into it.",
     #         ctx={"node_id": "upper", "input": "text"})
 
-Since each kind is a plain function, a type checker checks every call to it. A host that writes its own messages
-goes through the catalogue to find each code and the keys of its ``ctx``.
+Since each kind is a plain function, a type checker checks every call to it. A host that shows people its own words
+gives them to the catalogue (``with_sentences``), which then writes each problem in them (``words``).
 """
 
 from __future__ import annotations
@@ -26,17 +26,23 @@ from __future__ import annotations
 import inspect
 import typing
 from collections.abc import Callable, Iterator, Mapping
+from difflib import get_close_matches
 from inspect import Parameter
+from types import MappingProxyType
 from typing import Any, NotRequired, TypedDict, Union, final
 
 from pydantic import Field, JsonValue
 
 from conductor._internal.base import ConductorModel
+from conductor._internal.utils import comma_separated
+
+from .error_codes import OWN_CHECK_FAILED, error_keys
+from .sentences import NOTHING, filled, sentence_faults
 
 
 @final
 class Problem(ConductorModel):
-    """One thing that is wrong, to be shown to a person.
+    """One thing that is wrong: a code, where it is, a message and the values the message was made from.
 
     It has the same four fields as a pydantic error. Here is one::
 
@@ -65,8 +71,10 @@ class Problem(ConductorModel):
         type: The code, such as ``"input_has_no_value"``. It stays the same between versions, so a host can translate by
             it.
         loc: Where the problem is.
-        msg: The message for a person, in English. Show it, but don't parse it.
-        ctx: The values the message was made from, by name, so a host can write its own message.
+        msg: What is wrong and how to fix it, in English, for whoever builds the graph. Don't parse it. For the people
+            who use what is built, or in another language, a host gives its own sentences
+            (``ProblemCatalogue.with_sentences``).
+        ctx: The values the message was made from, by name.
     """
 
     type: str
@@ -86,9 +94,9 @@ class ProblemKind[**Params]:
 
     Attributes:
         code: The problem's ``type``: the function's name.
-        sentence: The message with a placeholder such as ``{node_id}`` where each ``ctx`` value goes. A host can use
-            it as a template. Filled from the ``ctx`` of a problem the kind made, as the reference says ("Problem and error
-            codes"), it is the problem's message.
+        sentence: The message with a field such as ``{node_id}`` where each ``ctx`` value goes. Filled from the ``ctx`` of a
+            problem the kind made, as the reference says ("Problem and error codes"), it is the problem's message. It is
+            conductor's own in a catalogue with a host's sentences too.
         ctx_type: The keys of ``ctx`` and their types, as a ``TypedDict``. A key that may be left out is not
             required.
         section: The title of the catalogue the kind was declared on, or empty if it has none.
@@ -219,10 +227,10 @@ def _without_none(annotation: Any) -> Any:
 
 @final
 class ProblemCatalogue:
-    """The kinds of problem one package reports, in the order they were declared.
+    """The kinds of problem one package reports, in the order they were declared, and the words for them.
 
-    A host that writes its own messages goes through it. Each kind has its ``code``, its ``sentence`` and its
-    ``ctx_type``.
+    Each kind has its ``code``, its ``sentence`` and its ``ctx_type``. A host gives its own sentences for the kinds it
+    wants with ``with_sentences``, and ``words`` writes a problem in them.
 
     A catalogue can have a title. Then it is a section of the problems page: the page prints the title as a heading,
     then the section's text, then the kinds. ``ProblemCatalogue.joined`` makes one catalogue from several sections.
@@ -243,22 +251,135 @@ class ProblemCatalogue:
         self._title = title
         self._kinds: dict[str, ProblemKind[...]] = {}
         self.sections: dict[str, str] = {title: text} if title else {}
+        self._sentences: dict[str, str] = {}
+        self._error_words: dict[str, str] = {}
 
     @classmethod
     def joined(cls, *sections: ProblemCatalogue) -> ProblemCatalogue:
         """Makes one catalogue from several sections.
 
-        The kinds keep their order, and each stays in the section it was declared in.
+        The kinds keep their order, and each stays in the section it was declared in. A host's sentences come along.
 
         Raises:
-            TypeError: Two sections declare a kind with the same code.
+            TypeError: Two sections declare a kind with the same code, or have different words for one error.
         """
         catalogue = cls()
         for section in sections:
             catalogue.sections |= section.sections
             for kind in section:
                 catalogue._add(kind)
+            catalogue._sentences |= section._sentences
+            for code, words in section._error_words.items():
+                if catalogue._error_words.setdefault(code, words) != words:
+                    raise TypeError(
+                        f"{code}: two of the catalogues have different words for this error; give it to with_sentences "
+                        "of the joined catalogue"
+                    )
         return catalogue
+
+    def with_sentences(
+        self,
+        sentences: Mapping[str, str] = MappingProxyType({}),
+        /,
+        *,
+        errors: Mapping[str, str] = MappingProxyType({}),
+    ) -> ProblemCatalogue:
+        """Returns a new catalogue with the host's own sentences, as in another language.
+
+        A host gives a sentence for each code it wants, and words for each error that may be a problem's ``{reason}``::
+
+            danish = PROBLEMS.with_sentences(
+                {"invalid_input": "'{name}' kan ikke bruges: {reason}."},
+                errors={"greater_than_equal": "mindst {ge}, tak"},
+            )
+            danish.words(problem)  # 'age' kan ikke bruges: mindst 18, tak.
+
+        A code left out keeps conductor's sentence, and an error left out conductor's or pydantic's message. A ``{key}``
+        is one of the keys of the problem's ``ctx``, or of the error's.
+
+        This catalogue is left as it is, so one server can have one for each language. Sentences given again go on top
+        of earlier ones. Each kind's own ``sentence`` stays conductor's.
+
+        Args:
+            sentences: A sentence for each kind, by its code.
+            errors: Words for each error in a problem's ``ctx.errors``, by the error's ``type``: one of pydantic's
+                codes, one of conductor's or one a type of the host's raises. They are part of a sentence, so they need
+                no final full stop. The words for ``value_error`` also stand for a fault that a type's own check found
+                and that has no words here.
+
+        Raises:
+            TypeError: A code names no kind of this catalogue, a ``{key}`` is none its ``ctx`` has, or a sentence has
+                another brace. It lists every such fault. A code in ``errors`` that neither pydantic nor conductor has
+                is taken for one of the host's own, so a misspelt one isn't found.
+        """
+        faults = []
+        for code, sentence in sentences.items():
+            if code in self._kinds:
+                faults += sentence_faults(
+                    code, sentence, self._kinds[code].ctx_type.__annotations__
+                )
+                continue
+            near = get_close_matches(code, self._kinds)
+            faults.append(
+                f"'{code}' is no code of this catalogue"
+                + (f", which has {comma_separated(near)}" if near else "")
+            )
+        for code, words in errors.items():
+            faults += sentence_faults(code, words, error_keys(code))
+        if faults:
+            raise TypeError(f"with_sentences can't take what it was given: {'; '.join(faults)}")
+        worded = ProblemCatalogue.joined(self)
+        worded._title = self._title
+        worded._sentences |= sentences
+        worded._error_words |= errors
+        return worded
+
+    def words(self, problem: Problem) -> str:
+        """Writes a problem in the catalogue's words: the host's sentences where it gave them, and else conductor's.
+
+        A ``{reason}`` is the words for the first error in ``ctx.errors``. An empty list, and a key that may be left out
+        and is, are ``–`` in a host's sentence.
+
+        Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a code of no kind here,
+        a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
+        """
+        kind = self._kinds.get(problem.type)
+        # a problem of the kind as it is now has the message the kind's sentence gives
+        if kind is None or filled(kind.sentence, problem.ctx) != problem.msg:
+            return problem.msg
+        ctx = dict(problem.ctx)
+        if (
+            "reason" in ctx
+            and (reason := self._first_error_in_words(ctx.get("errors"))) is not None
+        ):
+            ctx["reason"] = reason
+        if (sentence := self._sentences.get(problem.type)) is None:
+            words = filled(kind.sentence, ctx)
+        else:
+            words = filled(
+                sentence, {**dict.fromkeys(kind.ctx_type.__optional_keys__), **ctx}, NOTHING
+            )
+        return problem.msg if words is None else words
+
+    def _first_error_in_words(self, errors: object) -> str | None:
+        """Returns the host's words for the first error of a problem's ``ctx.errors``, or ``None`` when it has none.
+
+        A problem may have been read from any JSON, so ``errors`` may be anything.
+        """
+        match errors:
+            case [{"type": str(code), **error}, *_]:
+                ctx = error.get("ctx")
+                codes = [code, "value_error"] if error.get("msg") == OWN_CHECK_FAILED else [code]
+                for worded in codes:
+                    if worded in self._error_words:
+                        words = filled(
+                            self._error_words[worded],
+                            ctx if isinstance(ctx, Mapping) else {},
+                            NOTHING,
+                        )
+                        if words is not None:
+                            return words
+        return None
 
     def problem[**Params](self, write_message: Callable[Params, str]) -> ProblemKind[Params]:
         """Turns the function under it into a kind of problem, whose code is the function's name.
