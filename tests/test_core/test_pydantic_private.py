@@ -18,6 +18,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     guessed_limit,
     limit_pydantic_compares,
     validated_field_by_field,
+    with_described_classes,
     without_guessed_key,
 )
 from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
@@ -90,3 +91,22 @@ def test_a_key_pydantic_guesses_wrong_is_left_out_of_the_json_schema() -> None:
     assert GenerateJsonSchema().generate(bound) == {"type": "integer", "ge": 1}
     assert GenerateJsonSchema().generate(without_guessed_key(bound)) == {"type": "integer"}
     assert without_guessed_key(length) is length
+
+
+def test_the_schema_a_class_writes_of_itself_can_be_changed_before_pydantic_reads_it() -> None:
+    """Pydantic keeps a class's ``__get_pydantic_json_schema__`` in the schema's metadata, and calls it from there."""
+
+    class Drawn:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            return core_schema.any_schema()
+
+        @classmethod
+        def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> dict[str, Any]:
+            return {"type": "object"}
+
+    changed = with_described_classes(
+        TypeAdapter(Drawn).core_schema, lambda written: {**written, "title": "Drawn"}
+    )
+
+    assert GenerateJsonSchema().generate(changed) == {"type": "object", "title": "Drawn"}

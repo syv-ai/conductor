@@ -9,6 +9,7 @@ validator. Every package may use them, so this one imports nothing from conducto
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
+- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
 - ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
   doesn't keep.
@@ -21,6 +22,7 @@ validator. Every package may use them, so this one imports nothing from conducto
 
 from .core_schema import (
     HOSTS_OWN_CLASSES,
+    enum_members,
     looked_up,
     parts_of,
     schemas_in,
@@ -46,7 +48,9 @@ from .json import (
     validate_as_json,
     value_parts,
     without_root,
+    writable_text,
 )
+from .json_schema import JsonSchemaOfParts, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -68,6 +72,7 @@ from .pydantic_private import (
     guessed_limit,
     limit_pydantic_compares,
     validated_field_by_field,
+    with_described_classes,
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
@@ -86,6 +91,7 @@ __all__ = [
     "SKIPPED",
     "ConductorModel",
     "ItemIndexes",
+    "JsonSchemaOfParts",
     "Loc",
     "Name",
     "NodePath",
@@ -94,6 +100,7 @@ __all__ = [
     "WRITE_BY_NAME",
     "annotated",
     "canonical_json",
+    "enum_members",
     "fields_of",
     "finite_json_text",
     "forget_built_hints",
@@ -112,6 +119,7 @@ __all__ = [
     "parse_waiting_id",
     "parts_of",
     "place_text",
+    "writable_text",
     "write_waiting_id",
     "plain_json",
     "schemas_in",
@@ -125,5 +133,7 @@ __all__ = [
     "with_arguments",
     "with_definitions",
     "with_schemas_in",
+    "with_described_classes",
+    "with_keys",
     "without_guessed_key",
 ]

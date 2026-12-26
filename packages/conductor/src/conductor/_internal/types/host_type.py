@@ -268,8 +268,8 @@ def host_type[C: type](
             class. Then, once the class is given, ``invalid_declaration_argument`` if it is one conductor names
             itself (``conductors_own_type``) or a dataclass or pydantic model that isn't frozen (``type_not_frozen``),
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
-            ``type_declaration_not_writable`` if it can't take a new attribute, and ``host_type_not_supported`` if
-            pydantic can't check its values.
+            ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
+            pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
     """
     try:
         stored = TypeDeclaration(
@@ -313,6 +313,15 @@ def host_type[C: type](
                 )
             )
             cls.__get_pydantic_core_schema__ = validated_as_parent  # type: ignore[attr-defined]  # pydantic's hook for a class's schema
+        except NodeDeclarationError:  # a Table's own, raised as pydantic builds it
+            raise
+        except Exception:
+            from .type import (
+                refuse_what_is_no_type,  # Type is built on this module, so it is imported here
+            )
+
+            refuse_what_is_no_type(cls)
+            raise
         try:
             setattr(cls, _DECLARATION, stored)  # _own_declaration reads it
         except TypeError:  # a class written in C, such as int
