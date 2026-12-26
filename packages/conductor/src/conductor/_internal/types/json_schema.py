@@ -7,6 +7,8 @@ leaves such a limit out. ``DescribedJsonSchema`` writes it beside the rest, unde
     {"type": "string", "format": "date", "x-limits": {"ge": "2026-01-01"}}
 
 A program that doesn't know the key ignores it, as JSON Schema asks of every key a reader doesn't know.
+
+A host may write the JSON schema of a type itself. ``JsonSchemaOfParts`` takes one that has definitions of its own.
 """
 
 from __future__ import annotations
@@ -16,14 +18,20 @@ from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
 
-from pydantic.json_schema import GenerateJsonSchema, JsonRef, JsonSchemaValue
+from pydantic.json_schema import CoreRef, GenerateJsonSchema, JsonRef, JsonSchemaValue
 from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
     StringSchema,
 )
 
-from conductor._internal.base import guessed_limit, plain_json, without_guessed_key
+from conductor._internal.base import (
+    guessed_limit,
+    json_hash,
+    plain_json,
+    with_described_classes,
+    without_guessed_key,
+)
 
 #: The key of a JSON schema that has the limits JSON Schema has no keyword for, by the name each is set with.
 _LIMITS_KEY = "x-limits"
@@ -111,8 +119,56 @@ def takes_null(written: JsonSchemaValue) -> bool:
     return taken(written, frozenset())
 
 
-class DescribedJsonSchema(GenerateJsonSchema):
-    """Pydantic's JSON schema generator, changed to write the limits JSON Schema has no keyword for.
+class JsonSchemaOfParts(GenerateJsonSchema):
+    """Pydantic's JSON schema generator, changed to take a schema a host wrote with definitions of its own.
+
+    A host describes a type of its own with a whole JSON schema, such as another model's ``model_json_schema()``::
+
+        {"properties": {"start": {"$ref": "#/$defs/Point"}}, "$defs": {"Point": {"type": "object"}}}
+
+    Pydantic knows only the definitions it wrote, and raises a ``KeyError`` for the ``$ref``. So the host's become
+    definitions of the whole schema, where a ``$ref`` is looked up. Two that share a name and differ get longer names,
+    as two models of one name do.
+    """
+
+    def generate_inner(self, schema: Any) -> JsonSchemaValue:
+        """Returns the schema of one part of a type, with the definitions a host wrote in it made the whole's."""
+        written = super().generate_inner(with_described_classes(schema, self._shared))
+        if "ref" in schema:
+            name = self.json_to_defs_refs[JsonRef(written["$ref"])]
+            if name in self.definitions:
+                self.definitions[name] = self._shared(self.definitions[name])
+        return self._shared(written)
+
+    def _shared(self, written: JsonSchemaValue) -> JsonSchemaValue:
+        """Returns ``written`` without its ``$defs``, which are added to the whole schema's definitions."""
+        own = written.get("$defs")
+        if own is None:
+            return written
+        told_apart = json_hash(own, 8)
+        names, refs = {}, {}
+        for name in own:
+            names[name], ref = self.get_cache_defs_ref_schema(CoreRef(f"{name}:{told_apart}"))
+            refs[f"#/$defs/{name}"] = ref["$ref"]
+
+        def renamed(part: Any) -> Any:
+            # a discriminator's mapping names a definition by the same text as a $ref does
+            if isinstance(part, str):
+                return refs.get(part, part)
+            if isinstance(part, dict):
+                return {key: renamed(value) for key, value in part.items()}
+            if isinstance(part, list | tuple):
+                return [renamed(item) for item in part]
+            return part
+
+        for name, definition in own.items():
+            self.definitions[names[name]] = renamed(definition)
+        rest = renamed({key: value for key, value in written.items() if key != "$defs"})
+        return with_keys({"$ref": rest.pop("$ref")}, rest) if "$ref" in rest else rest
+
+
+class DescribedJsonSchema(JsonSchemaOfParts):
+    """The JSON schema generator of a port's type, which also writes the limits JSON Schema has no keyword for.
 
     It reaches every part of a type, such as a list's item, a table's column and a field of a host's own model, since
     pydantic calls it for each. A host's own check, such as a ``pydantic.AfterValidator``, is a function, and no

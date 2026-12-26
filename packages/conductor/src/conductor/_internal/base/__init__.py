@@ -68,6 +68,7 @@ from .pydantic_private import (
     guessed_limit,
     limit_pydantic_compares,
     validated_field_by_field,
+    with_described_classes,
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
@@ -125,5 +126,6 @@ __all__ = [
     "with_arguments",
     "with_definitions",
     "with_schemas_in",
+    "with_described_classes",
     "without_guessed_key",
 ]

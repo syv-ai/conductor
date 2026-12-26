@@ -50,7 +50,6 @@ from pydantic import (
 )
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic.fields import FieldInfo
-from pydantic.json_schema import GenerateJsonSchema
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
@@ -102,7 +101,7 @@ from .hint import (
     union_members,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import DescribedJsonSchema, takes_null
+from .json_schema import DescribedJsonSchema, JsonSchemaOfParts, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
@@ -1414,7 +1413,7 @@ def _member(schema: Any, definitions: dict[str, Any], walked: frozenset[str]) ->
             named=tuple(schema["members"]),
         )
     try:
-        written = GenerateJsonSchema().generate(whole, mode="serialization")
+        written = JsonSchemaOfParts().generate(whole, mode="serialization")
     except PydanticInvalidForJsonSchema:
         written = {}
     written = written.get("$defs", {}).get(written.get("$ref", "").rpartition("/")[2], written)

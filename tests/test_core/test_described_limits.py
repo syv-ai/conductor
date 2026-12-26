@@ -198,6 +198,56 @@ def test_a_hosts_own_schema_is_kept_as_it_is_and_sees_no_key_of_conductors():
     }
 
 
+class Tree(BaseModel):
+    """A model whose JSON schema is a ``$ref`` to its own definition, since it holds itself."""
+
+    children: "list[Tree]" = []
+
+
+def span(of: str) -> dict[str, Any]:
+    """Returns a JSON schema with a definition of its own, ``Point``, of the JSON type ``of``."""
+    return {
+        "type": "object",
+        "properties": {"start": {"$ref": "#/$defs/Point"}},
+        "$defs": {"Point": {"type": of}},
+    }
+
+
+SPAN = Annotated[dict, WithJsonSchema(span("integer"))]
+OTHER_SPAN = Annotated[dict, WithJsonSchema(span("string"))]
+TREE = Annotated[dict, WithJsonSchema(Tree.model_json_schema())]
+
+
+@pytest.mark.parametrize(
+    ("hint", "taken", "refused"),
+    [
+        (SPAN, {"start": 1}, {"start": "a"}),
+        (list[SPAN], [{"start": 1}], [{"start": "a"}]),
+        (SPAN | str, {"start": 1}, {"start": "a"}),
+        # two definitions of one name are told apart
+        (tuple[SPAN, OTHER_SPAN], [{"start": 1}, {"start": "a"}], [{"start": 1}, {"start": 1}]),
+        (TREE, {"children": [{"children": []}]}, {"children": [{"children": 1}]}),
+    ],
+    ids=["alone", "in-a-list", "in-a-union", "two-of-one-name", "recursive"],
+)
+def test_a_schema_a_host_writes_may_have_definitions_of_its_own(hint, taken, refused):
+    described = Draft202012Validator(schema_of(hint))
+
+    assert described.is_valid(taken)
+    assert not described.is_valid(refused)
+
+
+@pytest.mark.parametrize("written", [span("integer"), Tree.model_json_schema()])
+def test_a_class_may_describe_itself_by_a_schema_with_definitions_of_its_own(written):
+    """Pydantic looks up a ``$ref`` such a class gives at once, before the rest of the type is written."""
+    host = host_class("Drawn", core_schema.any_schema(), lambda handler: written)
+
+    described = Draft202012Validator(schema_of(list[host]))
+
+    assert described.is_valid([{"start": 1, "children": []}])
+    assert not described.is_valid([{"start": "a", "children": 1}])
+
+
 def host_class(name: str, schema: Any, described: Any = None) -> Any:
     """Returns a host's class checked by the core ``schema``, whose JSON schema is what ``described`` gives, if any."""
 
