@@ -5,9 +5,10 @@ asked of it, with its reason. It grows with the graph's nodes, since the progres
 the run's calls or their values. So queuing an answer or asking a cancel writes only it and the row's ``status``,
 though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
 person, the failed calls the run went on without, and the outputs. It can be megabytes, so it is written only when what
-it lists may have changed, and when the run stops. A checkpoint that finds no new question or failure writes ``state``, with the new progress, and leaves ``outcome`` as it
-is. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any release; it
-may read ``outcome``, as a ``RunOutcome``, which is public.
+it lists may have changed, and when the run stops. A checkpoint that finds no new question or failure writes
+``state``, with the new progress, and leaves ``outcome`` as it is. A store keeps both as text. It never reads
+``state``, which is the worker's own and may change in any release; it may read ``outcome``, as a ``RunOutcome``, which
+is public.
 
 The two columns describe one run, the one in the row's ``run``. So whatever writes a new ``outcome`` writes the
 progress of the same run into ``state``, in the same ``update``.
@@ -70,9 +71,9 @@ class RunOutcome(BaseModel):
     only when ``changes`` has it.
 
     It is written when the run is stored, when the run stops, when it takes an answer, by the first checkpoint of each
-    resume call, and by a later checkpoint only when a call has asked, or failed and been skipped, since. So while the run is running, the row's
-    ``outcome`` is what waits in the run's last checkpoint, whichever write it came with. How far the run is changes
-    with every call, so it isn't here: ``RunView.of_row(row).progress`` gives it.
+    resume call, and by a later checkpoint only when a call has asked, or failed and been skipped, since. So while the
+    run is running, the row's ``outcome`` is what waits in the run's last checkpoint, whichever write it came with. How
+    far the run is changes with every call, so it isn't here: ``RunView.of_row(row).progress`` gives it.
 
     Attributes:
         waiting: What waits for a person.

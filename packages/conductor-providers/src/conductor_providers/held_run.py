@@ -387,10 +387,11 @@ class HeldRun:
         """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what it lists may have changed.
 
         The outcome is far larger than the rest of the write when many questions wait, since each carries its call's
-        inputs. Within one resume call what waits only grows, and so does what failed and was skipped: a run is given replies only between resume calls, and a
-        waiting call waits until then. So while as many calls wait and failed as at the call's last checkpoint, they are
-        the same ones. The row still lists them too, since only the take that holds a run writes its ``outcome``: a reply or a
-        cancel sent meanwhile writes ``state`` alone. So the outcome is neither built nor written.
+        inputs. Within one resume call what waits only grows, and so does what failed and was skipped: a run is given
+        replies only between resume calls, and a waiting call waits until then. So while as many calls wait and failed
+        as at the call's last checkpoint, they are the same ones. The row still lists them too, since only the take
+        that holds a run writes its ``outcome``: a reply or a cancel sent meanwhile writes ``state`` alone. So the
+        outcome is neither built nor written.
 
         A resume call's first checkpoint always writes it. Before that the row may list a question as the code before
         a deploy asked it, or none, for a run that couldn't be loaded.

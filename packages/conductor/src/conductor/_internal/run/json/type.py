@@ -96,9 +96,9 @@ class SavedOutcomes(BaseModel):
     node (``_lists_agree``). Each output's list and ``fingerprints`` are as long as ``states``. ``skipped``,
     ``skipped_items``, ``questions``, ``none_inputs`` and ``failed`` name only calls that can have them:
     ``skipped_items`` an item of a ``Series`` saved as a list, ``questions`` a call that is done or waiting, and
-    ``none_inputs`` and ``failed`` a call with no state, no question and not the other of the two. Only a done or a waiting call has a fingerprint. A question names only the node's
-    outputs (``question_disagreement``). And a done call has ``null`` where its output's type, or its items', takes
-    no ``None`` only where ``skipped`` or ``skipped_items`` says the node returned ``SKIPPED`` there
+    ``none_inputs`` and ``failed`` a call with no state, no question and not the other of the two. Only a done or a
+    waiting call has a fingerprint. A question names only the node's outputs (``question_disagreement``). And a done
+    call has ``null`` where its output's type, or its items', takes no ``None`` only where ``skipped`` or ``skipped_items`` says the node returned ``SKIPPED`` there
     (``takes_none``): a node that returned ``None`` there would have failed with ``invalid_output``.
 
     Attributes:
