@@ -26,7 +26,7 @@ So nothing is declared twice.
 - gives a node written for any type (a type variable) the type that arrives on its edge;
 - calls the hooks that work out a node's inputs and outputs.
 
-Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run. `graph.describe()` says how often each node will run.
+Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run. `graph.describe()` says how often each node will run. Its `nodes` come in the order of their ids. `run.progress.nodes` has them in the order they run.
 
 `graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
@@ -54,7 +54,7 @@ A node's types say how many values it deals with. `text: str` is one value, and 
   split ──> clean (item 0, 1, 2 …) ──> summarise (item 0, 1, 2 …) ──> join (once)
 ```
 
-- `split` returns a `Series`, and `clean` takes one value. So `clean` is called once per item. That's a loop.
+- `split` returns a `Series`, and `clean` takes one value. So `clean` is called once per item, [one at a time](writing-nodes.md#several-calls-at-once) unless its `Policy` says otherwise. That's a loop.
 - `summarise` is wired to `clean`, so it's in the loop too. A call starts as soon as its arguments exist, so item 0 can go all the way through while item 9 is still being cleaned.
 - `join` takes a `Series`, so it collects the loop. It waits for every item, then it's called once with all of them as a list, in order. A `Table` input collects rows into a table the same way.
 - A value from outside the loop, returned by a node before `split`, is the same on every call inside it.
@@ -78,6 +78,8 @@ A node raises `Ask` when a person has to answer. That call waits, and so does ev
 ## Running again
 
 `run.again(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
+
+Reuse reaches one run back. If you change a setting from A to B and then back to A, the last run calls the node again: once the node is done in the run with B, that run drops what it didn't use. To use a run further back, give that one as `previous=`.
 
 A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`.
 
@@ -148,6 +150,8 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A `{name}` or an `{input}` is the name in the graph, not its title: an editor that marks the field a problem's `loc` names can say "this field" instead. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
+
+Each code belongs to one of three groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets the largest, "Compiling a graph". What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
 
 A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
 

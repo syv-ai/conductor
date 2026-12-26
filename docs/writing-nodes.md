@@ -55,7 +55,7 @@ print(run.results["shout"])  # {'result': 'HI THERE!'}
 print(run.outputs)           # {'result': 7}
 ```
 
-`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name. `run.outputs_to_json()` and `run.results_to_json()` write them as JSON, each value by its type.
+`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name. `run.outputs_to_json()` and `run.results_to_json()` write them as JSON text, each value by its type.
 
 You can also say exactly how a graph is wired. Each place in it is written `"node.name"`:
 
@@ -228,21 +228,6 @@ print(city.describe().inputs[0].type)                       # address
 
 Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails where it is declared, with `type_not_named`, and the message gives a line to paste, such as `@host_type("invoice-line", title="Invoice line")` for `InvoiceLine`. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is declared frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, since a node never changes a value it is given (the rule is in `python -m conductor.about types`); one that isn't is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `type_not_frozen`). A node that needs a changed value makes one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
 
-A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place: a constant on a node's input at `(node, input)`, a graph input's default at `("inputs", name)`, and the same inside each subgraph with the subgraph node's id in front. A constant's place is the one a problem with it names, as is a caller's value's; a default its type refuses is named at the input that takes it. Every value found is yielded, so collect them into a set to have each once. One inside a list, a dict's values or a field of a model or a dataclass is found too, and `inputs=` checks a caller's inputs as a run would and finds them in place of the defaults. A place of length 2 is the graph's own; one inside a subgraph is longer, since the subgraph node's id comes first. Values are found as compiling typed them, so a constant on an input whose compiled type takes any value stays, at least in part, the plain JSON the record holds: a generic input, typed `T`, that no edge binds, one of `Any` or `dict[str, Any]`, or a model that allows extra fields. So `values_of` is not a complete access check while such an input can hold your value: its port in `graph.describe()` has `takes_any` true, and you check or refuse its constant, or a graph input's default there:
-
-```python
-from conductor import Graph
-
-address_graph = Graph.compile(
-    {
-        "nodes": {"c": {"node": "city", "inputs": {"address": {"constant": {"street": "Nørregade 1", "city": "Aarhus"}}}}},
-        "outputs": {"city": {"node": "c", "output": "result"}},
-    },
-    registry,
-)
-print([(loc, address.city) for loc, address in address_graph.values_of(Address)])  # [(('c', 'address'), 'Aarhus')]
-```
-
 Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". Pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime`, `pathlib.Path` and `ipaddress.IPv4Address`, are conductor's own too, and need no declaration; a library's class, such as one from pydantic-extra-types, does. To give one of them an id of your own, declare a subclass of it, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`; `@host_type` on conductor's own class is refused. To show their titles in your own words, as in another language, give the registry a title per id: `registry.with_titles(types={"str": "Tekst", "int": "Heltal"})`, and `describe().types` of the registry it returns shows those. A type of your own can be titled there too, in place of its `@host_type`'s title. The nodes themselves, the ready-made ones included, are titled the same way: `registry.with_titles(nodes={"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}, "outputs": {"result": {"title": "Med store bogstaver", "description": "Teksten med store bogstaver."}}}})` returns a new registry, and the one you call it on is left as it was, so one registry can serve several languages. Under a node's id go its `title` and `description`, and its ports by name under `inputs` and `outputs`, each with a `title`, a `description` and `choices`, a title per choice id (`NodeTitles` and `PortTitles` type them). It titles the nodes present when you call it, so add the nodes first. The palette, `graph.describe()`, `graph.inputs`, `graph.outputs`, a subgraph node's ports and a waiting call's questions all show the titles, and what you leave out keeps the node's words. A graph input shows a choice's title only where every port behind it agrees, and an `Ask`'s own title for a choice wins over the registry's. It titles categories too, which only the palette shows: `registry.with_titles(categories={"logic": "Logik"})`, by the category's id, and `registry.describe().categories` maps the category of each node it lists to its title, or to its id where you give none. The title of a category or a type goes once no node in the registry has it. A port a `compute_added_inputs` or `compute_outputs` hook makes can't be titled, since only the ports a node declares can be named. A `Deprecation`'s message isn't titled, and stays in the node's words. Titles never change a fingerprint, a run's results or a saved run. A key that names no node, port, choice, type or category in the registry, or a choice key that names two choices, such as `"1"` for both `1` and `"1"`, is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `not_in_registry`), and so is a blank title. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 
 A few types mean something special:
@@ -251,6 +236,42 @@ A few types mean something special:
 - `Series[X]` is many values of `X`. To your function it is a plain list. [One or many](#one-or-many) shows what it does.
 - `Table[R]` is a whole table, as one value. The next example shows one.
 - `list[X]` is one value that happens to be a list.
+
+### Large values
+
+A run keeps every value: the graph's inputs, and every output of every node. Each save writes them all as JSON, where `bytes` take a third more room. So a file of 10 MB that goes through five nodes, each of which returns it changed, is a saved run of 80 MB, written anew at each checkpoint.
+
+Keep a large value in a storage of your own, and pass a small one that says where it is:
+
+```python
+import hashlib
+from dataclasses import dataclass
+
+storage: dict[str, bytes] = {}  # stands in for your storage
+
+
+@host_type("photo", title="Photo")
+@dataclass(frozen=True)
+class Photo:
+    key: str
+
+
+def store_photo(data: bytes) -> Photo:
+    key = hashlib.sha256(data).hexdigest()
+    storage[key] = data
+    return Photo(key)
+
+
+@registry.node("mirror", title="Mirror", description="Mirrors a photo.")
+def mirror(photo: Photo) -> Photo:
+    return store_photo(storage[photo.key][::-1])
+
+
+run = Graph.compile(make_graph(mirror), registry).run({"photo": store_photo(b"abc" * 1_000_000)})
+print(len(run.to_json()) < 1000)  # True
+```
+
+The key is made from the photo's content for a reason. A later run [reuses](OVERVIEW.md#running-again) a call that gets the same arguments, and conductor sees the key and not the photo. So a photo that changes needs a new key.
 
 ### A table
 
@@ -386,7 +407,7 @@ print(run.outputs)                   # {'result': 2}
 
 `open` returns a frozen dataclass, which gives it two outputs, `sender` and `lines`. [Several outputs](#several-outputs-and-branches) says more about that. Here is what happened:
 
-- `open.lines` is a `Series`, and `tag` takes one line, so `tag` ran once per line. Every node after `tag` would run once per line too.
+- `open.lines` is a `Series`, and `tag` takes one line, so `tag` ran once per line, one line at a time. To call it for several at once, give it a [`concurrency`](#several-calls-at-once). Every node after `tag` would run once per line too.
 - `count` takes a `Series`, so it collects the lines. It ran once, with all the tagged lines as a list, in order.
 - `open.sender` is one value, not one per line, so every call of `tag` got the same sender.
 
@@ -545,6 +566,57 @@ print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": Fal
 ```
 
 Only an edge decides what `T` is. Here no edge reaches `value`, so the caller's value is taken as it is. The rules are in `python -m conductor.about a-node-for-any-type`.
+
+## Finding your values in a graph
+
+A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place:
+
+```python
+address_graph = Graph.compile(make_graph(city, constants={"city.address": {"street": "Nørregade 1", "city": "Aarhus"}}), registry)
+print([(loc, address.city) for loc, address in address_graph.values_of(Address)])  # [(('city', 'address'), 'Aarhus')]
+```
+
+It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once.
+
+**It isn't an access check by itself.** Some inputs take any value: one of `Any` or `dict[str, Any]`, a type variable no edge binds, or a model that allows extra fields. A constant there stays the plain JSON the record holds, and a later node may still read it as an `Address`. So look at every value, `values_of(object)`, and read the plain ones too:
+
+```python
+from collections.abc import Iterator, Mapping
+from contextlib import suppress
+from typing import Any
+
+from pydantic import ValidationError
+
+
+def addresses_in(graph: Graph, inputs: Mapping[str, object] | None = None) -> Iterator[Address]:
+    """Every address the graph sets, or that `inputs` gives it, also one kept as plain JSON."""
+    for _, value in graph.values_of(object, inputs=inputs):
+        if isinstance(value, Address):
+            yield value
+        elif isinstance(value, dict):
+            with suppress(ValidationError):
+                yield Address.model_validate(value)
+
+
+loose = NodeRegistry()
+
+
+@loose.node("pass-on", title="Pass on", description="Passes any value on.")
+def pass_on(value: Any) -> Any:
+    return value
+
+
+hidden = loose.subgraph("hidden", title="Hidden", description="Passes on an address set inside it.")(
+    make_graph(pass_on, constants={"pass-on.value": {"street": "Vestergade 2", "city": "Odense"}})
+)
+hiding = Graph.compile(make_graph(hidden), loose)
+print(list(hiding.values_of(Address)))                    # []
+print([address.city for address in addresses_in(hiding)])  # ['Odense']
+```
+
+To refuse such an input instead, look at `takes_any` on its port in `graph.describe()`. That has the graph's own nodes, not the ones inside a subgraph, so check each subgraph's record the same way.
+
+A graph can also make a value while it runs, such as by reading it from a text. So the node that opens a document checks once more that the person in the run's [context](#what-the-host-gives-the-run) may read it.
 
 ## Inputs and outputs that a constant decides
 
@@ -775,10 +847,71 @@ The call failed twice and worked the third time. If the service says how long to
 `Policy` has a few more settings:
 
 - `retry_on` lists exception classes of your client to retry as well, as if they were an `ExternalError`.
-- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too, and make sure a node that pays or sends something can't do it twice, such as with an idempotency key. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
-- `concurrency` is how many calls of the node may run at once, across the whole process: every graph that uses the node, and every run going on. `Policy(concurrency=4)` keeps a service's quota however many runs a server has open. Don't set it on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever. An attempt given up at its `attempt_timeout` counts until its function returns.
+- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too, and see [A call that must happen once](#a-call-that-must-happen-once) for a node that pays or sends something. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
+- `concurrency` is how many calls of the node may run at once. The next section is about it.
 
-By default a node has no such limit, so a server with ten runs open may call it ten times at once. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
+A `Policy` is fixed where the node is declared. To set one per deployment, read the setting there: `Policy(retries=int(os.environ.get("FETCH_RETRIES", "2")))`. A run made from an earlier one doesn't call a node again because its `retries` or its `concurrency` changed. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
+
+### Several calls at once
+
+By default, a run calls a node for one item at a time. A node that waits for something outside, such as a web service, can be called for several at once:
+
+```python
+@registry.node("look-up", title="Look up", description="Looks a word up in a service.", policy=Policy(concurrency=4))
+def look_up(word: str) -> str:
+    return f"what {word} means"
+```
+
+**The number counts the whole process, not one run.** All the runs going on, and all the places a graph uses the node in, make at most four calls of `look-up` at once. So a service's quota holds however many runs a server has open. Each server process counts by itself.
+
+Without a `concurrency`, a run takes no notice of the others: a server with ten runs open may call the node ten times at once. To hold it to one, write `Policy(concurrency=1)`.
+
+It counts one node. A quota that several nodes share is yours to keep, such as with a `threading.Semaphore` that each of them enters around its call. An attempt that waits for it is on its `attempt_timeout`.
+
+An attempt given up at its `attempt_timeout` counts until its function returns. Don't set `concurrency` on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever.
+
+### A call that must happen once
+
+A node that pays an invoice, or sends a letter, may be called again after it has done its work. Say the bank has paid, and your process dies before the run is saved: nothing in the run says that the call was made. This is what may call it again:
+
+| What happens | What is called again |
+|---|---|
+| The call raises an `ExternalError`, and the node has `retries` | The same call. The bank may have paid, and only its answer got lost. |
+| The call runs past its `attempt_timeout`, and the node has `retries` | The same call, perhaps while the first one still runs. |
+| The run failed, and you `resume` it | The call that failed. One that ran past its `attempt_timeout` may still be running. |
+| The process dies, and the run goes on from its last save, as when another [worker](many-workers.md#a-kill) takes it over | The calls going on when it died, and those that finished after the save. |
+| You start a run from an earlier one, with `run.again` or `previous=` | A call whose arguments or code changed, one that failed, and those of a node you `forget`. |
+| You start a run with no `previous=` | Every call. |
+
+A call that finished and was saved is never made again in its run. You can't close the gap before the save, so make a second call harmless. Most payment services take a key with a payment, often called an idempotency key, and answer a key they have seen with the payment they made:
+
+```python
+paid: dict[str, str] = {}  # stands in for the bank, which keeps each payment by its key
+answers_lost = ["the first one"]
+
+
+def ask_bank(key: str, amount: int) -> str:
+    receipt = paid.setdefault(key, f"receipt {len(paid) + 1}: {amount} kr.")
+    if answers_lost:
+        answers_lost.pop()
+        raise ExternalError("The bank did not answer.")
+    return receipt
+
+
+@registry.node("pay-invoice", title="Pay invoice", description="Pays an invoice.", policy=Policy(retries=2, retry_delay=0.01))
+def pay_invoice(number: str, amount: int) -> str:
+    return ask_bank(key=f"invoice-{number}", amount=amount)
+
+
+paying = Graph.compile(make_graph(pay_invoice), registry)
+print(paying.run({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
+print(paying.run({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
+print(len(paid))                                             # 1
+```
+
+Make the key from what is paid, here the invoice's number. A key made inside the node, such as a `uuid4()`, is new at each attempt. The run's id is the same at each attempt, but another run of the same invoice has another.
+
+If the service takes no key, write a row of your own before you pay, with the key as its unique id, and what came back after. A call that finds a row with no answer can't know whether the money went, so it doesn't pay: it looks the payment up, or raises [`Ask`](#asking-a-person).
 
 ### When one item may fail
 
@@ -955,6 +1088,8 @@ print(signed.outputs)  # {'result': 'Done, Ida'}
 
 `ctx` is not an input: no edge reaches it, and no caller fills it in. So a call whose inputs are the same as in an earlier run reuses that outcome, whatever the context is. So `signed.again` with Bo's context gives back `'Done, Ida'`, the outcome made for Ida. A node whose result depends on the context, as `sign`'s does, takes that value as an input instead, or says `Policy(reuse_when_inputs_match=False)`, and is then called on every run. The host passes `context=` again each time it goes on with a run (`run.resume`, `run.stream` and `run.again`). A type checker refuses a context of another class, and so does the run, with `invalid_context`.
 
+**A change to the class counts as a change to the node.** Reuse sees the source of every definition of your package that a node names, and `sign` names `HostContext`. So after you add a field to `HostContext`, a run made from an earlier one calls `sign` again, and a question waiting on such a node gets a new id. A node that names a `Protocol` of the members it reads, as below, isn't touched.
+
 A node from a package of nodes doesn't know the host's class. It names a `Protocol` with just the members it reads instead:
 
 ```python
@@ -984,7 +1119,7 @@ A slow node can tell the host how far it has got, such as which page of a docume
 import asyncio
 
 from conductor import emit
-from conductor.events import NodeEmitted
+from conductor.events import NodeEmitted, RunEnd
 from conductor.testing import emitted
 
 
@@ -1021,7 +1156,60 @@ with emitted(reading) as events:
 print(len(events))  # 3
 ```
 
-A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`. If the registry names no `event_type`, a stream drops every value, and says so in one `INFO` line on the `conductor` logger. To get the events, name one.
+A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`. If the registry names no `event_type`, a stream drops every value, and says so in one `INFO` line on the `conductor` logger. To get the events, name one. A call that is reused from an earlier run isn't made, so it emits nothing: what a person must see every time goes in an output.
+
+## Calling an async client
+
+A node is a plain function, and `@node` refuses an `async def`. If your client is async, give the node the client and the event loop it lives on, in the run's context. The node hands its coroutine to that loop, and waits for the result:
+
+```python
+class Translator:
+    async def translate(self, page: str) -> str:
+        return page.upper()  # stands in for a call of your async client
+
+
+@dataclass(frozen=True)
+class Services:
+    loop: asyncio.AbstractEventLoop
+    translator: Translator
+
+
+translating = NodeRegistry(context_type=Services, event_type=PageRead)
+
+
+@translating.node("translate_pages", title="Translate pages", description="Translates a document, a page at a time.")
+def translate_pages(ctx: Context[Services], document: str) -> str:
+    async def translated() -> str:
+        pages = document.split("|")
+        done = []
+        for number, page in enumerate(pages, 1):
+            done.append(await ctx.translator.translate(page))
+            emit(PageRead(page=number, of=len(pages)))
+        return "|".join(done)
+
+    return asyncio.run_coroutine_threadsafe(translated(), ctx.loop).result()
+
+
+async def translate_document() -> list[object]:
+    seen: list[object] = []
+    services = Services(asyncio.get_running_loop(), Translator())
+    run = Graph.compile(make_graph(translate_pages), translating).with_inputs({"document": "a|b"})
+    async for event in run.stream(context=services):
+        if isinstance(event, NodeEmitted):
+            seen.append(event.event)
+        if isinstance(event, RunEnd):
+            seen.append(event.run.outputs)
+    return seen
+
+
+print(asyncio.run(translate_document()))  # [PageRead(page=1, of=2), PageRead(page=2, of=2), {'result': 'A|B'}]
+```
+
+`emit` works inside the coroutine, since `run_coroutine_threadsafe` takes the call's context along.
+
+**Never run the graph on the loop's own thread.** `run.stream()` calls the nodes on threads of its own, so the loop stays free. `graph.run()` and `run.resume()` call them on the thread you are on. On the loop's thread, the node would then wait for ever for a loop that waits for the node. There, write `await asyncio.to_thread(run.resume, context=services)`.
+
+An `attempt_timeout` gives up on the call, not on the coroutine, which goes on. So give the client a timeout too, such as `asyncio.timeout(30)` inside the coroutine. In a [served run](serving-runs.md#what-a-node-gets), save the loop when your app starts, since the worker calls your `context` function on a thread.
 
 ## A second version
 

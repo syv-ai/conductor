@@ -152,6 +152,27 @@ def team_runs(member: Annotated[Member, Depends(current_member)]) -> Callable[[M
 
 Make the worker with `metadata_type=Member`, so it reads the metadata back as a `Member`, and pass `metadata=current_member, run_filter=team_runs` to the router. `nodes_for` and `context` then get a `Member` too, which is how you give each team its own nodes.
 
+**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes something is a `POST`. Here a member with no `may_steer` still reads the team's runs:
+
+```python
+from fastapi import HTTPException, Request
+
+
+class Colleague(Member):
+    may_steer: bool
+
+
+def current_colleague() -> Colleague:
+    return Colleague(user="bo", team="sales", may_steer=False)  # yours: your login
+
+
+def only_reads_or_steers(request: Request, colleague: Annotated[Colleague, Depends(current_colleague)]) -> None:
+    if request.method == "POST" and not colleague.may_steer:
+        raise HTTPException(403, "You may read these runs, not change them.")
+```
+
+Put it on every route: `app.include_router(router, dependencies=[Depends(only_reads_or_steers)])`. If it depends on the run, such as its owner alone may cancel it, let `run_filter` take the `Request` too, and turn a `POST` away there: that answers 404.
+
 A host with no logins gives every run empty metadata and lets everyone in:
 
 ```python
@@ -183,7 +204,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer or decline is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](runs-in-your-database.md#starting-runs-when-you-choose). So is one that waits, or that is `complete`, `cancelled` or `declined`. `{"max_items": n}` gives a run that ended early a new item limit, and `{"max_items": null}` removes the limit; any other run refuses both. Left out, the run keeps the limit it has. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names. |
-| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer or decline is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, one that failed, stopped or timed out, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason. |
+| `POST /runs/{id}/cancel` | Ends the run `cancelled`, for good. `{"reason": ...}` says why. See [Cancelling a run](#cancelling-a-run). |
 
 Each body with keys is read strictly: a key it doesn't have, or a value of another type, is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
 
@@ -192,6 +213,15 @@ The events route forwards each stored event's JSON as it is, the values your nod
 Answers and declines sent while a worker is running a run are queued and given to the run when it stops, in the order they came, and so are those sent to a run a worker handed back with replies still queued. A running run no worker holds with nothing queued, such as one just stored, takes them at once. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
 
 A decline sent while a worker resumes the run is taken when the resume call stops. When its question waits, it also stops that call before its next node call, as a cancel does, so no more nodes are called for a run that will end `declined`. The worker that holds the run hears it at once, and one sent to another worker at the holder's next checkpoint or lease renewal. You don't need to send `POST /runs/{id}/cancel` beside it.
+
+### Cancelling a run
+
+A cancel asks a running run to stop before its next node call. The run ends `cancelled`, for good: nothing waits in it, and a later answer or decline is refused, as for a declined run. Every call's outcome is kept, so `again` starts a new run that reuses them.
+
+- **A run no worker holds, with nothing queued,** ends `cancelled` here and now: a waiting run, one that failed, stopped or timed out, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel.
+- **A run that answers `running` here** ends `cancelled`, however its last calls go, and also if it completes first. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then.
+- **A pending cancel wins over answers.** Those queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`.
+- **The reason** is kept in `ctx.reason` of the run's `run_cancelled`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason.
 
 ## When a call is refused
 
@@ -219,7 +249,7 @@ def why_it_stopped(view: RunView) -> str | None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. That is a change from 2.0, where they ran on the event loop: one that needs the running loop, such as `asyncio.get_running_loop()` or an object bound to the loop, now fails, so capture your loop at startup and use it from there. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. One that needs the running event loop, such as `asyncio.get_running_loop()` or an object bound to the loop, fails there, so save the loop when your app starts. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 

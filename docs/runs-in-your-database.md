@@ -280,7 +280,7 @@ def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Ca
 
 This loop is the one way to write a run in a transaction of yours, in an async host too: read the row, work the write out, apply it, and start again when it misses. An async host does the same with its own session, and calls `worker.writes` on a thread (`asyncio.to_thread`), since `create`, `again`, `answer` and `decline` may compile the graph.
 
-Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your transaction began makes the `UPDATE` fail with a serialization error rather than miss. Retry the whole transaction then, as you retry any. A `SELECT ... FOR UPDATE` on the row first keeps the worker from writing it until you commit, which you may do, but nothing needs it. Keep the worker's own store out of a `SERIALIZABLE` transaction: its compare-and-set already settles a race, and a serialization error there reads as an outage.
+Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your transaction began makes the `UPDATE` fail with a serialization error rather than miss. Retry the whole transaction then, as you retry any. A `SELECT ... FOR UPDATE` on the row first keeps the worker from writing it until you commit, which you may do, but nothing needs it. Keep the worker's own store [out of a `SERIALIZABLE` transaction](#writing-a-store).
 
 Test your applier once, as you test your store. `check_run_writes` takes the store over the same table and a function that applies one write in a transaction of its own. A sync one is fine:
 

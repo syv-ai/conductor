@@ -22,10 +22,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
 from subprocess import Popen
+from types import ModuleType
 from typing import Any
 
 import pytest
 from conductor import Graph, Run
+from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
 from tests.test_providers.served_nodes import served as served_nodes
 
@@ -776,3 +779,29 @@ def test_a_run_started_from_the_work_of_a_previous_one_calls_only_what_changed(
             assert hidden.status_code == 404
 
     _run(scenario)
+
+
+def test_the_pages_guard_lets_a_member_read_a_run_and_steers_only_one_who_may(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The run is not there, so a request the guard lets through is a 404."""
+    monkeypatch.chdir(tmp_path)
+    page = ModuleType("serving_runs")
+    monkeypatch.setitem(sys.modules, page.__name__, page)
+    source = "\n".join(re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S))
+    exec(compile(source, "serving runs", "exec"), page.__dict__)  # noqa: S102
+    app = page.FastAPI()
+    router = page.run_router(page.worker, metadata=page.run_metadata, run_filter=page.own_runs)
+    app.include_router(router, dependencies=[page.Depends(page.only_reads_or_steers)])
+
+    def answers(may_steer: bool) -> list[int]:
+        someone = page.Colleague(user="bo", team="sales", may_steer=may_steer)
+        app.dependency_overrides[page.current_colleague] = lambda: someone
+        with TestClient(app) as client:
+            return [
+                client.get("/runs/gone").status_code,
+                client.post("/runs/gone/cancel").status_code,
+            ]
+
+    assert answers(may_steer=False) == [404, 403]
+    assert answers(may_steer=True) == [404, 404]

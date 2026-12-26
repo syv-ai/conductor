@@ -345,9 +345,9 @@ class Graph(Generic[C]):
         input whose compiled type takes any value stays, at least in part, the JSON the record holds: a ``dict``,
         not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, a model that
         allows extra fields, or ``value: T`` where no edge into the node binds ``T``. Such an input's port in
-        ``graph.describe()`` has ``takes_any`` true. So this isn't a complete list of the host's values: a host that
-        relies on it checks or refuses the constants of node inputs, and the defaults of graph inputs, whose compiled
-        ``takes_any`` is true. A default the node's function declares is the node's, not the graph's, so it isn't
+        ``graph.describe()`` has ``takes_any`` true, but a node inside a subgraph isn't in that description. So this
+        isn't a complete list of the host's values: a host that relies on it goes through ``values_of(object)``, which
+        yields every value the graph sets, and reads each ``dict`` as its class too. A default the node's function declares is the node's, not the graph's, so it isn't
         yielded. Nor is a value inside a table, since a table's columns can't be a host's class. Only nodes that
         compiled are read, so the result is complete only for a graph with no problems.
 

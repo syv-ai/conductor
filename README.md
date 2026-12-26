@@ -59,7 +59,7 @@ A node is a function, and its type hints are its interface. The registry is the 
 
 The types decide how often a node runs. `line: str` takes one value. `Series[str]` is many, and inside your function it's a plain list.
 
-- `lines` returns three texts as a `Series`. `shout` takes one text, so conductor calls it three times, once per line. That's a loop.
+- `lines` returns three texts as a `Series`. `shout` takes one text, so conductor calls it three times, once per line and one line at a time. That's a loop. A node can also be [called for several items at once](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md#several-calls-at-once).
 - `join` takes a `Series[str]`, so it's called once with all three results, in order. That ends the loop. An item that is `None` is left out, so `len(texts)` counts the items with a value; write `Series[str | None]` to keep every item's place.
 - A value from outside the loop is the same on every call. Here that's `mark`, which keeps its default `"!"`.
 
@@ -145,7 +145,7 @@ Each input gets one of three things:
 
 `inputs` declares what the graph takes, each with a `default` if it has one, as `{"csv": {"default": "..."}}`, and `outputs` names what the graph returns. A graph's inputs and outputs work like a function's parameters and return value: here it takes `csv` and returns `summary`.
 
-To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set. A constant on an input whose type takes any value, such as a generic `T` no edge binds, `Any`, `dict[str, Any]` or a model that allows extra fields, stays plain JSON, at least in part, so it isn't a complete access check: check or refuse the constants on inputs whose port in `graph.describe()` has `takes_any` true.
+To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set. To check who may read them, [look at the plain JSON values too](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md#finding-your-values-in-a-graph).
 
 ## When something is wrong
 
