@@ -29,12 +29,13 @@ from conductor._internal.base import (
     place_text,
     schemas_in,
     under_definitions,
+    union_of,
     with_definitions,
     with_schemas_in,
 )
 from conductor._internal.graph import Graph
 from conductor._internal.port import Port
-from conductor._internal.types import Type, union_of
+from conductor._internal.types import Type
 
 from .type import SavedOutcomes, SavedReusable, SavedRun
 
