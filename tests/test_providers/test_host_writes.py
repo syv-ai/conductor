@@ -1,8 +1,9 @@
-"""Tests of ``worker.writes``, the writes a host makes in its own transaction, and of the start gate.
+"""Tests of ``worker.writes``, the writes a host makes in its own transaction, of how the worker goes on with a run
+it wrote, and of the start gate.
 
 Each write is worked out with no I/O from the row the host read. A test applies it with ``MemoryStore.apply``, as a
-host applies it in its own transaction, and compares the row with the one the worker's own method writes. A run
-stored with ``start=False`` is held: no worker takes it until it is admitted.
+host applies it in its own transaction, and compares the row with the one the worker's own method writes. Under
+``hold_runs=True`` a run is stored held: no worker takes it until it is admitted.
 """
 
 from __future__ import annotations
@@ -15,8 +16,8 @@ import shutil
 import sqlite3
 import sys
 import time
-from collections.abc import Awaitable, Callable
-from contextlib import closing
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, closing
 from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -25,6 +26,7 @@ from typing import Any
 import pytest
 from conductor import Ask, GraphRecord, InvalidCallError, NodeRegistry, make_graph
 from conductor_providers.fastapi import (
+    RunChanges,
     RunOutcome,
     RunView,
     RunWrite,
@@ -45,9 +47,21 @@ ANNA = {"user": "anna"}
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
 
-def _worker(store: MemoryStore, registry: NodeRegistry[Any]) -> Worker[Any, Any]:
-    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
+def _worker(store: MemoryStore, registry: NodeRegistry[Any], **settings: Any) -> Worker[Any, Any]:
+    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, **settings)
     return worker
+
+
+@asynccontextmanager
+async def _client(worker: Worker[Any, Any]) -> AsyncIterator[AsyncClient]:
+    """A client of an app that serves the run routes over ``worker``."""
+    app = FastAPI()
+    app.include_router(run_router(worker, metadata=lambda: ANNA, run_filter=lambda: EVERY_RUN))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client,
+    ):
+        yield client
 
 
 def _copy(store: MemoryStore) -> MemoryStore:
@@ -70,7 +84,6 @@ async def _waiting(
     worker = _worker(store, registry)
     async with worker.serving():
         created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
-        await worker.resume(created.id, allows=EVERY_RUN)
         assert (await store.ended(created.id)).status == "waiting"
     return created.id
 
@@ -78,23 +91,45 @@ async def _waiting(
 # -- the host's writes are the worker's ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("start", [True, False])
+class _KeepsEachRow(MemoryStore):
+    """A store that keeps every row it was given, so a test can read what a call wrote before it went on with the
+    run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.kept: dict[tuple[str, int], tuple[StoredRun, list[str]]] = {}
+
+    def _keep(self, run_id: str) -> None:
+        row = self.rows[run_id]
+        self.kept[run_id, row.rev] = row, list(self.written[run_id])
+
+    async def create(self, run: StoredRun) -> None:
+        await super().create(run)
+        self._keep(run.id)
+
+    def apply(self, run_id: str, write: RunWrite) -> bool:
+        written = super().apply(run_id, write)
+        if written:
+            self._keep(run_id)
+        return written
+
+
+@pytest.mark.parametrize("hold_runs", [False, True])
 async def test_a_run_the_host_creates_is_the_row_the_worker_creates_under_the_hosts_id(
-    start: bool,
+    hold_runs: bool,
 ) -> None:
     registry, graph, _, inputs, _ = asking()
-    store = MemoryStore()
-    worker = _worker(store, registry)
+    store = _KeepsEachRow()
+    worker = _worker(store, registry, hold_runs=hold_runs)
 
-    created = await worker.create(
-        graph, inputs, ANNA, allows=EVERY_RUN, run_id="host-1", start=start
-    )
-    stored = worker.writes.create(graph, inputs, ANNA, run_id="host-1", start=start)
+    async with worker.serving():
+        created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, run_id="host-1")
+    stored = worker.writes.create(graph, inputs, ANNA, run_id="host-1")
 
-    assert created.id == "host-1" and store.rows["host-1"] == stored
-    assert stored == worker.writes.create(graph, inputs, ANNA, run_id="host-1", start=start)
+    assert created.id == "host-1" and store.kept["host-1", 0] == (stored, [])
+    assert stored == worker.writes.create(graph, inputs, ANNA, run_id="host-1")
     assert (stored.status, stored.rev, stored.owner) == ("running", 0, None)
-    assert (stored.lease_until, created.admitted) == ((0.0, True) if start else (None, False))
+    assert (stored.lease_until, created.admitted) == ((None, False) if hold_runs else (0.0, True))
 
 
 async def test_a_run_the_host_stores_again_or_from_a_previous_one_is_the_row_the_worker_stores() -> (
@@ -104,41 +139,33 @@ async def test_a_run_the_host_stores_again_or_from_a_previous_one_is_the_row_the
     gate.set()
     store = MemoryStore()
     run_id = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
+    worker = _worker(store, registry, hold_runs=True)
     previous = store.rows[run_id]
 
-    again = await worker.again(run_id, {"text": "z"}, ANNA, allows=EVERY_RUN, start=False)
+    again = await worker.again(run_id, {"question": "z"}, ANNA, forget=["busy"], allows=EVERY_RUN)
     created = await worker.create(
         graph, inputs, ANNA, previous=run_id, allows=EVERY_RUN, run_id="from-previous"
     )
 
-    stored_again = worker.writes.again(previous, {"text": "z"}, ANNA, run_id=again.id, start=False)
+    write_again = partial(worker.writes.again, previous, {"question": "z"}, ANNA, run_id=again.id)
+    stored_again = write_again(forget=["busy"])
     assert store.rows[again.id] == stored_again and not again.admitted
-    assert stored_again == worker.writes.again(
-        previous, {"text": "z"}, ANNA, run_id=again.id, start=False
-    )
+    assert stored_again == write_again(forget=["busy"]) != write_again()
     from_previous = worker.writes.create(
         graph, inputs, ANNA, run_id="from-previous", previous=previous
     )
     assert store.rows[created.id] == from_previous
 
 
+@pytest.mark.parametrize("hold_runs", [False, True])
 @pytest.mark.parametrize(
     ("act", "write"),
     [
         (
             lambda worker, run_id, waiting_id: worker.answer(
-                run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False
+                run_id, {waiting_id: True}, allows=EVERY_RUN
             ),
             lambda worker, row, waiting_id: worker.writes.answer(row, {waiting_id: True}),
-        ),
-        (
-            lambda worker, run_id, waiting_id: worker.answer(
-                run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False, start=False
-            ),
-            lambda worker, row, waiting_id: worker.writes.answer(
-                row, {waiting_id: True}, start=False
-            ),
         ),
         (
             lambda worker, run_id, waiting_id: worker.decline(
@@ -149,33 +176,33 @@ async def test_a_run_the_host_stores_again_or_from_a_previous_one_is_the_row_the
             ),
         ),
         (
-            lambda worker, run_id, waiting_id: worker.cancel(
-                run_id, allows=EVERY_RUN, resume=False
-            ),
+            lambda worker, run_id, waiting_id: worker.cancel(run_id, allows=EVERY_RUN),
             lambda worker, row, waiting_id: worker.writes.cancel(row),
         ),
     ],
-    ids=["answer", "answer held", "decline", "cancel"],
+    ids=["answer", "decline", "cancel"],
 )
 async def test_a_write_the_host_applies_to_a_waiting_run_is_the_row_and_the_event_the_worker_writes(
     act: Callable[[Worker[Any, Any], str, str], Awaitable[object]],
     write: Callable[[Worker[Any, Any], StoredRun, str], RunWrite | None],
+    hold_runs: bool,
 ) -> None:
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    store = MemoryStore()
+    store = _KeepsEachRow()
     run_id = await _waiting(store, registry, graph, inputs)
     hosts = _copy(store)
-    worker = _worker(store, registry)
+    worker = _worker(store, registry, hold_runs=hold_runs)
 
-    await act(worker, run_id, waiting_id)
-    written = write(worker, hosts.rows[run_id], waiting_id)
+    async with worker.serving():
+        await act(worker, run_id, waiting_id)
+    row = hosts.rows[run_id]
+    written = write(worker, row, waiting_id)
     # worked out again from the same row, as a transaction that is tried again does, it is the same write
-    assert written == write(worker, hosts.rows[run_id], waiting_id)
+    assert written == write(worker, row, waiting_id)
     _applied(hosts, run_id, written)
 
-    assert hosts.rows[run_id] == store.rows[run_id]
-    assert hosts.written[run_id] == store.written[run_id]
+    assert (hosts.rows[run_id], hosts.written[run_id]) == store.kept[run_id, row.rev + 1]
 
 
 async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_is_worked_out_again() -> (
@@ -188,7 +215,7 @@ async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_
     read = store.rows[run_id]
     first, second = (waiting.id for waiting in RunOutcome.model_validate_json(read.outcome).waiting)
 
-    await worker.answer(run_id, {first: True}, allows=EVERY_RUN, resume=False)
+    _applied(store, run_id, worker.writes.answer(read, {first: True}))
 
     assert not store.apply(run_id, worker.writes.decline(read, second))
     # read again: the run is free for any worker, with nothing queued, so it takes the decline at once
@@ -226,12 +253,11 @@ async def test_a_runs_view_made_from_its_row_with_no_io_is_what_the_worker_reads
         raise RuntimeError("the model's service is down")
 
     store = MemoryStore()
-    worker = _worker(store, registry)
+    worker = _worker(store, registry, hold_runs=True)
     breaking = _worker(store, breaks_registry)
-    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
     async with breaking.serving():
         failed = await breaking.create(make_graph(breaks), {"text": "x"}, ANNA, allows=EVERY_RUN)
-        await breaking.resume(failed.id, allows=EVERY_RUN)
         await store.ended(failed.id)
 
     held_view, failed_view = (RunView.of_row(store.rows[run.id]) for run in (held, failed))
@@ -379,10 +405,11 @@ async def test_of_a_cancel_and_a_decline_the_first_asked_ends_the_run_whoever_ho
         }[held_as]
 
     async def cancel() -> None:
-        await worker.cancel(run_id, allows=EVERY_RUN, resume=False)
+        write = worker.writes.cancel(store.rows[run_id])
+        assert write is None or store.apply(run_id, write)
 
     async def decline() -> None:
-        await worker.decline(run_id, waiting_id, allows=EVERY_RUN)
+        _applied(store, run_id, worker.writes.decline(store.rows[run_id], waiting_id))
 
     if first == "decline":
         await decline()
@@ -438,6 +465,107 @@ async def test_a_reply_a_cancel_rules_out_is_refused_from_the_row_whatever_the_h
             ]
 
 
+# -- a run another worker takes first ----------------------------------------------------------------
+
+
+class _AnotherWorkerTakesItAtOnce(MemoryStore):
+    """A store where another worker's sweep takes each run as soon as a write leaves it free, and runs it until it
+    stops, before the writer goes on."""
+
+    def __init__(self, registry: NodeRegistry[Any]) -> None:
+        super().__init__()
+        self._other: Worker[Any, Any] = Worker(self, nodes_for=lambda metadata: registry)
+
+    async def _swept(self, run_id: str) -> None:
+        row = self.rows[run_id]
+        if (row.status, row.owner, row.lease_until) == ("running", None, 0.0):
+            await resume_here(self._other, run_id)
+
+    async def create(self, run: StoredRun) -> None:
+        await super().create(run)
+        await self._swept(run.id)
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        written = await super().update(run_id, rev, changes, event)
+        if written:
+            await self._swept(run_id)
+        return written
+
+
+async def test_each_call_gives_the_run_as_another_worker_left_it_when_that_one_took_it_first() -> (
+    None
+):
+    """Another worker takes and finishes the run between this worker's write and its going on with the run. The call
+    did what it was asked to, so it gives the run as it is, and never refuses it."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = _AnotherWorkerTakesItAtOnce(registry)
+    worker = _worker(store, registry)
+    gating = Worker(store, nodes_for=lambda metadata: registry, hold_runs=True)
+
+    async with worker.serving(), gating.serving():
+        created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
+        answered = await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN)
+        again = await worker.again(created.id, {"text": "z"}, ANNA, allows=EVERY_RUN)
+        held = await gating.create(graph, inputs, ANNA, allows=EVERY_RUN)
+        admitted = await gating.admit(held.id, allows=EVERY_RUN)
+
+    assert (created.status, [each.id for each in created.waiting]) == ("waiting", [waiting_id])
+    assert (answered.status, answered.outputs) == ("complete", {"busy": "x", "after": True})
+    assert (again.status, again.outputs) == ("complete", {"busy": "z", "after": True})
+    assert (held.status, held.admitted, admitted.status) == ("running", False, "waiting")
+
+
+async def test_the_routes_that_start_a_run_answer_with_it_when_another_worker_finished_it_first() -> (
+    None
+):
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    async with _client(_worker(_AnotherWorkerTakesItAtOnce(registry), registry)) as client:
+        started = await client.post(
+            "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
+        )
+        path = f"/runs/{started.json()['id']}"
+        answered = await client.post(f"{path}/answers", json={"answers": {waiting_id: True}})
+        again = await client.post(f"{path}/again", json={"inputs": {"text": "z"}})
+
+    assert [(each.status_code, each.json()["status"]) for each in (started, answered, again)] == [
+        (202, "waiting"),
+        (202, "complete"),
+        (202, "complete"),
+    ]
+
+
+async def test_a_decline_of_a_run_handed_back_with_a_queue_is_taken_here_and_ends_the_run() -> None:
+    """Only a resume call gives a run its queue. So the worker that writes the decline goes on with the run, which
+    ends in that resume call with no node called, and a worker that never served refuses the decline."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    run_id = await _waiting(store, registry, graph, inputs)
+    row = store.rows[run_id]
+    state = json.dumps({**json.loads(row.state), "status": "running"})
+    running = dataclasses.replace(row, status="running", state=state)
+    queue = partial(worker.writes.answer, answers={"busy": True})
+    store.rows[run_id] = free = handed_back(running, queue)
+
+    with pytest.raises(RuntimeError, match=r"serving\(\)"):
+        await _worker(store, registry).decline(run_id, waiting_id, allows=EVERY_RUN)
+    assert store.rows[run_id] == free
+    del store.rows[run_id]
+    async with worker.serving():
+        await store.swept.wait()
+        store.rows[run_id] = free  # stored after the sweep, so only the decline takes it
+        assert (await worker.decline(run_id, waiting_id, allows=EVERY_RUN)).status == "running"
+        assert store.rows[run_id].owner is not None
+        ended = await store.ended(run_id)
+
+    assert ended.status == "declined"
+
+
 # -- the start gate -------------------------------------------------------------------------------
 
 
@@ -445,8 +573,8 @@ async def test_a_held_run_is_taken_by_no_sweep_nor_resume_until_it_is_admitted()
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
 
     async with worker.serving():
         await store.swept.wait()
@@ -465,16 +593,16 @@ async def test_a_held_run_is_taken_by_no_sweep_nor_resume_until_it_is_admitted()
         assert store.rows[held.id].rev == rev
 
 
-async def test_an_admit_without_resume_lets_the_run_go_for_the_next_sweep() -> None:
+async def test_an_admit_the_host_wrote_lets_the_run_go_for_the_next_sweep() -> None:
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
 
-    admitted = await worker.admit(held.id, allows=EVERY_RUN, resume=False)
+    _applied(store, held.id, worker.writes.admit(store.rows[held.id]))
 
-    row = store.rows[held.id]
+    row, admitted = store.rows[held.id], await store.view(held.id)
     assert (admitted.status, admitted.admitted, row.owner, row.lease_until) == (
         "running",
         True,
@@ -493,16 +621,14 @@ async def test_an_admit_writes_the_same_to_every_held_run_its_lease_run_out_and_
     gate.set()
     store = MemoryStore()
     waiting = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
-    new = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
-    again = await worker.again(waiting, {"text": "z"}, ANNA, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    new = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
+    again = await worker.again(waiting, {"text": "z"}, ANNA, allows=EVERY_RUN)
     answered = await worker.again(waiting, {"text": "y"}, ANNA, allows=EVERY_RUN)
     async with worker.serving():
-        await worker.resume(answered.id, allows=EVERY_RUN)
+        await worker.admit(answered.id, allows=EVERY_RUN)
         assert (await store.ended(answered.id)).status == "waiting"
-    await worker.answer(
-        answered.id, {waiting_id: True}, allows=EVERY_RUN, resume=False, start=False
-    )
+    await worker.answer(answered.id, {waiting_id: True}, allows=EVERY_RUN)
 
     for run_id in (new.id, again.id, answered.id):
         row = store.rows[run_id]
@@ -513,16 +639,16 @@ async def test_an_admit_writes_the_same_to_every_held_run_its_lease_run_out_and_
     assert worker.writes.admit(store.rows[waiting]) is None
 
 
-async def test_an_answer_with_start_false_holds_the_run_and_its_outcome_no_longer_lists_the_answered_call() -> (
+async def test_an_answer_under_the_gate_holds_the_run_and_its_outcome_no_longer_lists_the_answered_call() -> (
     None
 ):
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
     run_id = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
+    worker = _worker(store, registry, hold_runs=True)
 
-    answered = await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+    answered = await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
 
     assert (answered.status, answered.admitted, answered.waiting) == ("running", False, [])
     assert RunOutcome.model_validate_json(store.rows[run_id].outcome).waiting == []
@@ -533,8 +659,8 @@ async def test_a_held_run_takes_an_answer_or_a_decline_at_once_and_stays_held() 
     gate.set()
     store = MemoryStore()
     run_id = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
-    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
     held = store.rows[run_id]
 
     # no worker holds it, so nothing is queued: the run is asked at once, and nothing waits in it any more
@@ -564,8 +690,8 @@ async def test_a_cancel_of_a_held_run_ends_it_cancelled_at_once_with_its_run_end
     gate.set()
     store = MemoryStore()
     run_id = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
-    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
     events = len(store.written[run_id])
 
     # a worker that never served: the cancel resumes nothing
@@ -585,15 +711,15 @@ async def test_a_cancel_of_a_held_run_ends_it_cancelled_at_once_with_its_run_end
     # the row's run is left as it was, so a new run made from it keeps its answer
     async with worker.serving():
         again = await worker.again(run_id, {}, ANNA, allows=EVERY_RUN)
-        await worker.resume(again.id, allows=EVERY_RUN)
+        await worker.admit(again.id, allows=EVERY_RUN)
         assert (await store.ended(again.id)).outputs == {"busy": "x", "after": True}
 
 
 async def test_a_resume_of_a_held_run_on_a_worker_that_never_served_returns_it_as_it_is() -> None:
     registry, graph, _, inputs, _ = asking()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
 
     assert await worker.resume(held.id, allows=EVERY_RUN) == held
     with pytest.raises(RuntimeError, match=r"serving\(\)"):
@@ -601,19 +727,19 @@ async def test_a_resume_of_a_held_run_on_a_worker_that_never_served_returns_it_a
     assert store.rows[held.id].lease_until is None  # refused before anything was written
 
 
-async def test_a_resume_with_start_false_holds_a_run_that_ended_early_and_takes_no_running_run() -> (
+async def test_a_resume_under_the_gate_holds_a_run_that_ended_early_and_takes_one_that_was_admitted() -> (
     None
 ):
     registry, graph, gate, inputs, _ = asking(items=True)
     gate.set()
     store = MemoryStore()
-    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, max_items=1)
+    worker = _worker(store, registry, max_items=1, hold_runs=True)
     async with worker.serving():
         run_id = (await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)).id
-        await worker.resume(run_id, allows=EVERY_RUN)
+        await worker.admit(run_id, allows=EVERY_RUN)
         assert (await store.ended(run_id)).status == "stopped"
 
-    held = await worker.resume(run_id, allows=EVERY_RUN, start=False)
+    held = await worker.resume(run_id, 5, allows=EVERY_RUN)
 
     row = store.rows[run_id]
     assert (held.status, held.admitted, row.owner, row.lease_until) == (
@@ -622,11 +748,12 @@ async def test_a_resume_with_start_false_holds_a_run_that_ended_early_and_takes_
         None,
         None,
     )
-    # a running run is left as it is, admitted or not
-    assert await worker.resume(run_id, allows=EVERY_RUN, start=False) == held
-    await worker.admit(run_id, allows=EVERY_RUN, resume=False)
-    assert (await worker.resume(run_id, allows=EVERY_RUN, start=False)).admitted
-    assert store.rows[run_id].owner is None
+    # another resume leaves it held, and one after the host's admit takes it, with the limit it was given
+    assert await worker.resume(run_id, allows=EVERY_RUN) == held
+    async with worker.serving():
+        await store.commit(run_id, worker.writes.admit)
+        assert (await worker.resume(run_id, allows=EVERY_RUN)).admitted
+        assert (await store.ended(run_id)).status == "waiting"
 
 
 def _two_questions() -> tuple[NodeRegistry[Any], GraphRecord]:
@@ -662,10 +789,10 @@ async def test_an_answer_worked_out_before_an_admit_misses_and_is_taken_at_once_
     worker = _worker(store, registry)
     async with worker.serving():
         created = await worker.create(graph, {"a": "x", "b": "y"}, ANNA, allows=EVERY_RUN)
-        await worker.resume(created.id, allows=EVERY_RUN)
         first, second = (await store.ended(created.id)).waiting
     run_id = created.id
-    _applied(store, run_id, worker.writes.answer(store.rows[run_id], {first.id: True}, start=False))
+    worker = _worker(store, registry, hold_runs=True)
+    _applied(store, run_id, worker.writes.answer(store.rows[run_id], {first.id: True}))
     read = store.rows[run_id]
 
     answered = worker.writes.answer(read, {second.id: False})
@@ -684,24 +811,19 @@ async def test_an_answer_worked_out_before_an_admit_misses_and_is_taken_at_once_
     assert RunOutcome.model_validate_json(row.outcome).waiting == []
 
 
-async def test_a_router_with_start_false_starts_no_run_on_any_route() -> None:
+async def test_a_worker_that_holds_runs_starts_none_through_a_route_nor_its_own_methods_nor_its_writes() -> (
+    None
+):
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    app = FastAPI()
-    app.include_router(
-        run_router(worker, metadata=lambda: ANNA, run_filter=lambda: EVERY_RUN, start=False)
-    )
+    worker = _worker(store, registry, hold_runs=True)
 
     def held(view: Response) -> bool:
         row = store.rows[view.json()["id"]]
         return not view.json()["admitted"] and (row.owner, row.lease_until) == (None, None)
 
-    async with (
-        app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client,
-    ):
+    async with _client(worker) as client:
         created = await client.post(
             "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
         )
@@ -712,7 +834,15 @@ async def test_a_router_with_start_false_starts_no_run_on_any_route() -> None:
 
         await worker.admit(run_id, allows=EVERY_RUN)
         assert (await store.ended(run_id)).status == "waiting"
-        assert held(await client.post(f"/runs/{run_id}/answers", json={waiting_id: True}))
+        waiting = store.rows[run_id]
+        write = worker.writes.answer(waiting, {waiting_id: True})
+        assert write is not None and write.changes["lease_until"] is None
+        assert held(
+            await client.post(f"/runs/{run_id}/answers", json={"answers": {waiting_id: True}})
+        )
+        store.rows[run_id] = waiting
+        answered = await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
+        assert not answered.admitted
 
         # a held run's cancel ends it at once, for good
         cancelled = await client.post(f"/runs/{run_id}/cancel")
@@ -729,14 +859,14 @@ async def test_resume_here_refuses_a_held_run_until_it_is_admitted() -> None:
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
-    worker = _worker(store, registry)
-    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=False)
+    worker = _worker(store, registry, hold_runs=True)
+    held = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
 
     with pytest.raises(RuntimeError, match="is held: admit it first"):
         await resume_here(worker, held.id)
     assert store.rows[held.id].rev == 0
 
-    await worker.admit(held.id, allows=EVERY_RUN, resume=False)
+    _applied(store, held.id, worker.writes.admit(store.rows[held.id]))
     assert (await resume_here(worker, held.id)).status == "waiting"
 
 
@@ -884,7 +1014,7 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
     path = str(tmp_path / "tickets.db")
     page = _one_table_section(monkeypatch)
     store = page.TicketStore(path)
-    worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
+    worker = _worker(store, registry, hold_runs=True)
     page.worker = worker
 
     first, second = (page.open_ticket(path, graph, inputs, "anna", priority) for priority in (1, 2))
@@ -902,7 +1032,9 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
         assert not (await worker.read(first, allows=EVERY_RUN)).admitted
 
         page.answer_ticket(path, second, {waiting_id: True})
-        await worker.resume(second, allows=EVERY_RUN)  # after the commit
+        assert not (await worker.read(second, allows=EVERY_RUN)).admitted  # held again
+        assert page.admit_tickets(path, per_user=1) == [second]
+        assert (await page.go_on_with(second)).status in ("running", "complete")
         async with asyncio.timeout(10):
             while (ended := await worker.read(second, allows=EVERY_RUN)).status == "running":
                 await asyncio.sleep(0.01)
@@ -925,7 +1057,8 @@ async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_do
     gate.set()
     path = str(tmp_path / "tickets.db")
     page = _one_table_section(monkeypatch)
-    worker: Worker[Any, Any] = Worker(page.TicketStore(path), nodes_for=lambda metadata: registry)
+    store = page.TicketStore(path)
+    worker = _worker(store, registry, hold_runs=True)
     page.worker = worker
     waiting = page.open_ticket(path, graph, inputs, "anna", 1)
     assert page.admit_tickets(path, per_user=1) == [waiting]
@@ -934,7 +1067,8 @@ async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_do
             while (await worker.read(waiting, allows=EVERY_RUN)).status != "waiting":
                 await asyncio.sleep(0.01)
     held, admitted = (page.open_ticket(path, graph, inputs, "ben", 1) for _ in range(2))
-    await worker.admit(admitted, allows=EVERY_RUN, resume=False)
+    write = worker.writes.admit(await store.get(admitted))
+    assert await store.update(admitted, write.rev, write.changes, write.event)
     assert not page.read_ticket(path, held).admitted
 
     copy = str(tmp_path / "copy.db")
@@ -962,11 +1096,11 @@ async def test_a_view_is_made_from_five_columns_so_a_list_of_runs_loads_no_run()
     gate.set()
     store = MemoryStore()
     waiting = await _waiting(store, registry, graph, inputs)
-    worker = _worker(store, registry)
-    for start in (True, False):  # free for any worker, and held
-        await worker.create(graph, inputs, ANNA, allows=EVERY_RUN, start=start)
-    cancelled = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
-    await worker.cancel(cancelled.id, allows=EVERY_RUN)
+    for hold_runs in (False, True):  # free for any worker, and held
+        writes = _worker(store, registry, hold_runs=hold_runs).writes
+        await store.create(writes.create(graph, inputs, ANNA, run_id=f"held {hold_runs}"))
+    await store.create(writes.create(graph, inputs, ANNA, run_id="cancelled"))
+    await store.commit("cancelled", writes.cancel)
 
     assert RunView.of_row(store.rows[waiting]).waiting
     for row in store.rows.values():
