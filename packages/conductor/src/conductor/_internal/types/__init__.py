@@ -49,11 +49,12 @@ from .hint import (
     declares_fields,
     field_hints,
     hint_parts,
+    in_the_order_of,
     is_alias,
     is_typed_dict,
+    ordered_parts,
     type_fields,
     union_members,
-    union_of,
 )
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
@@ -65,7 +66,7 @@ from .read import (
     read_as_output,
     written_as_json,
 )
-from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class
+from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class, made_key
 
 __all__ = [
     "GIVEN",
@@ -95,10 +96,13 @@ __all__ = [
     "fit",
     "hint_parts",
     "host_type",
+    "in_the_order_of",
     "is_alias",
     "is_declared",
     "is_typed_dict",
     "json_by_its_class",
+    "made_key",
+    "ordered_parts",
     "output_as_json",
     "pick_texts",
     "read_as_argument",
@@ -107,6 +111,5 @@ __all__ = [
     "split_hint",
     "type_fields",
     "union_members",
-    "union_of",
     "written_as_json",
 ]

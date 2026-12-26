@@ -31,11 +31,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import Field as DataclassField
 from inspect import Parameter
 from types import MappingProxyType
-from typing import Annotated, Any, Protocol
+from typing import Any, Protocol
 
 from pydantic import JsonValue
 
-from conductor._internal.base import REQUIRED
+from conductor._internal.base import REQUIRED, annotated
 from conductor._internal.context import ContextParameter, is_context
 from conductor._internal.port import (
     DeclaredInputValidator,
@@ -198,7 +198,7 @@ def node(
                 port = inputs[name]
                 inputs[name] = Port(
                     name,
-                    Annotated[port.hint, Param(constant_only=True)],
+                    annotated(port.hint, Param(constant_only=True)),
                     port.default,
                     is_output=False,
                 )

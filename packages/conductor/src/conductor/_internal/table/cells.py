@@ -67,6 +67,7 @@ from conductor._internal.types import (
     field_hints,
     is_alias,
     is_typed_dict,
+    made_key,
     type_fields,
     union_members,
 )
@@ -89,13 +90,13 @@ def cell_type(hint: Any) -> CellType:
     """Returns the ``CellType`` of ``hint``, made once per hint. A hint that can't be hashed, like one with a dict in
     its ``Annotated``, gets a new one each time."""
     try:
-        return _cached_cell_type(hint)
+        return _cached_cell_type(made_key(hint), hint)
     except TypeError:
         return CellType(hint)
 
 
 @functools.lru_cache(maxsize=4096)  # a server meets many column types
-def _cached_cell_type(hint: Any) -> CellType:
+def _cached_cell_type(key: tuple[Any, ...], hint: Any) -> CellType:  # noqa: ARG001  the key keeps int | str from str | int
     return CellType(hint)
 
 

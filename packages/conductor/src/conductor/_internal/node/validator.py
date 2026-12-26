@@ -81,7 +81,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, Type, written_as_json
+from conductor._internal.types import NotBlank, Type, in_the_order_of, written_as_json
 
 from .describe import NodeTitles
 from .policy import Deprecation, Policy
@@ -241,17 +241,22 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             the node (``added_input_exists``).
     """
 
-    def __init__(self, node_id: str, hook: HookName, taken: frozenset[str]) -> None:
+    def __init__(
+        self, node_id: str, hook: HookName, taken: frozenset[str], given: Sequence[Any]
+    ) -> None:
         """Builds the validator for one hook of one node.
 
         Args:
             node_id: The node's id. The problems name it.
             hook: Which hook it is.
             taken: The names the hook can't give, since the node declares them itself.
+            given: The unions and ``Literal``s in the arriving types the hook was given. A port's type has its own in
+                the same order (``in_the_order_of``), whichever equal one ``typing`` gave the hook back.
         """
         self._node_id = node_id
         self._hook = hook
         self._taken = taken
+        self._given = given
         self._read_port: type[DeclaredInputValidator | DeclaredOutputValidator] = (
             DeclaredInputValidator if hook == "compute_added_inputs" else DeclaredOutputValidator
         )
@@ -290,7 +295,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
         for name, given in hints.items():
             hint, default = _hint_and_default(given)
             try:
-                ports[name] = self._read_port(name, hint)(default)
+                ports[name] = self._read_port(name, in_the_order_of(hint, self._given))(default)
             # @node would refuse the port, so the hook failed. The declaration's message can quote the default the
             # hook gave, so the problem keeps only its code.
             except NodeDeclarationError as error:

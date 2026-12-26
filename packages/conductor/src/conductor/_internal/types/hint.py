@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import operator
 import typing
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
 from ipaddress import (
     IPv4Address,
@@ -54,6 +53,7 @@ from pydantic import (
 )
 from typing_extensions import ReadOnly
 
+from conductor._internal.base import annotated, union_of, with_arguments
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 
 #: The qualifiers a ``TypedDict``'s field may be written in. They say whether a value may leave the field out, or
@@ -93,11 +93,6 @@ READ_AS: dict[Any, Any] = {
 def union_members(hint: Any) -> tuple[Any, ...]:
     """Returns the members of a union. Any other hint is returned as a union of one member."""
     return get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
-
-
-def union_of(options: Iterable[Any]) -> Any:
-    """Returns the union of ``options``. With a single option, it returns that option."""
-    return functools.reduce(operator.or_, options)
 
 
 def literal_classes(hint: Any) -> Any:
@@ -213,8 +208,7 @@ def field_hints(hint: Any) -> dict[str, Any]:
                 metadata.append(Discriminator(field.discriminator))
             elif field.discriminator is not None:
                 metadata.append(field.discriminator)
-            read = Annotated[(field.annotation, *metadata)] if metadata else field.annotation
-            fields[name] = substituted(read, {})
+            fields[name] = substituted(annotated(field.annotation, *metadata), {})
         return fields
     try:
         written = typing.get_type_hints(origin, include_extras=True)
@@ -244,7 +238,7 @@ def field_hints(hint: Any) -> dict[str, Any]:
         left_out = NotRequired in qualifiers or (
             Required not in qualifiers and name not in required_keys
         )
-        fields[name] = NotRequired[field] if left_out else field
+        fields[name] = with_arguments(NotRequired[field], (field,)) if left_out else field
     return fields
 
 
@@ -319,12 +313,47 @@ def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
         if hint.__bound__ is not None:
             return hint.__bound__
         return Any
-    if isinstance(hint, type):
+    # typing sets __parameters__ on every generic hint
+    if isinstance(hint, type) or not getattr(hint, "__parameters__", ()):
         return hint
-    variables = getattr(hint, "__parameters__", ())  # typing sets this on every generic hint
-    return (
-        hint[tuple(substituted(variable, bound) for variable in variables)] if variables else hint
-    )
+    return _with_each_part(hint, lambda part: substituted(part, bound))
+
+
+def in_the_order_of(hint: Any, known: Iterable[Any]) -> Any:
+    """Returns ``hint`` with each union and ``Literal`` in it in the order it has in ``known``.
+
+    Python counts ``int | str`` and ``str | int`` as equal, and ``typing`` may give one back where a node author writes
+    the other. So for ``known`` ``[str | int]``, ``Annotated[int | str, Param()]`` becomes
+    ``Annotated[str | int, Param()]``, and ``list[int | str | None]`` becomes ``list[str | int | None]``. A union that
+    lacks a member of the known one stays as it is.
+    """
+    if get_origin(hint) is None:
+        return hint
+    members = list(union_members(_with_each_part(hint, lambda part: in_the_order_of(part, known))))
+    for one in known:
+        ordered = union_members(one)
+        if all(member in members for member in ordered):
+            following = iter(ordered)
+            members = [next(following) if member in ordered else member for member in members]
+    return union_of(members)
+
+
+def ordered_parts(hint: Any) -> Iterator[Any]:
+    """Yields each union and ``Literal`` in ``hint``, itself included: the hints Python counts equal in any order."""
+    is_literal = get_origin(hint) is Literal
+    if is_literal or len(union_members(hint)) > 1:
+        yield hint
+    for part in () if is_literal else get_args(hint):
+        yield from ordered_parts(part)
+
+
+def _with_each_part(hint: Any, changed: Callable[[Any], Any]) -> Any:
+    """Returns ``hint`` with ``changed`` called on each member of a union, or on each argument of a generic."""
+    members = union_members(hint)
+    if len(members) > 1:
+        return union_of(changed(member) for member in members)
+    arguments = () if get_origin(hint) is Literal else getattr(hint, "__args__", ())
+    return with_arguments(hint, tuple(map(changed, arguments))) if arguments else hint
 
 
 def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]:

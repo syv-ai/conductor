@@ -10,6 +10,8 @@ validator. Every package may use them, so this one imports nothing from conducto
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
+- ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
+  doesn't keep.
 - ``json.py``: how any value is written as JSON, compared by its JSON, and checked as if it came in as JSON, and
   the one walk over a value and everything inside it.
 - ``hashing.py``: short hashes, of bytes and of a value's JSON text.
@@ -69,6 +71,7 @@ from .pydantic_private import (
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
+from .typing_private import annotated, union_of, with_arguments
 from .validator import Validator
 
 __all__ = [
@@ -89,6 +92,7 @@ __all__ = [
     "Source",
     "Validator",
     "WRITE_BY_NAME",
+    "annotated",
     "canonical_json",
     "fields_of",
     "finite_json_text",
@@ -112,10 +116,12 @@ __all__ = [
     "schemas_in",
     "short_hash",
     "under_definitions",
+    "union_of",
     "validate_as_json",
     "validated_field_by_field",
     "value_parts",
     "without_root",
+    "with_arguments",
     "with_definitions",
     "with_schemas_in",
     "without_guessed_key",

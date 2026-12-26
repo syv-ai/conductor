@@ -16,6 +16,7 @@ from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
+from conductor._internal.base import annotated, with_arguments
 from conductor._internal.types import (
     Type,
     is_typed_dict,
@@ -96,9 +97,9 @@ def with_rows_checked(hint: Any) -> Any:
     origin = get_origin(hint)
     if origin is Annotated:
         inner, *metadata = get_args(hint)
-        return Annotated[with_rows_checked(inner), *metadata]
+        return annotated(with_rows_checked(inner), *metadata)
     if origin is _Table:
-        return _RowsChecked[get_args(hint)]  # type: ignore[misc]
+        return with_arguments(_RowsChecked, get_args(hint))
     # any other hint, such as a union, is kept, and its rows are checked again
     return hint
 

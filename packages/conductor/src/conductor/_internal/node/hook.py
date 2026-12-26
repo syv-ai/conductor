@@ -35,6 +35,7 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
+from conductor._internal.types import ordered_parts
 
 from .type import HookName
 from .validator import HookValidator
@@ -186,4 +187,11 @@ class Hook:
                     )
                 ]
             ) from None
-        return HookValidator(node_id, self.name, self._taken)(returned)
+        # in the order of the node's inputs, which arriving is in
+        given = [
+            part
+            for name, hint in arriving.items()
+            if name in kwargs
+            for part in ordered_parts(hint)
+        ]
+        return HookValidator(node_id, self.name, self._taken, given)(returned)

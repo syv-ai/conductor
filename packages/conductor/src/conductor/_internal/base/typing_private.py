@@ -1,0 +1,64 @@
+"""Type hints built with their arguments in the order given.
+
+``typing`` keeps the hints it has built, and hands back an earlier one where the arguments compare equal. Python
+counts ``int | str`` and ``str | int`` as equal. So ``Series[str | int]`` may come back as the ``Series[int | str]`` some
+other graph was compiled with, and a graph's types would depend on what the process did before.
+
+Conductor builds a hint of its own from others only with the functions here. They make each one anew, so its members
+are in the order its caller gave.
+
+For that they call two methods ``typing`` doesn't document: an alias's ``copy_with``, and the constructor of the class
+an ``Annotated`` and a ``Union`` are made of. ``tests/test_core/test_typing_private.py`` checks each against the running
+Python, and fails naming the one that changed.
+"""
+
+from __future__ import annotations
+
+import functools
+import operator
+from collections.abc import Iterable
+from types import GenericAlias, UnionType
+from typing import Annotated, Any, Union, cast, get_args, get_origin
+
+#: The class of every ``Annotated[...]`` hint.
+_AnnotatedAlias: Any = type(Annotated[int, None])
+
+
+def annotated(hint: Any, *metadata: Any) -> Any:
+    """Returns ``Annotated[hint, *metadata]``, or ``hint`` itself when there is no metadata."""
+    return _AnnotatedAlias(hint, metadata) if metadata else hint
+
+
+def union_of(options: Iterable[Any]) -> Any:
+    """Returns the union of ``options``, in order, such as ``int | str`` for ``int`` and ``str``.
+
+    An option that is a union itself gives its members, and one given twice counts once, where it came first. A
+    single option is returned as it is.
+    """
+    options = tuple(options)
+    union = functools.reduce(operator.or_, options)
+    # a union of plain classes is always made anew, and from Python 3.14 every union is
+    if get_origin(union) is not Union or isinstance(union, UnionType):
+        return union
+    members = (
+        member
+        for option in options
+        for member in (get_args(option) if get_origin(option) in (Union, UnionType) else (option,))
+    )
+    return type(union)(
+        Union, tuple(dict.fromkeys(type(None) if one is None else one for one in members))
+    )
+
+
+def with_arguments(generic: Any, arguments: tuple[Any, ...]) -> Any:
+    """Returns ``generic`` with ``arguments`` as its arguments: ``list[int]`` for ``list`` and ``(int,)``.
+
+    ``generic`` is a class or a hint that has arguments already, which are replaced: ``list[str]`` and ``(int,)`` give
+    ``list[int]`` too. The one argument of an ``Annotated`` is the type it annotates, and its metadata is kept.
+    """
+    alias: Any = generic
+    if isinstance(generic, type):
+        alias = cast(Any, generic)[arguments]
+    if isinstance(alias, GenericAlias):
+        return GenericAlias(get_origin(alias), arguments)
+    return alias.copy_with(arguments)
