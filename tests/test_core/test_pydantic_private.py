@@ -17,6 +17,7 @@ from annotated_types import Ge, MaxLen
 from conductor._internal.base import (  # noqa: TID251, PLC2701
     guessed_limit,
     limit_pydantic_compares,
+    pydantic_error_keys,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
@@ -110,3 +111,14 @@ def test_the_schema_a_class_writes_of_itself_can_be_changed_before_pydantic_read
     )
 
     assert GenerateJsonSchema().generate(changed) == {"type": "object", "title": "Drawn"}
+
+
+def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
+    """``pydantic_error_keys`` says which ``{key}`` a host's words for an error may have, so an error must have them."""
+    with pytest.raises(ValidationError) as raised:
+        TypeAdapter(tuple[Annotated[int, Ge(3)], Annotated[str, MaxLen(1)], int]).validate_python(
+            (1, "ab", "x")
+        )
+
+    for error in raised.value.errors():
+        assert tuple(error.get("ctx", {})) == pydantic_error_keys()[error["type"]]

@@ -48,9 +48,12 @@ from conductor._internal.problem import (
     OWN_MESSAGE,
     NodeDeclarationError,
     cell_not_kept,
+    cell_type_not_kept,
     conductor_error,
     declaration_problems,
+    in_conductors_words,
     raised_again,
+    shape_error,
 )
 from conductor._internal.types import (
     GIVEN,
@@ -537,13 +540,15 @@ def check_table_row(row: Any) -> None:
     if is_typed_dict(row):
         for name, hint in type_fields(row).items():
             if (refusal := cell_type(hint).refusal) is not None:
-                cell, reason = refusal
+                cell, fault = refusal
+                error = shape_error(cell_type_not_kept(name, cell, fault))
                 raise NodeDeclarationError(
                     declaration_problems.table_cell_not_kept(
                         row=(get_origin(row) or row).__qualname__,
                         column=name,
                         cell=cell,
-                        reason=reason,
+                        reason=error["msg"],
+                        errors=[error],
                     )
                 )
         return
@@ -614,7 +619,7 @@ def _read(
                 continue
             dtype, kept = dtypes[column]
             said = fault["msg"].replace("{", "{{").replace("}", "}}")
-            named = conductor_error(
+            named = in_conductors_words(
                 fault["type"],
                 said
                 + " (the column is {column_type}, where a {kept_type} column is taken as it is)",
@@ -792,8 +797,8 @@ def _table_schemas(
 
     def refuse_not_kept() -> None:
         if not_kept:
-            name, (cell, reason) = next(iter(not_kept.items()))
-            raise cell_not_kept(name, cell, reason)
+            name, (cell, fault) = next(iter(not_kept.items()))
+            raise cell_not_kept(name, cell, fault)
 
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()

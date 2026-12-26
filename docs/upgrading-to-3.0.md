@@ -46,7 +46,7 @@ If you show people conductor's `msg`, skip this part. Each code now has one word
 - **Two say something else:** `run_cancelled` and `run_not_resumable` no longer tell the reader to resume a cancelled run.
 - **Code that tests a code needs the split too.** The usual ones are `invalid_answer`, which is `invalid_answer_to_question` when one of several questions got a wrong answer, and `run_not_complete`, which is `run_not_complete_ended` for a run that failed or was cancelled.
 
-Runs and events stored by 2.x keep their old codes and messages. So use a sentence of your own only where conductor's own sentence for the code gives the same text as `msg`, and show `msg` everywhere else. `python -m conductor.about problem-and-error-codes` has the rule, under "When to show `msg` as it is". One old text is out of date: `run_cancelled` says to resume the run. So give that code your own sentence for every run.
+Runs and events stored by 2.x keep their old codes and messages. So use a sentence of your own only where conductor's own sentence for the code gives the same text as `msg`, and show `msg` everywhere else. `python -m conductor.about problem-and-error-codes` has the rule, under "An earlier version's problem". One old text is out of date: `run_cancelled` says to resume the run. So give that code your own sentence for every run.
 
 If you declare problems on a `ProblemCatalogue` of your own, give each function one wording, and make two functions of one that picks between two.
 

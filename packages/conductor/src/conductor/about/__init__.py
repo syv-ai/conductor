@@ -3,12 +3,14 @@
 The reference has two pages. ``llms.txt`` has the rules, and ``problems.md`` has every problem conductor can report.
 
 Both pages are templates, filled in from the code when they are read. That way nothing on them is a copy of something
-in the code. Two kinds of line get replaced:
+in the code. Three kinds of line get replaced:
 
 - ``<!-- names: conductor.events -->`` becomes the names the module exports, in the order of its ``__all__``. Each
   name comes with the first paragraph of its docstring.
 - ``<!-- problems: conductor.PROBLEMS -->`` becomes every kind of problem in that catalogue. Each entry is written
   from the function that declares the kind: its docstring, its example, its message and its ``ctx`` keys.
+- ``<!-- error codes: conductor -->`` becomes the code of every error conductor raises itself, with the keys of its
+  ``ctx``, and ``<!-- error codes: pydantic -->`` those of the pydantic that is installed.
 
 From a shell::
 
@@ -34,11 +36,18 @@ from dataclasses import dataclass
 from importlib import import_module
 from importlib.resources import files
 
-from conductor._internal.problem import ProblemCatalogue, ProblemKind
+from conductor._internal.problem import (
+    OWN_ERRORS,
+    ProblemCatalogue,
+    ProblemKind,
+    error_keys,
+    known_error_codes,
+)
 
 _HEADING = re.compile(r"^(##+) (.+)$", re.MULTILINE)
 _NAMES = re.compile(r"^<!-- names: ([\w.]+) -->$", re.MULTILINE)
 _PROBLEMS = re.compile(r"^<!-- problems: ([\w.]+)\.(\w+) -->$", re.MULTILINE)
+_ERROR_CODES = re.compile(r"^<!-- error codes: (conductor|pydantic) -->$", re.MULTILINE)
 _ARGUMENT = re.compile(r"^    (\w+): ", re.MULTILINE)
 _DOCSTRING_SECTION = re.compile(r"^(Args|Example):\n", re.MULTILINE)
 
@@ -183,10 +192,26 @@ def _problems(catalogue: ProblemCatalogue) -> str:
     return "\n\n".join(out)
 
 
+def _error_codes(raised_by: str) -> str:
+    """Lists the codes of the errors conductor or pydantic raises, as Markdown.
+
+    First comes a table of the codes with keys in their ``ctx``, then the codes that have none in one line.
+    """
+    codes = OWN_ERRORS if raised_by == "conductor" else known_error_codes() - OWN_ERRORS.keys()
+    keys_of = {code: error_keys(code) or () for code in sorted(codes)}
+    rows = [
+        f"| `{code}` | {', '.join(f'`{key}`' for key in keys)} |"
+        for code, keys in keys_of.items()
+        if keys
+    ]
+    without = ", ".join(f"`{code}`" for code, keys in keys_of.items() if not keys)
+    return "\n".join(["| code | `ctx` |", "|---|---|", *rows, "", f"With no `ctx`: {without}."])
+
+
 def fill_placeholders(page: str) -> str:
     """Fills in a page's placeholders.
 
-    Each ``names`` and ``problems`` placeholder line is replaced by the list or the entries it stands for.
+    Each ``names``, ``problems`` and ``error codes`` placeholder line is replaced by what it stands for.
 
     Args:
         page: The page's Markdown text.
@@ -194,6 +219,7 @@ def fill_placeholders(page: str) -> str:
     Returns:
         The page with every placeholder filled in.
     """
+    page = _ERROR_CODES.sub(lambda line: _error_codes(line[1]), page)
     page = _NAMES.sub(lambda line: _names(line[1]), page)
     return _PROBLEMS.sub(lambda line: _problems(getattr(import_module(line[1]), line[2])), page)
 

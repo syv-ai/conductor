@@ -713,7 +713,7 @@ if run.cause is not None:  # a run that failed, stopped or timed out says why
 
 `run.cause` is the problem that ended the run, and `None` when nothing went wrong. For anything the host needs beyond the message, pass `ctx=`, a dict of plain JSON values: text, numbers, `True` and `False`, `None`, and lists and dicts of them. The host reads it as `run.cause.ctx`.
 
-A host that shows people its own words translates by the code and fills its sentence from `ctx`. So it needs a list of your codes. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The code, the message and the `ctx` are then written once, in the function that declares the kind:
+A host that shows people [its own words](OVERVIEW.md#in-your-own-words) gives a sentence for each code. So it needs a list of your codes. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The code, the message and the `ctx` are then written once, in the function that declares the kind:
 
 ```python
 from conductor import ProblemCatalogue
@@ -744,7 +744,7 @@ print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
 print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
 ```
 
-`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then joins your catalogue with conductor's, `ProblemCatalogue.joined(PROBLEMS, PARSE_PROBLEMS)`, and words your codes with the others. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
 
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 

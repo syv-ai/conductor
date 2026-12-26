@@ -182,15 +182,19 @@ print([field.type for field in graph.describe().nodes["control-decide"].outputs]
 
 ## Problem codes
 
-`conductor_nodes.PROBLEMS` has every code the nodes fail with, as conductor's `PROBLEMS` has its own. Each kind has its `code`, its `sentence`, the message with a slot for each `ctx` value, and its `ctx_type`, the keys of its `ctx`. So a host that shows people its own words can translate every code:
+`conductor_nodes.PROBLEMS` has every code the nodes fail with, as conductor's `PROBLEMS` has its own. A host that shows people its own words joins the two, and gives a sentence for each code it wants:
 
 ```python
-kinds = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
-print(kinds["case_given_twice"].sentence)  # The case '{case}' is given twice. Give each case once.
+from conductor import PROBLEMS, ProblemCatalogue
+
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+    {"division_by_zero": "Man kan ikke dele med 0."}
+)
+failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run({"a": 1.0, "b": 0.0})
+if failed.cause is not None:
+    print(danish.words(failed.cause))  # Man kan ikke dele med 0.
 ```
 
-A kind's `sentence`, filled from a problem's `ctx` by the rule of conductor's reference ("How a sentence is filled"), is its message. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` and its title as `title`, so you can show your own title for it.
-
-A test then keeps your words complete when a code is added: `assert conductor_nodes.PROBLEMS.codes <= translations.keys()`. Each module declares the codes of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`.
+Each module declares the codes of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` beside its title, `title`.
 
 The documentation, the examples and the changelog are in the repository: https://github.com/syv-ai/conductor

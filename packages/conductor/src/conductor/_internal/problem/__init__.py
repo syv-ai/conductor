@@ -1,7 +1,7 @@
 """Problems: how conductor tells a person that something is wrong.
 
 Whatever goes wrong, conductor reports it the same way, as a ``Problem``. A problem has a code such as
-``unknown_input``, a place, a message for a person, and the values the message was made from. So a host handles one
+``unknown_input``, a place, a message for whoever builds the graph, and the values the message was made from. So a host handles one
 model, whether the fault is in a graph, in a call or in a run.
 
 Each kind of problem is a small function that writes its message, and calling it makes the problem. The kinds live
@@ -14,6 +14,9 @@ in one module for each section of the problems page:
 
 Code that reports a problem imports the module and calls the kind, like ``compile_problems.cycle(node_id)``.
 
+A host's own sentences are kept by a catalogue (``ProblemCatalogue.with_sentences``). ``sentences.py`` checks and fills
+them, and ``error_codes.py`` lists the codes of the errors in ``ctx.errors``.
+
 The exceptions conductor raises live here too, in ``errors.py``, which says who meets which one and when. Every code,
 with an example of each, is on the problems page: ``python -m conductor.about problems``.
 """
@@ -21,9 +24,11 @@ with an example of each, is on the problems page: ``python -m conductor.about pr
 from . import call_problems, compile_problems, declaration_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
+from .error_codes import OWN_ERRORS, error_keys, known_error_codes
 from .errors import (
     LOGGER,
     OWN_MESSAGE,
+    CellFault,
     ExternalError,
     InvalidCallError,
     NodeDeclarationError,
@@ -35,7 +40,9 @@ from .errors import (
     cell_became_text,
     cell_not_kept,
     cell_of_another_type,
+    cell_type_not_kept,
     conductor_error,
+    in_conductors_words,
     is_conductor_error,
     no_json_form,
     number_is_not_a_date,
@@ -47,12 +54,14 @@ from .errors import (
 from .type import Problem, ProblemCatalogue, ProblemKind
 
 __all__ = [
+    "CellFault",
     "DECLARATION_PROBLEMS",
     "ExternalError",
     "InvalidCallError",
     "LOGGER",
     "NodeDeclarationError",
     "NodeError",
+    "OWN_ERRORS",
     "OWN_MESSAGE",
     "PROBLEMS",
     "Problem",
@@ -67,7 +76,11 @@ __all__ = [
     "cell_not_kept",
     "cell_became_text",
     "cell_of_another_type",
+    "cell_type_not_kept",
     "conductor_error",
+    "error_keys",
+    "known_error_codes",
+    "in_conductors_words",
     "is_conductor_error",
     "no_json_form",
     "number_is_not_a_date",

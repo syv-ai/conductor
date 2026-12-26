@@ -125,7 +125,9 @@ def param_limit_not_supported(*, unknown_limits: list[str], type: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def param_limit_value_invalid(*, limits: str, type: str, reason: str) -> str:
+def param_limit_value_invalid(
+    *, limits: str, type: str, reason: str, errors: list[dict[str, Any]]
+) -> str:
     """A ``Param`` sets a limit to a value that doesn't fit the type, such as ``ge=1.5`` on an ``int``.
 
     To fix it, give each limit a value of the input's type, such as a number for ``ge`` on an ``int``.
@@ -134,6 +136,7 @@ def param_limit_value_invalid(*, limits: str, type: str, reason: str) -> str:
         limits: The limits, as written.
         type: The type's id.
         reason: pydantic's reason why it can't build the type with those limits.
+        errors: The one fault, with its ``type``, ``limit_value_invalid``, its ``loc`` and ``msg``.
 
     Example:
         def narrow(number: Annotated[int, Param(ge=1.5)]) -> int:
@@ -1192,7 +1195,9 @@ def table_row_not_a_typed_dict(*, row: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str:
+def table_cell_not_kept(
+    *, row: str, column: str, cell: str, reason: str, errors: list[dict[str, Any]]
+) -> str:
     """A column of a ``Table``'s row type has a type a table doesn't keep as it is.
 
     A table keeps its cells in polars, which has a column type for Python's own classes like ``int``, ``str`` and
@@ -1206,9 +1211,15 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
 
     A column of ``Any`` is let through here, since its type says nothing of its values. Polars picks one type for
     them when the table is made. A cell may change its type then only when its value stays equal, as ``1`` does beside
-    ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with this code in its ``ctx.errors``. A
-    column of any type fails the same way when polars can't hold its cells, such as a ``datetime`` with a time zone
-    beside one without, or a ``time`` with a time zone, and when a cell is nested deeper than that.
+    ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with ``cell_changed`` in its
+    ``ctx.errors``. A column of any type fails the same way when polars can't hold its cells, such as a ``datetime``
+    with a time zone beside one without, or a ``time`` with a time zone, and when a cell is nested deeper than that.
+    The reference lists the codes (``python -m conductor.about types``).
+
+    ``ctx.errors`` has the one fault. Its ``type`` is ``cell_type_union``, ``cell_type_key_left_out``,
+    ``cell_type_extra_keys``, ``cell_type_items_differ``, ``cell_type_values_differ`` for a ``Literal`` or an enum of
+    several classes, ``cell_type_root_may_be_none`` for a pydantic ``RootModel``, ``cell_nested_too_deep``, or
+    ``cell_type_not_in_tables`` for any other type.
 
     To fix it, give the column a type a table keeps, such as a model whose fields are all required.
 
@@ -1217,6 +1228,8 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
         column: The column whose type a table doesn't keep.
         cell: The type, in the column's type, that a table doesn't keep, such as ``dict[str, int]``.
         reason: Why a table doesn't keep it.
+        errors: The one fault, with its ``type``, ``loc``, ``msg`` and ``ctx``: the ``column``, the ``cell`` and, for
+            ``cell_type_key_left_out``, the ``key``.
 
     Example:
         class Scores(TypedDict):

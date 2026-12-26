@@ -80,8 +80,10 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
+    conductor_error,
     declaration_problems,
     is_conductor_error,
+    shape_error,
     value_free_errors,
 )
 from conductor._internal.utils import qualified_name
@@ -659,9 +661,10 @@ class Type:
             adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
+            refused = shape_error(conductor_error("limit_value_invalid", str(error)))
             raise NodeDeclarationError(
                 declaration_problems.param_limit_value_invalid(
-                    limits=repr(param.limits), type=self.id, reason=str(error)
+                    limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
         except PydanticSchemaGenerationError:
@@ -900,7 +903,8 @@ class Type:
         in the class's schema, not in the value: a schema must take its own instance.
 
         A ``loc`` keeps list indexes, declared fields and table columns. It stops at the first other step, such as a
-        dict key, since a key is part of the value. An error in a table's column names the column.
+        dict key, since a key is part of the value. An error in a table's column names the column, in its message and
+        its ``ctx``.
 
         Args:
             error: What pydantic raised when it checked a value of this type, or a value with one of this type
@@ -955,8 +959,11 @@ class Type:
                 value_free_error["type"], value_free_error["msg"] = owner._fault_in(
                     column, value_free_error["type"], value_free_error["msg"], in_cell
                 )
+                value_free_error["ctx"] = {**value_free_error.get("ctx", {}), "column": column}
             # an error conductor raised about a whole column of a frame; a host's error may put anything in its ctx
-            elif is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")):
+            elif (
+                is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")) is not None
+            ):
                 columns.append(whole)
                 value_free_error["loc"] = [whole]
         refusal = TypeRefusal(
