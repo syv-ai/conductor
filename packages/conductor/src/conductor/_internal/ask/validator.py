@@ -24,7 +24,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -50,7 +50,6 @@ from conductor._internal.base import (
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
 from conductor._internal.problem import (
     InvalidCallError,
-    Problem,
     call_problems,
     conductor_error,
     raised_again,
@@ -286,15 +285,15 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
             read: dict[str, Any] = self._schema.validate_python(answer)
         except ValidationError as error:
             given = answer_by_output(self._outputs, answer)
-            # an answer that is no mapping names no question, and is refused as a whole
-            by_name = isinstance(given, Mapping)
             raise _refused_answer(
                 error,
                 self._outputs,
                 self._loc,
                 self._waiting_id,
-                left_out=[name for name in self._required if by_name and name not in given],
-                unknown=[name for name in given if name not in self._outputs] if by_name else (),
+                # an answer that is no mapping names no question, and is refused as a whole
+                left_out={name for name in self._required if name not in given}
+                if isinstance(given, Mapping)
+                else (),
             ) from None
         return read
 
@@ -306,12 +305,12 @@ def _refused_answer(
     waiting_id: str,
     *,
     left_out: Collection[str] = (),
-    unknown: Collection[Any] = (),
 ) -> InvalidCallError:
     """Turns what an answer's schema refused into one problem per place, as ``AnswerValidator`` raises it.
 
-    Which questions are left out, and which names are no question, is known from the names in the answer. An error
-    doesn't say it: a type's own check may raise ``missing`` of a value that was given.
+    Which questions are left out is known from the names in the answer. An error doesn't say it: a type's own check
+    may raise ``missing`` of a value that was given. A place that starts with no output's name is a name in the
+    answer that is no question, since every fault in a value is under its question.
 
     Args:
         error: What the schema raised, each ``loc`` starting with an output's name.
@@ -319,15 +318,18 @@ def _refused_answer(
         loc: Where the waiting call is in the run.
         waiting_id: The id of the waiting call being answered.
         left_out: The questions that have to be answered and aren't in the answer.
-        unknown: The names in the answer that are no question, as they were given.
     """
-    by_name: dict[tuple[Any, ...], Callable[..., Problem]] = {
-        (name,): call_problems.missing_answer for name in left_out
-    } | {(name,): call_problems.unknown_question for name in unknown}
     problems = []
     for place, faults in _by_place(error, outputs).items():
-        if (kind := by_name.get(place)) is not None:
-            problems.append(kind(*loc, waiting_id=waiting_id, question=str(place[0])))
+        if place and place[0] not in outputs:
+            problems.append(
+                call_problems.unknown_question(*loc, waiting_id=waiting_id, question=str(place[0]))
+            )
+            continue
+        if place and place[0] in left_out:
+            problems.append(
+                call_problems.missing_answer(*loc, waiting_id=waiting_id, question=str(place[0]))
+            )
             continue
         refusal = _refusal_at(place, faults, outputs)
         if not place or len(outputs) == 1:

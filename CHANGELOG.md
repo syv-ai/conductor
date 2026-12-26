@@ -87,7 +87,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `choices_invalid`, with `not_a_choice` first in `ctx.errors`, where a check on the hint changes that choice | `choices_invalid_changed_by_a_check` | no `instead` |
   | `choices_invalid`, of any other choices, also with `not_a_choice` first where no check changes that choice | `choices_invalid`, reworded | no `instead` |
   | `named_value_invalid`, of a member of an enum that couldn't be a type itself | `named_value_invalid_enum`, or `named_value_invalid_alike` when two of its members have one JSON | the enum's: `enum` and `member`, or `values` |
-  | `named_value_invalid`, of any other value | `named_value_invalid` | `type`, the name of the type to take, in place of `instead` |
+  | `named_value_invalid`, of any other value | `named_value_invalid`, reworded | `type`, the name of the type to take, in place of `instead` |
   | `ask_not_declared_in_source`, from `@node` | `ask_not_declared`, reworded, the code a run stops on: a `NodeDeclarationError` still, and in `PROBLEMS`, not in `DECLARATION_PROBLEMS` | the same: empty |
   | `ask_not_declared`, as a run's cause | `ask_not_declared`, reworded | the same: empty |
   | `invalid_decline_reason`, from `run.with_decline`, at the call that waits | `invalid_argument`, at `("reason",)` | `argument` is `reason`, `function` is `run.with_decline`, `decline` from a worker or `worker.writes`, and `reason` is the first error's message. `waiting_id` and `errors` are the same |
@@ -100,7 +100,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
   A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
 - **A problem no longer lists every name a host already has (breaking).** `unknown_input`, `unknown_output`, `unknown_output_field`, `graph_output_not_found`, `unknown_node`, `node_not_in_graph`, `unknown_graph_input` and the three about a whole table, a list or a missing column did, once per wrong name. So 10,000 wrong names in a call of a graph with 10,000 inputs took about 8 seconds to refuse and were 1.7 GB of JSON, and a caller from outside chooses how many there are. They take about 0.1 seconds and are 1.9 MB. An editor that offers the right names takes them from `registry.describe()` and `graph.describe()`: a graph's inputs, its nodes, a node's inputs and outputs, and the fields or columns in an output's `json_schema`.
-- **`Run.declines_as_json` is gone (breaking).** `Run.reason_as_json` checks one reason and returns it as text, which is all the other did for each. A reason is refused at `("reason",)`. A worker, and `worker.writes`, check a decline's waiting id first, whatever the run does: one that isn't text is `invalid_argument` at `("waiting_id",)`, with `ctx.function` `decline`.
+- **`Run.declines_as_json` is gone (breaking).** `Run.reason_as_json` checks one reason and returns it as text, which is all the other did for each. A reason is refused at `("reason",)`. A worker, and `worker.writes`, check a decline's waiting id first, whatever the run does: one that isn't text is `invalid_argument` at `("waiting_id",)`, with `ctx.function` `decline`. Then comes the reason, before a run that doesn't queue replies says the id is `not_waiting` or `answer_stale`, which came first.
 
   | Before | After |
   |---|---|

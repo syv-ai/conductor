@@ -844,11 +844,13 @@ def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out()
         "loc": ["width"],
         "msg": "Field required",
     }
-    left_out = _refused(lambda: run.with_answers(waiting, {5: "a"}))
+    left_out = _refused(lambda: run.with_answers(waiting, {5: "a", 1.5: "a", None: "a"}))
     assert [(f.type, f.ctx["question"]) for f in left_out] == [
         ("missing_answer", "size"),
         ("missing_answer", "label"),
         ("unknown_question", "5"),
+        ("unknown_question", "1.5"),
+        ("unknown_question", "None"),
     ]
 
 
