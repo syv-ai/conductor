@@ -2274,7 +2274,7 @@ def test_a_series_reused_over_the_item_limit_starts_its_node_before_it_completes
         return line.upper()
 
     graph = Graph.compile(make_graph(lines, shout), registry_of(lines, shout))
-    again = graph.run({"text": "a\nb\nc"}).with_inputs(max_items=2)
+    again = graph.run({"text": "a\nb\nc"}).with_max_items(2).with_inputs()
 
     async def events() -> list[Any]:
         return [event async for event in again.stream()]
