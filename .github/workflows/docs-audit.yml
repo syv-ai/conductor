@@ -65,7 +65,7 @@ jobs:
               README.md
               packages/conductor/src/conductor/about/llms.txt
               docs/OVERVIEW.md, docs/writing-nodes.md, docs/subgraphs.md,
-              docs/serving-runs.md
+              docs/serving-runs.md, docs/many-workers.md, docs/runs-in-your-database.md
               packages/conductor/src/conductor/.agents/skills/*/*.md
 
           Look for drift:

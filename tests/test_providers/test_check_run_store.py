@@ -28,7 +28,7 @@ from pytest import MonkeyPatch
 
 from tests.test_providers.in_memory import MemoryStore, asking
 
-PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
+PAGE = Path(__file__).parents[2] / "docs" / "runs-in-your-database.md"
 
 
 async def test_the_store_in_memory_does_all_the_worker_relies_on() -> None:
@@ -64,12 +64,12 @@ def _store_section(monkeypatch: MonkeyPatch) -> ModuleType:
     """The Python of the page's section on writing a store, run as one module."""
     text = PAGE.read_text()
     section = text[text.index("## Writing a store") : text.index("## One table")]
-    page = ModuleType("serving_runs_page")
+    page = ModuleType("runs_in_your_database")
     monkeypatch.setitem(sys.modules, page.__name__, page)
     exec(
         compile(
             "\n".join(re.findall(r"```python\n(.*?)```", section, re.S)),
-            "serving runs: a store",
+            "runs in your own database: a store",
             "exec",
         ),
         page.__dict__,
