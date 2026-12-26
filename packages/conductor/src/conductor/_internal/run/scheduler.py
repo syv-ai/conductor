@@ -161,7 +161,7 @@ from conductor._internal.utils import comma_separated, plural
 
 from .blueprint import BlueprintFunctionNode, all_upstream, outcome_loc
 from .call import call, jsonable
-from .emitted import CallScope
+from .emitted import CallScope, DroppedEvents
 from .events import NodeEmitted
 from .node_events import NodeEvents
 from .outcome import Done, NoneInput, NotReady, Outcome, Unanswered
@@ -224,7 +224,7 @@ class _Attempt:
     future: Future[None] | None = None
     deadline: _Timer | None = None
     returned_at: float | None = None
-    scope: CallScope | None = None
+    scope: CallScope | DroppedEvents | None = None
 
 
 @dataclass(slots=True, order=True)
@@ -433,7 +433,7 @@ class Scheduler:
         #: Makes the events about each node. ``None`` when nobody listens.
         self.node_events = node_events
         #: Checks what a node emits, when the registry names an ``event_type`` and a stream listens. ``None``
-        #: otherwise, and then no attempt gets a ``CallScope``.
+        #: otherwise, and then no attempt gets a ``CallScope``. In a stream each gets ``dropped_events`` instead.
         self.event_validator = (
             outcomes.blueprint.event_validator if node_events is not None else None
         )
@@ -443,6 +443,7 @@ class Scheduler:
         if self.event_validator is not None:
             # a type known only at run time, which a type checker can't read as a type argument
             self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
+        self.dropped_events = DroppedEvents()
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
         #: call that wasn't made. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
@@ -835,6 +836,8 @@ class Scheduler:
                                 outcome_loc(node, attempt.item_indexes),
                             ),
                         )
+                    else:
+                        attempt.scope = self.dropped_events
                 if not node.threaded:
                     if self.node_events is not None:
                         self._hand_to_call_thread(attempt)
