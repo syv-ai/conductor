@@ -6,13 +6,13 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 
 ## The order
 
-1. **Change your code** on a branch, with 4.0 installed ([what to change in code](#what-to-change-in-code)). A host that doesn't use `syv-conductor-providers` skips the worker and the routes.
-2. **Run [the check](#what-to-change-in-stored-data) on your live data**, on that branch, and on 3.0 to compare with.
-3. **Mend what it lists while 3.0 still runs.** Finish the runs it lists on 3.0, or cancel them, as [the table there](#what-to-change-in-stored-data) says. A run keeps the record it started with, so mending your stored record doesn't help it.
+1. **Change your code** on a branch, with 4.0 installed: [what to change in code](#what-to-change-in-code), and [what behaves differently](#what-behaves-differently) even where your code stays the same. A host that doesn't use `syv-conductor-providers` skips the worker and the routes.
+2. **Run [the check](#what-to-change-in-stored-data) on every stored graph and run**, on that branch, and on 3.0 to compare with.
+3. **Mend what it lists while 3.0 still runs.** Fix the graphs, and finish or cancel the runs on 3.0, as [the table there](#what-to-change-in-stored-data) says. A run keeps the record it started with, so mending your stored record doesn't help it.
 4. **Deploy.** You need not stop 3.0 first: [3.0 and 4.0 can run side by side](#30-and-40-side-by-side), and you can go back.
-5. **Deploy the clients of your HTTP routes** only once the last 3.0 process is gone, since two routes take [another body](#the-routes), and 3.0 can lose an answer sent in the new one. From when the last 3.0 process is gone until a client is deployed, every answer it sends is a 422, so keep that time short.
+5. **Deploy the clients of your HTTP routes** as soon as the last 3.0 process is gone, and [never before](#the-routes). Until a client is deployed, every answer it sends is a 422.
 
-The tables need no migration. Runs that wait, run or are held carry on in 4.0. Fingerprints and the ids of questions stay the same.
+The tables need no migration. Runs that wait, run or are held carry on in 4.0, all but those the check lists. Fingerprints and the ids of questions stay the same.
 
 ## What to change in code
 
@@ -86,9 +86,9 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
 | `run_not_resumable` caught from a `resume` of a run that waits or is complete | Take the run it returns | `run_not_resumable` |
 
-**`worker.writes` checks no access.** `worker.answer(..., allows=...)` turned away a run the request may not see. `worker.writes` takes a row and no `allows`, so check the metadata of each row you read yourself, that of a `previous` run too.
-
 **Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
+
+**`worker.writes` checks no access.** `worker.answer(..., allows=...)` turned away a run the request may not see. `worker.writes` takes a row and no `allows`, so check the metadata of each row you read yourself, that of a `previous` run too.
 
 A write of your own has one pattern: work it out, apply it, commit, then resume.
 
@@ -149,6 +149,24 @@ Give every worker on one store the same value. Rows that 3.0 stored held stay he
 
 If you generate a client, generate it again from the new OpenAPI document. The two bodies are named `Answers` and `Again`, and a `Waiting` always has `node` and `version`.
 
+### Members that are gone
+
+Some public classes had members that only conductor itself used and the reference never named. They are gone. Where a member told you something, this tells you the same:
+
+| 3.0 | 4.0 |
+|---|---|
+| `definition.input_names`, `definition.output_names` | `list(definition.inputs)` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
+| `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
+| `definition.described_as(...)` | `definition.describe()` |
+| `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
+| `definition.code_text`, `definition.running_calls` | nothing: they are conductor's own |
+| `record.graph_inputs_taken` | `record.inputs_offered`, which leaves out what only nodes switched off take |
+| `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
+| `policy.most_at_once` | `policy.concurrency or 1` |
+| `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
+| `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
+| `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
+
 ### Your own words for problems
 
 If you show people conductor's `msg`, skip this part. Two mistakes that are fixed in different ways now have two codes, and no `ctx` holds an English phrase or a list of every name that would have been right. This table has every code and `ctx` key that changed. "Reworded" means that conductor's own sentence is another.
@@ -194,6 +212,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 - **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names the codes you have no sentence for.
 - **Three are gone:** `ask_not_declared_in_source`, `invalid_decline_reason` and `new_item_limit_while_running`.
 - **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. Search your sentences for the keys in the last column, and write those sentences without them.
+- **`several_edges_into_one_input` is unchanged**, but [more graphs](#graphs) have it.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.
 
 **A problem that 3.0 saved keeps its 3.0 code, message and `ctx`.** That goes for a saved run, a row of the runs table and a stored event. So use a sentence of your own only where conductor's sentence for the code, filled from the problem's `ctx`, gives the problem's `msg`. Everywhere else, show `msg`:
@@ -239,34 +258,70 @@ saved_by_3_0 = Problem(
 print(words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
 ```
 
-### Members that are gone
+## What behaves differently
 
-Some public classes had members that only conductor itself used and the reference never named. They are gone. Where a member told you something, this tells you the same:
+Read these too: they change with no change to your code, and your code may rely on one.
 
-| 3.0 | 4.0 |
-|---|---|
-| `definition.input_names`, `definition.output_names` | `list(definition.inputs)` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
-| `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
-| `definition.described_as(...)` | `definition.describe()` |
-| `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
-| `definition.code_text`, `definition.running_calls` | nothing: they are conductor's own |
-| `record.graph_inputs_taken` | `record.inputs_offered`, which leaves out what only nodes switched off take |
-| `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
-| `policy.most_at_once` | `policy.concurrency or 1` |
-| `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
-| `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
-| `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
+### Graphs
+
+**Two edges into one input that can both have a value are refused, also through a subgraph.** Say `way` has the branches `small` and `big`, and the subgraph node `pair` has `way.small` wired to one of its inputs. An output `pair.left` that doesn't need that input has a value whichever way `way` goes. Wired into one input with `way.big`, 3.0 compiled the two, took the first when both had a value, and said nothing. In 4.0 the graph has the problem `several_edges_into_one_input` and doesn't run. To fix it, add a node with an input for each edge, or keep only the edge you mean.
+
+If a subgraph in your registry has such an input, every graph that uses it is refused. `check_registry(registry)` from `conductor.testing` finds it, as `subgraph_broken`.
+
+### Dates
+
+**A number written as text is not a date.** For a `date` or a `datetime`, 3.0 read such a text as seconds or milliseconds since 1970:
+
+| Given as text | 3.0 | 4.0 |
+|---|---|---|
+| `"0"` for a `date` | 1970-01-01 | refused |
+| `"20260102"` for a `datetime` | 1970-08-23 11:48:22 UTC | refused |
+| `"0"` for a `date \| int`, on an edge from an output of type `Any` | 1970-01-01 | the number 0 |
+| `"2026-01-02"` | 2026-01-02 | 2026-01-02 |
+
+The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule.
+
+### Tables
+
+**A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
+
+**A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
+
+### Outputs
+
+**Graph outputs come in the order the nodes run in**, and then as each node declares them. They were sorted by name. That goes for `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node. Code that takes the first output, or compares the JSON as text, sees a change. For the old order, use `sorted(run.outputs)`.
+
+**A graph output that a run may give as `None` says so** in its description, in `graph.outputs`, in `graph.describe().outputs` and for the outputs of a subgraph. Runs give what they gave before: 3.0 described such an output by its type alone. Take `find(name: str) -> int | None` and `double(n: int) -> int`:
+
+| Graph output | 3.0 | 4.0 |
+|---|---|---|
+| `double.result` in the chain `find -> double`, which isn't called when `find` returns `None` | `{"type": "integer"}`, `"required": true` | `{"anyOf": [{"type": "integer"}, {"type": "null"}]}`, `"required": false, "default": null` |
+| The result of a node that joins two of a node's three branches | `"required": true` | `"required": false`, and no `default`: it may be skipped |
+| `find.result`, with `find` called per item of a list | `null` in the `json_schema`, `"required": false, "default": null` | `null` in the `json_schema`, `"required": true`: an item may be `None`, the list itself never |
+
+The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md).
+
+- **If you store descriptions**, one from 3.0 may differ from one from 4.0 though nothing in the graph changed. So describe every graph again on 4.0, and tell whether a graph changed by its `fingerprint`, never by its description.
+- **If you build a client or a form from them**, build it again. A field that becomes nullable or optional is one that runs could already leave empty, so handle `null` there. One that becomes required, such as a list with empty items, needs no check of the whole any more.
+
+### Runs
+
+- **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
+- **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
+- **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save. So a store sees a few more writes, and a crash loses less.
+- **`series-stack` says why it failed.** Tables with different columns were `execution_failed`, and are `columns_differ`. A column with no value in any table gets the type of the first table that gives it one, where polars picked one wide enough for all.
 
 ## What to change in stored data
 
-Four kinds of stored data can't be read in 4.0:
+Five kinds of stored data can't be used in 4.0:
 
-- a record with a number as text where a date goes;
+- a graph with [two edges into one input](#graphs) that can both have a value, and a run of it;
+- a graph with a number as text where [a date](#dates) goes, and a run of it;
 - a run with a very deep table cell;
 - a run with a table whose row type declares a column named `""`, or a field named `""` inside a cell;
 - a question conductor 2.0 wrote.
 
-This check finds them when it runs on 4.0. On 3.0 it finds only the third kind, which 3.0 can't read either, so run it there to see which lines are new. It changes nothing and calls no node, and it stands by itself:
+This check finds them when it runs on 4.0. On 3.0 it finds only the runs with a name `""`, which 3.0 can't read either, so run it there to see which lines are new. It changes nothing and calls no node, and it stands by itself:
 
 <!-- the Python from here runs by itself -->
 
@@ -341,11 +396,12 @@ A line that 3.0 gives too was there before the upgrade, such as for an unfinishe
 
 | The line says | What to do |
 |---|---|
+| `several_edges_into_one_input` | [Fix the graph](#graphs). Finish a run of it on 3.0, or cancel it: 4.0 can't load it, and the fixed graph has another fingerprint |
 | `invalid_value`, and that a number written as text is not a date | In a record, write the date you mean, as `"2026-01-02"`. 3.0 read `"0"` as 1970-01-01. Finish a run of such a record on 3.0: 4.0 can't load it |
 | `saved_run_unreadable`, and that a cell has more than 20 lists and objects inside one another | Finish the run on 3.0. For new runs, see [Tables](#tables) |
 | `saved_run_unreadable`, and that the column `''` is missing, or `Field required` for a cell with a field named `""` | 3.0 saved the name as another one, and can't read the run back either. Cancel it, and start a new run with the same inputs on 4.0, which keeps the name. `again` can't, since it loads the old run |
 | `not read: ValidationError`, for the `node` and `version` of what waits | Conductor 2.0 wrote the row, and the run has waited since. Its question can't be shown in 4.0, though the run takes an answer. Answer it or cancel it on 3.0, which writes the row anew |
-| Anything on a `complete`, `cancelled` or `declined` run | The run still shows as before, unless the line says `not read`. Only a new run made from it, with `again` or `previous`, is refused |
+| Any of these on a `complete`, `cancelled` or `declined` run | The run still shows as before, unless the line says `not read`. Only a new run made from it, with `again` or `previous`, is refused |
 
 A `Waiting`, an `Asked` or an event that conductor 2.0 wrote, and that you stored yourself, can't be read into its class either. What 2.1 and later wrote reads as before. A saved run holds neither `node` nor `version`, so take the question from `run.waiting`.
 
@@ -353,52 +409,17 @@ A `Waiting`, an `Asked` or an event that conductor 2.0 wrote, and that you store
 
 Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes over the other's runs, answers them, cancels them and starts new runs from them, and no call whose outcome was saved is made again. So you can deploy one replica at a time.
 
-**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself.
+**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the two exceptions below.
 
-Four things to know while both run, or after you have gone back:
+Five things to know while both run, or after you have gone back:
 
 - **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A person's answer that was queued for such a run is refused too, and shows in the run's `refused`, so the person answers again on 3.0. A run that waits is left as it is: 4.0 refuses the answer. The same goes the other way, for a run 4.0 wrote and 3.0 can't load.
-- **The bodies of `/answers` and `/again` differ.** While both run, your clients send the old ones. An answer that lands on 4.0 is then a 422, and the person tries again. The new body can [lose an answer on 3.0](#the-routes), so send it only while no 3.0 process runs, before you go back as well.
+- **Clients send the old bodies as long as a 3.0 process runs.** An answer that lands on 4.0 is then a 422, and the person tries again. [The routes](#the-routes) says why the new ones must wait.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
+- **3.0 refuses a few graphs that 4.0 takes**, and can't load their runs. They have two `Series` inputs on one node, one from a branch and one from a subgraph's output that doesn't need the other branch (`series_from_different_branches`).
 - **3.0 names a column with no name by its place**, `column_0` for the first. So a run that 4.0 saved can't be read there if its table has a column of that name too, or if a row type declares the column `""`.
 
 This holds for 3.0. A 2.x process must not share a table with either.
-
-## What behaves differently
-
-These change with no change to your code.
-
-### Dates
-
-**A number written as text is not a date.** For a `date` or a `datetime`, 3.0 read such a text as seconds or milliseconds since 1970:
-
-| Given as text | 3.0 | 4.0 |
-|---|---|---|
-| `"0"` for a `date` | 1970-01-01 | refused |
-| `"20260102"` for a `datetime` | 1970-08-23 11:48:22 UTC | refused |
-| `"0"` for a `date \| int`, on an edge from an output of type `Any` | 1970-01-01 | the number 0 |
-| `"2026-01-02"` | 2026-01-02 | 2026-01-02 |
-
-The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule.
-
-### Tables
-
-**A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
-
-**A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
-
-### Outputs
-
-**Graph outputs come in the order the nodes run in**, and then as each node declares them. They were sorted by name. That goes for `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node. Code that takes the first output, or compares the JSON as text, sees a change. For the old order, use `sorted(run.outputs)`.
-
-<!-- outputs that may be null -->
-
-### Runs
-
-- **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
-- **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
-- **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save. So a store sees a few more writes, and a crash loses less.
-- **`series-stack` says why it failed.** Tables with different columns were `execution_failed`, and are `columns_differ`. A column with no value in any table gets the type of the first table that gives it one, where polars picked one wide enough for all.
 
 ## What you can take away
 
