@@ -151,10 +151,9 @@ def plain_json(value: Any, fallback: Callable[[Any], Any] | None = None) -> Json
 
     Raises:
         PydanticSerializationError: A value can't be written as JSON and there is no ``fallback``, or ``fallback``
-            raised.
+            raised. Or the value is nested too deep to be read back.
     """
-    plain: JsonValue = from_json(_written(value, JSON_CONFIG["ser_json_inf_nan"], fallback))
-    return plain
+    return _read_back(_written(value, JSON_CONFIG["ser_json_inf_nan"], fallback))
 
 
 # json.dumps builds a new encoder on each call when it is given any setting, which is most of a small value's cost
@@ -250,13 +249,14 @@ def finite_json_text(value: Any, title: str, fallback: Callable[[Any], Any] | No
     Raises:
         ValidationError: Pydantic's own ``finite_number``, as its float check raises it. The parser says only where
             in the text, so its ``loc`` is the value's own.
-        PydanticSerializationError: As ``json_text`` raises it.
+        PydanticSerializationError: As ``json_text`` raises it, or the text is nested too deep to be read back.
         PydanticCustomError: ``fallback`` refused the value.
     """
     text = json_text(value, fallback)
     try:
         from_json(text, allow_inf_nan=False)
     except ValueError:
+        _read_back(text)  # raises if a number isn't what the parser refused
         raise ValidationError.from_exception_data(
             title, [{"type": "finite_number", "loc": (), "input": value}]
         ) from None
@@ -304,29 +304,44 @@ def _is_json_data(value: Any) -> bool:
     return set(map(type, parts)) <= JSON_LEAVES or all(map(_is_json_data, parts))
 
 
-def value_parts(value: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]:
+def value_parts(value: Any) -> Iterator[Any]:
     """Yields ``value`` and every value inside it: in a list, tuple or dict, or in a field of a dataclass or a
     pydantic model.
 
-    A container already walked on the way down (``walked``, by ``id``) is a cycle, which isn't walked again: pydantic
-    refuses it when it writes the value.
+    Each value comes before what is inside it, in order. It goes as deep as the value does, so what is too deep for
+    JSON is refused where it is written. A container found inside itself is a cycle, which isn't walked again:
+    pydantic refuses it when it writes the value.
     """
     yield value
+    if (parts := _parts_in(value)) is None:
+        return
+    # the containers around the part at hand, outermost first, each with the parts still to come
+    around = [(value, parts)]
+    walked = {id(value)}
+    while around:
+        container, parts = around[-1]
+        for part in parts:
+            yield part
+            if id(part) not in walked and (inside := _parts_in(part)) is not None:
+                around.append((part, inside))
+                walked.add(id(part))
+                break
+        else:
+            around.pop()
+            walked.discard(id(container))
+
+
+def _parts_in(value: Any) -> Iterator[Any] | None:
+    """Returns the values directly inside ``value``, as ``value_parts`` names them, or ``None`` if it holds none."""
     if isinstance(value, dict):
-        parts: Any = value.values()
-    elif isinstance(value, (list, tuple)):
-        parts = value
-    elif isinstance(value, BaseModel):
-        parts = (field for _, field in value)
-    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
-        parts = (getattr(value, field.name) for field in dataclasses.fields(value))
-    else:
-        return
-    if id(value) in walked:
-        return
-    inside = walked | {id(value)}
-    for part in parts:
-        yield from value_parts(part, inside)
+        return iter(value.values())
+    if isinstance(value, (list, tuple)):
+        return iter(value)
+    if isinstance(value, BaseModel):
+        return (field for _, field in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return (getattr(value, field.name) for field in dataclasses.fields(value))
+    return None
 
 
 def without_root(value: Any) -> Any:
@@ -382,3 +397,19 @@ def _written(
     except (TypeError, ValueError) as error:
         raise PydanticSerializationError(str(error)) from None
     return to_json(data, inf_nan_mode=non_finite)
+
+
+def _read_back(text: str | bytes) -> JsonValue:
+    """Reads JSON text conductor has just written.
+
+    Pydantic writes a value nested a little deeper than its parser reads. Such a value has no JSON form that anyone
+    could give back, so it is refused as one that can't be written.
+
+    Raises:
+        PydanticSerializationError: The text is nested deeper than pydantic's parser reads.
+    """
+    try:
+        data: JsonValue = from_json(text)
+    except ValueError as error:
+        raise PydanticSerializationError(str(error)) from None
+    return data

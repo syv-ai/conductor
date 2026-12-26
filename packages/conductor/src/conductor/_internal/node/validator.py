@@ -81,7 +81,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, Type
+from conductor._internal.types import NotBlank, Type, written_as_json
 
 from .describe import NodeTitles
 from .policy import Deprecation, Policy
@@ -412,9 +412,9 @@ def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     """Returns ``extra`` if every number in it is finite, by the one rule for a number that enters (``finite_json_text``).
 
     Raises:
-        ValidationError: Pydantic's ``finite_number``, at ``extra``.
+        ValidationError: Pydantic's ``finite_number``, or ``no_json_form`` for one nested too deep, at ``extra``.
     """
-    finite_json_text(extra, "extra")
+    written_as_json("extra", extra, lambda: finite_json_text(extra, "extra"))
     return extra
 
 
