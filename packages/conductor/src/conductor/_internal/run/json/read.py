@@ -103,7 +103,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
                     )
                 ]
             ) from None
-        refused = value_free_errors(error)[0]
+        refused = value_free_errors(error.errors())[0]
         raise InvalidCallError(
             [
                 call_problems.saved_run_unreadable(

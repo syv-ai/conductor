@@ -194,8 +194,8 @@ def _named_value_fault(schema: Mapping[str, Any]) -> Problem | None:
     ``Literal[float("nan")]`` and an enum of tuples don't. Any other schema has no named values, so it is ``None``.
 
     Returns:
-        ``named_value_invalid`` for a ``Literal``'s value, ``named_value_invalid_enum`` for an enum's member, and
-        ``named_value_invalid_alike`` for two of a ``Literal``'s values or an enum's members written as the same JSON,
+        ``named_value_invalid`` for a ``Literal``'s value, ``named_value_invalid_enum`` for an enum's member, also one
+        a ``Literal`` names, and ``named_value_invalid_alike`` for two of a ``Literal``'s values or an enum's members written as the same JSON,
         like ``inf`` and ``"Infinity"``.
     """
     kind = schema.get("type")
@@ -219,23 +219,15 @@ def _named_value_fault(schema: Mapping[str, Any]) -> Problem | None:
             return declaration_problems.named_value_invalid_enum(
                 enum=schema["cls"].__name__, member=repr(value)
             )
-        # what to write instead: the enum as the type, when the enum reads its own members back
-        instead = f"Take {type(value).__name__} as the type, with Param(choices=[...]) for some of its values."
         if isinstance(value, Enum):
             from .type import Type  # Type is built on these rules, so it is imported here
 
-            # an enum's schema is its enum schema, whose members are checked as this Literal's values are
-            if _named_value_fault(Type(type(value)).schema) is None:
-                instead = (
-                    f"Take the enum {type(value).__name__} as the type, with Param(choices=[...]) for some of its"
-                    " members."
-                )
-            else:
-                instead = (
-                    f"Give the values of the enum {type(value).__name__} as text, numbers or yes or no, and take it"
-                    " as the type."
-                )
-        return declaration_problems.named_value_invalid(value=repr(value), instead=instead)
+            # the fix is to take the enum as the type, so an enum that couldn't be one is the fault to name
+            if (enum_fault := _named_value_fault(Type(type(value)).schema)) is not None:
+                return enum_fault
+        return declaration_problems.named_value_invalid(
+            value=repr(value), type=type(value).__name__
+        )
     # two values written as one JSON can't be told apart, in a Literal or an enum, like inf and "Infinity"
     if len({canonical_json(plain_json(value)) for value in values}) != len(values):
         return declaration_problems.named_value_invalid_alike(values=list(values))

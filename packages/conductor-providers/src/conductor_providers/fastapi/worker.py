@@ -41,7 +41,7 @@ from conductor_providers.fastapi.held_run import (
 )
 from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import (
-    new_item_limit_while_running,
+    new_item_limit_not_taken,
     no_such_run,
     run_not_resumable,
 )
@@ -444,8 +444,8 @@ class Worker(Generic[M, X]):
             sweep took the run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), ``reason`` can't be written as JSON
-                (``invalid_decline_reason``), a run that isn't running refuses the decline (``not_waiting``,
+            InvalidCallError: No run has the id (``no_such_run``), ``reason`` isn't ``None`` or text JSON
+                can write (``invalid_argument`` at ``("reason",)``, naming ``decline`` and the waiting id), a run that isn't running refuses the decline (``not_waiting``,
                 ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
                 to a running run is queued without its graph, so it is refused only for its reason, or
                 as ``not_waiting`` while a cancel is pending, since the cancel came first.
@@ -504,23 +504,20 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or the run was cancelled or declined
-                (``run_not_resumable``). With ``max_items``, also when the run waits or is complete
-                (``run_not_resumable``), is running (``new_item_limit_while_running``), or can't be loaded to raise its
-                ceiling.
+                (``run_not_resumable``). With ``max_items``, also when the run is running, waits or is complete
+                (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
 
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
-            if state.is_running:
-                if max_items is not None:
-                    raise InvalidCallError([new_item_limit_while_running()])
-                return await self._taken(row)
-            if state.status in ("waiting", "complete") and max_items is None:
-                return row
-            if state.status not in RUN_ENDED_EARLY:
+            if state.status in ("cancelled", "declined"):
                 raise InvalidCallError([run_not_resumable(status=state.status)])
+            if state.status not in RUN_ENDED_EARLY:
+                if max_items is not None:
+                    raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
+                return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not None:
                 run = await self._settings.load(row, row.metadata)

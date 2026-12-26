@@ -18,7 +18,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import FrozenInstanceError, dataclass, fields
+from dataclasses import FrozenInstanceError, dataclass, fields, make_dataclass
 from enum import Enum, StrEnum
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, Literal, TypedDict
@@ -49,7 +49,8 @@ from conductor import (
     subgraph,
 )
 from conductor.widgets import Textarea
-from pydantic import MISSING, AfterValidator, ValidationError
+from pydantic import MISSING, AfterValidator, BaseModel, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from tests.test_core.nodes import place, registry_of
 
@@ -704,23 +705,27 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         "due": [datetime.date(2026, 12, 1), datetime.date(2027, 1, 1)],
     }
     faults = _refused(lambda: run.with_answers("q@0", {"amount": "lots", "colour": "red"}))
-    assert {f.type for f in faults} == {"invalid_answer_to_question"}
-    assert [(f.ctx["question"], f.msg, f.ctx["errors"][0]["type"]) for f in faults] == [
+    assert [(f.type, f.ctx["question"], f.msg) for f in faults] == [
         (
+            "missing_answer",
             "approved",
-            "That isn't a valid answer to 'approved': Field required.",
-            "missing",
+            "The question 'approved' isn't answered. Give it an answer.",
         ),
         (
+            "invalid_answer_to_question",
             "amount",
             "That isn't a valid answer to 'amount': Input should be a valid number.",
-            "float_type",
         ),
         (
+            "unknown_question",
             "colour",
-            "That isn't a valid answer to 'colour': Extra inputs are not permitted.",
-            "extra_forbidden",
+            "The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or "
+            "remove 'colour' from the answer.",
         ),
+    ]
+    assert [dict(f.ctx) for f in faults if f.type != "invalid_answer_to_question"] == [
+        {"waiting_id": "q@0", "question": "approved"},
+        {"waiting_id": "q@0", "question": "colour"},
     ]
     (whole,) = _refused(lambda: run.with_answers("q@0", True))
     assert (whole.type, whole.msg, whole.ctx["errors"][0]["type"]) == (
@@ -801,6 +806,118 @@ def test_skipped_on_an_answer_output_that_isnt_a_branch_is_refused_at_its_questi
         assert _refused(lambda answer=answer: run.graph.answers_as_json({waiting.id: answer})) == [
             problem
         ]
+
+
+@host_type("answer-size", title="Size")
+class _Size(BaseModel, frozen=True):
+    width: int
+
+
+def _says_missing(value: Any) -> Any:
+    raise PydanticCustomError("missing", "Field required")
+
+
+@dataclass(frozen=True)
+class _Parts:
+    size: _Size
+    label: Annotated[Any, AfterValidator(_says_missing)]
+
+
+def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out():
+    """A question is left out when its name isn't in the answer. One given a value that lacks a field is answered, with
+    a wrong value, and so is one whose type's own check says ``missing``."""
+
+    @node("parts", title="Parts", description="For a test.", asks=True)
+    def parts(text: str) -> _Parts:
+        raise Ask("Which?")
+
+    _, run = _once(parts, text="a")
+    (waiting,) = run.waiting
+
+    given = _refused(lambda: run.with_answers(waiting, {"size": {}, "label": "a"}))
+    assert [(f.type, f.ctx["question"]) for f in given] == [
+        ("invalid_answer_to_question", "size"),
+        ("invalid_answer_to_question", "label"),
+    ]
+    assert given[0].ctx["errors"][0] == {
+        "type": "missing",
+        "loc": ["width"],
+        "msg": "Field required",
+    }
+    left_out = _refused(lambda: run.with_answers(waiting, {5: "a", 1.5: "a", None: "a"}))
+    assert [(f.type, f.ctx["question"]) for f in left_out] == [
+        ("missing_answer", "size"),
+        ("missing_answer", "label"),
+        ("unknown_question", "5"),
+        ("unknown_question", "1.5"),
+        ("unknown_question", "None"),
+    ]
+
+
+@host_type("address-with-a-zip", title="Address")
+class _Address(BaseModel, frozen=True):
+    street: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _has_a_zip(cls, given: Any) -> Any:
+        if isinstance(given, dict) and "zip" not in given:
+            raise PydanticCustomError("missing", "an address needs a zip")
+        return given
+
+
+@dataclass(frozen=True)
+class _Visit:
+    address: _Address
+    note: str
+
+
+def test_a_question_is_answered_when_the_answer_names_it_whatever_its_types_own_check_says():
+    """The type's own check says ``missing`` of the mapping it was given, which looks as pydantic's error for a name
+    left out does. So the names in the answer decide, not the error."""
+
+    @node("visit", title="Visit", description="For a test.", asks=True)
+    def visit(text: str) -> _Visit:
+        raise Ask("Where?")
+
+    _, run = _once(visit, text="a")
+    (waiting,) = run.waiting
+
+    refused = _refused(lambda: run.with_answers(waiting, {"address": {"street": "Main"}, "zip": 1}))
+
+    assert [(f.type, f.ctx["question"]) for f in refused] == [
+        ("invalid_answer_to_question", "address"),
+        ("missing_answer", "note"),
+        ("unknown_question", "zip"),
+    ]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "fault", ["unknown_question", "missing_answer", "invalid_answer_to_question"]
+)
+def test_refusing_an_answer_takes_time_by_its_faults_not_by_their_square(fault: str):
+    """An outside caller sends the answer, and a small body can hold thousands of names. 3,000 took minutes."""
+    many = make_dataclass("Many", [(f"q{index}", int) for index in range(3_000)], frozen=True)
+
+    def ask_many(text: str) -> many:  # type: ignore[valid-type]
+        raise Ask("Which?")
+
+    definition = node("many", title="Many", description="For a test.", asks=True)(ask_many)
+    _, run = _once(definition, text="a")
+    (waiting,) = run.waiting
+    answer = {
+        "unknown_question": {f"q{index}": 1 for index in range(3_000)}
+        | {f"z{index}": 1 for index in range(3_000)},
+        "missing_answer": {},
+        "invalid_answer_to_question": {f"q{index}": "x" for index in range(3_000)},
+    }[fault]
+
+    began = time.monotonic()
+    refused = _refused(lambda: run.with_answers(waiting, answer))
+
+    assert [f.type for f in refused] == [fault] * 3_000
+    assert time.monotonic() - began < 10
 
 
 def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_queued_or_not():
@@ -1598,13 +1715,14 @@ def test_an_answer_reports_every_fault_of_every_question_and_the_branch_rule_in_
         lambda: run.with_answers("q", {"count": "3", "keep": 1, "drop": "b", "colour": "red"})
     )
     assert [
-        (f.ctx.get("question"), [(e["type"], e["loc"]) for e in f.ctx["errors"]]) for f in faults
+        (f.type, f.ctx.get("question"), [e["type"] for e in f.ctx.get("errors", [])])
+        for f in faults
     ] == [
-        ("note", [("missing", [])]),
-        ("count", [("int_type", [])]),
-        ("keep", [("string_type", [])]),
-        ("colour", [("extra_forbidden", [])]),
-        (None, [("several_branches_given", [])]),
+        ("missing_answer", "note", []),
+        ("invalid_answer_to_question", "count", ["int_type"]),
+        ("invalid_answer_to_question", "keep", ["string_type"]),
+        ("unknown_question", "colour", []),
+        ("invalid_answer", None, ["several_branches_given"]),
     ]
     assert faults[-1].ctx["errors"][0]["ctx"] == {"given": ["keep", "drop"]}
 
@@ -1722,7 +1840,7 @@ def test_a_question_whose_choices_limit_it_must_be_answered_even_if_its_type_tak
     assert [q.required for q in run.waiting[0].questions] == [True, False]
     assert (
         _refused(lambda: run.with_answers("q", {}))[0].msg
-        == "That isn't a valid answer to 'who': Field required."
+        == "The question 'who' isn't answered. Give it an answer."
     )
     assert run.with_answers("q", {"who": "a"}).resume().outputs == {"who": "a", "note": None}
 
@@ -1920,12 +2038,6 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
             "answers",
             ["[key]"],
         ),
-        (
-            lambda: Run.declines_as_json({not_text: None}),
-            "Run.declines_as_json",
-            "declines",
-            ["[key]"],
-        ),
     ]:
         (problem,) = _refused(call)
         assert (problem.type, problem.loc, problem.ctx["function"], problem.ctx["argument"]) == (
@@ -1940,7 +2052,6 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
     for call in (
         lambda: run.with_answers({not_text: "B", 6.5: "B", "nope": "B"}),
         lambda: run.graph.answers_as_json({not_text: "B", 6.5: "B", "nope": "B"}),
-        lambda: Run.declines_as_json({not_text: None, 6.5: None, "nope": None}),
     ):
         (problem,) = _refused(call)
         assert problem.type == "invalid_argument"
@@ -2585,8 +2696,7 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
 def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory_and_read_back():
     """A ``Question`` names the node definition that raised ``Ask``, and its version, whatever the node's id in the
     graph and the subgraph it is inside. So ``run.waiting`` and ``run.asked`` say which kind of question it is, the
-    same in memory and read back. A ``Waiting`` written as JSON without them, as conductor 2.0 wrote it, still reads,
-    with ``None`` for each."""
+    same in memory and read back. A ``Waiting`` written as JSON without them isn't one."""
 
     @node("vet", title="Vet", description="For a test.", asks=True, version=3)
     def vet(text: str) -> bool:
@@ -2620,9 +2730,14 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
     assert (asked.question.node, asked.question.version) == ("vet", 3)
 
     written = waiting.model_dump(mode="json")
+    assert Waiting.model_validate(written) == waiting
     del written["node"], written["version"]
-    read = Waiting.model_validate(written)
-    assert (read.id, read.node, read.version) == (waiting.id, None, None)
+    with pytest.raises(ValidationError) as refused:
+        Waiting.model_validate(written)
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [
+        ("missing", ("node",)),
+        ("missing", ("version",)),
+    ]
 
 
 def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_names():
@@ -2863,11 +2978,11 @@ def test_a_node_whose_own_body_raises_ask_without_declaring_asks_is_refused_wher
         with pytest.raises(NodeDeclarationError) as raised:
             node("reason", title="Reason", description="For a test.")(function)
         assert (raised.value.problems[0].type, raised.value.problems[0].loc) == (
-            "ask_not_declared_in_source",
+            "ask_not_declared",
             ("reason",),
         ), function.__name__
         assert str(raised.value) == (
-            "reason (version 1): the function raises Ask, but its @node doesn't say it may. "
+            "reason (version 1): The node raises Ask, but its @node doesn't say it may. "
             "Add asks=True to its @node."
         )
         assert node("reason", title="Reason", description="For a test.", asks=True)(function).asks
@@ -2945,7 +3060,9 @@ def test_an_ask_raised_by_a_function_the_node_calls_fails_the_run_naming_the_nod
     run = Graph.compile(make_graph(reason), registry_of(reason)).run({"ticket": "T-1"})
     assert run.status == "failed"
     assert (run.cause.type, run.cause.loc) == ("ask_not_declared", ("reason",))
-    assert run.cause.msg.endswith("Add asks=True to its @node.")
+    assert run.cause.msg == (
+        "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
+    )
 
 
 def test_an_undeclared_ask_on_a_thread_fails_the_same_way():
@@ -3231,9 +3348,10 @@ def test_a_decline_whose_reason_isnt_text_is_refused_and_the_run_is_left_as_it_w
         ("\ud800", "no_json_form"),
     ):
         (problem,) = _refused(lambda reason=reason: run.with_decline(waiting, reason=reason))
-        assert (problem.type, problem.loc, problem.ctx["waiting_id"]) == (
-            "invalid_decline_reason",
-            ("approval", 0),
+        assert (problem.type, problem.loc, problem.ctx["function"], problem.ctx["waiting_id"]) == (
+            "invalid_argument",
+            ("reason",),
+            "run.with_decline",
             waiting.id,
         )
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])]
@@ -3278,6 +3396,7 @@ def test_a_reason_checked_alone_is_text_as_json_reads_it_and_a_refusal_names_its
             "reason",
             "Run.reason_as_json",
         ), reason
+        assert "waiting_id" not in problem.ctx
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])], reason
 
 
@@ -3295,7 +3414,7 @@ def _ask_for_a_pair(x: int) -> _Pair:
     raise Ask("Which pair?")
 
 
-def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_them():
+def test_an_answer_and_a_reason_queued_for_later_are_refused_when_json_cant_write_them():
     """A queued answer is kept as JSON before its question is read, so only what JSON can't write is refused then.
 
     The run refuses the same answer at its question, naming the question on a node of several.
@@ -3322,8 +3441,9 @@ def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_
     for answer in ({"name": "\ud800", "count": 1}, _Pair(name="\ud800", count=1)):
         (named,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
         assert (named.ctx["question"], named.ctx["errors"][0]["type"]) == ("name", "no_json_form")
-    queued = _refused(lambda: Run.declines_as_json({waiting.id: "\ud800"}))
-    assert queued == _refused(lambda: run.with_decline(waiting, reason="\ud800"))
+    (alone,) = _refused(lambda: Run.reason_as_json("\ud800"))
+    (given,) = _refused(lambda: run.with_decline(waiting, reason="\ud800"))
+    assert (alone.type, alone.ctx["errors"]) == (given.type, given.ctx["errors"])
     # An id that names no call is refused at the call it names, as not_waiting would name it.
     (problem,) = _refused(lambda: run.graph.answers_as_json({"approval@x/pay": object()}))
     assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))
@@ -3377,13 +3497,11 @@ def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
     answers = run.graph.answers_as_json(
         {waiting.id: {"name": "bolt", "count": 3}, "pair~0": datetime.date(2026, 11, 15)}
     )
-    reasons = Run.declines_as_json({waiting.id: "Over budget"})
     assert (
         json.loads(json.dumps(answers))
         == answers
         == {waiting.id: {"name": "bolt", "count": 3}, "pair~0": "2026-11-15"}
     )
-    assert reasons == {waiting.id: "Over budget"}
 
 
 def _outcome(answer: Any) -> Any:
