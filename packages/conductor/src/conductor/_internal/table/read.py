@@ -56,6 +56,7 @@ from conductor._internal.problem import (
     shape_error,
 )
 from conductor._internal.types import (
+    FRAMES_INSIDE,
     GIVEN,
     SIZED,
     TABLE_ROW,
@@ -63,6 +64,7 @@ from conductor._internal.types import (
     field_hints,
     is_typed_dict,
     json_by_its_class,
+    not_finite,
     type_fields,
 )
 
@@ -496,8 +498,11 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
 
 
 def _table_form(value: Any) -> str | None:
-    """Says which of a table's three forms ``value`` is in: a frame, a list of rows, or conductor's JSON."""
+    """Says which of a table's three forms ``value`` is in: a frame, a list of rows, or conductor's JSON. The key that
+    stands for a frame inside a value read from its JSON is a frame (``FramesInside``)."""
     if isinstance(value, pl.DataFrame):
+        return "frame"
+    if (frames := FRAMES_INSIDE.get()) is not None and frames.is_key(value):
         return "frame"
     if isinstance(value, Mapping) and "columns" in value:
         return "written"  # a dict without it, such as one row, is no table
@@ -955,6 +960,17 @@ def _table_schemas(
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
+    def from_frame_form(value: Any) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        frames = FRAMES_INSIDE.get()
+        if isinstance(value, pl.DataFrame) or frames is None:
+            return from_frame(value, given=True)
+        read = from_frame(frames.frame_at(value), given=True)
+        # a frame given alone is held to it by its reader, which sees no frame inside a value
+        if (refused := not_finite(read[0])) is not None:
+            raise refused
+        frames.read_by(value, Type(source))
+        return read
+
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
         # of its choices; calling ``write`` itself would write only the bare type
@@ -993,12 +1009,6 @@ def _table_schemas(
         else core_schema.dict_schema(core_schema.str_schema())
     )
 
-    def as_frame(given: bool) -> CoreSchema:
-        return core_schema.no_info_after_validator_function(
-            functools.partial(from_frame, given=given),
-            core_schema.is_instance_schema(pl.DataFrame),
-        )
-
     rows = core_schema.list_schema(one_row)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
@@ -1007,9 +1017,11 @@ def _table_schemas(
         )
         any_form = core_schema.tagged_union_schema(
             {
-                "frame": as_frame(given=True),
+                "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
-                "written": core_schema.chain_schema([written, as_frame(given=False)]),
+                "written": core_schema.no_info_after_validator_function(
+                    functools.partial(from_frame, given=False), written
+                ),
             },
             discriminator=_table_form,
             custom_error_type="not_a_table",

@@ -61,7 +61,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
     is refused: what a node needs from the host that isn't data goes in the run's context. So is a set, which has
     no order and so no one JSON text: give a list.
 
-    A frame is read as it is where the input's type is a table, and is refused anywhere else, as the reader says.
+    A frame is read as it is where the type has a table, and is refused anywhere else, as the reader says.
 
     Raises (when called):
         InvalidCallError: Lists every fault, in this order. First, each name the caller gave that the graph doesn't

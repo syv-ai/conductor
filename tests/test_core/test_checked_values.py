@@ -2599,3 +2599,158 @@ def test_a_field_of_a_hosts_own_model_reads_a_number_as_a_date_by_its_own_rule()
         at: datetime.date
 
     assert _taken(Stamped, {"at": "0"}).at == datetime.date(1970, 1, 1)
+
+
+# -- a frame inside a value whose type has a table there -------------------------------------------------------------
+
+
+class Dated(TypedDict):
+    day: datetime.date
+    size: int
+
+
+def _deep(levels: int) -> Any:
+    cell: Any = 1
+    for _ in range(levels):
+        cell = [cell]
+    return cell
+
+
+_FRAMES = {
+    "as-declared": pl.DataFrame({"day": [datetime.date(2026, 1, 2)], "size": [1]}),
+    "other-order-and-one-more": pl.DataFrame(
+        {"more": [math.nan], "size": [1], "day": [datetime.date(2026, 1, 2)]}
+    ),
+    "narrower": pl.DataFrame({"day": [datetime.date(2026, 1, 2)], "size": [1]}).cast(
+        {"size": pl.Int8}
+    ),
+    "no-rows": pl.DataFrame({"size": []}),
+    "column-missing": pl.DataFrame({"day": [datetime.date(2026, 1, 2)]}),
+    "wrong-type": pl.DataFrame({"day": ["2026-01-02"], "size": [1]}),
+    "blank": pl.DataFrame({"day": [None], "size": [1]}),
+    "not-finite": pl.DataFrame({"size": [math.inf]}),
+    "too-deep": pl.DataFrame({"size": [_deep(21)]}),
+    "dates-in-a-list": pl.DataFrame({"size": [[datetime.date(2026, 1, 2)]]}),
+    "objects": pl.DataFrame({"size": pl.Series([object()], dtype=pl.Object)}),
+}
+
+
+@pytest.mark.parametrize("row", [Any, Dated], ids=["bare", "declared"])
+@pytest.mark.parametrize("frame", _FRAMES.values(), ids=_FRAMES)
+@pytest.mark.parametrize("many", [list, Series], ids=["list", "series"])
+def test_a_frame_in_a_list_of_tables_is_checked_as_one_given_alone(
+    frame: pl.DataFrame, row: Any, many: Any
+):
+    def outcome(value: Any, input_type: Any) -> Any:
+        try:
+            return _given(value, input_type)
+        except InvalidCallError as refused:
+            errors = refused.problems[0].ctx["errors"]
+            return [(error["type"], error["msg"], error.get("ctx")) for error in errors]
+
+    alone = outcome(frame, Table[row])
+    inside = outcome([frame, frame], many[Table[row]])
+    if isinstance(alone, pl.DataFrame):
+        assert [each.equals(alone) and each.schema == alone.schema for each in inside] == [True] * 2
+    else:
+        assert inside == alone * 2
+
+
+def test_a_frame_stands_for_a_table_at_any_depth_and_beside_rows():
+    frame = pl.DataFrame({"a": [1]})
+    given = {"x": [frame, [{"a": 1}]], "y": []}
+    taken = _given(given, dict[str, list[Table]])
+    assert [each.equals(frame) for each in taken["x"]] == [True, True]
+    assert taken["y"] == []
+
+
+@pytest.mark.parametrize(
+    ("given", "input_type"),
+    [
+        ([pl.DataFrame({"a": [1]}), 1], tuple[Any, Table]),
+        ((pl.DataFrame({"a": [1]}), [{"a": 1}]), tuple[Any, Table]),
+        ((pl.DataFrame({"a": [1]}), [{"a": 1}]), tuple[str, Table]),
+        ((pl.DataFrame({"a": [1]}), pl.DataFrame({"a": [1]})), tuple[dict[str, Any], Table]),
+        ([pl.DataFrame({"a": [1]})], list[Priced]),
+    ],
+    ids=["any-and-another-fault", "any", "str", "dict", "rows-of-a-list"],
+)
+def test_a_frame_where_the_type_has_no_table_is_refused_though_it_has_one_elsewhere(
+    given: Any, input_type: Any
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given(given, input_type)
+
+    (problem,) = refused.value.problems
+    errors = [(error["type"], error["loc"]) for error in problem.ctx["errors"]]
+    assert (problem.type, errors) == ("invalid_input", [("no_json_form", [])])
+
+
+def test_a_frame_inside_a_constant_or_a_default_of_a_record_is_refused_as_one_alone_is():
+    """A record holds JSON, and ``make_graph`` writes it before any type is known."""
+    frame = pl.DataFrame({"a": [1]})
+    for door in ("constant", "default"):
+        for given, input_type in ((frame, Table), ([frame], list[Table])):
+            with pytest.raises(InvalidCallError) as refused:
+                _given(given, input_type, door)
+            assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
+
+
+def test_a_list_of_frames_answers_a_question_at_once_and_queued():
+    @node("tables", title="Tables", description="For a test.", asks=True)
+    def tables(text: str) -> Series[Table[Dated]]:
+        raise Ask("Which tables?")
+
+    @node("sizes", title="Sizes", description="For a test.")
+    def sizes(rows: Table[Dated]) -> int:
+        return int(rows["size"].sum())
+
+    graph = Graph.compile(make_graph(tables, sizes), registry_of(tables, sizes))
+    run = graph.run({"text": "x"})
+    (waiting,) = run.waiting
+    day = datetime.date(2026, 1, 2)
+    answer = [pl.DataFrame({"day": [day, day], "size": [1, 2]}), pl.DataFrame({"size": []})]
+
+    assert run.with_answers(waiting, answer).resume().outputs == {"result": [3, 0]}
+    queued = json.loads(json.dumps(graph.answers_as_json({waiting.id: answer})))
+    assert run.with_answers(queued).resume().results["tables"]["result"][0].equals(answer[0])
+    wrong = [answer[0].drop("day")]
+    codes = []
+    for refuse in (
+        lambda: run.with_answers(waiting, wrong),
+        lambda: graph.answers_as_json({waiting.id: wrong}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        codes.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
+    assert codes == [["column_missing"]] * 2
+
+
+def test_a_list_of_frames_is_a_nodes_own_default():
+    frame = pl.DataFrame({"a": [1]})
+
+    def count(tables: list[Table] = [frame]) -> int:  # noqa: B006
+        return sum(each.height for each in tables)
+
+    definition = node("count", title="Count", description="For a test.")(count)
+    graph = Graph.compile(make_graph(definition), registry_of(definition))
+    assert graph.run().outputs == {"result": 1}
+
+
+def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():
+    @node("heights", title="Heights", description="For a test.")
+    def heights(tables: Series[Table], mark: str = "!") -> str:
+        return f"{[each.height for each in tables]}{mark}"
+
+    def graph(mark: str) -> Graph[None]:
+        return Graph.compile(
+            make_graph(heights, defaults={"heights.tables": [[{"a": 1}]], "heights.mark": mark}),
+            registry_of(heights),
+        )
+
+    for given, shown in (({}, "[1]"), ({"tables": [[{"a": 1}], [{"b": 1}, {"b": 2}]]}, "[1, 2]")):
+        run = graph("!").run(given)
+        for kept in (run, Run.from_json(run.to_json(), run.graph)):
+            assert kept.again({"mark": "?"}).outputs == {"result": f"{shown}?"}
+            moved = graph("#").with_inputs(kept.inputs, previous=kept)
+            assert moved.resume().outputs == {"result": f"{shown}#"}
