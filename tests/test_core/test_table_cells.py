@@ -29,6 +29,7 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeDeclarationError,
     Run,
     Table,
     host_type,
@@ -2177,3 +2178,118 @@ def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
     queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
 
     assert run.with_answers(queued).resume().outputs["result"].to_dicts() == UNNAMED_ROWS
+
+
+#: The most lists and objects a table keeps inside one another in a cell.
+MOST_NESTED = 20
+
+
+def _nested(depth: int) -> Any:
+    """A cell with ``depth`` lists and objects inside one another, by turns."""
+    cell: Any = 1
+    for level in range(depth):
+        cell = {"a": cell} if level % 2 else [cell]
+    return cell
+
+
+def _nested_dtype(depth: int) -> Any:
+    dtype: Any = pl.Int64
+    for level in range(depth):
+        dtype = pl.Struct({"a": dtype}) if level % 2 else pl.List(dtype)
+    return dtype
+
+
+type AnyDepth = list[AnyDepth]
+
+
+def _lists(depth: int) -> Any:
+    cell: Any = []
+    for _ in range(depth - 1):
+        cell = [cell]
+    return cell
+
+
+class Inner(TypedDict):
+    held: Any
+
+
+@pytest.mark.parametrize(
+    ("column", "cell_of"),
+    [
+        (None, _nested),
+        (Any, _nested),
+        (AnyDepth, _lists),
+        (Inner, lambda depth: {"held": _nested(depth - 1)}),
+    ],
+    ids=["bare", "Any", "a type that holds itself", "Any in a TypedDict"],
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        lambda cell: _rows(cell),
+        lambda cell: _written("json", cell),
+        lambda cell: pl.DataFrame({"cell": [cell]}),
+    ],
+    ids=["rows", "JSON", "frame"],
+)
+def test_a_cell_is_kept_as_deep_as_the_limit_and_refused_one_deeper(
+    column: Any, cell_of: Any, form: Any
+):
+    table = _table_of(column)
+
+    kept = table.validate_python(form(cell_of(MOST_NESTED)))
+
+    assert kept["cell"].to_list() == [cell_of(MOST_NESTED)]
+    assert table.validate_json(table.dump_json(kept)).equals(kept)
+    error = _refusal(column, form(cell_of(MOST_NESTED + 1)))
+    assert error["type"] == "table_cell_not_kept"
+    assert "more than 20 lists and objects inside one another" in error["msg"]
+    assert "Nest its cells at most 20 deep" in error["msg"]
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("depth", [180, 100_000])
+def test_rows_nested_far_too_deep_are_refused_at_a_cost_that_follows_their_size(depth: int):
+    """Polars would take 12 seconds for 15 KB of rows 180 lists deep, and Python can't walk 100,000 lists by a call
+    in a call."""
+    error = _refusal(None, _rows(*[_lists(depth)] * 40))
+
+    assert error["type"] == "table_cell_not_kept" and "inside one another" in error["msg"]
+
+
+def test_a_frame_of_no_rows_with_a_column_nested_too_deep_is_refused_as_one_with_rows_is():
+    frame = pl.DataFrame({"cell": pl.Series([], dtype=_nested_dtype(MOST_NESTED + 1))})
+
+    assert _refusal(None, frame)["type"] == "table_cell_not_kept"
+    assert _refusal(Any, frame)["type"] == "table_cell_not_kept"
+
+
+def test_a_column_a_row_type_leaves_out_may_be_nested_to_any_depth():
+    frame = pl.DataFrame({"cell": [1], "other": [_nested(MOST_NESTED + 1)]})
+
+    assert _table_of(int).validate_python(frame).to_dicts() == [{"cell": 1}]
+
+
+def _list_type(depth: int) -> Any:
+    hint: Any = int
+    for _ in range(depth):
+        hint = list[hint]
+    return hint
+
+
+def test_a_column_whose_type_nests_too_deep_is_refused_when_its_node_is_declared():
+    def declared(depth: int) -> Any:
+        row: Any = TypedDict("Row", {"cell": _list_type(depth)})  # type: ignore[misc]
+
+        def give() -> Table[row]:
+            return []
+
+        return node("give", title="Give", description="For a test.")(give)
+
+    declared(MOST_NESTED)
+    with pytest.raises(NodeDeclarationError) as refused:
+        declared(MOST_NESTED + 1)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx["column"]) == ("table_cell_not_kept", "cell")
+    assert "more than 20 lists and objects inside one another" in problem.msg
