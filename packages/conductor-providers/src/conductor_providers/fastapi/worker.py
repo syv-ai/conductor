@@ -146,10 +146,11 @@ class Worker(Generic[M, X]):
                 takes the runs whose lease ran out longest ago first, so none waits for ever (provisional).
             lease: The seconds this worker holds a run between renewals.
             checkpoint_every: The fewest seconds between saves of a running run; ``0`` saves after every outcome
-                recorded. A save writes the whole run. While one is being written no other is made; once it lands,
-                the next comes with the run as it is then, at the next outcome or within a moment while the run
-                waits for a call. So a crash makes again the calls going on and those since the last save that
-                landed. ``0`` suits a few calls that cost money, not a long series of cheap ones.
+                recorded. A run with an outcome since its last save is saved once they have passed, also while it
+                waits for a call on a thread. A save writes the whole run. While one is being written no other is
+                made; once it lands, the next comes with the run as it is then. So a crash makes again
+                the calls going on and those since the last save that landed. ``0`` suits a few calls that cost
+                money, not a long series of cheap ones.
             resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
                 limit.
             poll: The seconds between a follower's reads of new events.
