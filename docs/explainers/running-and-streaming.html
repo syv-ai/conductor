@@ -506,7 +506,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">A node's <b>Policy</b> says where it runs.</p>
-      <p class="muted">A node is called on the scheduler's own thread unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried.</p>
+      <p class="muted">In <code>run.resume()</code>, a node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried.</p>
     </div>
     <div>
       <p class="term">A run you hold <b>stays put</b>.</p>
@@ -824,7 +824,7 @@ declined []</pre>
     <div class="section-head">
     <p class="eyebrow">Where and how often a call is made</p>
     <h2 id="policy-h">A node's <code>Policy</code> decides its thread, its limit and its retries</h2>
-    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called on the scheduler's own thread, one call at a time. Any other node is called on a pool of threads.</p>
+    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume()</code>, and on one helper thread in <code>stream()</code>, so events and checkpoints come while a call runs. Any other node is called on a pool of threads.</p>
   </div>
 
     <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">BlueprintFunctionNode.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
@@ -833,7 +833,7 @@ declined []</pre>
 
     </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the scheduler's thread or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout fails with timeout.">
+      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the thread for calls in order or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout fails with timeout.">
         <defs>
           <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="pak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -849,7 +849,7 @@ declined []</pre>
         <text class="d-arrow" x="200" y="222" text-anchor="middle">threaded</text>
 
         <rect class="d-box int" x="274" y="42" width="190" height="58" rx="8"/>
-        <text class="d-label" x="369" y="66" text-anchor="middle">scheduler's thread</text>
+        <text class="d-label" x="369" y="66" text-anchor="middle">one thread, in order</text>
         <text class="d-sub" x="369" y="83" text-anchor="middle">call(node, arguments, context)</text>
         <rect class="d-box warm int" x="274" y="202" width="190" height="58" rx="8"/>
         <text class="d-label" x="369" y="226" text-anchor="middle">pool thread</text>
@@ -1023,7 +1023,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
   <p class="muted">The events are the classes of <code>conductor.events</code>, in the order a run reports them. What each one carries, and when it comes, is in the reference: <code>python -m conductor.about events</code>. <code>run_end</code> and <code>run_checkpoint</code> also hand the host the run itself as <code>event.run</code>, which isn't part of the event's JSON.</p>
     </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 230" role="img" aria-label="The host's event loop reads events from an asyncio queue. The scheduler runs on its own thread, asks stop before each call, and tells NodeEvents what happens. Threaded nodes run on pool threads.">
+      <svg viewBox="0 0 900 230" role="img" aria-label="The host's event loop reads events from an asyncio queue. The scheduler runs on its own thread, asks stop before each call, and tells NodeEvents what happens. Threaded nodes run on pool threads, and all others on one helper thread.">
         <defs>
           <marker id="sa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="sak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -1061,6 +1061,10 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
         <text class="d-sub" x="833" y="101" text-anchor="middle">threaded nodes</text>
         <path class="d-line" d="M720 80 L776 80" marker-end="url(#sa)"/>
         <path class="d-line" d="M780 98 L724 98" marker-end="url(#sa)"/>
+        <rect class="d-box warm int" x="780" y="140" width="106" height="50" rx="8"/>
+        <text class="d-label" x="833" y="162" text-anchor="middle">one thread</text>
+        <text class="d-sub" x="833" y="178" text-anchor="middle">other nodes</text>
+        <path class="d-line" d="M720 110 L778 146" marker-end="url(#sa)"/>
       </svg>
     </div>
   </figure>
@@ -1076,7 +1080,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
         <p class="eyebrow">run.stream(), event by event</p>
         <h2 id="stream-order-h">Why the events come in that order</h2>
       </div>
-      <p class="muted"><code>lines</code> completes only after <code>join</code> has started. The listener looks for complete nodes when no call is ready, and in this run that first happens after <code>join</code> is called. It's the last step of the walk above.</p>
+      <p class="muted"><code>lines</code> completes only after <code>join</code> has started. The listener looks for complete nodes when no call is ready, and in this run that first happens after <code>join</code> is called. It's the last step of the walk above. While it waits for a longer call, it looks about four times a second, so with a <code>shout</code> that takes a second <code>lines</code> completes during the first one.</p>
       <p class="muted"><code>node_progress</code> comes at most four times a second for each node, plus one last count before the node's <code>node_complete</code> if the count changed. So <code>finished=2</code> shows up only at the end.</p>
       <p class="muted">A node can add events of its own: <code>emit(value)</code> puts a <code>node_emitted</code> straight on the queue, from whichever thread the call runs on, when the registry names an <code>event_type</code>. It counts only while its call is open, so it lands after the node's <code>node_start</code> and before that call's outcome. <code>resume()</code>, with no stream, drops it.</p>
     </div>
@@ -1172,7 +1176,7 @@ complete</pre>
     </div>
     <div class="stack">
       <h3 id="checkpoint">What a checkpoint is</h3>
-      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run once an outcome was recorded since the last copy and at least that many seconds have passed since it, or since the stream started, also while it waits for a call on a thread; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
+      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run once an outcome was recorded since the last copy and at least that many seconds have passed since it, or since the stream started, also while a long call runs; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still running, before those calls are back.</p>
       <p class="muted">Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):
