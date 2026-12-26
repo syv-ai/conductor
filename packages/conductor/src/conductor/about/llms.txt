@@ -1641,7 +1641,7 @@ The reference, as the command prints it: the rules, one section, the section slu
 
 ## Serving Runs
 
-The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, resumes them on any number of processes that share it, and serves them over HTTP with FastAPI. `docs/serving-runs.md` is its guide.
+The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, resumes them on any number of processes that share it, and serves them over HTTP with FastAPI. `docs/serving-runs.md`, `docs/many-workers.md` and `docs/runs-in-your-database.md` are its guide.
 
 **The modules.** Each public name is imported from one of three.
 
