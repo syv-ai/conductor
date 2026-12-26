@@ -1085,10 +1085,30 @@ def test_an_edge_naming_a_field_a_record_lacks_lists_every_field_whatever_its_na
         "outputs": {"result": {"node": "u", "output": "result"}},
     }
     (found,) = Graph.compile(record, registry_of(give_hidden, upper)).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
+    assert (found.type, found.loc, found.ctx) == (
+        "unknown_output_field",
         ("u", "text"),
-        ["g.result..hidden", "g.result.b"],
+        {"source": "g.result.zz", "field": "zz", "fields": [".hidden", "b"]},
+    )
+
+
+def test_an_edge_naming_a_field_of_an_output_that_has_none_is_told_to_wire_the_whole_output():
+    """The node has the output, so the message mustn't say that it has none."""
+    record = {
+        "nodes": {
+            "a": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
+            "u": {
+                "node": "upper",
+                "inputs": {"text": {"sources": [{"node": "a", "output": "result", "field": "zz"}]}},
+            },
+        }
+    }
+    (found,) = Graph.compile(record, REGISTRY).problems
+    assert (found.type, found.ctx["fields"], found.msg) == (
+        "unknown_output_field",
+        [],
+        "'a.result.zz' reads the field 'zz', which that output's value doesn't have. Its fields are none. "
+        "Read one of them, or wire the whole output.",
     )
 
 
@@ -1120,14 +1140,14 @@ def give_crate() -> Crate:
 @pytest.mark.parametrize(
     ("source", "field", "fields"),
     [
-        ("give_vault", "_key", ["g.result.code"]),
-        ("give_crate", "scale", ["g.result.size", "g.result.label"]),
+        ("give_vault", "_key", ["code"]),
+        ("give_crate", "scale", ["size", "label"]),
     ],
     ids=["private attribute", "InitVar"],
 )
 def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
     """A model's private attribute and a dataclass's ``InitVar`` aren't fields of a value, so an edge to one is
-    ``unknown_output``. A dataclass's ``field(init=False)`` is one, since every value has it."""
+    ``unknown_output_field``. A dataclass's ``field(init=False)`` is one, since every value has it."""
     registry = registry_of(give_vault, give_crate, upper)
 
     def edge_to(name: str) -> GraphRecord:
@@ -1147,12 +1167,12 @@ def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
         )
 
     (found,) = Graph.compile(edge_to(field), registry).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
+    assert (found.type, found.loc, found.ctx["fields"]) == (
+        "unknown_output_field",
         ("u", "text"),
         fields,
     )
-    kept = Graph.compile(edge_to(fields[-1].rsplit(".", 1)[1]), registry)
+    kept = Graph.compile(edge_to(fields[-1]), registry)
     assert kept.problems == []
 
 

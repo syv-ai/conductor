@@ -1019,15 +1019,15 @@ closing = run_alone(close, ticket="T-7")</pre>
   <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}</pre><p class="small">Read from its JSON form, a number in quotes is text.</p></template>
-  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">invalid_answer_to_question ('close',)
-  That isn't a valid answer to 'reason': Field required.
-  ctx: {'waiting_id': 'close', 'question': 'reason', 'reason': 'Field required', 'errors': [{'type': 'missing', 'loc': [], 'msg': 'Field required'}]}
+  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">missing_answer ('close',)
+  The question 'reason' isn't answered. Give it an answer.
+  ctx: {'waiting_id': 'close', 'question': 'reason'}
 invalid_answer_to_question ('close',)
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}
-invalid_answer_to_question ('close',)
-  That isn't a valid answer to 'colour': Extra inputs are not permitted.
-  ctx: {'waiting_id': 'close', 'question': 'colour', 'reason': 'Extra inputs are not permitted', 'errors': [{'type': 'extra_forbidden', 'loc': [], 'msg': 'Extra inputs are not permitted'}]}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
+unknown_question ('close',)
+  The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or remove 'colour' from the answer.
+  ctx: {'waiting_id': 'close', 'question': 'colour'}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
   <template class="answer" id="answer-5" data-answer='"fixed"' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", "fixed"))</pre><pre class="out">invalid_answer ('close',)
   That isn't a valid answer: Input should be a valid dictionary.
   ctx: {'waiting_id': 'close', 'reason': 'Input should be a valid dictionary', 'errors': [{'type': 'dict_type', 'loc': [], 'msg': 'Input should be a valid dictionary'}]}</pre><p class="small">A node of several questions is answered with a mapping by question name. This fault is about the answer as a whole, so it names no question.</p></template>
@@ -1247,7 +1247,7 @@ print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
   </div>
   <div>
   <h3 id="ask-problems">The problems</h3>
-  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_answer_to_question</code>, <code>invalid_ask</code>, <code>invalid_decline_reason</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
+  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_answer_to_question</code>, <code>missing_answer</code>, <code>unknown_question</code>, <code>invalid_ask</code>, <code>invalid_decline_reason</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
   </div>
   </div>
   <div class="rules dense">

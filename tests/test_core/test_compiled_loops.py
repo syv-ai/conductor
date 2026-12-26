@@ -528,11 +528,12 @@ def test_an_edge_may_name_one_field_of_a_record_and_an_unknown_field_lists_the_o
         {"c": "contacts", "r": "rows", "s": "send"},
         [("c.result", "r.table"), ("r.result.phone", "s.email")],
     )
-    assert problems(graph) == [("unknown_output", ("s", "email"))]
-    assert (
-        graph.problems[0].ctx["outputs"] == ["r.result.name", "r.result.email"]
-        and graph.problems[0].ctx["field"] == "phone"
-    )
+    assert problems(graph) == [("unknown_output_field", ("s", "email"))]
+    assert graph.problems[0].ctx == {
+        "source": "r.result.phone",
+        "field": "phone",
+        "fields": ["name", "email"],
+    }
 
 
 # -- several edges into one input ------------------------------------------------------------------

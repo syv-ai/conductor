@@ -64,6 +64,14 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | 3.0 code, and when | 4.0 code | What changed in `ctx` |
   |---|---|---|
   | `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs |
+  | `unknown_output`, of an output the node doesn't have | `unknown_output` | it never has `field` |
+  | `unknown_output`, with `ctx.field` | `unknown_output_field` | `field` is always there, and `fields` has the names of the value's fields, in place of `outputs`, which had each as `node.output.field` |
+  | `invalid_answer_to_question`, with `missing` in `ctx.errors` for the question itself: it was left out | `missing_answer` | `waiting_id` and `question` only: no `reason`, no `errors` |
+  | `invalid_answer_to_question`, with `extra_forbidden` in `ctx.errors` for the name itself: it is no question | `unknown_question` | `waiting_id` and `question` only: no `reason`, no `errors` |
+  | `invalid_answer_to_question`, of a question given a wrong answer | `invalid_answer_to_question` | the same |
+  | `invalid_edge_value`, with `no_such_field` in `ctx.errors` | `invalid_edge_value_no_such_field` | `input` and `field` only: no `reason`, no `errors` |
+  | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
+  | `invalid_edge_value`, of a value the input's type refuses | `invalid_edge_value` | it never has `field` |
 
   A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
 - **`unknown_input` no longer lists the node's inputs (breaking).** The list came once per wrong name, so a graph's problems grew by names times inputs: 1,000 wrong names on a node of 1,000 inputs were 15 MB of JSON. `graph.describe()` has the inputs of a node with a wrong name, as it does of any.

@@ -789,10 +789,14 @@ class Compiler:
             return None
         read_type = port.type if source.field is None else field_type(port.type, source.field)
         if read_type is None:
-            fields = [place_text(path, source.output, f) for f in port.type.fields]
+            assert source.field is not None, "only a field an edge names can be one the type lacks"
             self.problems.append(
-                compile_problems.unknown_output(
-                    node_id, name, source=written, outputs=fields, field=source.field
+                compile_problems.unknown_output_field(
+                    node_id,
+                    name,
+                    source=written,
+                    field=source.field,
+                    fields=list(port.type.fields),
                 )
             )
             return None

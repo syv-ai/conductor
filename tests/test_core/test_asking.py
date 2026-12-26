@@ -49,7 +49,8 @@ from conductor import (
     subgraph,
 )
 from conductor.widgets import Textarea
-from pydantic import MISSING, AfterValidator, ValidationError
+from pydantic import MISSING, AfterValidator, BaseModel, ValidationError
+from pydantic_core import PydanticCustomError
 
 from tests.test_core.nodes import place, registry_of
 
@@ -704,23 +705,27 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         "due": [datetime.date(2026, 12, 1), datetime.date(2027, 1, 1)],
     }
     faults = _refused(lambda: run.with_answers("q@0", {"amount": "lots", "colour": "red"}))
-    assert {f.type for f in faults} == {"invalid_answer_to_question"}
-    assert [(f.ctx["question"], f.msg, f.ctx["errors"][0]["type"]) for f in faults] == [
+    assert [(f.type, f.ctx["question"], f.msg) for f in faults] == [
         (
+            "missing_answer",
             "approved",
-            "That isn't a valid answer to 'approved': Field required.",
-            "missing",
+            "The question 'approved' isn't answered. Give it an answer.",
         ),
         (
+            "invalid_answer_to_question",
             "amount",
             "That isn't a valid answer to 'amount': Input should be a valid number.",
-            "float_type",
         ),
         (
+            "unknown_question",
             "colour",
-            "That isn't a valid answer to 'colour': Extra inputs are not permitted.",
-            "extra_forbidden",
+            "The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or "
+            "remove 'colour' from the answer.",
         ),
+    ]
+    assert [dict(f.ctx) for f in faults if f.type != "invalid_answer_to_question"] == [
+        {"waiting_id": "q@0", "question": "approved"},
+        {"waiting_id": "q@0", "question": "colour"},
     ]
     (whole,) = _refused(lambda: run.with_answers("q@0", True))
     assert (whole.type, whole.msg, whole.ctx["errors"][0]["type"]) == (
@@ -801,6 +806,50 @@ def test_skipped_on_an_answer_output_that_isnt_a_branch_is_refused_at_its_questi
         assert _refused(lambda answer=answer: run.graph.answers_as_json({waiting.id: answer})) == [
             problem
         ]
+
+
+@host_type("answer-size", title="Size")
+class _Size(BaseModel, frozen=True):
+    width: int
+
+
+def _says_missing(value: Any) -> Any:
+    raise PydanticCustomError("missing", "Field required")
+
+
+@dataclass(frozen=True)
+class _Parts:
+    size: _Size
+    label: Annotated[Any, AfterValidator(_says_missing)]
+
+
+def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out():
+    """A question is left out when its name isn't in the answer. One given a value that lacks a field is answered, with
+    a wrong value, and so is one whose type's own check says ``missing``."""
+
+    @node("parts", title="Parts", description="For a test.", asks=True)
+    def parts(text: str) -> _Parts:
+        raise Ask("Which?")
+
+    _, run = _once(parts, text="a")
+    (waiting,) = run.waiting
+
+    given = _refused(lambda: run.with_answers(waiting, {"size": {}, "label": "a"}))
+    assert [(f.type, f.ctx["question"]) for f in given] == [
+        ("invalid_answer_to_question", "size"),
+        ("invalid_answer_to_question", "label"),
+    ]
+    assert given[0].ctx["errors"][0] == {
+        "type": "missing",
+        "loc": ["width"],
+        "msg": "Field required",
+    }
+    left_out = _refused(lambda: run.with_answers(waiting, {5: "a"}))
+    assert [(f.type, f.ctx["question"]) for f in left_out] == [
+        ("missing_answer", "size"),
+        ("missing_answer", "label"),
+        ("unknown_question", "5"),
+    ]
 
 
 def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_queued_or_not():
@@ -1598,13 +1647,14 @@ def test_an_answer_reports_every_fault_of_every_question_and_the_branch_rule_in_
         lambda: run.with_answers("q", {"count": "3", "keep": 1, "drop": "b", "colour": "red"})
     )
     assert [
-        (f.ctx.get("question"), [(e["type"], e["loc"]) for e in f.ctx["errors"]]) for f in faults
+        (f.type, f.ctx.get("question"), [e["type"] for e in f.ctx.get("errors", [])])
+        for f in faults
     ] == [
-        ("note", [("missing", [])]),
-        ("count", [("int_type", [])]),
-        ("keep", [("string_type", [])]),
-        ("colour", [("extra_forbidden", [])]),
-        (None, [("several_branches_given", [])]),
+        ("missing_answer", "note", []),
+        ("invalid_answer_to_question", "count", ["int_type"]),
+        ("invalid_answer_to_question", "keep", ["string_type"]),
+        ("unknown_question", "colour", []),
+        ("invalid_answer", None, ["several_branches_given"]),
     ]
     assert faults[-1].ctx["errors"][0]["ctx"] == {"given": ["keep", "drop"]}
 
@@ -1722,7 +1772,7 @@ def test_a_question_whose_choices_limit_it_must_be_answered_even_if_its_type_tak
     assert [q.required for q in run.waiting[0].questions] == [True, False]
     assert (
         _refused(lambda: run.with_answers("q", {}))[0].msg
-        == "That isn't a valid answer to 'who': Field required."
+        == "The question 'who' isn't answered. Give it an answer."
     )
     assert run.with_answers("q", {"who": "a"}).resume().outputs == {"who": "a", "note": None}
 

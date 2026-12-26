@@ -237,10 +237,11 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
 
     Raises (when called):
         InvalidCallError: Every fault at once. For a node of several questions, one
-            ``invalid_answer_to_question`` per question that is wrong, with ``ctx.question`` naming it, or naming
-            what isn't a question. For a node of one question, and for an answer that is wrong as a whole (no mapping
-            where there are several questions, or more than one branch answered), ``invalid_answer``. Each has
-            ``ctx.errors``, with pydantic's codes and no part of the answer.
+            ``invalid_answer_to_question`` per question whose answer is wrong, one ``missing_answer`` per question left
+            out that has to be answered, and one ``unknown_question`` per name that isn't a question. For a node of one
+            question, and for an answer that is wrong as a whole (no mapping where there are several questions, or
+            more than one branch answered), ``invalid_answer``. A wrong answer has ``ctx.errors``, with pydantic's
+            codes and no part of the answer.
     """
 
     def __init__(
@@ -298,14 +299,31 @@ def _refused_answer(
         loc: Where the waiting call is in the run.
         waiting_id: The id of the waiting call being answered.
     """
-    several = len(outputs) != 1
-    return InvalidCallError(
-        call_problems.invalid_answer_to_question(
-            *loc, waiting_id=waiting_id, question=str(place[0]), **refusal
+    left_out = {
+        fault["loc"][0]
+        for fault in error.errors()
+        # the schema's own error for a name the mapping lacks: its input is the mapping. A type's own check may say
+        # ``missing`` of a value that was given.
+        if fault["type"] == "missing"
+        and len(fault["loc"]) == 1
+        and isinstance(given := fault["input"], Mapping)
+        and fault["loc"][0] not in given
+    }
+
+    def problem(place: tuple[str | int, ...], refusal: TypeRefusal) -> Problem:
+        if not place or len(outputs) == 1:
+            return call_problems.invalid_answer(*loc, waiting_id=waiting_id, **refusal)
+        question = str(place[0])
+        if question not in outputs:
+            return call_problems.unknown_question(*loc, waiting_id=waiting_id, question=question)
+        if question in left_out:
+            return call_problems.missing_answer(*loc, waiting_id=waiting_id, question=question)
+        return call_problems.invalid_answer_to_question(
+            *loc, waiting_id=waiting_id, question=question, **refusal
         )
-        if place and several
-        else call_problems.invalid_answer(*loc, waiting_id=waiting_id, **refusal)
-        for place, refusal in _refusals(error, outputs)
+
+    return InvalidCallError(
+        [problem(place, refusal) for place, refusal in _refusals(error, outputs)]
     )
 
 

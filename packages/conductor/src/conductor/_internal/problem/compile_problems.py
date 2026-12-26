@@ -1082,20 +1082,17 @@ def unknown_node(*loc: str | int, node: str, choices: list[str]) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output(
-    *loc: str | int, source: str, outputs: list[str], field: str | None = None
-) -> str:
-    """An edge's source is an output, or a field of one, that its node doesn't have.
+def unknown_output(*loc: str | int, source: str, outputs: list[str]) -> str:
+    """An edge's source is an output that its node doesn't have.
 
-    An edge may name one field of the value an output gives, like ``node.output.field``.
+    An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
-    To fix it, wire from one of the outputs in ``ctx.outputs``. The list has those fields too.
+    To fix it, wire from one of the outputs in ``ctx.outputs``.
 
     Args:
         loc: The node the edge leads into, and the input.
         source: The edge's source, as text, like ``"a.result"``.
         outputs: The outputs the source's node has, as text.
-        field: The field the edge names, if the output's value has no field by that name.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -1104,6 +1101,34 @@ def unknown_output(
         }, "outputs": {"result": {"node": "b", "output": "result"}}})
     """
     return f"'{source}' isn't an output. That node has {comma_separated(outputs)}."
+
+
+@COMPILE_PROBLEMS.problem
+def unknown_output_field(*loc: str | int, source: str, field: str, fields: list[str]) -> str:
+    """An edge reads one field of an output's value, and the value has no field by that name.
+
+    An edge may name one field of the value an output gives, like ``node.output.field``. The fields are those the
+    output's type declares. A text or a number has none.
+
+    To fix it, read one of the fields in ``ctx.fields``, or wire the whole output. In the example, ``a.result`` is a
+    text.
+
+    Args:
+        loc: The node the edge leads into, and the input.
+        source: The edge's source, as text, like ``"a.result.email"``.
+        field: The field the edge names.
+        fields: The fields the output's value has.
+
+    Example:
+        problems({"inputs": {"text": {}}, "nodes": {
+            "a": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}},
+            "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "result", "field": "email"}]}}}
+        }, "outputs": {"result": {"node": "b", "output": "result"}}})
+    """
+    return (
+        f"'{source}' reads the field '{field}', which that output's value doesn't have. "
+        f"Its fields are {comma_separated(fields)}. Read one of them, or wire the whole output."
+    )
 
 
 @COMPILE_PROBLEMS.problem

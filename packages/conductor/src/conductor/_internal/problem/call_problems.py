@@ -294,7 +294,8 @@ def invalid_answer(
 
     Answers are checked the way their JSON would be, so a yes or no is ``true``, not ``"yes"``. An answer to several
     questions is wrong as a whole when it is no mapping, or answers two branches. A fault in the answer to one of
-    several questions is ``invalid_answer_to_question``, and every fault is reported at once. ``ctx.errors`` has each
+    several questions is ``invalid_answer_to_question``, ``missing_answer`` or ``unknown_question``, and every fault is
+    reported at once. ``ctx.errors`` has each
     fault with pydantic's code or conductor's, such as ``bool_type``, ``not_a_choice``, ``dict_type`` for no mapping
     or ``several_branches_given``, and a ``loc`` inside the value.
 
@@ -327,16 +328,16 @@ def invalid_answer_to_question(
 
     A node of several outputs asks one question per output, and is answered with a mapping by output name. There is
     one problem per question that is wrong. ``ctx.errors`` has each fault in it with pydantic's code or conductor's,
-    such as ``bool_type``, ``missing`` for a question left out, ``extra_forbidden`` for a name that isn't a question,
-    ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a branch, and a ``loc``
-    inside the question's value. A fault in the answer as a whole is ``invalid_answer``.
+    such as ``bool_type``, ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a
+    branch, and a ``loc`` inside the question's value. A question left out is ``missing_answer``, and a name that isn't
+    a question is ``unknown_question``. A fault in the answer as a whole is ``invalid_answer``.
 
     To fix it, answer the question with a value of its type. In the example, ``hours`` takes a number.
 
     Args:
         loc: The node and the item indexes of the call the answer is for.
         waiting_id: The waiting id the answer was given for.
-        question: The question that is wrong: the output's name, or a name in the answer that isn't a question.
+        question: The question that is wrong: the output's name.
         reason: What is wrong with the answer to it: the first error's message.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             answer.
@@ -604,6 +605,38 @@ def invalid_record_from_upgrade(
         f"The Upgrade of '{node}' from version {version} to version {target} doesn't write a valid graph record. "
         f"At '{where}': {reason.rstrip('.')}. Fix that Upgrade."
     )
+
+
+@CALL_PROBLEMS.problem
+def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
+    """An answer to a node that asks several questions leaves out one that has to be answered.
+
+    A question may be left out when it isn't ``required``: it has a default, or it is a branch, which is then skipped.
+    ``run.waiting`` says so for each question.
+
+    To fix it, answer the question too. In the example, ``note`` has no default.
+
+    Args:
+        loc: The node and the item indexes of the call the answer is for.
+        waiting_id: The waiting id the answer was given for.
+        question: The question left out: the output's name.
+
+    Example:
+        @dataclass(frozen=True)
+        class Report:
+            hours: int
+            note: str
+
+
+        @registry.node("report", title="Report", description="Asks a person to report on a task.", asks=True)
+        def report(task: str) -> Report:
+            raise Ask(f"How did {task} go?")
+
+
+        reporting = Graph.compile(make_graph(report), registry).run({"task": "painting"})
+        refused(lambda: reporting.with_answers("report", {"hours": 2}))
+    """
+    return f"The question '{question}' isn't answered. Give it an answer."
 
 
 @CALL_PROBLEMS.problem
@@ -893,6 +926,39 @@ def unknown_graph_input(*loc: str | int, name: str, inputs: list[str]) -> str:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
     """
     return f"The graph has no input '{name}'. Its inputs are {comma_separated(inputs)}."
+
+
+@CALL_PROBLEMS.problem
+def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
+    """An answer to a node that asks several questions has a name that is none of them.
+
+    To fix it, use the name of a question the call asks, or remove the name from the answer. ``run.waiting`` lists the
+    call's questions.
+
+    Args:
+        loc: The node and the item indexes of the call the answer is for.
+        waiting_id: The waiting id the answer was given for.
+        question: The name that isn't a question.
+
+    Example:
+        @dataclass(frozen=True)
+        class Booking:
+            room: str
+            seats: int
+
+
+        @registry.node("book", title="Book", description="Asks a person to book a room.", asks=True)
+        def book(meeting: str) -> Booking:
+            raise Ask(f"Which room for {meeting}?")
+
+
+        booking = Graph.compile(make_graph(book), registry).run({"meeting": "standup"})
+        refused(lambda: booking.with_answers("book", {"room": "A", "seats": 4, "colour": "red"}))
+    """
+    return (
+        f"The call asks no question '{question}'. Use the name of a question it asks, as run.waiting lists them, or "
+        f"remove '{question}' from the answer."
+    )
 
 
 @CALL_PROBLEMS.problem

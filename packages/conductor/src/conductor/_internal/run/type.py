@@ -470,9 +470,10 @@ class Run[C]:
             InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such id in
                 ``ctx.errors``. Else every fault at once, and the run is left as it was. ``answer_given_twice`` for a call
                 answered twice in one ``with_answers``. ``invalid_answer`` for an answer its question refuses, or
-                ``invalid_answer_to_question`` for each question refused of a node that asks several. ``not_waiting``
-                for an id that names no waiting call. ``answer_stale`` for an id whose call now asks another
-                question, with ``ctx.moved_to`` when that question now waits on another call.
+                ``invalid_answer_to_question`` for each question refused of a node that asks several, with
+                ``missing_answer`` for one left out and ``unknown_question`` for a name that is none of them.
+                ``not_waiting`` for an id that names no waiting call. ``answer_stale`` for an id whose call now asks
+                another question, with ``ctx.moved_to`` when that question now waits on another call.
         """
         match waiting, value:
             case Mapping(), ():

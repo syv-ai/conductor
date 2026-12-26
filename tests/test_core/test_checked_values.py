@@ -1205,8 +1205,8 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
 ):
     """An edge may read a field of a record whose type declares no fields. The field is only checked at run time.
 
-    When the field is missing, the node the edge goes into fails with ``invalid_edge_value``: at the item that lacks
-    it, or, for a node that collects the items, the call as a whole.
+    When the field is missing, the node the edge goes into fails with ``invalid_edge_value_no_such_field``: at the
+    item that lacks it, or, for a node that collects the items, the call as a whole.
     """
     give = _giving(returned, declared)
     graph = Graph.compile(
@@ -1214,7 +1214,14 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
         registry_of(give, reader),
     )
     assert graph.is_runnable
-    assert _fails_with(graph) == ("failed", "invalid_edge_value", loc, input_name, "name")
+    assert _fails_with(graph) == (
+        "failed",
+        "invalid_edge_value_no_such_field",
+        loc,
+        input_name,
+        "name",
+    )
+    assert graph.run().cause.ctx.keys() == {"input", "field"}
     assert SECRET not in graph.run().cause.msg and "no field 'name'" in graph.run().cause.msg
 
 
@@ -1252,13 +1259,12 @@ def test_a_field_an_edge_reads_that_is_skipped_fails_the_reader_instead_of_skipp
     ).run()
 
     cause = run.cause
-    assert (run.status, cause.type, cause.loc, cause.ctx["field"]) == (
+    assert (run.status, cause.type, cause.loc, cause.ctx) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_field_skipped",
         loc,
-        edge.rsplit(".", 1)[1],
+        {"input": into.rsplit(".", 1)[1], "field": edge.rsplit(".", 1)[1]},
     )
-    assert [error["type"] for error in cause.ctx["errors"]] == ["skipped_inside"]
 
 
 @dataclass(frozen=True)
@@ -1318,7 +1324,7 @@ def test_the_first_fault_in_the_signature_fails_a_call_that_no_skip_settles():
     run = graph.run()
     assert (run.status, run.cause.type, run.cause.ctx["input"], run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "first",
         "email",
     )
@@ -1370,7 +1376,7 @@ def test_a_run_failed_on_a_field_a_record_lacks_shows_none_for_each_item_never_c
     run = graph.run({"text": "a b"})
     assert (run.status, run.cause.type, run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "name",
     )
     for read in (run, Run.from_json(run.to_json(), graph)):
