@@ -23,9 +23,10 @@ makes every column from cells, does two things:
 
 1. It makes each cell plain (``_plain``): a model the dict of its fields, a tuple a list, a datetime with a time zone
    the same instant in UTC. A host's own code runs in this step only.
-2. It checks that the objects in a column have the same keys (``_check_same_keys``), lets polars pick the column's
-   type, and checks that polars gives back each cell equal (``_check_equal``). So ``[1, 1.5]`` becomes ``[1.0, 1.5]``,
-   and ``[1, "x"]`` is refused (``table_cell_not_kept`` again).
+2. It checks that no cell is nested too deep (``_nested_too_deep``) and that the objects in a column have the same keys
+   (``_check_same_keys``), lets polars pick the column's type, and checks that polars gives back each cell equal
+   (``_check_equal``). So ``[1, 1.5]`` becomes ``[1.0, 1.5]``, and ``[1, "x"]`` is refused (``table_cell_not_kept``
+   again).
 
 A cell a caller, a frame or a table's JSON gives for a declared column is also read by the column's type, from the
 cell's JSON, where a date is text. So the same rule holds one step earlier: a value JSON has no kind for must be of the
@@ -78,6 +79,10 @@ _DTYPES = {kind: dtype() for kind, (dtype, _) in CELLS.items()}
 
 #: Python's own classes polars has a column type for.
 _KEPT_CLASSES = tuple(CELLS)
+
+#: The most lists and objects a table's cell may have inside one another. ``[[1]]`` has 2. The time polars takes for a
+#: cell grows with about the cube of it: 15 KB of rows 180 deep took 12 seconds.
+_MOST_NESTED = 20
 
 
 def cell_type(hint: Any) -> CellType:
@@ -171,8 +176,14 @@ class CellType:
     def refusal(self) -> tuple[str, str] | None:
         """Why a table can't keep a cell of the type as it is, as the type it is about and the reason, or ``None``
         if it can. It is the first type, at any depth, that the module's rule doesn't take: ``("dict[str, int]",
-        "a table has no column type for it")``."""
-        return self._refusal_within(set())
+        "a table has no column type for it")``. A type that nests too deep is refused as a whole."""
+        found = self._refusal_within(set())
+        if found is None and self.dtype is not None and is_nested_too_deep(self.dtype):
+            return (
+                self.name,
+                f"it has more than {_MOST_NESTED} lists and objects inside one another",
+            )
+        return found
 
     def _refusal_within(self, walked: set[int]) -> tuple[str, str] | None:
         """``refusal``, walking only the types not in ``walked`` yet, so a type that holds itself ends."""
@@ -378,8 +389,15 @@ _NOT_ITS_OWN_CLASS = "a value in it isn't equal to the same value of Python's ow
 #: Why a table can't keep a duration of numpy's.
 _TOO_LONG = "a duration in it is longer than Python can hold, or in a unit with no fixed length"
 
-#: Why a table can't keep a column with a cell that has no end.
-_TOO_DEEP = "a cell in it holds itself, or is nested too deep to read"
+#: Why a table can't keep a column with a cell that is nested too deep, or has no end.
+_TOO_DEEP = f"a cell in it has more than {_MOST_NESTED} lists and objects inside one another, or holds itself"
+
+#: Why a table can't keep a column of a type that is nested too deep itself, whatever its cells are. One that holds
+#: itself in a field has no polars type, since each object in it has another one.
+_TYPE_TOO_DEEP = f"its type has more than {_MOST_NESTED} lists and objects inside one another, as one with a field of the type itself has"
+
+#: What to do about a column with a cell that is nested too deep.
+_NEST_LESS = f"Nest its cells at most {_MOST_NESTED} deep"
 
 #: What is wrong with a column that has a date Python has no year for.
 OUT_OF_YEARS = "has a date outside the years 1 to 9999 (a time with a time zone is counted in UTC), which Python can't hold"
@@ -416,11 +434,24 @@ def cells_given(name: str, cells: list[Any], cell: CellType) -> list[Any]:
     """Returns the cells given for the column ``name``, plain, for its type to read from their JSON (``CellType.given``).
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read, or its type would read it as another
-            value. ``column_not_saved`` for a time that is outside the years 1 to 9999 in UTC.
+        PydanticCustomError: ``table_cell_not_kept`` if a cell can't be read or is nested too deep, or its type would
+            read it as another value. ``column_not_saved`` for a time that is outside the years 1 to 9999 in UTC.
     """
     with _refusing(name, cell):
-        return cell.all_given(cells)
+        given = cell.all_given(cells)
+        if _nested_too_deep(given, _parts_of_cell):
+            raise _NotEqualError(_TOO_DEEP)
+        return given
+
+
+def refuse_nested_too_deep(name: str, dtype: Any, cell: CellType) -> None:
+    """Refuses the column ``name`` of a frame someone gives, of the polars type ``dtype``, if it is nested too deep.
+
+    Raises:
+        PydanticCustomError: ``table_cell_not_kept``, as rows with such a cell are refused.
+    """
+    if is_nested_too_deep(dtype):
+        raise cell_not_kept(name, cell.name, _TOO_DEEP, _NEST_LESS)
 
 
 def object_column(name: str, cells: list[Any], *, plain: bool = False) -> pl.Series:
@@ -472,6 +503,8 @@ def _refusing(name: str, cell: CellType) -> Iterator[None]:
         raise cell_of_another_type(name, cell.name, kind)
     if fault in (TOO_BIG_FOR_INT64, OUT_OF_YEARS):
         raise conductor_error("column_not_saved", "column '{column}' " + fault, {"column": name})
+    if fault == _TOO_DEEP:
+        raise cell_not_kept(name, cell.name, fault, _NEST_LESS)
     if cell.dtype is None:
         raise cell_not_kept(name, cell.name, fault)
     raise cell_not_kept(name, cell.name, fault, _GIVE_ONE_TYPE)
@@ -501,24 +534,68 @@ class _NotOfItsTypeError(Exception):
         self.kind = kind
 
 
-def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
+def is_nested_too_deep(dtype: Any) -> bool:
+    """Whether a column of the polars type ``dtype`` has more lists and structs inside one another than a table keeps."""
+    return _nested_too_deep([dtype], _parts_of_dtype)
+
+
+def _nested_too_deep(
+    values: Iterable[Any], parts: Callable[[Any], Iterable[Any] | None], most: int = _MOST_NESTED
+) -> bool:
+    """Whether one of ``values`` has more than ``most`` lists and objects inside one another.
+
+    It goes one level in at a time, and so never deeper than ``most``, whatever the values hold.
+
+    Args:
+        values: Plain cells, or polars types.
+        parts: Returns what is directly inside one, or ``None`` for one that is no list and no object.
+        most: How many a value may have.
+    """
+    for _ in range(most):
+        inside = (parts(value) for value in values)
+        values = [part for held in inside if held is not None for part in held]
+        if not values:
+            return False
+    return most < 0 or any(parts(value) is not None for value in values)
+
+
+def _parts_of_cell(value: Any) -> Iterable[Any] | None:
+    """Returns what is directly inside a plain cell, or ``None`` for one that is no list and no dict."""
+    if type(value) is dict:
+        return value.values()
+    return value if type(value) is list else None
+
+
+def _parts_of_dtype(dtype: Any) -> Iterable[Any] | None:
+    """Returns the polars types directly inside ``dtype``, or ``None`` for one that is no list and no struct."""
+    if isinstance(dtype, pl.Struct):
+        return [field.dtype for field in dtype.fields]
+    return [dtype.inner] if isinstance(dtype, pl.List | pl.Array) else None
+
+
+def _column_of(name: str, cells: list[Any], cell: CellType, outside: int = 0) -> pl.Series:
     """Makes the column for ``column_of``, which refuses it for whatever is raised here (``_refusing``).
 
     A column of a type that declares fields is built field by field, each field a column of its own, so no dict is
     made per cell: ``[Money(amount=1.0), None]`` gives the column ``amount`` ``[1.0, None]``, made into the struct
-    column ``[{"amount": 1.0}, None]``.
+    column ``[{"amount": 1.0}, None]``. ``outside`` is how many such types the cells are inside.
     """
     if cell.fields:
+        if outside == _MOST_NESTED:
+            raise _NotEqualError(_TYPE_TOO_DEEP)
         parts = [
-            _column_of(field, [cell.field_of(one, field) for one in cells], field_type)
+            _column_of(field, [cell.field_of(one, field) for one in cells], field_type, outside + 1)
             for field, field_type in cell.fields.items()
         ]
-        column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
+        # select keeps the name of a field named "", which a frame made from a list of series doesn't
+        column = pl.select(parts).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
     plain = cells
     if not _are_plain(cells):
         plain = [cell.plain(one) for one in cells]
+        if _nested_too_deep(plain, _parts_of_cell, _MOST_NESTED - outside):
+            raise _NotEqualError(_TOO_DEEP)
         _check_same_keys(plain)
     column = pl.Series(name, plain, strict=False)
     # polars keeps cells it has no one type for as Python objects, which would all compare equal

@@ -220,7 +220,8 @@ class Run[C]:
             InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
                 ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids or
                 ``only_costs_nothing`` isn't a ``bool``, and ``node_not_in_graph`` for an id in ``up_to`` that the graph
-                has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
+                has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's
+                ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
         not_called = self._not_called("run.resume", up_to, only_costs_nothing)

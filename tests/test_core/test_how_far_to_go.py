@@ -567,11 +567,12 @@ def test_a_skipped_item_of_a_series_over_the_limit_is_left_too() -> None:
     assert pressed.resume().status == first.resume().status == "stopped"
 
 
-def test_only_the_items_of_the_inner_series_over_the_limit_are_left() -> None:
-    @node("words", title="Words", description="For a test.")
-    def words(text: str) -> Series[str]:
-        return text.split()
+@node("words", title="Words", description="For a test.")
+def words(text: str) -> Series[str]:
+    return text.split()
 
+
+def test_only_the_items_of_the_inner_series_over_the_limit_are_left() -> None:
     graph = _graph(
         lines,
         words,
@@ -585,6 +586,32 @@ def test_only_the_items_of_the_inner_series_over_the_limit_are_left() -> None:
     assert pressed.status == "ready"
     assert pressed.results["answer"] == {"result": [[None, None, None], ["answer(d)"]]}
     assert pressed.resume().status == first.resume().status == "stopped"
+
+
+def test_the_items_of_every_loop_inside_a_series_over_the_limit_are_left() -> None:
+    """``lines`` is over the limit and each line's ``words`` isn't. A call per word is left all the same."""
+
+    @node("both", title="Both", description="For a test.")
+    def both(text: str, left: str) -> str:
+        return text + left
+
+    graph = _graph(
+        lines,
+        words,
+        mail,
+        both,
+        edges=[
+            ("lines.result", "words.text"),
+            ("words.result", "both.text"),
+            ("mail.result", "both.left"),
+        ],
+    )
+    first = graph.run({"lines": "a,b,c", "mail": "x"})
+    looped = first.with_inputs(forget=["mail"]).resume(up_to=["words"]).with_max_items(2)
+
+    pressed = looped.resume(up_to=["mail"])
+    assert pressed.status == "ready"
+    assert pressed.resume().status == looped.resume().status == "stopped"
 
 
 def test_a_reused_series_over_the_limit_stops_the_run_when_a_node_it_may_call_runs_per_item() -> (

@@ -69,7 +69,7 @@ An editor writes the same record as JSON, and a host stores that:
  "outputs": {"result": {"node": "joined", "output": "result"}}}
 ```
 
-A graph declares what it takes and returns, the way a function declares its parameters and return value. Each graph input is declared once in `inputs`, with its `default` if it has one (`{"text": {"default": "a,b"}}`), and an entry names it. A graph output exists only in `outputs`. A declared graph input no entry names is `graph_input_not_used`, and an entry naming one the record doesn't declare is `graph_input_not_declared`.
+A graph declares what it takes and returns, the way a function declares its parameters and return value. Each graph input is declared once in `inputs`, with its `default` if it has one (`{"text": {"default": "a,b"}}`), and an entry names it. A graph output exists only in `outputs`. The record's order means nothing: `graph.inputs` and `graph.outputs` come in the order the nodes run in. A declared graph input no entry names is `graph_input_not_used`, and an entry naming one the record doesn't declare is `graph_input_not_declared`.
 
 A graph input or output may also carry a `title`, a `description` and the host's `display` (`{"text": {"title": "Text to split"}}`, `{"result": {"node": "join", "output": "result", "title": "Joined"}}`). `graph.inputs`, `graph.outputs` and a subgraph node's ports show them, and a port without its own shows the node port's. They aren't in `graph.fingerprint`, so relabelling a port keeps saved runs.
 

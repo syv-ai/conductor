@@ -1192,13 +1192,14 @@ def table_cell_not_kept(*, row: str, column: str, cell: str, reason: str) -> str
     model, a dataclass or a ``TypedDict`` of such fields that declares every key a value has; ``C | None``; or
     ``Any``, which a hook gives for a type it doesn't know yet. Any other type would come back from polars changed: a
     union of two types, a dict, a tuple of different items, a ``NotRequired`` field or a config with
-    ``extra="allow"``. A ``Series`` of the same rows is a list, and keeps each value as it is.
+    ``extra="allow"``. A type with more than 20 lists and objects inside one another is refused too, since polars takes
+    very long to make a column of it. A ``Series`` of the same rows is a list, and keeps each value as it is.
 
     A column of ``Any`` is let through here, since its type says nothing of its values. Polars picks one type for
     them when the table is made. A cell may change its type then only when its value stays equal, as ``1`` does beside
     ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with this code in its ``ctx.errors``. A
     column of any type fails the same way when polars can't hold its cells, such as a ``datetime`` with a time zone
-    beside one without, or a ``time`` with a time zone.
+    beside one without, or a ``time`` with a time zone, and when a cell is nested deeper than that.
 
     To fix it, give the column a type a table keeps, such as a model whose fields are all required.
 

@@ -202,7 +202,7 @@ The widget is sent to the editor as JSON, so each of its fields needs a type pyd
 
 ## Types
 
-An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. JSON has no bytes, so `bytes` cross JSON as URL-safe base64 text: a caller sends a file's contents as `"__4="`, and a saved run keeps them that way. Decode it with `base64.urlsafe_b64decode` in Python or `Buffer.from(text, "base64url")` in Node, since `base64.b64decode` silently drops `-` and `_` and `atob` throws on them. Conductor reads standard and URL-safe base64, with or without padding. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`. A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
+An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. A date is given as its ISO text, `"2026-01-02"`, and never as a number: `"20260102"` is refused. JSON has no bytes, so `bytes` cross JSON as URL-safe base64 text: a caller sends a file's contents as `"__4="`, and a saved run keeps them that way. Decode it with `base64.urlsafe_b64decode` in Python or `Buffer.from(text, "base64url")` in Node, since `base64.b64decode` silently drops `-` and `_` and `atob` throws on them. Conductor reads standard and URL-safe base64, with or without padding. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`. A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
 
 ```python
 from pydantic import BaseModel, ConfigDict
@@ -288,7 +288,7 @@ print(reached.to_dicts())  # [{'name': 'Ida', 'email': 'ida@a.dk'}]
 
 The CSV had a `phone` column, which `Contact` doesn't name, so it was dropped. A `Table[Contact]` always has exactly the columns `Contact` names. A missing column is refused, and a column may hold `None` only if its type says `| None`, as `email` does.
 
-A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. A column has one type, so a cell may change its type only when its value stays equal: `1` beside `2.5` becomes `1.0`, and `1` beside `"x"` is refused. The rest is in `python -m conductor.about types`.
+A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. A column has one type, so a cell may change its type only when its value stays equal: `1` beside `2.5` becomes `1.0`, and `1` beside `"x"` is refused. A cell may have at most 20 lists and objects inside one another. The rest is in `python -m conductor.about types`.
 
 ### A text or a number of your own
 
@@ -541,7 +541,7 @@ def check[T](value: T, ok: bool) -> Checked[T]:
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'failed': 'late', 'passed': None}
+print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'passed': None, 'failed': 'late'}
 ```
 
 Only an edge decides what `T` is. Here no edge reaches `value`, so the caller's value is taken as it is. The rules are in `python -m conductor.about a-node-for-any-type`.
@@ -564,8 +564,8 @@ graph = Graph.compile(
     make_graph(cells, constants={"cells.names": ["name", "city"]}, outputs={"name": "cells.name", "city": "cells.city"}),
     registry,
 )
-print(list(graph.outputs))                   # ['city', 'name']
-print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'city': 'Aarhus', 'name': 'Ida'}
+print(list(graph.outputs))                   # ['name', 'city']
+print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
 ```
 
 The hook is called when the graph is compiled, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
@@ -633,7 +633,7 @@ run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
-print(run.outputs)  # {'approved': True, 'note': None, 'owner': 'ida'}
+print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
 The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong question, whose `ctx.errors` has pydantic's codes (`bool_type`, `not_a_choice`, `extra_forbidden`):
