@@ -247,7 +247,7 @@ Conductor's own types already have titles: `str` is "Text" and `int` is "Whole n
 
 A few types mean something special:
 
-- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call.
+- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call. `graph.outputs` describes a graph output that may be `None` for that reason as an `X | None` one, so a host needn't look upstream.
 - `Series[X]` is many values of `X`. To your function it is a plain list. [One or many](#one-or-many) shows what it does.
 - `Table[R]` is a whole table, as one value. The next example shows one.
 - `list[X]` is one value that happens to be a list.
@@ -462,9 +462,9 @@ For 5, `route` gave `small` the value, so `notify` was skipped. A skipped node's
 
 `graph.outputs` is `notify`'s `result` alone. `make_graph` makes graph outputs only of the nodes no edge leaves, and an edge leaves `route`, so `route.small` is no output of the graph, though nothing reads it. To return it, name it: `outputs={"small": "route.small"}`.
 
-Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it.
+Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it. Joining only some of a node's branches leaves a way open: when a call takes another, the joined node is skipped, and `graph.outputs` says so with `"required": false` and no `default`. With every branch joined, the output is required. The exception is a call that gives none of its branches a value: nothing in the types says it may, so `graph.outputs` can't, and the joined node is skipped on that run. A node with a single branch is there to be left out, so what joins it isn't required.
 
-`SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like the phone number an extractor didn't find next to the email it did, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken, though: beside another branch with a value, it counts as a second one. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` on an output that isn't a branch. A person's answer to the node is held to the same rules. A node has one set of branches: two independent ways to go are two nodes.
+`SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like the phone number an extractor didn't find next to the email it did, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken, though: beside another branch with a value, it counts as a second one. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` given for one output that isn't a branch. A person's answer to the node is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. A node has one set of branches: two independent ways to go are two nodes.
 
 Only a dataclass with no `@host_type` lists a node's outputs. A dataclass you declare with `@host_type` is a type, like `Address` above, so a node that returns one has one output, `result`, and passes the whole value on. An edge can still read one field of it:
 
