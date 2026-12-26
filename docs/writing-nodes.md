@@ -539,7 +539,7 @@ def check[T](value: T, ok: bool) -> Checked[T]:
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'failed': 'late', 'passed': None}
+print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'passed': None, 'failed': 'late'}
 ```
 
 Only an edge decides what `T` is. Here no edge reaches `value`, so the caller's value is taken as it is. The rules are in `python -m conductor.about a-node-for-any-type`.
@@ -562,8 +562,8 @@ graph = Graph.compile(
     make_graph(cells, constants={"cells.names": ["name", "city"]}, outputs={"name": "cells.name", "city": "cells.city"}),
     registry,
 )
-print(list(graph.outputs))                   # ['city', 'name']
-print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'city': 'Aarhus', 'name': 'Ida'}
+print(list(graph.outputs))                   # ['name', 'city']
+print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
 ```
 
 The hook is called when the graph is compiled, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
@@ -631,7 +631,7 @@ run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
-print(run.outputs)  # {'approved': True, 'note': None, 'owner': 'ida'}
+print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
 The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong question, whose `ctx.errors` has pydantic's codes (`bool_type`, `not_a_choice`, `extra_forbidden`):

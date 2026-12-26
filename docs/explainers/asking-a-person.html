@@ -936,8 +936,8 @@ def route(ticket: str) -&gt; Route:
 ]</pre><pre data-lang="py" data-slot="code">routing = run_alone(route, ticket="T1")
 print(routing.with_answers("route", {"keep": "yes"}).resume().outputs)
 print(routing.with_answers("route", {}).resume().outputs)
-refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</pre><pre class="out" data-slot="code">{'drop': None, 'keep': 'yes'}
-{'drop': None, 'keep': None}
+refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</pre><pre class="out" data-slot="code">{'keep': 'yes', 'drop': None}
+{'keep': None, 'drop': None}
 invalid_answer ('route',)
   That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node.
   ctx: {'waiting_id': 'route', 'reason': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'errors': [{'type': 'several_branches_given', 'loc': [], 'msg': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'ctx': {'given': ['keep', 'drop']}}]}</pre></template>
@@ -1011,8 +1011,8 @@ closing = run_alone(close, ticket="T-7")</pre>
     </div>
   </div>
   <!-- each answer the checker offers, and what it prints; the checker's script shows one at a time -->
-  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume().outputs)</pre><pre class="out">{'comment': None, 'escalate_to': None, 'hours': 1.0, 'reason': 'fixed'}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
-  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'comment': None, 'escalate_to': 'bo', 'hours': 2.0, 'reason': 'fixed'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
+  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 1.0, 'comment': None, 'escalate_to': None}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
+  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
   <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'escalate_to': the value is not "ida" or "bo".
   ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"'}]}</pre></template>
