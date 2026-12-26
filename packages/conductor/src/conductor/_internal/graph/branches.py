@@ -188,7 +188,8 @@ def _taken_together(ways: Sequence[frozenset[RequiredBranch]]) -> list[int]:
         for branch in way:
             of_node = needing.setdefault(branch.node, {})
             of_node[branch] = of_node.get(branch, 0) | 1 << i
-    # for each branch, the ways that need another branch of its node: those before it, then those after it
+    # For each branch, the ways that need another branch of its node: those before it, then those after it. A way that
+    # needs two branches of one node is among them for both, so it isn't the ways of the node less the branch's own.
     elsewhere: dict[RequiredBranch, int] = {}
     for of_node in needing.values():
         for branches in (of_node, reversed(of_node)):

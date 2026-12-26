@@ -181,3 +181,21 @@ def test_an_edge_from_a_node_that_needs_two_branches_of_one_node_shares_an_input
     assert graph.problems == []
     assert graph.run({"n": 5}).outputs == {"result": 5}
     assert graph.run({"n": 8}).outputs == {"result": 4}
+
+
+def test_two_lists_that_share_one_branch_are_used_together_whatever_else_they_collect() -> None:
+    """Both lists collect ``a.yes``, so an item on that branch is in both. ``those`` also collects ``a.no``."""
+    graph = Graph.compile(
+        make_graph(
+            ("loop", numbers), ("a", check), ("end", total),
+            edges=[
+                ("loop.result", "a.n"),
+                ("a.yes", "end.these"), ("a.yes", "end.those"), ("a.no", "end.those"),
+            ],
+            inputs={"n": "loop.n"}, outputs={"result": "end.result"},
+        ),
+        REGISTRY,
+    )  # fmt: skip
+
+    assert graph.problems == []
+    assert graph.run({"n": 4}).outputs == {"result": 8}  # 1 and 3, in both lists
