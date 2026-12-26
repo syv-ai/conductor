@@ -439,7 +439,7 @@ def test_a_run_that_timed_out_is_resumed_by_its_route_until_it_completes(served:
             assert sorted(served.calls) == sorted(
                 f"work {i}" for i in range(30)
             )  # a resume call that timed out keeps the calls it made
-            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 202
 
     _run(scenario)
 

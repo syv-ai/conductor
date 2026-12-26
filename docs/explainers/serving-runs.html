@@ -1199,7 +1199,8 @@ app.include_router(run_router(Worker(DictStore(), nodes_for=lambda m: registry),
     for label, req in [
         ("GET as bo", c.get(f"/runs/{run_id}", headers={"x-user": "bo"})),
         ("GET unknown id", c.get("/runs/nonesuch")),
-        ("POST resume (waiting run)", c.post(f"/runs/{run_id}/resume")),
+        ("POST resume, new limit", c.post(f"/runs/{run_id}/resume",
+            json={"max_items": 9})),
         ("POST answers, wrong type", c.post(f"/runs/{run_id}/answers",
             json={"answers": {v["waiting"][0]["id"]: "yes please"}})),
         ("POST declines, stale id", c.post(f"/runs/{run_id}/declines",
@@ -1263,7 +1264,7 @@ GET /runs/{id}, four of its keys:
 waiting ids: ['approve~60a01e27']
 GET as bo 404 [('no_such_run', {})]
 GET unknown id 404 [('no_such_run', {})]
-POST resume (waiting run) 409 [('run_not_resumable', {'status': 'waiting'})]
+POST resume, new limit 409 [('run_not_resumable', {'status': 'waiting'})]
 POST answers, wrong type 422 [('invalid_answer', {'waiting_id': 'approve~60a01e27', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]})]
 POST declines, stale id 422 [('answer_stale', {'waiting_id': 'approve~00000000', 'current': 'approve~60a01e27'})]
 POST declines 202 declined

@@ -538,6 +538,61 @@ async def test_the_routes_that_start_a_run_answer_with_it_when_another_worker_fi
     ]
 
 
+async def test_a_resume_after_the_hosts_commit_gives_the_run_a_sweep_brought_to_waiting_or_complete() -> (
+    None
+):
+    """Another worker's sweep takes the run between the host's commit and its ``resume``, and is done with it by then.
+    The ``resume`` gives the run as it is and writes nothing."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = _AnotherWorkerTakesItAtOnce(registry)
+    worker = _worker(store, registry)
+
+    async with worker.serving():
+        await store.create(worker.writes.create(graph, inputs, ANNA, run_id="run"))
+        row = store.rows["run"]
+        assert (await worker.resume("run", allows=EVERY_RUN)).status == "waiting"
+        assert store.rows["run"] == row
+        await store.commit("run", partial(worker.writes.answer, answers={waiting_id: True}))
+        row = store.rows["run"]
+        complete = await worker.resume("run", allows=EVERY_RUN)
+        assert store.rows["run"] == row
+
+    assert (complete.status, complete.outputs) == ("complete", {"busy": "x", "after": True})
+
+
+async def test_a_resume_after_the_hosts_commit_tries_a_run_again_that_failed_in_a_sweep_meanwhile() -> (
+    None
+):
+    """A ``resume`` can't tell a run that failed since the commit from one that failed before, so it makes the call
+    that failed once more. The call that finished isn't made again."""
+    registry, calls = NodeRegistry(), []
+
+    @registry.node("fetch", title="Fetch", description="For a test.")
+    def fetch(url: str) -> str:
+        calls.append("fetch")
+        return url
+
+    @registry.node("pay", title="Pay", description="For a test.")
+    def pay(text: str) -> str:
+        calls.append("pay")
+        if calls.count("pay") == 1:
+            raise RuntimeError("the bank is down")
+        return text
+
+    store = _AnotherWorkerTakesItAtOnce(registry)
+    worker = _worker(store, registry)
+    async with worker.serving():
+        await store.create(
+            worker.writes.create(make_graph(fetch, pay), {"url": "a"}, ANNA, run_id="run")
+        )
+        assert store.rows["run"].status == "failed"
+        assert (await worker.resume("run", allows=EVERY_RUN)).status == "running"
+        assert (await store.ended("run")).status == "complete"
+
+    assert calls == ["fetch", "pay", "pay"]
+
+
 async def test_a_decline_of_a_run_handed_back_with_a_queue_is_taken_here_and_ends_the_run() -> None:
     """Only a resume call gives a run its queue. So the worker that writes the decline goes on with the run, which
     ends in that resume call with no node called, and a worker that never served refuses the decline."""
@@ -1034,7 +1089,7 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
         page.answer_ticket(path, second, {waiting_id: True})
         assert not (await worker.read(second, allows=EVERY_RUN)).admitted  # held again
         assert page.admit_tickets(path, per_user=1) == [second]
-        assert (await page.go_on_with(second)).status in ("running", "complete")
+        await worker.resume(second, allows=EVERY_RUN)  # after the commit
         async with asyncio.timeout(10):
             while (ended := await worker.read(second, allows=EVERY_RUN)).status == "running":
                 await asyncio.sleep(0.01)

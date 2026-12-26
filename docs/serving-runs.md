@@ -282,7 +282,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. |
 | `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |
-| `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](#starting-runs-when-you-choose). `{"max_items": n}` raises the item limit of a run that ended early. |
+| `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](#starting-runs-when-you-choose). So is one that waits or is complete. `{"max_items": n}` raises the item limit of a run that ended early, and any other run refuses it. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names. |
 | `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer, decline or resume is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason. |
 
@@ -296,7 +296,7 @@ A decline sent while a worker resumes the run is taken when the resume call stop
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that didn't end early, or one that was cancelled or declined, is a 409, and so is giving a running run a new item limit. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
+Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that was cancelled or declined is a 409, and so is giving a new item limit to a run that didn't end early. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
 
 The worker's own codes are in `SERVING_PROBLEMS`:
 
@@ -617,17 +617,17 @@ async def test_run_writes(tmp_path: Path) -> None:
 Nothing goes on with a run you wrote until a worker takes it. Leave it to the sweep of a serving worker, or call `worker.resume` with the run's id once the transaction has committed, and the run goes on at once:
 
 ```python
-from conductor import InvalidCallError
-
-
-async def go_on_with(run_id: str) -> RunView:
-    try:
-        return await worker.resume(run_id, allows=lambda metadata: True)
-    except InvalidCallError:  # the run has stopped already
-        return await worker.read(run_id, allows=lambda metadata: True)
+async def answer_and_go_on(path: str, run_id: str, answers: dict[str, object]) -> RunView:
+    await asyncio.to_thread(answer_ticket, path, run_id, answers)  # your transaction, committed
+    return await worker.resume(run_id, allows=lambda metadata: True)
 ```
 
-`resume` refuses a run that didn't end early, with `run_not_resumable`. After a commit, that says the run needs nothing more: a sweep of another worker took it first and has finished with it, or your write was a cancel or a decline that ended it. So read the run then. Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored.
+Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. A sweep of another worker may take the run between your commit and the `resume`. That is no error: a run that is running, waits or is complete by then is returned as it is.
+
+Two cases to know:
+
+- **A write that ended the run wants no `resume`.** It is a cancel or a decline whose `RunWrite` has an `event`, the run's `run_end`. A `cancelled` or `declined` run refuses a resume, with `run_not_resumable`.
+- **A run the sweep took and that failed is tried again.** `resume` goes on with any run that ended early, so a node call that failed in between is made once more, with all its retries. If a failed call must not be made again on its own, leave the run to the sweep and call no `resume`.
 
 ### Starting runs when you choose
 
@@ -655,7 +655,7 @@ def admit_tickets(path: str, per_user: int) -> list[str]:
             if write is not None and apply_run_write(connection, run_id, write):
                 admitted.append(run_id)
         connection.execute("COMMIT")
-    return admitted  # yours: `await go_on_with(run_id)` for each after the commit, or leave them to the sweep
+    return admitted  # yours: `await worker.resume(run_id, ...)` for each after the commit, or leave them to the sweep
 ```
 
 An admit writes the same to every held run: `changes` of `{"owner": None, "lease_until": 0.0}`, the lease of a run any worker may take, and no `event`, and it moves `rev` on. That write, and what makes a run held, a `status` of `running` with a `lease_until` of null, are part of the store's contract. So one `UPDATE` can admit many runs at once:

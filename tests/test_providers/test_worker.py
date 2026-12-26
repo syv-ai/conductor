@@ -712,15 +712,14 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
     ("status", "max_items", "refusal"),
     [
         ("running", 5, ("new_item_limit_while_running", {})),
-        ("waiting", None, ("run_not_resumable", {"status": "waiting"})),
         ("waiting", 5, ("run_not_resumable", {"status": "waiting"})),
-        ("complete", None, ("run_not_resumable", {"status": "complete"})),
+        ("complete", 5, ("run_not_resumable", {"status": "complete"})),
     ],
 )
-async def test_only_a_run_whose_last_resume_call_ended_early_is_resumed(
-    status: str, max_items: int | None, refusal: tuple[str, dict[str, str]]
+async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_limit(
+    status: str, max_items: int, refusal: tuple[str, dict[str, str]]
 ) -> None:
-    """A running run is left as it is, unless no worker holds it, but a higher item limit is refused for it."""
+    """Without a limit, a resume leaves each of these runs as it is, and is no error."""
     registry, graph, gate, inputs, waiting_id = asking()
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -735,6 +734,7 @@ async def test_only_a_run_whose_last_resume_call_ended_early_is_resumed(
 
         with pytest.raises(InvalidCallError) as refused:
             await worker.resume(run_id, max_items, allows=EVERY_RUN)
+        assert (await worker.resume(run_id, allows=EVERY_RUN)).status == status
 
         assert [(problem.type, problem.ctx) for problem in refused.value.problems] == [refusal]
         gate.set()
@@ -1002,9 +1002,7 @@ async def test_the_worker_goes_by_a_runs_state_and_never_reads_the_status_column
         waiting = await worker.read(run_id, allows=EVERY_RUN)
         assert (row.status, waiting.status) == ("running", "waiting")
 
-        with pytest.raises(InvalidCallError) as refused:
-            await worker.resume(run_id, allows=EVERY_RUN)
-        assert [problem.ctx for problem in refused.value.problems] == [{"status": "waiting"}]
+        assert (await worker.resume(run_id, allows=EVERY_RUN)).status == "waiting"
         assert (
             await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
         ).status == "running"

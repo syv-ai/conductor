@@ -734,7 +734,8 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
             422,
             [("not_waiting", {"waiting_id": waiting_id, "status": "complete"})],
         )
-        assert refusal(await client.post(f"/runs/{run_id}/resume")) == (
+        assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "complete")
+        assert refusal(await client.post(f"/runs/{run_id}/resume", json={"max_items": 5})) == (
             409,
             [("run_not_resumable", {"status": "complete"})],
         )

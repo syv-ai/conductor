@@ -250,8 +250,8 @@ def run_router(
     ) -> RunView:
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
         the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet, and
-        that isn't held for the host to admit, is started. A ``cancelled`` or ``declined`` run has ended for good, and
-        is refused."""
+        that isn't held for the host to admit, is started. A run that waits or is complete is answered as it is, but
+        refuses a ``max_items``. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
         return await worker.resume(run_id, body.max_items, allows=allows)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))

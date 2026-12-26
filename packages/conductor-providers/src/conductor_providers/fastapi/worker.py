@@ -470,10 +470,14 @@ class Worker(Generic[M, X]):
         which no worker takes until ``admit`` lets it go. A run this worker resumes whose row asks it to stop, as
         ``writes.cancel`` or ``writes.decline`` writes it, stops before its next node call.
 
-        A ``waiting`` run didn't end early, and a ``complete``, ``cancelled`` or ``declined`` one has ended for good,
-        so each is refused. A sweep of another worker can take a run right after the host's commit and bring it there
-        before this call reads it. So after a commit, ``run_not_resumable`` says that the run has gone on without this
-        call: ``read`` it.
+        A ``waiting`` or ``complete`` run needs no resume, and is given as it is. So it doesn't matter if a sweep of
+        another worker took the run right after the host's commit, and brought it there before this call read it. A
+        ``cancelled`` or ``declined`` run has ended for good, and is refused.
+
+        When that sweep's resume call ended the run early instead, this call can't tell it from a run that ended early
+        before, and resumes it again. A node call that failed there is then made once more, with all its retries. A
+        host whose failed calls must not be made again on their own leaves the run to the sweep, and calls no
+        ``resume`` after its commit.
 
         A worker that already resumes ``max_runs`` runs takes none. A running run is then left as it is, and a run
         that ended early is written running and held by no worker, as ``writes.answer`` writes one. Either
@@ -487,17 +491,18 @@ class Worker(Generic[M, X]):
         Args:
             run_id: The run's id.
             max_items: A higher ceiling on the items of any one Series, for a run that stopped at its ceiling. The
-                run is stored with it as the run is claimed, so every later resume call has it. A ``running`` run
-                hasn't stopped, so it takes no new limit.
+                run is stored with it as the run is claimed, so every later resume call has it. Only a run that
+                ended early takes one, and any other is refused.
             allows: The request's run filter.
 
         Returns:
-            The run as written: ``running``, or held.
+            The run: ``running``, held, or as it is when it waits or is complete.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), the run did not end early
-                (``run_not_resumable``), or, with ``max_items``, the run is running
-                (``new_item_limit_while_running``) or the stored run can't be loaded to raise its ceiling.
+            InvalidCallError: No run has the id (``no_such_run``), or the run was cancelled or declined
+                (``run_not_resumable``). With ``max_items``, also when the run waits or is complete
+                (``run_not_resumable``), is running (``new_item_limit_while_running``), or can't be loaded to raise its
+                ceiling.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -508,6 +513,8 @@ class Worker(Generic[M, X]):
                 if max_items is not None:
                     raise InvalidCallError([new_item_limit_while_running()])
                 return await self._taken(row)
+            if state.status in ("waiting", "complete") and max_items is None:
+                return row
             if state.status not in RUN_ENDED_EARLY:
                 raise InvalidCallError([run_not_resumable(status=state.status)])
             changed = None
