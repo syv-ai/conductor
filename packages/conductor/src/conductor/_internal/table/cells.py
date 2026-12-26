@@ -62,11 +62,13 @@ from conductor._internal.base import JSON_LEAVES, fields_of, is_json_data, witho
 from conductor._internal.problem import cell_not_kept, cell_of_another_type, conductor_error
 from conductor._internal.types import (
     Type,
+    alias_value,
     allows_extra,
     declares_fields,
     field_hints,
     is_alias,
     is_typed_dict,
+    made_key,
     type_fields,
     union_members,
 )
@@ -89,13 +91,13 @@ def cell_type(hint: Any) -> CellType:
     """Returns the ``CellType`` of ``hint``, made once per hint. A hint that can't be hashed, like one with a dict in
     its ``Annotated``, gets a new one each time."""
     try:
-        return _cached_cell_type(hint)
+        return _cached_cell_type(made_key(hint), hint)
     except TypeError:
         return CellType(hint)
 
 
 @functools.lru_cache(maxsize=4096)  # a server meets many column types
-def _cached_cell_type(hint: Any) -> CellType:
+def _cached_cell_type(key: tuple[Any, ...], hint: Any) -> CellType:  # noqa: ARG001  the key keeps int | str from str | int
     return CellType(hint)
 
 
@@ -344,7 +346,7 @@ def _stripped(hint: Any) -> tuple[Any, str | None]:
     while True:
         if is_alias(hint):
             alias = alias or str(hint.__name__)
-            hint = hint.__value__
+            hint = alias_value(hint)
         elif get_origin(hint) is Annotated:
             hint = get_args(hint)[0]
         elif _is_root_model(hint) and NoneType not in union_members(

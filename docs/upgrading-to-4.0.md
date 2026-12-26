@@ -35,7 +35,7 @@ A type checker finds each of these but the check for `None`. The old call raises
 
 `forget=` names the nodes to call again though nothing they receive changed. `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take it. It is a list: one id given as text is refused, and so is an id the graph doesn't have (`node_not_in_graph`, with `forget` first in its `loc`).
 
-`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead:
+`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead. The whole graph must be able to run for that: a node with a problem, or a required input left empty, refuses it, also where `up_to=` never goes. So if your editor holds unfinished graphs, still cut out the nodes that can't run and every node that depends on them, and use `up_to=` on the rest:
 
 ```python
 from conductor import ExternalError, Graph, NodeRegistry, make_graph
@@ -159,13 +159,16 @@ Some public classes had members that only conductor itself used and the referenc
 | `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
 | `definition.described_as(...)` | `definition.describe()` |
 | `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
-| `definition.code_text`, `definition.running_calls` | nothing: they are conductor's own |
+| `definition.code_text` | nothing, if you used it to see which nodes changed: see [below](#a-nodes-code) |
+| `definition.running_calls` | nothing: it is conductor's own |
 | `record.graph_inputs_taken` | `record.inputs_offered`, which leaves out what only nodes switched off take |
 | `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
 | `policy.most_at_once` | `policy.concurrency or 1` |
 | `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
 | `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
 | `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
+
+<a id="a-nodes-code"></a>**To see which nodes' code changed**, you need no `code_text`. Conductor compares each node's code itself when a run reuses another's work, and calls a node again when its code changed. `up_to=` keeps it from calling the nodes you don't ask for. Some code conductor doesn't see, such as another package's or a data file a node opens. For that, hash your own files, and give the nodes that use a changed one as `forget=`.
 
 ### Your own words for problems
 
@@ -279,13 +282,16 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 | `"0"` for a `date \| int`, on an edge from an output of type `Any` | 1970-01-01 | the number 0 |
 | `"2026-01-02"` | 2026-01-02 | 2026-01-02 |
 
-The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule.
+The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule. So does a `pydantic.TypeAdapter` you call yourself, one of a `Table[R]` too: it still reads digits in a date column as a count of seconds.
 
 ### Tables
 
 **A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
 
 **A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
+
+- **If you read tables outside a run**, with a `pydantic.TypeAdapter(Table)`, you get `""` there too. A rule of your own on column names may then refuse a file it took before.
+- **A question about such a table** has another waiting id in a new run, since the table it is asked about has changed.
 
 ### Outputs
 
@@ -309,6 +315,9 @@ The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/mai
 - **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
 - **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
 - **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save. So a store sees a few more writes, and a crash loses less.
+- **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:
+  - A new run made from it, with `again`, `with_inputs` or `previous`, makes the calls of such nodes again, once. The saved run itself loads, goes on, and makes no finished call again.
+  - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale`. So is the id a run's row lists, however often a client reads the run again. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`.
 - **`series-stack` says why it failed.** Tables with different columns were `execution_failed`, and are `columns_differ`. A column with no value in any table gets the type of the first table that gives it one, where polars picked one wide enough for all.
 
 ## What to change in stored data
@@ -407,23 +416,24 @@ A `Waiting`, an `Asked` or an event that conductor 2.0 wrote, and that you store
 
 ## 3.0 and 4.0 side by side
 
-Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes over the other's runs, answers them, cancels them and starts new runs from them, and no call whose outcome was saved is made again. So you can deploy one replica at a time.
+Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes over the other's runs, answers them, cancels them and starts new runs from them. No call whose outcome was saved is made again, but for [one case below](#a-union-in-the-other-order). So you can deploy one replica at a time.
 
-**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the two exceptions below.
+**You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the two exceptions below. After going back, [the same check](#what-to-change-in-stored-data), run on 3.0, lists the runs that 3.0 can't load.
 
-Five things to know while both run, or after you have gone back:
+Six things to know while both run, or after you have gone back:
 
 - **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A person's answer that was queued for such a run is refused too, and shows in the run's `refused`, so the person answers again on 3.0. A run that waits is left as it is: 4.0 refuses the answer. The same goes the other way, for a run 4.0 wrote and 3.0 can't load.
 - **Clients send the old bodies as long as a 3.0 process runs.** An answer that lands on 4.0 is then a 422, and the person tries again. [The routes](#the-routes) says why the new ones must wait.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
 - **3.0 refuses a few graphs that 4.0 takes**, and can't load their runs. They have two `Series` inputs on one node, one from a branch and one from a subgraph's output that doesn't need the other branch (`series_from_different_branches`).
+- <a id="a-union-in-the-other-order"></a>**A 3.0 worker may have [the types of a graph](#runs) in the other order**, whichever version saved the run: after it compiled another graph with the types the other way round, or always, for a graph that joins them both ways itself or uses a node that declares them the other way round from an earlier node of yours. Then it refuses an answer or a decline under the waiting id that 4.0 wrote, as `answer_stale`, and 4.0 refuses the one it wrote. The run goes on waiting and loses nothing, and the id without its `~` part is taken by both. A new run that one of them makes from the other's makes the calls of such nodes again, each time. This can also happen between two 3.0 workers, and ends once the last 3.0 process is gone and what it saved in the other order is answered.
 - **3.0 names a column with no name by its place**, `column_0` for the first. So a run that 4.0 saved can't be read there if its table has a column of that name too, or if a row type declares the column `""`.
 
 This holds for 3.0. A 2.x process must not share a table with either.
 
 ## What you can take away
 
-- A graph cut down to one node, compiled only to run that node: use `up_to=`.
+- A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
 - The second call after `worker.create` and `worker.again`.
 - A `try` around `worker.resume` for a run that another worker had finished already.
 - Code that starts a run again when `POST /runs` was a 409 or a 500 though the run was stored: the route gives the run.

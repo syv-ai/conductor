@@ -6,9 +6,8 @@ node and the edges wired into it:
 - the type each edge must carry: the input's own type, or one item or row of it when the input collects
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
-- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the union of the types
-  several edges carry (``union``), and the problem for a variable bound to a union JSON can't tell apart
-  (``alike_unions``);
+- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the problem for a
+  variable bound to a union JSON can't tell apart (``alike_unions``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
 
@@ -18,14 +17,12 @@ Every function here is given what it judges and returns its answer. None of them
 from __future__ import annotations
 
 import dataclasses
-import functools
-import operator
 import typing
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Literal, TypeVar
 
-from conductor._internal.base import REQUIRED
+from conductor._internal.base import REQUIRED, union_of
 from conductor._internal.port import BoundDefaultValidator, Port
 from conductor._internal.problem import (
     InvalidCallError,
@@ -92,7 +89,8 @@ def bound_by_edges(
 ) -> dict[TypeVar, Any]:
     """Returns the type each type variable of a node's inputs gets from the edges into them.
 
-    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``.
+    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``. The
+    members come in the order of the inputs, and of the edges into each.
 
     Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
     binds becomes its bound, or else ``Any``, when the ports are bound.
@@ -106,13 +104,7 @@ def bound_by_edges(
         for source in edge_sources:
             for variable, hint in (expected.fits(source.type) or {}).items():
                 arriving.setdefault(variable, []).append(hint)
-    return {variable: union(hints) for variable, hints in arriving.items()}
-
-
-def union(hints: Iterable[Any]) -> Any:
-    """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
-    there is one. It's the type a value has when it may come from any of several edges."""
-    return functools.reduce(operator.or_, hints)
+    return {variable: union_of(hints) for variable, hints in arriving.items()}
 
 
 def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
