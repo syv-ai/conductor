@@ -2116,3 +2116,64 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
     (problem,) = refused.value.problems
     assert problem.type == "invalid_answer"
     assert [error["type"] for error in problem.ctx["errors"]] == ["table_cell_not_kept"]
+
+
+Unnamed = TypedDict("Unnamed", {"": int, "column": str})
+
+
+class Coded(TypedDict):
+    code: Unnamed
+
+
+UNNAMED_ROWS = [{"": 1, "column": "a"}, {"": 2, "column": "b"}]
+
+
+@pytest.mark.parametrize("hint", [Table, Table[Unnamed]], ids=["bare", "declared"])
+@pytest.mark.parametrize("form", ["rows", "JSON", "frame"])
+def test_a_column_named_by_an_empty_text_keeps_its_name(hint: Any, form: str):
+    """An index column of a CSV has no name, so its name is ``""``."""
+
+    @node("same", title="Same", description="For a test.")
+    def same(table: hint) -> hint:
+        return table.rows(named=True) if form == "rows" else table
+
+    given: Any = {
+        "rows": UNNAMED_ROWS,
+        "JSON": {
+            "columns": [
+                {"name": "", "type": "int", "values": [1, 2]},
+                {"name": "column", "type": "str", "values": ["a", "b"]},
+            ]
+        },
+        "frame": pl.DataFrame({"": [1, 2], "column": ["a", "b"]}),
+    }[form]
+
+    run = Graph.compile(make_graph(same), registry_of(same)).run({"table": given})
+
+    for read in (run, Run.from_json(run.to_json(), run.graph)):
+        assert read.outputs["result"].to_dicts() == UNNAMED_ROWS
+
+
+@pytest.mark.parametrize("form", [[], pl.DataFrame({"": []}), _written("json")], ids=str)
+def test_a_table_of_no_rows_keeps_a_column_named_by_an_empty_text(form: Any):
+    form = form if not isinstance(form, dict) else {"columns": [{**form["columns"][0], "name": ""}]}
+
+    assert TypeAdapter(Table[Unnamed]).validate_python(form).columns == ["", "column"]
+
+
+def test_a_field_named_by_an_empty_text_keeps_its_name():
+    kept = TypeAdapter(Table[Coded]).validate_python([{"code": row} for row in UNNAMED_ROWS])
+
+    assert kept["code"].to_list() == UNNAMED_ROWS
+
+
+def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
+    @node("which", title="Which", description="For a test.", asks=True)
+    def which(text: str) -> Table:
+        raise Ask("Which rows?")
+
+    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    (waiting,) = run.waiting
+    queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
+
+    assert run.with_answers(queued).resume().outputs["result"].to_dicts() == UNNAMED_ROWS

@@ -513,7 +513,8 @@ def _column_of(name: str, cells: list[Any], cell: CellType) -> pl.Series:
             _column_of(field, [cell.field_of(one, field) for one in cells], field_type)
             for field, field_type in cell.fields.items()
         ]
-        column = pl.DataFrame(parts, height=len(cells)).to_struct(name)
+        # select keeps the name of a field named "", which a frame made from a list of series doesn't
+        column = pl.select(parts).to_struct(name)
         present = pl.Series([one is not None for one in cells], dtype=pl.Boolean)
         return pl.select(pl.when(present).then(column)).to_series().alias(name)
     plain = cells

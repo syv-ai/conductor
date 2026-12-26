@@ -90,14 +90,17 @@ def column_missing(column: str) -> PydanticCustomError:
 
 
 def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
-    """Makes a frame from its columns, whose cells polars already holds.
+    """Makes a frame from its columns, whose cells polars already holds, each under its own name.
+
+    The columns are selected, since ``pl.DataFrame`` given a list of them renames one named ``""`` to ``column_0``. An
+    index column of a CSV has no name, so its name is ``""``.
 
     Raises:
         PydanticCustomError: ``not_a_table`` if polars can't make a frame of the columns. That happens for a name
             used twice, or columns of different lengths.
     """
     try:
-        return pl.DataFrame(list(columns))
+        return pl.select(list(columns))
     except PolarsError:
         raise conductor_error(
             "not_a_table",
@@ -870,18 +873,16 @@ def _table_schemas(
         # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it. One
         # whose type says no polars type keeps its own, but for Python objects, which a table never holds
         if not frame.height:
-            return pl.DataFrame(
-                [
-                    frame[name]
-                    if name in frame.columns
-                    and (
-                        _converts_exactly(frame.schema[name], kept_schema[name])
-                        if name in typed
-                        else frame.schema[name] != pl.Object
-                    )
-                    else pl.Series(name, [], dtype=kept_schema[name])
-                    for name in columns
-                ]
+            return _frame_of(
+                frame[name]
+                if name in frame.columns
+                and (
+                    _converts_exactly(frame.schema[name], kept_schema[name])
+                    if name in typed
+                    else frame.schema[name] != pl.Object
+                )
+                else pl.Series(name, [], dtype=kept_schema[name])
+                for name in columns
             ), {}
         refuse_not_kept()
         for name, column in columns.items():
