@@ -18,11 +18,10 @@ Each module is one ``category``: ``control``, ``json``, ``logic``, ``math``, ``r
 
 ``PROBLEMS`` is the catalogue of every kind of problem the nodes fail with, such as ``division_by_zero``. Each
 module declares the kinds its nodes fail with on a ``PROBLEMS`` of its own, beside the nodes. That of ``text`` is
-empty. A host that words problems in its own language finds each code there, with its sentence and its
-``ctx`` keys::
+empty. A host that words problems in its own language joins it with conductor's, and gives its sentences::
 
-    for kind in conductor_nodes.PROBLEMS:
-        print(kind.code, kind.sentence)
+    problems = ProblemCatalogue.joined(conductor.PROBLEMS, conductor_nodes.PROBLEMS)
+    danish = problems.with_sentences({"division_by_zero": "Man kan ikke dele med 0."})
 """
 
 from conductor import NodeRegistry, ProblemCatalogue

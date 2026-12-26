@@ -201,20 +201,21 @@ The worker's own codes are in `SERVING_PROBLEMS`:
 
 <!-- problems: conductor_providers.SERVING_PROBLEMS -->
 
-If you show people your own text for each code, one test keeps your translations complete when a code is added:
+To show people [your own words](OVERVIEW.md#in-your-own-words), give them to one catalogue of all the codes a run can have. A run's view and its events keep conductor's `msg`, so word a problem where you show it:
 
 ```python
 import conductor_nodes
-from conductor import PROBLEMS
-from conductor_providers import SERVING_PROBLEMS
+from conductor import PROBLEMS, ProblemCatalogue
+from conductor_providers import SERVING_PROBLEMS, RunView
+
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
+    {"run_cancelled": "Kørslen blev stoppet.", "no_such_run": "Kørslen findes ikke."}
+)
 
 
-def test_every_code_is_translated(translations: dict[str, str]) -> None:
-    codes = PROBLEMS.codes | SERVING_PROBLEMS.codes | conductor_nodes.PROBLEMS.codes
-    assert codes <= translations.keys()
+def why_it_stopped(view: RunView) -> str | None:
+    return None if view.cause is None else danish.words(view.cause)
 ```
-
-Leave out `conductor_nodes` if you don't use the ready-made nodes.
 
 ## What a node gets
 

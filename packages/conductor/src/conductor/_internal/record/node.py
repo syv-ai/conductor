@@ -24,7 +24,12 @@ from pydantic import (
 from pydantic_core import PydanticSerializationError, to_json
 
 from conductor._internal.base import ConductorModel, Name, Source
-from conductor._internal.problem import conductor_error, no_json_form, value_free_errors
+from conductor._internal.problem import (
+    conductor_error,
+    in_conductors_words,
+    no_json_form,
+    value_free_errors,
+)
 from conductor._internal.types import KindByKey
 
 
@@ -50,7 +55,7 @@ def _one_fault(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
         return handler(value)
     except ValidationError as error:
         [first, *_] = value_free_errors(error.errors())
-        raise conductor_error(first["type"], first["msg"]) from None
+        raise in_conductors_words(first["type"], first["msg"]) from None
 
 
 #: A field whose value a graph carries, such as a constant: a fault inside it is reported at the field.
