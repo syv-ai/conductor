@@ -1238,12 +1238,12 @@ def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
 
 
 @pytest.mark.parametrize(
-    "cells",
+    ("cells", "code"),
     [
-        [1, "x"],
-        [True, 2],
-        [2**53 + 1, 1.5],
-        [{"x": 1}, {"y": 2}],
+        ([1, "x"], "cell_changed"),
+        ([True, 2], "cell_changed"),
+        ([2**53 + 1, 1.5], "cell_changed"),
+        ([{"x": 1}, {"y": 2}], "cell_keys_differ"),
     ],
     ids=[
         "a number and a text",
@@ -1252,14 +1252,16 @@ def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
         "dicts of different keys",
     ],
 )
-def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(cells: list[Any]) -> None:
+def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(
+    cells: list[Any], code: str
+) -> None:
     """A column of ``Any`` gets the type polars picks for its values, so it is kept only if polars gives each value
     back equal: ``1`` beside ``"x"`` would come back as ``"1"``."""
     run = _any_table(cells).run({})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("table",))
     assert [(e["type"], e["ctx"]["column"], e["ctx"]["cell"]) for e in run.cause.ctx["errors"]] == [
-        ("table_cell_not_kept", "cell", "Any")
+        (code, "cell", "Any")
     ]
     assert "Give the column a type a table keeps, or pass the rows as a Series" in run.cause.msg
 
@@ -1336,17 +1338,32 @@ def _as_plain_data(value: Any) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("row", "rows", "cell"),
+    ("row", "rows", "cell", "code"),
     [
-        (PetRow, [{"pet": Meowing(meow="m")}, {"pet": Barking(bark=1)}], "meowing | barking"),
-        (ScoresRow, [{"points": {"x": 1}}, {"points": {"y": 2}}], "dict[str, int]"),
-        (MoneyColourRow, [{"pair": (Money(amount=1), Colour.RED)}], "tuple[money, colour]"),
+        (
+            PetRow,
+            [{"pet": Meowing(meow="m")}, {"pet": Barking(bark=1)}],
+            "meowing | barking",
+            "cell_type_union",
+        ),
+        (
+            ScoresRow,
+            [{"points": {"x": 1}}, {"points": {"y": 2}}],
+            "dict[str, int]",
+            "cell_type_not_in_tables",
+        ),
+        (
+            MoneyColourRow,
+            [{"pair": (Money(amount=1), Colour.RED)}],
+            "tuple[money, colour]",
+            "cell_type_items_differ",
+        ),
     ],
     ids=["a discriminated union of models", "a dict", "a tuple of different items"],
 )
 @pytest.mark.parametrize("returned", ["list", "frame"])
 def test_a_series_of_rows_of_a_cell_a_table_does_not_keep_is_taken_as_a_list_and_refused_as_a_frame(
-    row: Any, rows: list[Any], cell: str, returned: str
+    row: Any, rows: list[Any], cell: str, code: str, returned: str
 ) -> None:
     """A Series of rows is a list, so its cells are kept as they are. A frame can't keep such a cell, so a frame for
     such rows is refused, naming the column, rather than read as other values."""
@@ -1371,7 +1388,7 @@ def test_a_series_of_rows_of_a_cell_a_table_does_not_keep_is_taken_as_a_list_and
         assert run.cause is not None
         assert (run.cause.type, [error["type"] for error in run.cause.ctx["errors"]]) == (
             "invalid_output",
-            ["table_cell_not_kept"],
+            [code],
         )
         assert cell in run.cause.ctx["reason"]
 

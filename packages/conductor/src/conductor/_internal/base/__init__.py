@@ -71,6 +71,7 @@ from .place import (
 from .pydantic_private import (
     guessed_limit,
     limit_pydantic_compares,
+    pydantic_error_keys,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
@@ -133,6 +134,7 @@ __all__ = [
     "with_arguments",
     "with_definitions",
     "with_schemas_in",
+    "pydantic_error_keys",
     "with_described_classes",
     "with_keys",
     "without_guessed_key",

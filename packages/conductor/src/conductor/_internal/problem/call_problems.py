@@ -775,7 +775,7 @@ def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]
 
 
 @CALL_PROBLEMS.problem
-def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
+def input_given_two_ways(node_id: str, input: str, /, *, ways: list[str]) -> str:
     """``make_graph`` is given one input in two ways, such as an edge in ``edges=`` and a graph input in ``inputs=``,
     or two graph inputs in ``inputs=``.
 
@@ -789,8 +789,8 @@ def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
     ``ctx.ways`` lists the arguments that name it.
 
     Args:
-        loc: The node and the input.
-        input: The input, as ``node.input``.
+        node_id: The node.
+        input: The input.
         ways: The arguments that name it, in this order: ``constants``, ``defaults``, ``inputs`` and ``edges``.
             Where ``inputs=`` names it under two graph inputs, each is its own way, written ``inputs["a"]``.
 
@@ -799,7 +799,7 @@ def input_given_two_ways(*loc: str | int, input: str, ways: list[str]) -> str:
         refused(lambda: make_graph(upper, inputs={"a": "upper.text", "b": "upper.text"}))
     """
     return (
-        f"make_graph gives the input '{input}' more than one value: {comma_separated(ways)}. An input takes one "
+        f"make_graph gives the input '{node_id}.{input}' more than one value: {comma_separated(ways)}. An input takes one "
         "constant, one graph input or edges, so name it only once."
     )
 

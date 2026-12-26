@@ -48,14 +48,16 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
 from conductor._internal.base import place_text, plain_json, writable_text
+from conductor._internal.utils import comma_separated
 
+from .error_codes import OWN_ERRORS, QUOTING_KEYS
 from .run_problems import external_failed, node_error
 from .type import Problem
 
@@ -67,11 +69,6 @@ LOGGER = logging.getLogger("conductor")
 #: problem's message quotes it as its reason.
 _VALIDATOR_PREFIX = "The value did not pass its type's own check"
 
-#: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
-#: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
-#: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
-_QUOTING_KEYS = frozenset({"error", "tag", "encoding_error", "tz_actual"})
-
 #: The ``ctx`` that marks a pydantic error whose message conductor wrote to quote no value. ``conductor_error`` adds it
 #: to an error conductor raises, and a schema's ``custom_error_context`` gives it to the error the schema reports.
 OWN_MESSAGE: Mapping[str, bool] = MappingProxyType({"conductor": True})
@@ -82,20 +79,37 @@ def conductor_error(
 ) -> PydanticCustomError:
     """Makes a pydantic error whose message conductor wrote.
 
-    Every pydantic error conductor raises is made here, whether it refuses a value, a graph record or what a node returned.
+    Every fault conductor finds itself is made here, whether it refuses a value, a graph record or what a node returned.
     Conductor writes ``message`` to name only what a developer or a host wrote, such as a column of a row type, and
     never a value. So ``value_free_errors`` keeps it, where it replaces the message of an error a host's validator
     raised.
 
     Args:
-        error_type: The error's type, like ``"column_missing"``.
+        error_type: The error's code, one of ``OWN_ERRORS``, like ``"column_missing"``.
         message: The message, a template with ``{key}`` for each key of ``ctx``.
         ctx: The values the message is made from.
 
     Returns:
         The error to raise.
+
+    Raises:
+        LookupError: ``OWN_ERRORS`` doesn't declare the code, or ``ctx`` lacks a key it says the code has.
     """
-    return PydanticCustomError(error_type, message, {**(ctx or {}), **OWN_MESSAGE})
+    given = ctx or {}
+    if missing := set(OWN_ERRORS[error_type]) - given.keys():
+        raise LookupError(f"the ctx of '{error_type}' lacks {comma_separated(sorted(missing))}")
+    return in_conductors_words(error_type, message, given)
+
+
+def in_conductors_words(
+    code: str, message: str, ctx: Mapping[str, Any] = MappingProxyType({})
+) -> PydanticCustomError:
+    """Makes a pydantic error whose message conductor wrote for a fault someone else named, by that fault's code.
+
+    It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
+    faults are made by ``conductor_error``.
+    """
+    return PydanticCustomError(code, message, {**ctx, **OWN_MESSAGE})
 
 
 def is_conductor_error(fault: ErrorDetails) -> bool:
@@ -134,61 +148,77 @@ def no_json_form(reason: str = "the value can't be written as JSON") -> Pydantic
     return conductor_error("no_json_form", reason)
 
 
+class CellFault(NamedTuple):
+    """Why a table can't keep a column.
+
+    Attributes:
+        code: The code of the error that says so, such as ``"cell_nested_too_deep"``.
+        reason: The fault in words, a template with ``{key}`` for each key of ``ctx``.
+        ctx: What a sentence of a host's may name beside the column and the type, such as the key a value may leave out.
+    """
+
+    code: str
+    reason: str
+    ctx: Mapping[str, str] = MappingProxyType({})
+
+
 def cell_not_kept(
-    column: str, cell: str, reason: str, fix: str = "Give the column a type a table keeps"
+    column: str, cell: str, fault: CellFault, fix: str = "Give the column a type a table keeps"
 ) -> PydanticCustomError:
     """The refusal of a table's column of a type a table doesn't keep, or with a cell that wouldn't stay equal.
 
     Args:
         column: The column's name.
         cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
-        reason: Why a table doesn't keep it.
+        fault: Why a table doesn't keep it. Its code is the error's.
         fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
-        + fix
-        + ", or pass the rows as a Series, a list that keeps each value as it is",
-        {"column": column, "cell": cell, "reason": reason},
+        fault.code,
+        f"column '{{column}}' holds {{cell}}, which a table doesn't keep as it is: {fault.reason}. {fix}"
+        ", or pass the rows as a Series, a list that keeps each value as it is",
+        {"column": column, "cell": cell, **fault.ctx},
     )
 
 
-def cell_of_another_type(column: str, cell: str, kind: str) -> PydanticCustomError:
+def cell_type_not_kept(column: str, cell: str, fault: CellFault) -> PydanticCustomError:
+    """The error of a ``table_cell_not_kept`` problem, for a column of a type a table doesn't keep.
+
+    It has the code and the ``ctx`` a run's refusal of the column has (``cell_not_kept``), and says the fault alone,
+    since the problem's message says the rest.
+    """
+    return conductor_error(fault.code, fault.reason, {"column": column, "cell": cell, **fault.ctx})
+
+
+def cell_of_another_type(column: str, cell: str, given: str) -> PydanticCustomError:
     """The refusal of a column of a table someone gives, with a value its type would read as another one.
 
     Args:
         column: The column's name.
         cell: The column's type, such as ``str``.
-        kind: The class of the value, such as ``date``.
+        given: The class of the value, such as ``date``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' of type {cell} has {reason}. Give a value the type takes, or give the value as text",
-        {
-            "column": column,
-            "cell": cell,
-            "reason": f"a value of type {kind}, which isn't what that type takes there",
-        },
+        "cell_of_another_type",
+        "column '{column}' of type {cell} has a value of type {given}, which isn't what that type takes there. Give a"
+        " value the type takes, or give the value as text",
+        {"column": column, "cell": cell, "given": given},
     )
 
 
-def cell_became_text(column: str, kind: str) -> PydanticCustomError:
+def cell_became_text(column: str, given: str) -> PydanticCustomError:
     """The refusal of a column of a table inside another value, with a value that is text in that value's JSON.
 
     Args:
         column: The column's name.
-        kind: The class of the value, such as ``date``.
+        given: The class of the value, such as ``date``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' has a value of type {cell}, {reason}. Name that type in the table's row type, give the table"
-        " to an input or an output of its own, or give the value as text",
-        {
-            "column": column,
-            "cell": kind,
-            "reason": "which became text, since a table inside another value is given as JSON",
-        },
+        "cell_became_text",
+        "column '{column}' has a value of type {given}, which became text, since a table inside another value is given"
+        " as JSON. Name that type in the table's row type, give the table to an input or an output of its own, or give"
+        " the value as text",
+        {"column": column, "given": given},
     )
 
 
@@ -428,7 +458,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     if is_conductor_error(fault):
         return True
     ctx = fault.get("ctx", {})
-    if _QUOTING_KEYS & ctx.keys():
+    if QUOTING_KEYS & ctx.keys():
         return False
     known: InitErrorDetails = {"type": cast(ErrorType, fault["type"]), "loc": (), "input": None}
     if ctx:

@@ -160,7 +160,7 @@ def test_a_column_of_datetimes_with_and_without_a_time_zone_is_refused(
     """Polars has one time zone per column, so it would change the cells of one kind into the other."""
     error = _refusal(column, table_of(cells))
 
-    assert error["type"] == "table_cell_not_kept"
+    assert error["type"] == "cells_without_one_type"
     assert "2026" not in error["msg"]
 
 
@@ -188,7 +188,7 @@ def test_a_time_with_a_time_zone_is_refused(column: Any, table: Any):
     """Polars keeps no time zone for a time, so the zone would be lost."""
     error = _refusal(column, table)
 
-    assert error["type"] == "table_cell_not_kept" and "a time in it has a time zone" in error["msg"]
+    assert error["type"] == "cell_time_with_zone" and "a time in it has a time zone" in error["msg"]
 
 
 @pytest.mark.parametrize("moment", [BEFORE_YEAR_1, AFTER_YEAR_9999])
@@ -424,7 +424,7 @@ class Order:
 def test_a_cell_whose_own_code_raises_is_refused_without_its_message(cell: Any):
     error = _refusal(None, _rows(cell))
 
-    assert error["type"] == "table_cell_not_kept" and "secret" not in error["msg"]
+    assert error["type"] == "cell_unreadable" and "secret" not in error["msg"]
 
 
 @host_type("address", title="Address")
@@ -527,7 +527,7 @@ def test_a_cell_that_holds_itself_twice_is_refused(looped: Any):
     far above the few milliseconds the refusal takes."""
     error = _refusal(None, _rows(looped()))
 
-    assert error["type"] == "table_cell_not_kept" and "holds itself" in error["msg"]
+    assert error["type"] == "cell_nested_too_deep" and "holds itself" in error["msg"]
 
 
 def test_a_cell_that_holds_one_list_many_times_is_kept():
@@ -574,14 +574,14 @@ class BrokenZone(HostZone):
 def test_a_datetime_whose_time_zone_raises_is_refused_without_its_message():
     error = _refusal(None, _rows(NAIVE.replace(tzinfo=BrokenZone(2))))
 
-    assert error["type"] == "table_cell_not_kept" and "secret" not in error["msg"]
+    assert error["type"] == "cell_unreadable" and "secret" not in error["msg"]
 
 
 def test_a_datetime_in_a_time_zone_that_knows_no_offset_is_refused():
     """Python would take its time as the machine's own, and so keep another instant on each machine."""
     error = _refusal(None, _rows(NAIVE.replace(tzinfo=HostZone(None))))
 
-    assert error["type"] == "table_cell_not_kept"
+    assert error["type"] == "cells_without_one_type"
 
 
 DAY = datetime.date(2026, 1, 1)
@@ -601,10 +601,14 @@ UNEQUAL_CELLS: dict[str, list[Any]] = {
     "a whole number past 64 bits no float holds and a float": [10**25, 0.5],
     "a whole number past 64 bits and a text": [2**64, "x"],
     "a decimal no float holds and a float": [Decimal("0.1"), 0.5],
+    "a time in nanoseconds": [np.datetime64("2026-01-01T00:00:00.000000001", "ns")],
+}
+
+#: Objects polars would give each other's keys.
+CELLS_OF_OTHER_KEYS = {
     "objects of different keys": [{"x": 1}, {"y": 1}],
     "an object and an empty one": [{"x": 1}, {}],
     "two models of different fields": [Named(name="Ann"), Aged(age=3)],
-    "a time in nanoseconds": [np.datetime64("2026-01-01T00:00:00.000000001", "ns")],
 }
 
 
@@ -614,12 +618,19 @@ UNEQUAL_CELLS: dict[str, list[Any]] = {
     [lambda *cells: cells, lambda *cells: [list(cells)], lambda *cells: [{"k": c} for c in cells]],
     ids=["cells", "in a list", "in objects"],
 )
-@pytest.mark.parametrize("cells", UNEQUAL_CELLS.values(), ids=UNEQUAL_CELLS.keys())
+@pytest.mark.parametrize(
+    ("cells", "code"),
+    [
+        *((cells, "cell_changed") for cells in UNEQUAL_CELLS.values()),
+        *((cells, "cell_keys_differ") for cells in CELLS_OF_OTHER_KEYS.values()),
+    ],
+    ids=[*UNEQUAL_CELLS, *CELLS_OF_OTHER_KEYS],
+)
 def test_a_column_whose_type_would_change_a_cell_is_refused(
-    column: Any, cells_of: Any, cells: list[Any]
+    column: Any, cells_of: Any, cells: list[Any], code: str
 ):
     """Such as ``2`` beside ``"x"``, which polars would keep as ``"2"``."""
-    assert _refusal(column, _rows(*cells_of(*cells)))["type"] == "table_cell_not_kept"
+    assert _refusal(column, _rows(*cells_of(*cells)))["type"] == code
 
 
 def _peak_memory(call: Any) -> int:
@@ -721,7 +732,7 @@ def test_a_float_keeps_its_sign_and_a_nan_stays_one():
 
 
 @pytest.mark.parametrize(
-    ("whole", "code"), [(2**63 - 1, "table_cell_not_kept"), (2**128, "column_not_saved")]
+    ("whole", "code"), [(2**63 - 1, "cell_changed"), (2**128, "column_not_saved")]
 )
 def test_a_blanked_cell_is_named_a_big_whole_number_only_when_it_is_one(whole: int, code: str):
     """Polars has no room for either number beside a tenth, and puts a blank in its place."""
@@ -731,18 +742,26 @@ def test_a_blanked_cell_is_named_a_big_whole_number_only_when_it_is_one(whole: i
 
 
 @pytest.mark.parametrize(
-    "table",
+    ("table", "code"),
     [
-        pytest.param(_written("Decimal", "1e60"), id="JSON decimal of 61 digits"),
-        pytest.param(_rows(Decimal("nan")), id="decimal nan"),
-        pytest.param(_rows("\ud800"), id="a lone surrogate"),
-        pytest.param(_rows(datetime.timedelta.max, datetime.timedelta(1)), id="a long duration"),
-        pytest.param(_rows({"x": 1}, 5), id="a dict and a number"),
-        pytest.param(_rows({"x": 1}, {"x": {"y": 1}}), id="a number and a dict inside a dict"),
+        pytest.param(
+            _written("Decimal", "1e60"), "cells_without_one_type", id="JSON decimal of 61 digits"
+        ),
+        pytest.param(_rows(Decimal("nan")), "cell_unreadable", id="decimal nan"),
+        pytest.param(_rows("\ud800"), "cell_unreadable", id="a lone surrogate"),
+        pytest.param(
+            _rows(datetime.timedelta.max, datetime.timedelta(1)),
+            "cell_changed",
+            id="a long duration",
+        ),
+        pytest.param(_rows({"x": 1}, 5), "cell_changed", id="a dict and a number"),
+        pytest.param(
+            _rows({"x": 1}, {"x": {"y": 1}}), "cell_changed", id="a number and a dict inside a dict"
+        ),
     ],
 )
-def test_a_cell_polars_raises_for_or_makes_blank_is_refused(table: Any):
-    assert _refusal(None, table)["type"] == "table_cell_not_kept"
+def test_a_cell_polars_raises_for_or_makes_blank_is_refused(table: Any, code: str):
+    assert _refusal(None, table)["type"] == code
 
 
 @pytest.mark.parametrize(
@@ -1074,7 +1093,7 @@ def test_a_table_a_hosts_model_writes_with_numbers_for_times_reads_back(
     [
         pytest.param(
             _written("datetime", "2026-01-01T10:00:00", "2026-01-01T10:00:00+02:00"),
-            "table_cell_not_kept",
+            "cells_without_one_type",
             id="mixed",
         ),
         pytest.param(
@@ -1176,7 +1195,7 @@ def test_a_column_of_a_root_model_whose_root_may_be_none_is_refused():
     """Its ``None`` and a blank cell would be one and the same in the table."""
     error = _refusal(MaybeCount, _rows(MaybeCount(1)))
 
-    assert error["type"] == "table_cell_not_kept" and "root may be None" in error["msg"]
+    assert error["type"] == "cell_type_root_may_be_none" and "root may be None" in error["msg"]
 
 
 @pytest.mark.parametrize("column", [None, Any, datetime.datetime], ids=["bare", "Any", "declared"])
@@ -1204,7 +1223,7 @@ def test_a_frames_date_in_a_cell_whose_type_says_nothing_of_it_never_becomes_a_t
 
     error = _refusal(column, pl.DataFrame({"cell": pl.Series([cell], dtype=dtype)}))
 
-    assert error["type"] in ("table_cell_not_kept", "column_not_saved")
+    assert error["type"] == "cell_of_another_type"
 
 
 class AnyRow(TypedDict):
@@ -1488,7 +1507,7 @@ def test_a_cell_given_as_another_type_than_its_columns_is_refused(
 def test_an_object_with_a_key_that_isnt_text_is_refused_by_that_name():
     error = _refusal(None, _rows({1: "a"}))
 
-    assert error["type"] == "table_cell_not_kept" and "a key that isn't text" in error["msg"]
+    assert error["type"] == "cell_key_not_text" and "a key that isn't text" in error["msg"]
 
 
 @GIVEN_BY
@@ -2000,7 +2019,7 @@ def test_a_number_that_would_change_is_refused_whatever_it_says_it_equals():
     """The check compares plain values, so a host's own comparison can't make two values equal."""
     error = _refusal(None, _rows(AgreeableWhole(2**53 + 1), 0.5))
 
-    assert error["type"] == "table_cell_not_kept"
+    assert error["type"] == "cell_changed"
 
 
 class Finer(datetime.datetime):
@@ -2015,7 +2034,7 @@ class Finer(datetime.datetime):
 def test_a_cell_that_isnt_equal_to_itself_as_pythons_own_class_is_refused():
     error = _refusal(None, _rows(Finer(2026, 1, 1)))
 
-    assert error["type"] == "table_cell_not_kept" and "2026" not in error["msg"]
+    assert error["type"] == "cell_not_its_own_class" and "2026" not in error["msg"]
 
 
 @pytest.mark.parametrize("column", [None, Any], ids=["bare", "Any"])
@@ -2024,9 +2043,9 @@ def test_a_cell_that_isnt_equal_to_itself_as_pythons_own_class_is_refused():
     [
         (np.datetime64("10000-01-01"), "column_not_saved"),
         (np.datetime64("1000000-01-01"), "column_not_saved"),
-        (np.timedelta64(5, "Y"), "table_cell_not_kept"),
-        (np.timedelta64(10**12, "D"), "table_cell_not_kept"),
-        (np.datetime64(5, "ns"), "table_cell_not_kept"),
+        (np.timedelta64(5, "Y"), "cell_duration_too_long"),
+        (np.timedelta64(10**12, "D"), "cell_duration_too_long"),
+        (np.datetime64(5, "ns"), "cell_changed"),
     ],
     ids=str,
 )
@@ -2116,7 +2135,7 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
         answered(ZONED_TIME)
     (problem,) = refused.value.problems
     assert problem.type == "invalid_answer"
-    assert [error["type"] for error in problem.ctx["errors"]] == ["table_cell_not_kept"]
+    assert [error["type"] for error in problem.ctx["errors"]] == ["cell_time_with_zone"]
 
 
 Unnamed = TypedDict("Unnamed", {"": int, "column": str})
@@ -2249,7 +2268,7 @@ def test_a_cell_is_kept_as_deep_as_the_limit_and_refused_one_deeper(
     assert kept["cell"].to_list() == [cell_of(MOST_NESTED)]
     assert table.validate_json(table.dump_json(kept)).equals(kept)
     error = _refusal(column, form(cell_of(MOST_NESTED + 1)))
-    assert error["type"] == "table_cell_not_kept"
+    assert error["type"] == "cell_nested_too_deep"
     assert "more than 20 lists and objects inside one another" in error["msg"]
     assert "Nest its cells at most 20 deep" in error["msg"]
 
@@ -2289,7 +2308,7 @@ def test_a_column_whose_own_type_has_no_end_is_refused_for_its_type(column: Any,
     """Its cells may be small, so advice to nest them less would be wrong."""
     error = _refusal(column, _rows(cell))
 
-    assert error["type"] == "table_cell_not_kept"
+    assert error["type"] == "cell_nested_too_deep"
     assert "its type has more than 20 lists and objects inside one another" in error["msg"]
     assert "Give the column a type a table keeps" in error["msg"]
     assert "Nest its cells" not in error["msg"]
@@ -2327,14 +2346,14 @@ def test_rows_nested_far_too_deep_are_refused_at_a_cost_that_follows_their_size(
     in a call."""
     error = _refusal(None, _rows(*[_lists(depth)] * 40))
 
-    assert error["type"] == "table_cell_not_kept" and "inside one another" in error["msg"]
+    assert error["type"] == "cell_nested_too_deep" and "inside one another" in error["msg"]
 
 
 def test_a_frame_of_no_rows_with_a_column_nested_too_deep_is_refused_as_one_with_rows_is():
     frame = pl.DataFrame({"cell": pl.Series([], dtype=_nested_dtype(MOST_NESTED + 1))})
 
-    assert _refusal(None, frame)["type"] == "table_cell_not_kept"
-    assert _refusal(Any, frame)["type"] == "table_cell_not_kept"
+    assert _refusal(None, frame)["type"] == "cell_nested_too_deep"
+    assert _refusal(Any, frame)["type"] == "cell_nested_too_deep"
 
 
 def test_a_column_a_row_type_leaves_out_may_be_nested_to_any_depth():

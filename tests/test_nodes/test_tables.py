@@ -780,6 +780,11 @@ NOT_KEPT = {
 }
 
 
+def refused_as(cells: tuple[Any, Any]) -> str:
+    """The code of the fault of two such cells in one column."""
+    return "cell_keys_differ" if isinstance(cells[0], dict) else "cell_changed"
+
+
 class Counted(TypedDict):
     id: int
 
@@ -804,7 +809,7 @@ def test_collect_refuses_a_new_column_whose_cells_a_table_would_change(
     cells: tuple[Any, Any], row: Any
 ):
     assert refused_columns(collected(list(cells), row=row), "table-collect") == [
-        ("table_cell_not_kept", "new")
+        (refused_as(cells), "new")
     ]
 
 
@@ -815,7 +820,7 @@ def test_stack_refuses_a_column_whose_cells_the_stacked_table_would_change(
 ):
     first, second = cells
     assert refused_columns(stacked([first], [second], row=row), "series-stack") == [
-        ("table_cell_not_kept", "cell")
+        (refused_as(cells), "cell")
     ]
 
 

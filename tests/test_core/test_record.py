@@ -1708,7 +1708,7 @@ def test_make_graph_refuses_one_input_given_two_ways_and_names_the_arguments(arg
     assert (problem.type, problem.loc, problem.ctx) == (
         "input_given_two_ways",
         loc,
-        {"input": place, "ways": ways},
+        {"node_id": loc[0], "input": loc[1], "ways": ways},
     )
     assert problem.msg == (
         f"make_graph gives the input '{place}' more than one value: {', '.join(ways)}. An input takes one "
@@ -1728,7 +1728,7 @@ def test_make_graph_refuses_one_input_named_by_two_graph_inputs_and_lists_it_wit
         (
             "input_given_two_ways",
             ("shout", "text"),
-            {"input": "shout.text", "ways": ['inputs["a"]', 'inputs["b"]']},
+            {"node_id": "shout", "input": "text", "ways": ['inputs["a"]', 'inputs["b"]']},
         ),
     ]
 
