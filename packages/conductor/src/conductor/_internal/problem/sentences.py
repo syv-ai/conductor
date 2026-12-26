@@ -20,6 +20,11 @@ _FIELD = re.compile(r"\{(\w+)\}")
 NOTHING = "–"
 
 
+def fields(sentence: str) -> set[str]:
+    """Returns the names of the fields of a sentence."""
+    return set(_FIELD.findall(sentence))
+
+
 def filled(sentence: str, ctx: Mapping[str, object], nothing: str = "none") -> str | None:
     """Fills a sentence from ``ctx``, or returns ``None`` when ``ctx`` lacks a key it names.
 
@@ -31,7 +36,7 @@ def filled(sentence: str, ctx: Mapping[str, object], nothing: str = "none") -> s
         ctx: The values, by key.
         nothing: What stands for an empty list, or for ``None``.
     """
-    if any(name not in ctx for name in _FIELD.findall(sentence)):
+    if not fields(sentence) <= ctx.keys():
         return None
 
     def value(field: Match[str]) -> str:

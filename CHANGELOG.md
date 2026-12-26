@@ -138,6 +138,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   |---|---|
   | a function that fills a sentence from `ctx`, and one that shows `msg` where conductor's own sentence doesn't give it | `danish.words(problem)` |
 
+- **An error in a table's column has the column in its `ctx` (additive).** `ctx.errors` had it only for some errors of conductor's own, such as `column_missing` of a frame and not of rows. Now each has `"column": "age"`, whatever its code and however the table was given, also `finite_number` of a bare `Table`, whose message and `loc` name the column too.
 - **`Problem.msg` is for whoever builds the graph.** Its docstring and the README said it was for a person. It says what is wrong and how to fix it, in English, as it did.
 
 ## [3.0.1]

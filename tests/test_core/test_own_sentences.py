@@ -1,12 +1,15 @@
 """A host's own sentences for problems: ``ProblemCatalogue.with_sentences`` and ``words``."""
 
 import json
-from typing import Annotated, Any
+import math
+from typing import Annotated, Any, TypedDict
 
+import polars as pl
 import pytest
 from conductor import (
     DECLARATION_PROBLEMS,
     PROBLEMS,
+    Ask,
     Graph,
     InvalidCallError,
     NodeError,
@@ -215,9 +218,9 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_that_fi
         ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has no keys"),
         ({"missing_input": "{name!r}"}, {}, "a brace that is no field"),
         ({"missing_input": "{}"}, {}, "a brace that is no field"),
-        ({}, {"greater_than_equal": "{gt}"}, r"has \{gt\}, and the ctx of .* has ge"),
+        ({}, {"greater_than_equal": "{gt}"}, r"has \{gt\}, and the ctx of .* has ge, column"),
         ({}, {"cell_changed": "{reason}"}, "has column, cell, given, became"),
-        ({}, {"value_error": "{error}"}, "has no keys"),
+        ({}, {"value_error": "{error}"}, "has column"),
         ({}, {"not_an_iban": "{text"}, "a brace that is no field"),
     ],
 )
@@ -298,3 +301,91 @@ def test_a_declarations_problems_are_worded_too() -> None:
     (problem,) = run_problem_example("table_cell_not_kept").made
 
     assert worded.words(problem) == "points: dict[str, int] kan ikke stå i en tabel."
+
+
+# --- an error in a table's column ------------------------------------------------------------------------------------
+
+
+class _Account(TypedDict):
+    age: AGE
+    acct: IBAN
+
+
+_COLUMN_WORDS = DANISH.with_sentences(
+    {"invalid_value": "{input}: {reason}.", "invalid_answer": "Svaret er forkert: {reason}."},
+    errors={"value_error": "forkert værdi", "column_missing": "kolonnen {column} mangler"},
+)
+_GOOD = {"age": 20, "acct": "DK1"}
+_COLUMN_FAULTS = [
+    ({**_GOOD, "age": 3}, "'age': det skal være mindst 18"),
+    ({**_GOOD, "acct": "SE1"}, "'acct': forkert værdi"),
+    ({**_GOOD, "acct": "DK123"}, "'acct': forkert værdi"),
+    ({"acct": "DK1"}, "kolonnen age mangler"),
+]
+
+
+@pytest.mark.parametrize(
+    "form", [lambda row: [row], lambda row: pl.DataFrame([row])], ids=["rows", "frame"]
+)
+@pytest.mark.parametrize(
+    ("row", "said"), _COLUMN_FAULTS, ids=["a limit", "a host's code", "a ValueError", "no column"]
+)
+def test_an_error_in_a_callers_table_names_its_column(
+    form: Any, row: dict[str, Any], said: str
+) -> None:
+    problem = _refused(Table[_Account], form(row))
+
+    assert problem.ctx["errors"][0]["ctx"]["column"] == problem.ctx["column"]
+    assert _COLUMN_WORDS.words(problem) == f"'age' kan ikke bruges: {said}."
+
+
+@pytest.mark.parametrize(
+    ("row", "said"), _COLUMN_FAULTS, ids=["a limit", "a host's code", "a ValueError", "no column"]
+)
+def test_an_error_in_a_constant_or_an_answers_table_names_its_column(
+    row: dict[str, Any], said: str
+) -> None:
+    @node("ask", title="Ask", description="For a test.", asks=True)
+    def ask(rows: Table[_Account]) -> Table[_Account]:
+        raise Ask("Accounts?")
+
+    (constant,) = Graph.compile(
+        make_graph(ask, constants={"ask.rows": [row]}), registry_of(ask)
+    ).problems
+    waiting = Graph.compile(make_graph(ask), registry_of(ask)).run({"rows": [_GOOD]})
+    with pytest.raises(InvalidCallError) as refused:
+        waiting.with_answers({waiting.waiting[0].id: [row]})
+    (answer,) = refused.value.problems
+
+    assert _COLUMN_WORDS.words(constant) == f"rows: {said}."
+    assert _COLUMN_WORDS.words(answer) == f"Svaret er forkert: {said}."
+
+
+def test_a_number_that_is_not_finite_in_a_bare_table_names_its_column() -> None:
+    worded = DANISH.with_sentences(errors={"finite_number": "tallet er uendeligt"})
+
+    problem = _refused(Table, [{"a": math.inf}])
+
+    assert worded.words(problem) == "'age' kan ikke bruges: 'a': tallet er uendeligt."
+
+
+@pytest.mark.parametrize(
+    ("sentence", "words", "said"),
+    [
+        ("{column} i {name}: {reason}.", "mindst {ge}", "age i age: mindst 18."),
+        ("{name}: {reason}.", "{column} mindst {ge}", "age: age mindst 18."),
+    ],
+    ids=["the sentence", "the error's words"],
+)
+def test_a_column_the_host_names_itself_is_named_once(sentence: str, words: str, said: str) -> None:
+    worded = PROBLEMS.with_sentences(
+        {"invalid_input": sentence}, errors={"greater_than_equal": words}
+    )
+
+    assert worded.words(_refused(Table[_Account], [{**_GOOD, "age": 3}])) == said
+
+
+def test_the_column_is_a_dash_in_an_errors_words_where_there_is_none() -> None:
+    worded = DANISH.with_sentences(errors={"greater_than_equal": "{column}: mindst {ge}"})
+
+    assert worded.words(_refused(AGE, 3)) == "'age' kan ikke bruges: –: mindst 18."

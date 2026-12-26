@@ -7,7 +7,7 @@ code (``ProblemCatalogue.with_sentences``), and ``error_keys`` says which values
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 
 from conductor._internal.base import pydantic_error_keys
@@ -72,10 +72,6 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 
-#: The message that replaces one that might quote the value. Like pydantic's own, it has no final period, since a
-#: problem's message quotes it as its reason.
-OWN_CHECK_FAILED = "The value did not pass its type's own check"
-
 #: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
 #: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
 #: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
@@ -92,3 +88,16 @@ def error_keys(code: str) -> tuple[str, ...] | None:
         return OWN_ERRORS[code]
     keys = pydantic_error_keys().get(code)
     return () if keys is not None and QUOTING_KEYS.intersection(keys) else keys
+
+
+def is_of_a_types_own_check(code: str, keys: Collection[str]) -> bool:
+    """Whether an error of this code, with these keys in its ``ctx``, was found by a check a type has of its own.
+
+    Such an error comes without the ``ctx`` it was raised with, which may quote the value, and with the ``column`` alone
+    if it is in a table. So its code is one of a host's, or it lacks a key that pydantic or conductor gives each error of
+    the code: ``value_error`` and ``date_parsing`` lack ``error``.
+    """
+    declared = OWN_ERRORS.get(code, pydantic_error_keys().get(code))
+    if declared is None:
+        return set(keys) <= {"column"}
+    return not set(declared) <= set(keys)

@@ -48,7 +48,12 @@ from conductor._internal.base import (
     is_json_data,
     value_parts,
 )
-from conductor._internal.problem import no_json_form, raised_again, set_has_no_order
+from conductor._internal.problem import (
+    in_conductors_words,
+    no_json_form,
+    raised_again,
+    set_has_no_order,
+)
 
 from .tables_inside import check_tables_inside
 from .type import Type, json_by_its_class
@@ -104,7 +109,7 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
         GIVEN.reset(given)
     if isinstance(read, pl.DataFrame) and (column := _column_not_finite(read)) is not None:
         raise ValidationError.from_exception_data(
-            title, [{"type": "finite_number", "loc": (column,), "input": value}]
+            title, [{"type": _not_finite(column), "loc": (), "input": value}]
         )
     return read
 
@@ -251,6 +256,13 @@ def _checked(title: str, value: Any, check: Callable[[], Any]) -> Any:
         raise ValidationError.from_exception_data(
             title, [{"type": "value_error", "loc": (), "input": value, "ctx": {"error": error}}]
         ) from None
+
+
+def _not_finite(column: str) -> PydanticCustomError:
+    """The refusal of a table with a number that isn't finite: pydantic's own, naming the column."""
+    return in_conductors_words(
+        "finite_number", "column '{column}': Input should be a finite number", {"column": column}
+    )
 
 
 def _column_not_finite(frame: pl.DataFrame) -> str | None:

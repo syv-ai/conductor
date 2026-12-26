@@ -36,8 +36,8 @@ from pydantic import Field, JsonValue
 from conductor._internal.base import ConductorModel
 from conductor._internal.utils import comma_separated
 
-from .error_codes import OWN_CHECK_FAILED, error_keys
-from .sentences import NOTHING, filled, sentence_faults
+from .error_codes import error_keys, is_of_a_types_own_check
+from .sentences import NOTHING, fields, filled, sentence_faults
 
 
 @final
@@ -295,7 +295,8 @@ class ProblemCatalogue:
             danish.words(problem)  # 'age' kan ikke bruges: mindst 18, tak.
 
         A code left out keeps conductor's sentence, and an error left out conductor's or pydantic's message. A ``{key}``
-        is one of the keys of the problem's ``ctx``, or of the error's.
+        is one of the keys of the problem's ``ctx``, or of the error's. Any error may be in a table's column, so the
+        words for each may have ``{column}``. Where they don't, ``words`` writes the column before them.
 
         This catalogue is left as it is, so one server can have one for each language. Sentences given again go on top
         of earlier ones. Each kind's own ``sentence`` stays conductor's.
@@ -325,7 +326,10 @@ class ProblemCatalogue:
                 + (f", which has {comma_separated(near)}" if near else "")
             )
         for code, words in errors.items():
-            faults += sentence_faults(code, words, error_keys(code))
+            keys = error_keys(code)
+            faults += sentence_faults(
+                code, words, None if keys is None else dict.fromkeys((*keys, "column"))
+            )
         if faults:
             raise TypeError(f"with_sentences can't take what it was given: {'; '.join(faults)}")
         worded = ProblemCatalogue.joined(self)
@@ -338,7 +342,8 @@ class ProblemCatalogue:
         """Writes a problem in the catalogue's words: the host's sentences where it gave them, and else conductor's.
 
         A ``{reason}`` is the words for the first error in ``ctx.errors``. An empty list, and a key that may be left out
-        and is, are ``–`` in a host's sentence.
+        and is, are ``–`` in a host's sentence. The words for an error in a table's column come after the column's name,
+        ``'age': mindst 18``, unless they or the sentence name it.
 
         Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a code of no kind here,
         a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
@@ -347,38 +352,48 @@ class ProblemCatalogue:
         # a problem of the kind as it is now has the message the kind's sentence gives
         if kind is None or filled(kind.sentence, problem.ctx) != problem.msg:
             return problem.msg
+        own = self._sentences.get(problem.type)
+        sentence = kind.sentence if own is None else own
         ctx = dict(problem.ctx)
-        if (
-            "reason" in ctx
-            and (reason := self._first_error_in_words(ctx.get("errors"))) is not None
-        ):
-            ctx["reason"] = reason
-        if (sentence := self._sentences.get(problem.type)) is None:
-            words = filled(kind.sentence, ctx)
+        if "reason" in ctx:
+            reason = self._first_error_in_words(
+                ctx.get("errors"), names_column="column" in fields(sentence)
+            )
+            ctx["reason"] = ctx["reason"] if reason is None else reason
+        if own is None:
+            words = filled(sentence, ctx)
         else:
             words = filled(
                 sentence, {**dict.fromkeys(kind.ctx_type.__optional_keys__), **ctx}, NOTHING
             )
         return problem.msg if words is None else words
 
-    def _first_error_in_words(self, errors: object) -> str | None:
+    def _first_error_in_words(self, errors: object, *, names_column: bool) -> str | None:
         """Returns the host's words for the first error of a problem's ``ctx.errors``, or ``None`` when it has none.
 
+        An error in a table's column has the column's name before the words, ``'age': mindst 18``, unless they name it.
         A problem may have been read from any JSON, so ``errors`` may be anything.
+
+        Args:
+            errors: The errors.
+            names_column: Whether the sentence the words go into names the column itself.
         """
         match errors:
             case [{"type": str(code), **error}, *_]:
-                ctx = error.get("ctx")
-                codes = [code, "value_error"] if error.get("msg") == OWN_CHECK_FAILED else [code]
-                for worded in codes:
-                    if worded in self._error_words:
-                        words = filled(
-                            self._error_words[worded],
-                            ctx if isinstance(ctx, Mapping) else {},
-                            NOTHING,
-                        )
-                        if words is not None:
-                            return words
+                given = error.get("ctx")
+                ctx = given if isinstance(given, Mapping) else {}
+            case _:
+                return None
+        codes = [code, "value_error"] if is_of_a_types_own_check(code, ctx) else [code]
+        for worded in codes:
+            sentence = self._error_words.get(worded, "")
+            words = filled(sentence, {"column": None, **ctx}, NOTHING)
+            if not sentence or words is None:
+                continue
+            column = ctx.get("column")
+            if isinstance(column, str) and not names_column and "column" not in fields(sentence):
+                return f"'{column}': {words}"
+            return words
         return None
 
     def problem[**Params](self, write_message: Callable[Params, str]) -> ProblemKind[Params]:
