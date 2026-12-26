@@ -1449,8 +1449,8 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
   pick("rev");
 
   /* ======================= THE LEASE WALK-THROUGH ======================= */
-  const BEGIN = { t: "A creates and resumes the run", cap: "`create` compiles the graph on the metadata's nodes and creates the row with no owner and `lease_until = 0.0`, as a run handed back is stored. The host's `resume` on A then claims it, with A as owner and a lease from now, and starts a `HeldRun` that makes the first resume call in the background; had nobody resumed it, the next sweep of A or B would have. B serves too, and sweeps the store three times a lease.",
-    row: { owner: "A", lease: "now + lease", rev: "0", status: "running", run: "the run as created", state: "running" },
+  const BEGIN = { t: "A creates and resumes the run", cap: "`create` compiles the graph on the metadata's nodes and creates the row with no owner and `lease_until = 0.0`, as a run handed back is stored. It then claims the row, with A as owner and a lease from now, and starts a `HeldRun` that makes the first resume call in the background. Had A died between the two, the next sweep of B would have claimed it. B serves too, and sweeps the store three times a lease.",
+    row: { owner: "A", lease: "now + lease", rev: "1", status: "running", run: "the run as created", state: "running" },
     a: ["holds the run", "resume call 1"], b: ["serving", "sweeps: nothing due"], A: "holds", B: "", lA: "create", lB: "" };
   const WORK = { t: "A works, and keeps its lease", cap: "The held run renews `lease_until` three times a lease and stores a [checkpoint](running-and-streaming.html#checkpoint) of the run at most every `checkpoint_every` seconds. Each event is appended only while A is the owner. Every renewal and checkpoint is an update at the rev A last knew.",
     row: { owner: "A", lease: "renewed", rev: "moves on", status: "running", run: "last checkpoint", state: "running" },

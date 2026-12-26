@@ -449,7 +449,7 @@ async def start_saved_graph(
 app.include_router(own_routes)
 ```
 
-Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and the next sweep takes it.
+Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and a sweep takes it.
 
 To write a run in a database transaction of your own, use [`worker.writes`](#one-table-the-hosts-writes-in-its-own-transaction), which only works the write out: apply it, commit, and then go on with the run. A process that never serves, such as a script that only queues runs, stores them the same way: `await store.create(worker.writes.create(...))`. The next sweep of any serving worker starts a run stored so, within a third of the `lease` (10 seconds by default).
 

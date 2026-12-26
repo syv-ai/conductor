@@ -83,7 +83,7 @@ class Worker(Generic[M, X]):
     Each method that changes a run writes the change, and then goes on with the run: this worker takes it, if no other
     has, and resumes it in the background. When another worker's sweep takes the run between the two, the call returns
     the run as that worker left it, stopped or still running. When the store fails between the two, the call returns
-    the run as written, and the next sweep takes it.
+    the run as written, and a sweep takes it.
 
     ``writes`` only works a change out, for a host that writes a run in a database transaction of its own. The host
     applies the write, commits, and then calls ``resume`` with the run's id, or leaves the run to the next sweep of
@@ -282,7 +282,8 @@ class Worker(Generic[M, X]):
                 can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
                 ``saved_run_unreadable``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
-            StoreFailedError: The store failed to read ``previous`` or to store the run.
+            StoreFailedError: The store failed to read ``previous`` or to store the run. It may have stored the run
+                before it raised, so a host that tries again gives a ``run_id`` of its own to tell.
         """
         lends = await self._previous(previous, allows)
         stored = await asyncio.to_thread(

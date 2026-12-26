@@ -366,7 +366,7 @@ class RunStore(Protocol):
 class StoreFailedError(Exception):
     """A method of the host's store raised, which the worker reads as an outage and never as the run's fault.
 
-    A ``Worker`` method raises it when the store fails before the method's own change is written, so a host's own
+    A ``Worker`` method raises it when the store fails before it has confirmed the method's own change, so a host's own
     route can answer it, such as with a 503. A run the worker is resuming when the store fails is given up
     and its lease left to run out, so another worker takes it; the run doesn't fail.
 
