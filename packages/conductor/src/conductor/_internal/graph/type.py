@@ -125,9 +125,10 @@ class Graph[C]:
     _context_type: type[C] | None
     #: Checks what a node emits in a stream against the registry's ``event_type``. ``None`` when it names none.
     _event_validator: EventValidator | None
-    #: The definition each node of the record names, at the version it names, by node id. A node that didn't
-    #: compile is here too, if its definition was found, so ``describe()`` can show its version's deprecation.
-    _resolved: dict[str, NodeDefinition]
+    #: The definition each node of the record names, at the version it names, by node id. ``None`` when it isn't
+    #: found. Every node of the record is here, in the order the nodes run in, those that didn't compile too, so
+    #: ``describe()`` can show each in its place, with its version's deprecation.
+    _definitions: dict[str, NodeDefinition | None]
 
     @staticmethod
     def compile[R](
@@ -250,7 +251,8 @@ class Graph[C]:
         """Returns the graph as an editor draws it.
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
-        item. Each node lists its own problems, and the description's ``problems`` lists all of them.
+        item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
+        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems`` lists all of them.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -271,10 +273,10 @@ class Graph[C]:
         for graph_problem in self.problems:
             problems_of.setdefault(graph_problem.loc[:1], []).append(graph_problem)
         nodes: dict[str, GraphNodeDescription] = {}
-        for node_id, node_record in sorted(self.record.nodes.items()):
+        for node_id, definition in self._definitions.items():
+            node_record = self.record.nodes[node_id]
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            definition = self._resolved.get(node_id)
             deprecation = None if definition is None else definition.deprecation
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(

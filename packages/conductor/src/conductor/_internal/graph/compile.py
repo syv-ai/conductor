@@ -139,6 +139,7 @@ class Compiler:
         resolved: The definition each node of the record names, at its version, by node id. A node whose definition
             is found is here even if it then fails to compile.
         not_resolved: The problem of each node whose definition isn't found, by node id.
+        order: The id of every node of the record, in the order they are compiled and run in, once it is compiled.
         nodes: Each node compiled so far, by id.
         taken_by: Each graph input found so far, by name, in the order found, with each input that takes it and
             agrees with the first: its node's id and its port. The first port gives the graph input its type.
@@ -169,6 +170,7 @@ class Compiler:
                     self.not_resolved[node_id] = problem
                 case definition:
                     self.resolved[node_id] = definition
+        self.order: list[str] = []
         self.nodes: dict[str, CompiledNode] = {}
         self.taken_by: dict[str, list[tuple[str, Port]]] = {}
         self.used_two_ways: set[str] = set()
@@ -189,9 +191,9 @@ class Compiler:
         be worked out goes in ``nodes``. A node whose definition isn't found, or whose hook failed, is left out.
         """
         edges_into = {node_id: _edges_into(self.record.nodes[node_id]) for node_id in self.position}
-        order, cycles = node_order(self.position, edges_into)
+        self.order, cycles = node_order(self.position, edges_into)
         self.problems += cycles
-        for node_id in order:
+        for node_id in self.order:
             node_record = self.record.nodes[node_id]
             match self.resolved.get(node_id):
                 case FunctionDefinition() as function:
@@ -218,7 +220,7 @@ class Compiler:
             self.outputs,
             self.definitions.context_type,
             self.definitions._event_validator,
-            self.resolved,
+            {node_id: self.resolved.get(node_id) for node_id in self.order},
         )
 
     def _graph_inputs(self) -> dict[str, Port]:
