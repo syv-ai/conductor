@@ -91,9 +91,10 @@ The scheduler has five jobs, described below. Its methods come in the same order
    their outcomes are kept, so a later ``resume()`` never makes those calls again.
 
    With ``checkpoint_every``, the host is handed a copy of the run at most that often. An outcome recorded owes the
-   host a copy. The copy is made then, or as the scheduler waits for a call, once that many seconds have passed since
-   the last one (``_checkpoint_if_due``). Until the run stops, no copy is made while the last one waits for the host to
-   take it. A call made on the scheduler's own thread holds a copy back until it returns.
+   host a copy. The copy is made then, after an attempt that is made again, or as the scheduler waits for a call, once
+   that many seconds have passed since the last one (``_checkpoint_if_due``). Until the run stops, no copy is made
+   while the last one waits for the host to take it. A call made on the scheduler's own thread holds a copy back until
+   it returns.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
    an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
