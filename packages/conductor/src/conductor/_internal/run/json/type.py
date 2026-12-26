@@ -295,7 +295,7 @@ class SavedRun(BaseModel):
             ``null`` here, and when read back its status comes from its outcomes. A declined run keeps the question
             declined here too, under ``declined``.
         max_items: The run's item limit.
-        inputs: The graph inputs the caller gave, by name.
+        inputs: The value of every graph input, by name: the caller's, or the graph's default.
         outcomes: By node, the outcomes of each node that has any.
         reusable: By node, the outcomes of the previous run that this run may still reuse.
         complete: The nodes that were complete when the run last stopped, so going on doesn't report them complete

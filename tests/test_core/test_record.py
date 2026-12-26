@@ -2072,7 +2072,7 @@ def test_a_subgraph_node_is_given_wired_and_read_by_its_own_id_and_the_names_its
     run = graph.run({"text": "hi"})
     assert (
         run.outputs == {"result": "HI."}
-        and set(run.results) == {"e", "u"}
+        and list(run.results) == list(run.progress.nodes)
         and run.results["e"] == {"result": "HI."}
     )
     assert set(graph.describe().nodes) == {"e", "u"}

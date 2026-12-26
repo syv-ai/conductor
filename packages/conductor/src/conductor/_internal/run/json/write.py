@@ -85,7 +85,7 @@ def outputs_to_json(run: Run) -> str:
 
 
 def results_to_json(run: Run) -> str:
-    """Returns every node's outputs so far (``run.results``) as JSON text, by node id and output name.
+    """Returns every node's outputs so far (``run.results``) as JSON text, by the node's path and output name.
 
     For the README run, it starts ``{"lines":{"result":["a","b","c"]},"shout":{"result":["A!","B!","C!"]},``. Each
     value is written by its output's type, as ``outputs_to_json`` writes a graph output. A value ``run.results``
@@ -96,17 +96,17 @@ def results_to_json(run: Run) -> str:
     """
     results = run.results
     written = {
-        node_id: {
+        node: {
             output: _shown_as_json(
                 run,
                 edge,
-                results[node_id][output],
-                ("results", node_id, output),
-                place_text((node_id,), output),
+                results[node][output],
+                ("results", node, output),
+                place_text((node,), output),
             )
             for output, edge in edges.items()
         }
-        for node_id, edges in result_edges(run.graph)
+        for node, edges in result_edges(run.graph._blueprint)
     }
     return pydantic_core.to_json(written).decode()
 
@@ -172,7 +172,8 @@ def saved_run(run: Run) -> SavedRun:
         # a resume still going is never saved
         ended_early=None if run._last_resume == "running" else run._last_resume,
         max_items=run.max_items,
-        inputs=dict(run.inputs),
+        # every graph input, those with their default too, so that a run reads back with the values it was called with
+        inputs=dict(outcomes.graph_inputs),
         outcomes=saved,
         reusable=saved_reusables,
         complete=[names[path] for path in function_nodes if path in run._complete_nodes],

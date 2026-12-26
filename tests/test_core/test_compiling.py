@@ -1560,7 +1560,8 @@ def test_a_subgraph_inside_a_subgraph_is_one_node_from_outside():
         },
         REGISTRY,
     ).run({"text": "hi"})
-    assert run.outputs == {"result": "HI"} and run.results == {"t": {"result": "HI"}}
+    assert run.outputs == run.results["t"] == {"result": "HI"}
+    assert list(run.graph.describe().nodes) == ["t"]
 
 
 def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():
@@ -1959,6 +1960,54 @@ def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_n
     old, new = graph.describe().nodes["f"], graph.describe().nodes["g"]
     assert (old.found, old.deprecation) == (False, Deprecation(header="Newer"))
     assert (new.found, new.deprecation) == (True, None)
+
+
+def test_described_nodes_come_in_the_order_a_run_counts_them():
+    """So a host shows a graph and its progress side by side without sorting either."""
+    graph = Graph.compile(
+        {
+            "nodes": {
+                "a-last": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "m-loud", "output": "result"}]}},
+                },
+                "m-loud": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "z-first", "output": "result"}]}},
+                },
+                "z-first": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
+            },
+        },
+        REGISTRY,
+    )
+
+    described = graph.describe()
+    assert list(described.nodes) == ["z-first", "m-loud", "a-last"]
+    assert list(described.nodes) == list(graph.run().progress.nodes)
+    assert list(json.loads(described.model_dump_json())["nodes"]) == list(described.nodes)
+
+
+def test_a_node_that_did_not_compile_is_described_in_its_place():
+    graph = Graph.compile(
+        {
+            "nodes": {
+                "a-last": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "m-gone", "output": "result"}]}},
+                },
+                "m-gone": {
+                    "node": "nobody",
+                    "inputs": {"text": {"sources": [{"node": "z-first", "output": "result"}]}},
+                },
+                "z-first": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
+            },
+        },
+        REGISTRY,
+    )
+
+    nodes = graph.describe().nodes
+    assert list(nodes) == ["z-first", "m-gone", "a-last"]
+    assert [each.found for each in nodes.values()] == [True, False, True]
 
 
 def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record_is_described():

@@ -182,7 +182,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer or decline is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](#starting-runs-when-you-choose). So is one that waits, or that is `complete`, `cancelled` or `declined`. `{"max_items": n}` gives a run that ended early a new item limit, and `{"max_items": null}` removes the limit; any other run refuses both. Left out, the run keeps the limit it has. |
-| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names. |
+| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names, one inside a subgraph as `"round/notes"`. |
 | `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer or decline is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, one that failed, stopped or timed out, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason. |
 
 Each body with keys is read strictly: a key it doesn't have, or a value of another type, is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
@@ -299,7 +299,7 @@ While a worker resumes `max_runs` runs, neither its sweep nor any of its methods
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
-To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. The worker never gives back a run's inputs, so keep each run's inputs yourself to move it:
+To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. `worker.load` gives the old run, whose `inputs` are the ones the caller gave. They leave out each input whose value is the graph's default, so there the new run gets the edited graph's default:
 
 ```python
 from conductor import GraphRecord
@@ -308,11 +308,11 @@ from conductor import GraphRecord
 async def move_run(
     old_id: str,
     edited: GraphRecord,
-    inputs: dict[str, object],  # yours: the inputs you kept when the old run started
     metadata: dict[str, str],
     allows: Callable[[dict[str, str]], bool],
 ) -> str:
-    moved = await worker.create(edited, inputs, metadata, previous=old_id, allows=allows)
+    old = await worker.load(old_id, allows=allows)
+    moved = await worker.create(edited, old.inputs, metadata, previous=old_id, allows=allows)
     await worker.cancel(old_id, allows=allows, reason="Moved to the edited graph")
     return moved.id  # yours: point the old run's links here
 ```

@@ -638,8 +638,8 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
     """A call names a node the graph doesn't have.
 
     That is an id in ``forget=`` or ``up_to=``, the node ``registry.upgrade`` moves, or the node of a place given to
-    ``make_graph``. A node inside a subgraph isn't one of the graph's own. Its subgraph node is, so ``"loud"`` is
-    taken and ``"loud/shout"`` isn't.
+    ``make_graph``. Only ``forget=`` takes a node inside a subgraph, by its path, such as ``"loud/shout"``. The others
+    take its subgraph node, ``"loud"``.
 
     To fix it, name one of the graph's nodes, which its record has under ``nodes``, or leave the id out.
 

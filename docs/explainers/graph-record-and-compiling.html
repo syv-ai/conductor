@@ -914,9 +914,9 @@ print(graph.run({"text": "a\nb"}).outputs)</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 3 nodes, runnable&gt;
 ['text'] {'result': 'str'}
-join None [('texts', 'collected', 'lines.result')]
 lines None [('text', 'graph_input', None)]
 shout lines.result [('line', 'item', 'lines.result'), ('mark', 'constant', None)]
+join None [('texts', 'collected', 'lines.result')]
 {'result': 'A?+B?'}</pre>
     </div>
     <figure>

@@ -32,9 +32,17 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import MISSING, JsonValue
+from pydantic_core import PydanticSerializationError
 
 from conductor._internal.ask import AnswerAsJsonValidator
-from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
+from conductor._internal.base import (
+    REQUIRED,
+    Loc,
+    canonical_json,
+    json_hash,
+    place_text,
+    value_parts,
+)
 from conductor._internal.context import ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition
 from conductor._internal.port import Port, PortDescription
@@ -125,9 +133,10 @@ class Graph[C]:
     _context_type: type[C] | None
     #: Checks what a node emits in a stream against the registry's ``event_type``. ``None`` when it names none.
     _event_validator: EventValidator | None
-    #: The definition each node of the record names, at the version it names, by node id. A node that didn't
-    #: compile is here too, if its definition was found, so ``describe()`` can show its version's deprecation.
-    _resolved: dict[str, NodeDefinition]
+    #: The definition each node of the record names, at the version it names, by node id. ``None`` when it isn't
+    #: found. Every node of the record is here, in the order the nodes run in, those that didn't compile too, so
+    #: ``describe()`` can show each in its place, with its version's deprecation.
+    _definitions: dict[str, NodeDefinition | None]
 
     @staticmethod
     def compile[R](
@@ -250,7 +259,8 @@ class Graph[C]:
         """Returns the graph as an editor draws it.
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
-        item. Each node lists its own problems, and the description's ``problems`` lists all of them.
+        item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
+        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems`` lists all of them.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -271,10 +281,10 @@ class Graph[C]:
         for graph_problem in self.problems:
             problems_of.setdefault(graph_problem.loc[:1], []).append(graph_problem)
         nodes: dict[str, GraphNodeDescription] = {}
-        for node_id, node_record in sorted(self.record.nodes.items()):
+        for node_id, definition in self._definitions.items():
+            node_record = self.record.nodes[node_id]
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            definition = self._resolved.get(node_id)
             deprecation = None if definition is None else definition.deprecation
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(
@@ -503,6 +513,32 @@ class Graph[C]:
         """The validator for the graph inputs a caller gives. Built when the first run is made."""
         return InputsValidator(self._inputs)
 
+    def _without_defaults(self, graph_inputs: Mapping[str, Any]) -> dict[str, Any]:
+        """Returns the graph inputs whose value isn't the graph's own default, by name, for ``run.inputs``.
+
+        A saved run writes the value of every graph input and not where it came from. So a default the caller left out
+        and the same value given by the caller can't be told apart once a run is stored, and they aren't before either.
+
+        Two values are the same when their JSON is, the keys of an object in any order: ``1``, ``1.0`` and ``True``
+        are three values, and two tables are compared by their columns' names, types and cells. A value that can't be
+        written as JSON, as one a node changed in place may be, is no default.
+
+        Args:
+            graph_inputs: The value of every graph input, by name, as a run holds them.
+        """
+
+        def is_default(name: str, value: Any) -> bool:
+            port = self._inputs[name]
+            if port.default is REQUIRED:
+                return False
+            try:
+                given, default = port.whole.to_json(value), port.whole.to_json(port.default)
+            except PydanticSerializationError:
+                return False
+            return canonical_json(given) == canonical_json(default)
+
+        return {name: value for name, value in graph_inputs.items() if not is_default(name, value)}
+
     @functools.cached_property
     def _blueprint(self) -> RunBlueprint:
         """The run blueprint every run of this graph works from. Built and kept when the first run is made or read.
@@ -593,12 +629,13 @@ class Graph[C]:
             inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
             max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
             previous: An earlier run of this graph, or of an older version of it, to reuse work from, as
-                ``run.again`` does. A node isn't called again where it gets the same arguments it got there, as
+                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't called again where it gets the same arguments it got there, as
                 long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
                 edit changed, and what they feed, run again.
             forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
                 They are called again though nothing changed, such as to check access again. A subgraph node's id means
-                every node inside it. A node downstream that then gets the same arguments as before is still reused.
+                every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
+                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still reused.
                 Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
@@ -615,9 +652,9 @@ class Graph[C]:
         if self.problems:
             raise InvalidCallError(self.problems)
         limits = LimitsValidator()({"max_items": max_items})
-        forgotten = NodeIdsValidator(self._nodes, function="graph.with_inputs", argument="forget")(
-            forget
-        )
+        forgotten = NodeIdsValidator(
+            self._blueprint.nodes, function="graph.with_inputs", argument="forget"
+        )(forget)
         return make_run(
             self, self._inputs_validator({**inputs}), limits["max_items"], previous, forgotten
         )

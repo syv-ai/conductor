@@ -33,7 +33,7 @@ A type checker finds each of these but the check for `None`. The old call raises
 
 ### Calling some nodes again, and stopping at one
 
-`forget=` names the nodes to call again though nothing they receive changed. `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take it. It is a list: one id given as text is refused, and so is an id the graph doesn't have (`node_not_in_graph`, with `forget` first in its `loc`).
+`forget=` names the nodes to call again though nothing they receive changed. `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take it. It is a list: one id given as text is refused, and so is an id the graph doesn't have (`node_not_in_graph`, with `forget` first in its `loc`). A node inside a subgraph is named by its path, `forget=["round/notes"]`, where 3.0 could forget only the whole subgraph.
 
 `up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead. The whole graph must be able to run for that: a node with a problem, or a required input left empty, refuses it, also where `up_to=` never goes. So if your editor holds unfinished graphs, still cut out the nodes that can't run and every node that depends on them, and use `up_to=` on the rest:
 
@@ -325,6 +325,8 @@ The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's 
 
 **Graph outputs come in the order the nodes run in**, and then as each node declares them. They were sorted by name. That goes for `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node. Code that takes the first output, or compares the JSON as text, sees a change. For the old order, use `sorted(run.outputs)`.
 
+**`graph.describe().nodes` comes in the order the nodes run in too**, as `run.progress.nodes` does. It was sorted by id. For the old order, use `sorted(graph.describe().nodes)`.
+
 **A graph output that a run may give as `None` says so** in its description, in `graph.outputs`, in `graph.describe().outputs` and for the outputs of a subgraph. Runs give what they gave before: 3.0 described such an output by its type alone. Take `find(name: str) -> int | None` and `double(n: int) -> int`:
 
 | Graph output | 3.0 | 4.0 |
@@ -341,6 +343,13 @@ The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/mai
 ### Runs
 
 - **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
+- **`run.results` and `run.results_to_json()` have the nodes inside subgraphs too**, by their path: `run.results["round/notes"]` is what `notes` inside the subgraph node `round` gave. Everything 3.0 had is there under the same id. Three things to look for, if a graph of yours has a subgraph:
+  - **Code that goes through all of `run.results`**, such as one that looks each key up in the record, meets the new keys. `{node_id: run.results[node_id] for node_id in run.graph.record.nodes}` is what 3.0 gave, by the order of the record.
+  - **A stored `results_to_json()` gets larger**, by what the inner nodes gave. In a run of 10,000 items through a subgraph of four nodes, one of which gave 200 characters per item, it went from 0.15 MB to 4.4 MB, where the saved run is 5.8 MB. `run.outputs_to_json()` is the small one: it has the graph's outputs alone.
+  - **`results_to_json()` now refuses a value inside a subgraph that has no JSON form**, as `run_unwritable`, where only the subgraph's own outputs could be refused. Such a run can't be saved either.
+- **`run.inputs` leaves out each input whose value is the graph's default.** It had the default filled in, as if the caller had given it. So a run moved to an edited graph with `edited.with_inputs(old.inputs, max_items=old.max_items, previous=old)` kept the old graph's default, and was refused as `unknown_graph_input` where the edit had taken that input out. Now it gets the edited graph's default. That goes for a run that 3.0 saved too. What the nodes are called with, what is reused and the saved run are as before.
+  - **A caller who gave the default's own value counts as one who left it out**, since a saved run doesn't say which it was. If such a run must keep the old value on a graph with another default, give it in the call: `edited.with_inputs({**old.inputs, "mark": "!"}, previous=old)`.
+  - **If you show or store every value a run was called with**, read `run.inputs["mark"]` with care: it is a `KeyError` where the default was used. `{**{name: port.default for name, port in run.graph.inputs.items() if not port.required}, **run.inputs}` has them all, each default as JSON.
 - **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
 - **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save, whatever the `Policy` of the node it waits for. So a store sees a few more writes, and a crash loses less. A node's `node_complete` comes during such a call too, within about a quarter of a second, no longer after it. An `attempt_timeout` or a `concurrency` that a node has only for that can go.
 - **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:

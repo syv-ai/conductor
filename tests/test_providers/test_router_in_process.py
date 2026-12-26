@@ -31,6 +31,7 @@ from conductor import (  # noqa: E402
     Run,
     Series,
     make_graph,
+    subgraph,
 )
 from conductor_providers import RunView, StoredRun, Worker  # noqa: E402
 from conductor_providers.fastapi import RefusalRoute, run_router  # noqa: E402
@@ -1411,6 +1412,39 @@ async def test_again_calls_a_forgotten_node_again_though_nothing_it_receives_cha
             again = await client.post(f"/runs/{run_id}/again", json=body)
             assert (await store.ended(again.json()["id"])).status == "complete"
             assert calls == made
+
+
+async def test_again_forgets_one_node_inside_a_subgraph_by_its_path() -> None:
+    registry, calls = NodeRegistry(), []
+
+    @registry.node("fetch", title="Fetch", description="For a test.")
+    def fetch(url: str) -> str:
+        calls.append("fetch")
+        return url
+
+    @registry.node("read", title="Read", description="For a test.")
+    def read(page: str) -> str:
+        calls.append("read")
+        return page
+
+    pages = subgraph("pages", title="Pages", description="For a test.")(make_graph(fetch, read))
+    registry.add(pages)
+    store = MemoryStore()
+    async with _serving(_app(store=store, registry=lambda _: registry)) as client:
+        started = await client.post(
+            "/runs",
+            json={"graph": make_graph(pages).model_dump(mode="json"), "inputs": {"url": "a"}},
+        )
+        run_id = started.json()["id"]
+        await store.ended(run_id)
+        calls.clear()
+        again = await client.post(f"/runs/{run_id}/again", json={"forget": ["pages/fetch"]})
+        assert (await store.ended(again.json()["id"])).status == "complete"
+        assert calls == ["fetch"]
+        unknown = await client.post(f"/runs/{run_id}/again", json={"forget": ["pages/gone"]})
+        assert [(p["type"], p["loc"]) for p in unknown.json()["detail"]] == [
+            ("node_not_in_graph", ["forget", "pages/gone"])
+        ]
 
 
 async def test_a_route_reads_the_run_once_to_check_the_filter_and_answer() -> None:
