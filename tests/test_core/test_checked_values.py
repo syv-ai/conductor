@@ -22,6 +22,7 @@ from typing import Annotated, Any, Literal, TypeAliasType, TypedDict, TypeVar
 import polars as pl
 import pytest
 from conductor import (
+    JSON_CONFIG,
     SKIPPED,
     Ask,
     Graph,
@@ -44,13 +45,18 @@ from conductor import (
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
     JsonValue,
+    Tag,
     ValidationError,
+    WrapValidator,
     field_validator,
+    model_validator,
 )
+from pydantic.experimental.pipeline import validate_as
 from pydantic_core import PydanticCustomError, core_schema
 
 from tests.test_core.nodes import input_entry, registry_of
@@ -2684,6 +2690,169 @@ def test_a_frame_where_the_type_has_no_table_is_refused_though_it_has_one_elsewh
     (problem,) = refused.value.problems
     errors = [(error["type"], error["loc"]) for error in problem.ctx["errors"]]
     assert (problem.type, errors) == ("invalid_input", [("no_json_form", [])])
+
+
+@host_type("checked_box", title="Checked box")
+class CheckedBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check(cls, value: Any) -> Any:
+        _CHECKED.append(value)
+        return value
+
+
+@host_type("built_box", title="Built box")
+class BuiltBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table
+
+    def __init__(self, **fields: Any) -> None:
+        _CHECKED.append(fields)
+        super().__init__(**fields)
+
+
+@host_type("branch_box", title="Branch box")
+class BranchBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table | None = None
+    inside: "list[BranchBox]" = []
+
+
+class TableField(TypedDict):
+    table: Table
+
+
+#: What the checks below were given.
+_CHECKED: list[Any] = []
+
+
+def _check_first(value: Any, read: Any = None) -> Any:
+    _CHECKED.append(value)
+    return value if read is None else read(value)
+
+
+def _pick(value: Any) -> str:
+    _CHECKED.append(value)
+    return "table"
+
+
+_ROWS = [{"a": 1}]
+_CHECKED_BEFORE = {
+    "before": (list[Annotated[Table, BeforeValidator(_check_first)]], lambda t: [t]),
+    "wrap": (
+        list[Annotated[Table, WrapValidator(lambda v, h: _check_first(v, h))]],
+        lambda t: [t],
+    ),
+    "series": (Series[Annotated[Table, BeforeValidator(_check_first)]], lambda t: [t]),
+    "around-a-list": (
+        Annotated[list[Table], BeforeValidator(_check_first)],
+        lambda t: [t],
+    ),
+    "around-a-tree": (
+        Annotated[BranchBox, BeforeValidator(_check_first)],
+        lambda t: {"inside": [{"table": t}]},
+    ),
+    "model": (CheckedBox, lambda t: {"table": t}),
+    "own-init": (BuiltBox, lambda t: {"table": t}),
+    "picks-a-member": (
+        Annotated[
+            Annotated[TableField, Tag("table")] | Annotated[int, Tag("int")],
+            Discriminator(_pick),
+        ],
+        lambda t: {"table": t},
+    ),
+    "pipeline": (
+        list[Annotated[Table, validate_as(Any).transform(_check_first).validate_as(Table)]],
+        lambda t: [t],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("input_type", "around"), _CHECKED_BEFORE.values(), ids=_CHECKED_BEFORE.keys()
+)
+def test_a_frame_inside_a_value_is_refused_where_a_check_runs_before_its_table(
+    input_type: Any, around: Any
+):
+    """The check would be given what stands for the frame in JSON, and could pass a frame it refuses."""
+    _CHECKED.clear()
+    with pytest.raises(InvalidCallError) as refused:
+        _given(around(pl.DataFrame(_ROWS)), input_type)
+    assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == ["no_json_form"]
+    # a check is only ever given a frame itself, as one the refusal's advice is worked out with
+    assert all(isinstance(value, pl.DataFrame) for value in _CHECKED)
+
+    _CHECKED.clear()
+    _given(around(_ROWS), input_type)
+    assert _CHECKED
+
+
+@pytest.mark.parametrize(
+    ("input_type", "around"),
+    [
+        (Annotated[list[Table], AfterValidator(_check_first)], lambda t: [t]),
+        (list[Annotated[Table, AfterValidator(_check_first)]], lambda t: [t]),
+        (
+            tuple[Annotated[int, BeforeValidator(_check_first)], Table],
+            lambda t: (1, t),
+        ),
+        (BranchBox, lambda t: {"inside": [{"table": t}]}),
+    ],
+    ids=["after-a-list", "after-a-table", "before-another-value", "tree"],
+)
+def test_a_frame_inside_a_value_is_taken_where_no_check_runs_before_its_table(
+    input_type: Any, around: Any
+):
+    _given(around(pl.DataFrame(_ROWS)), input_type)
+
+
+def test_a_run_given_rows_under_a_check_before_their_table_runs_again_only_with_the_rows_given_anew():
+    """The run holds the table as a frame, which such a check can't be given inside a value."""
+
+    @node("heights", title="Heights", description="For a test.")
+    def heights(tables: list[Annotated[Table, BeforeValidator(_check_first)]]) -> int:
+        return sum(each.height for each in tables)
+
+    run = Graph.compile(make_graph(heights), registry_of(heights)).run({"tables": [_ROWS]})
+
+    with pytest.raises(InvalidCallError) as refused:
+        run.again()
+    assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
+    assert run.again({"tables": [_ROWS]}).outputs == {"result": 1}
+
+
+def _raises_its_own(value: Any) -> Any:
+    raise TypeError("Not this one.")
+
+
+@pytest.mark.parametrize(
+    ("input_type", "around", "code"),
+    [
+        (Annotated[list[Table], Param(max_length=1)], lambda t: [t, t, t], "too_long"),
+        (list[Table], lambda t: {"table": t}, "list_type"),
+        (
+            tuple[Annotated[int, AfterValidator(_raises_its_own)], Table],
+            lambda t: (1, t),
+            "value_error",
+        ),
+        (
+            tuple[Annotated[list[Any], AfterValidator(lambda v: [int(str(v))])], Table],
+            lambda t: ([t], t),
+            "no_json_form",
+        ),
+    ],
+    ids=["too-long", "no-list", "check-raised", "a-frame-it-has-no-table-for"],
+)
+def test_a_value_refused_before_its_table_is_read_says_what_was_wrong(
+    input_type: Any, around: Any, code: str
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given(around(pl.DataFrame(_ROWS)), input_type)
+
+    assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == [code]
 
 
 def test_a_frame_inside_a_constant_or_a_default_of_a_record_is_refused_as_one_alone_is():

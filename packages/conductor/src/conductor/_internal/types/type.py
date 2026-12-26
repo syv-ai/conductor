@@ -753,6 +753,21 @@ class Type:
         return any(_is_table(part) for part in parts_of(self.schema))
 
     @functools.cached_property
+    def has_a_check_before_a_table(self) -> bool:
+        """Whether a function of the host's is given a table inside the type before the table is read.
+
+        ``list[Annotated[Table, pydantic.BeforeValidator(f)]]`` gives ``f`` what stands for the table in the value's
+        JSON. A check that runs after the table is read gets the table, and doesn't count.
+        """
+        _, definitions = under_definitions(self.schema)
+        return any(
+            _is_table(inside)
+            for part in parts_of(self.schema, _read_from_json)
+            for later in _read_after_a_check(part)
+            for inside in parts_of(with_definitions(later, definitions), _read_from_json)
+        )
+
+    @functools.cached_property
     def choices(self) -> tuple[Choice, ...] | None:
         """The choices the type takes, if it names any, or ``None``.
 
@@ -1263,6 +1278,38 @@ def _takes_any_itself(part: Mapping[str, Any]) -> bool:
 def _is_table(part: Mapping[str, Any]) -> bool:
     """Says whether a part of a core schema is a table's, which keeps its row in its metadata (``TABLE_ROW``)."""
     return TABLE_ROW in part.get("metadata", {})
+
+
+def _read_from_json(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
+    """Returns the schemas inside one part of a core schema that read a value given as JSON, strictly.
+
+    It leaves out the schemas for a value given in Python and for a lax reading, and those inside a table, whose
+    functions are conductor's.
+    """
+    if _is_table(part):
+        return ()
+    if part["type"] == "lax-or-strict":
+        return (part["strict_schema"],)
+    if part["type"] == "json-or-python":
+        return (part["json_schema"],)
+    return (one for one, _ in schemas_in(part))
+
+
+def _read_after_a_check(part: Mapping[str, Any]) -> Iterable[Any]:
+    """Returns the schemas directly inside one part of a core schema that read a value only once a function of the
+    host's has been given it: a before or wrap validator, a model's own ``__init__``, a function that picks a union's
+    member, or an earlier step of a pipeline."""
+    match part:
+        case {"type": "function-before" | "function-wrap", "schema": schema}:
+            return (schema,)
+        case {"type": "model", "custom_init": True, "schema": schema}:
+            return (schema,)
+        case {"type": "tagged-union", "discriminator": pick, "choices": choices} if callable(pick):
+            return tuple(choices.values())
+        case {"type": "chain", "steps": [_, *later]}:
+            return tuple(later)
+        case _:
+            return ()
 
 
 def _walked_by_takes_any(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
