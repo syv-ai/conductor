@@ -585,16 +585,17 @@ async def check_run_store(store: RunStore, *, metadata: object = None) -> list[s
 async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     """Resume a run in this task, as a sweep of a serving worker would, and return it once it stops running.
 
-    The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as ``create``,
-    ``again``, and ``answer`` or ``admit`` with ``resume=False`` leave a run. Then it is resumed through the worker's
-    own resume path, with no background task, no sweep and no lease renewed, on the worker's store. So the row ends
-    as a serving worker leaves it, and a store that never commits, such as one inside a savepoint of the test's own,
-    can run a run end to end. The worker need not serve::
+    The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as the writes of
+    ``worker.writes`` leave a run they start. Then it is resumed through the worker's own resume path, with no
+    background task, no sweep and no lease renewed, on the worker's store. So the row ends as a serving worker leaves
+    it, and a store that never commits, such as one inside a savepoint of the test's own, can run a run end to end.
+    The worker need not serve::
 
-        stored = await worker.create(graph, inputs, metadata, allows=lambda metadata: True)
-        waiting = await resume_here(worker, stored.id)
-        await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
-        assert (await resume_here(worker, stored.id)).status == "complete"
+        await store.create(worker.writes.create(graph, inputs, metadata, run_id="r1"))
+        waiting = await resume_here(worker, "r1")
+        write = worker.writes.answer(await store.get("r1"), {waiting.waiting[0].id: True})
+        await store.update("r1", write.rev, write.changes, write.event)
+        assert (await resume_here(worker, "r1")).status == "complete"
 
     A run that isn't running is given back as it is. The worker's ``max_runs`` caps only the runs it resumes in the
     background, so it never stops this.
@@ -608,7 +609,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
 
     Raises:
         InvalidCallError: No run has the id (``no_such_run``).
-        RuntimeError: The run is held, stored with ``start=False`` and not admitted. Or it is still running: a
+        RuntimeError: The run is held, stored under ``hold_runs`` and not admitted. Or it is still running: a
             worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.
     """
@@ -616,8 +617,8 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     view = await worker.read(run_id, allows=lambda metadata: True)
     if not view.admitted:
         raise RuntimeError(
-            f"run {run_id} is held: admit it first, with worker.admit(run_id, ..., resume=False) or "
-            "worker.writes.admit(row); resume_here takes no held run, as no sweep does"
+            f"run {run_id} is held: admit it first, by applying worker.writes.admit(row); resume_here takes no held "
+            "run, as no sweep does"
         )
     if view.status == "running":
         raise RuntimeError(

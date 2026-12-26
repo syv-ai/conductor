@@ -545,8 +545,8 @@ class RunView(RunOutcome):
             columns); ``None`` until then.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
-        admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
-            the host admits it. ``True`` for every other run (provisional).
+        admitted: ``False`` for a held run: one stored under the worker's ``hold_runs``, which no worker takes
+            until the host admits it. ``True`` for every other run (provisional).
     """
 
     progress: RunProgress | None

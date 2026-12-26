@@ -26,7 +26,7 @@ from conductor_providers.fastapi.testing import check_run_store, check_run_write
 from pydantic import BaseModel, Field, TypeAdapter
 from pytest import MonkeyPatch
 
-from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, asking
+from tests.test_providers.in_memory import MemoryStore, asking
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
 
@@ -95,9 +95,9 @@ async def _waiting_on_the_pages_store(
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry)
-    created = await worker.create(graph, inputs, {"user": "anna"}, allows=EVERY_RUN)
-    await resume_here(worker, created.id)
-    return store, worker, created.id, waiting_id
+    await store.create(worker.writes.create(graph, inputs, {"user": "anna"}, run_id="run"))
+    await resume_here(worker, "run")
+    return store, worker, "run", waiting_id
 
 
 async def _write_outcome(store: Any, run_id: str, outcome: RunOutcome) -> None:
@@ -118,7 +118,8 @@ async def test_the_pages_store_notes_each_waiting_call_once_and_an_answered_one_
     assert await store.overdue(0) == [(run_id, waiting_id)]
     assert await store.overdue(3600) == []
 
-    await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN, resume=False)
+    write = worker.writes.answer(await store.get(run_id), {waiting_id: True})
+    assert write is not None and await store.update(run_id, write.rev, write.changes, write.event)
     await resume_here(worker, run_id)
     assert await store.overdue(0) == []
 
