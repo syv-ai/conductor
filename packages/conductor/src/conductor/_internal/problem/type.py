@@ -362,9 +362,7 @@ class ProblemCatalogue:
         sentence = kind.sentence if own is None else own
         ctx = dict(problem.ctx)
         if "reason" in ctx:
-            reason = self._first_error_in_words(
-                ctx.get("errors"), names_column="column" in fields(sentence)
-            )
+            reason = self._first_error_in_words(ctx, names_column="column" in fields(sentence))
             ctx["reason"] = ctx["reason"] if reason is None else reason
         if own is None:
             words = filled(sentence, ctx)
@@ -374,22 +372,28 @@ class ProblemCatalogue:
             )
         return problem.msg if words is None else words
 
-    def _first_error_in_words(self, errors: object, *, names_column: bool) -> str | None:
+    def _first_error_in_words(
+        self, of_problem: Mapping[str, JsonValue], *, names_column: bool
+    ) -> str | None:
         """Returns the host's words for the first error of a problem's ``ctx.errors``, or ``None`` when it has none.
 
         An error in a table's column has the column's name before the words, ``'age': mindst 18``, unless they name it.
         A problem may have been read from any JSON, so ``errors`` may be anything.
 
         Args:
-            errors: The errors.
+            of_problem: The problem's ``ctx``, with its ``errors``.
             names_column: Whether the sentence the words go into names the column itself.
         """
-        match errors:
+        match of_problem.get("errors"):
             case [{"type": str(code), **error}, *_]:
                 given = error.get("ctx")
-                ctx = given if isinstance(given, Mapping) else {}
+                ctx = {**given} if isinstance(given, Mapping) else {}
+                column, loc = of_problem.get("column"), error.get("loc")
             case _:
                 return None
+        # conductor 3 saved the column of such an error in the problem's ctx alone
+        if "column" not in ctx and isinstance(loc, list) and column in loc:
+            ctx["column"] = column
         codes = [code, "value_error"] if is_of_a_types_own_check(code, ctx) else [code]
         for worded in codes:
             sentence = self._error_words.get(worded, "")

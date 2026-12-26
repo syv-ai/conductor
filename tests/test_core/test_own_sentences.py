@@ -397,3 +397,69 @@ def test_the_column_is_a_dash_in_an_errors_words_where_there_is_none() -> None:
     worded = DANISH.with_sentences(errors={"greater_than_equal": "{column}: mindst {ge}"})
 
     assert worded.words(_refused(AGE, 3)) == "'age' kan ikke bruges: –: mindst 18."
+
+
+#: The runs of ``read`` below that conductor 3.0.1 saved, given the texts "pen" and "cup". The error of each has its
+#: column in its ``loc`` and in the problem's ``ctx``, and not in its own.
+_SAVED_BY_3_0_1 = {
+    "no column": """{"format":1,"graph":"fa47da536468b677","ended_early":{"status":"failed","cause":{"type":"invalid_output","loc":["read"],"msg":"The node's return doesn't fit its outputs: the column 'price' is missing, and the row type needs it. Fix what the node returns.","ctx":{"reason":"the column 'price' is missing, and the row type needs it","output":"result","errors":[{"type":"column_missing","loc":[0,"price"],"msg":"the column 'price' is missing, and the row type needs it"}],"column":"price"}}},"max_items":null,"inputs":{"text":"pen"},"outcomes":{},"reusable":{},"complete":[]}""",
+    "a limit": """{"format":1,"graph":"fa47da536468b677","ended_early":{"status":"failed","cause":{"type":"invalid_output","loc":["read"],"msg":"The node's return doesn't fit its outputs: column 'price': Input should be greater than or equal to 1. Fix what the node returns.","ctx":{"reason":"column 'price': Input should be greater than or equal to 1","output":"result","errors":[{"type":"greater_than_equal","loc":[0,"price"],"msg":"column 'price': Input should be greater than or equal to 1","ctx":{"ge":1}}],"column":"price"}}},"max_items":null,"inputs":{"text":"cup"},"outcomes":{},"reusable":{},"complete":[]}""",
+}
+
+
+class _Priced(TypedDict):
+    item: str
+    price: Annotated[int, Param(ge=1)]
+
+
+@pytest.mark.parametrize(
+    ("saved", "errors", "said"),
+    [
+        ("no column", {"column_missing": "kolonnen {column} mangler"}, "kolonnen price mangler"),
+        ("no column", {}, "the column 'price' is missing, and the row type needs it"),
+        ("a limit", {"greater_than_equal": "mindst {ge}"}, "'price': mindst 1"),
+        ("a limit", {"greater_than_equal": "{column} mindst {ge}"}, "price mindst 1"),
+    ],
+)
+def test_an_error_in_a_table_that_conductor_3_0_1_saved_names_its_column(
+    saved: str, errors: dict[str, str], said: str
+) -> None:
+    """``value_error`` is worded in each, and its words are never used for an error of another code."""
+
+    @node("read", title="Read", description="For a test.")
+    def read(text: str) -> Table[_Priced]:
+        return pl.DataFrame()
+
+    worded = PROBLEMS.with_sentences(
+        {"invalid_output": "Trinnet gav {reason}."},
+        errors={"value_error": "forkert værdi", **errors},
+    )
+    run = Run.from_json(_SAVED_BY_3_0_1[saved], Graph.compile(make_graph(read), registry_of(read)))
+
+    assert run.cause is not None
+    assert worded.words(run.cause) == f"Trinnet gav {said}."
+
+
+_Unnamed = TypedDict("_Unnamed", {"": AGE})
+
+
+@pytest.mark.parametrize(
+    ("hint", "table", "code"),
+    [
+        (Table[_Unnamed], pl.DataFrame({"a": [1]}), "column_missing"),
+        (Table[_Unnamed], pl.DataFrame({"": [None]}), "column_blank"),
+        (Table[_Unnamed], [{"": 3}], "greater_than_equal"),
+        (Table, [{"": 20}, {"": "x"}, {"": 3}], "cell_changed"),
+        (Table, [{"": math.inf}], "finite_number"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_a_column_with_an_empty_name_is_the_place_of_its_error(
+    hint: Any, table: Any, code: str
+) -> None:
+    problem = _refused(hint, table)
+    (error,) = problem.ctx["errors"]
+
+    assert (error["type"], error["loc"][-1], error["ctx"]["column"]) == (code, "", "")
+    assert problem.ctx["column"] == ""
+    assert "'': nej" in DANISH.with_sentences(errors={code: "nej"}).words(problem)

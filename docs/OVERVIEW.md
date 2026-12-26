@@ -115,6 +115,7 @@ def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, 
 
 every_problem = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS)  # and SERVING_PROBLEMS, and your own
 DANISH = {"missing_input": "'{name}' mangler.", "invalid_input": "'{name}' er forkert: {reason}."}
+DANISH_NODES = {"division_by_zero": "Man kan ikke dele med 0."}  # refused without conductor_nodes.PROBLEMS above
 
 REGISTRIES = {
     "en": registry,
@@ -122,7 +123,7 @@ REGISTRIES = {
 }
 WORDS = {
     "en": every_problem,
-    "da": every_problem.with_sentences(DANISH, errors={"less_than_equal": "det må højst være {le}"}),
+    "da": every_problem.with_sentences(DANISH | DANISH_NODES, errors={"less_than_equal": "det må højst være {le}"}),
 }
 
 record = make_graph(discount)
@@ -150,9 +151,9 @@ The errors a `{reason}` can be, conductor's and pydantic's, are listed with thei
 A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
 
 ```python
-LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input"}  # yours: a list of codes
+LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input", "division_by_zero"}  # yours: a list of codes
 
 
 def test_every_problem_has_danish_words() -> None:
-    assert every_problem.codes - DANISH.keys() == LEFT_IN_ENGLISH
+    assert every_problem.codes - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
 ```

@@ -961,7 +961,9 @@ class Type:
                 )
                 value_free_error["ctx"] = {**value_free_error.get("ctx", {}), "column": column}
             # an error conductor raised about a whole column of a frame; a host's error may put anything in its ctx
-            elif is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")):
+            elif (
+                is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")) is not None
+            ):
                 columns.append(whole)
                 value_free_error["loc"] = [whole]
         refusal = TypeRefusal(
