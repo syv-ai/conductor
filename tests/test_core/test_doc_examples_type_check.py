@@ -38,7 +38,7 @@ def test_every_page_with_python_is_read() -> None:
     assert {
         "doc_README_md",
         "doc_docs_writing_nodes_md",
-        "doc_skills_add_node_REFERENCE_md",
+        "doc_packages_conductor_src_conductor__agents_skills_conductor_add_node_REFERENCE_md",
     } <= names, names
 
 
