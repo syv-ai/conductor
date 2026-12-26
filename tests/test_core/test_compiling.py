@@ -1560,7 +1560,8 @@ def test_a_subgraph_inside_a_subgraph_is_one_node_from_outside():
         },
         REGISTRY,
     ).run({"text": "hi"})
-    assert run.outputs == {"result": "HI"} and run.results == {"t": {"result": "HI"}}
+    assert run.outputs == run.results["t"] == {"result": "HI"}
+    assert list(run.graph.describe().nodes) == ["t"]
 
 
 def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():

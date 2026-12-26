@@ -2853,7 +2853,9 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
         ("e", "z2"): ["a", "b"],
     }
     assert run.with_answers(answers).resume().results == {
-        "e": {"z1_a": "A", "z1_b": 5, "z2_a": "A", "z2_b": 5}
+        "e/z1": {"a": "A", "b": 5},
+        "e/z2": {"a": "A", "b": 5},
+        "e": {"z1_a": "A", "z1_b": 5, "z2_a": "A", "z2_b": 5},
     }
     (wrong,) = _refused(lambda: run.with_answers({run.waiting[0].id: {"a": 3}}))
     assert (wrong.type, wrong.loc, wrong.ctx["question"]) == (
