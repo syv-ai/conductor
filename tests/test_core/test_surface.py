@@ -70,6 +70,11 @@ PACKAGES = Path(__file__).resolve().parents[2] / "packages"
 LIBRARY = Path(conductor.__file__).parent
 
 
+@node("raised", title="Raise", description="For a test.")
+def raised(text: str) -> str:
+    return text.upper()
+
+
 def _registry() -> NodeRegistry:
     registry = NodeRegistry()
 
@@ -430,6 +435,49 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
         for copied in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
             assert type(copied) is type(error)
             assert (copied.problems, str(copied)) == (error.problems, str(error))
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        lambda run, text: run.with_decline(text),
+        lambda run, text: run.with_answers(text, True),
+        lambda run, text: run.with_answers({text: True}),
+        lambda run, text: run.graph.answers_as_json({text: text}),
+        lambda run, text: run.graph.run({text: 1}),
+        lambda run, text: run.again({text: 1}),
+        lambda run, text: run.again(forget=[text]),
+        lambda run, text: run.resume(up_to=[text]),
+        lambda run, text: make_graph(raised, outputs={"out": text}),
+        lambda run, text: make_graph(raised, edges=[(text, "raised.text")]),
+    ],
+    ids=[
+        "with_decline",
+        "with_answers",
+        "with_answers-many",
+        "answers_as_json",
+        "run",
+        "again",
+        "forget",
+        "up_to",
+        "make_graph-outputs",
+        "make_graph-edges",
+    ],
+)
+def test_a_refusal_that_names_half_an_emoji_can_be_read_and_written_as_json(refuse):
+    """JSON can't write a lone surrogate, half of an emoji's pair. A name with one is refused as any wrong name is,
+    and the problem names it by its escape."""
+    run = Graph.compile(make_graph(raised), registry_of(raised)).run({"text": "a"})
+
+    with pytest.raises(InvalidCallError) as refused:
+        refuse(run, "ida\ud83d")
+
+    (problem, *_) = refused.value.problems
+    written = problem.model_dump_json()
+    assert Problem.model_validate_json(written) == problem
+    # the escape's own backslash is written as two
+    assert r"ida\\ud83d" in written
+    assert str(refused.value) and refused.value.json()
 
 
 def test_an_external_failure_is_a_node_error_and_there_is_no_retry_flag():
