@@ -875,8 +875,10 @@ def test_a_models_class_variables_are_not_its_fields() -> None:
 
     assert compiled("city").run().outputs == {"result": "AARHUS"}
     for wrong in ("town", "type_id"):
-        (problem,) = compiled(wrong).problems
-        assert (problem.type, problem.ctx["fields"]) == ("unknown_output_field", ["city"])
+        graph = compiled(wrong)
+        assert [problem.type for problem in graph.problems] == ["unknown_output_field"]
+        (described,) = graph.describe().nodes["a"].outputs
+        assert list(described.json_schema["properties"]) == ["city"]
 
 
 def test_a_host_type_names_the_other_classes_it_takes() -> None:
@@ -1381,7 +1383,9 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
     unknown = Graph.compile(
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
-    assert unknown.problems[0].ctx["fields"] == ["value"]
+    assert unknown.problems[0].type == "unknown_output_field"
+    (described,) = unknown.describe().nodes["make"].outputs
+    assert list(described.json_schema["properties"]) == ["value"]
 
 
 @pytest.mark.parametrize(

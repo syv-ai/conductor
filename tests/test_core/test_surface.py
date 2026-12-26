@@ -241,7 +241,7 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
         assert all(value in problem.msg for value in problem.ctx.values() if isinstance(value, str))
 
 
-def test_an_edge_to_a_missing_output_says_what_the_node_has():
+def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     graph = Graph.compile(
         {
             "nodes": {
@@ -256,10 +256,10 @@ def test_an_edge_to_a_missing_output_says_what_the_node_has():
     )
 
     (found,) = graph.problems
-    assert (
-        found.type == "unknown_output"
-        and found.ctx["outputs"] == ["a.result"]
-        and "That node has a.result" in found.msg
+    assert (found.type, found.ctx, found.msg) == (
+        "unknown_output",
+        {"source": "a.reslt"},
+        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, or remove the edge.",
     )
 
 
@@ -947,13 +947,15 @@ def test_english_and_other_libraries_words_are_not_a_host_word(line):
 
 
 def test_a_problems_ctx_keeps_lists_as_lists_and_its_message_writes_them():
-    from conductor import NodeRegistry
+    @node("count", title="Count", description="For a test.")
+    def counted(text: str) -> int:
+        return len(text)
 
-    empty = Graph.compile({"nodes": {"x": {"node": "read"}}}, NodeRegistry()).problems[0]
-    assert (empty.ctx["choices"], empty.msg) == (
-        [],
-        "The registry has no node 'read'. Add it to the registry, or use one the registry has: none.",
-    )
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(counted, ("next", counted), constants={"next.text": "x"})
+    (empty,) = refused.value.problems
+    assert (empty.ctx["inputs"], empty.ctx["outputs"]) == ([], ["result"])
+    assert "(it has none)" in empty.msg and "(it has result)" in empty.msg
 
 
 def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():

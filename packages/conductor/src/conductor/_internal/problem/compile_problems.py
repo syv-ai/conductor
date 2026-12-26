@@ -268,25 +268,27 @@ def cycle(*loc: str | int) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def graph_output_not_found(*, output: str, source: str, outputs: list[str]) -> str:
+def graph_output_not_found(*, output: str, source: str) -> str:
     """A graph output names an output its node doesn't have.
 
     The problem belongs to the graph, not to a node. So its ``loc`` is empty, and ``ctx.output`` names the graph output.
     A graph output that names a node the record doesn't have is ``graph_output_names_missing_node``.
 
-    To fix it, name one of the outputs in ``ctx.outputs``.
+    To fix it, name one of the node's outputs, which ``graph.describe()`` lists, or remove the graph output.
 
     Args:
         output: The graph output's name.
         source: The output it names, as ``node.output``.
-        outputs: The outputs its node has, each as ``node.output``.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
             "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
         }, "outputs": {"result": {"node": "u", "output": "shout"}}})
     """
-    return f"The graph output '{output}' reads '{source}', but that node has no such output. It has {comma_separated(outputs)}."
+    return (
+        f"The graph output '{output}' reads '{source}', but that node has no such output. Name one of the node's "
+        "outputs, or remove the graph output."
+    )
 
 
 @COMPILE_PROBLEMS.problem
@@ -685,7 +687,6 @@ def type_mismatch_whole_table_or_list(
     got: str,
     expected: str,
     kind: Literal["table", "list"],
-    fields: list[str],
 ) -> str:
     """A whole table or list is wired into an input that takes one value.
 
@@ -700,7 +701,6 @@ def type_mismatch_whole_table_or_list(
         got: The type the source gives.
         expected: The type the input takes.
         kind: Whether the source is a table or a list.
-        fields: The fields each row or item has, so an editor can offer them. Empty if they aren't known.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -725,7 +725,6 @@ def type_mismatch_missing_column(
     expected: str,
     column: str,
     column_type: str,
-    has: list[str],
 ) -> str:
     """A table is wired into a ``Table[R]`` input, and the table lacks a column the input needs.
 
@@ -740,7 +739,6 @@ def type_mismatch_missing_column(
         expected: The type the input takes.
         column: The first column the input needs that the table doesn't have.
         column_type: That column's type.
-        has: The columns the table has.
 
     Example:
         class Invoice(TypedDict):
@@ -759,7 +757,7 @@ def type_mismatch_missing_column(
         }})
     """
     return (
-        f"'{node_id}.{input}' needs the column '{column}' ({column_type}), and '{source}' doesn't have it. It has {comma_separated(has)}. "
+        f"'{node_id}.{input}' needs the column '{column}' ({column_type}), and '{source}' doesn't have it. "
         "Add the column in a node in between, or wire a table that has it."
     )
 
@@ -1061,38 +1059,37 @@ def unknown_input(node_id: str, input: str, /) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_node(*loc: str | int, node: str, choices: list[str]) -> str:
+def unknown_node(*loc: str | int, node: str) -> str:
     """A node in the graph record names a node definition the registry doesn't have.
 
-    To fix it, use one the registry has, listed in ``ctx.choices``. Or add the missing one to the registry the graph is
-    compiled with.
+    To fix it, use one the registry has, which ``registry.describe()`` lists. Or add the missing one to the registry the
+    graph is compiled with.
 
     Args:
         loc: The node.
         node: The id of the node definition it names.
-        choices: The ids of the registry's node definitions. Empty for a registry with no nodes, which the message
-            writes as none.
 
     Example:
         problems({"nodes": {
             "m": {"node": "send-mail"}
         }})
     """
-    return f"The registry has no node '{node}'. Add it to the registry, or use one the registry has: {comma_separated(choices)}."
+    return (
+        f"The registry has no node '{node}'. Add it to the registry, or use one the registry has."
+    )
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output(*loc: str | int, source: str, outputs: list[str]) -> str:
+def unknown_output(*loc: str | int, source: str) -> str:
     """An edge's source is an output that its node doesn't have.
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
-    To fix it, wire from one of the outputs in ``ctx.outputs``.
+    To fix it, wire from one of the node's outputs, which ``graph.describe()`` lists, or remove the edge.
 
     Args:
         loc: The node the edge leads into, and the input.
         source: The edge's source, as text, like ``"a.result"``.
-        outputs: The outputs the source's node has, as text.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -1100,24 +1097,23 @@ def unknown_output(*loc: str | int, source: str, outputs: list[str]) -> str:
             "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "text"}]}}}
         }, "outputs": {"result": {"node": "b", "output": "result"}}})
     """
-    return f"'{source}' isn't an output. That node has {comma_separated(outputs)}."
+    return f"'{source}' isn't an output of its node. Wire from one of the node's outputs, or remove the edge."
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output_field(*loc: str | int, source: str, field: str, fields: list[str]) -> str:
+def unknown_output_field(*loc: str | int, source: str, field: str) -> str:
     """An edge reads one field of an output's value, and the value has no field by that name.
 
     An edge may name one field of the value an output gives, like ``node.output.field``. The fields are those the
     output's type declares. A text or a number has none.
 
-    To fix it, read one of the fields in ``ctx.fields``, or wire the whole output. In the example, ``a.result`` is a
-    text.
+    To fix it, read one of those fields, which the output's ``json_schema`` in ``graph.describe()`` names, or wire the
+    whole output. In the example, ``a.result`` is a text.
 
     Args:
         loc: The node the edge leads into, and the input.
         source: The edge's source, as text, like ``"a.result.email"``.
         field: The field the edge names.
-        fields: The fields the output's value has.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -1127,7 +1123,7 @@ def unknown_output_field(*loc: str | int, source: str, field: str, fields: list[
     """
     return (
         f"'{source}' reads the field '{field}', which that output's value doesn't have. "
-        f"Its fields are {comma_separated(fields)}. Read one of them, or wire the whole output."
+        "Read a field its type declares, or wire the whole output."
     )
 
 
@@ -1135,10 +1131,8 @@ def unknown_output_field(*loc: str | int, source: str, field: str, fields: list[
 def unknown_output_field_of_whole_table_or_list(
     *loc: str | int,
     source: str,
-    outputs: list[str],
     field: str,
     kind: Literal["table", "list"],
-    fields: list[str],
 ) -> str:
     """An edge's source names a field of a whole table or list.
 
@@ -1149,10 +1143,8 @@ def unknown_output_field_of_whole_table_or_list(
     Args:
         loc: The node the edge leads into, and the input.
         source: The edge's source, as text, like ``"a.result"``.
-        outputs: The outputs the source's node has, as text.
         field: The field the edge names.
         kind: Whether the source is a table or a list.
-        fields: The fields each row or item has, so an editor can offer them. Empty if they aren't known.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {

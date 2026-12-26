@@ -444,7 +444,7 @@ A graph record is a graph as data. A graph declares what it takes and what it re
 - An edge is a source on the input it leads into: `{"node": "a", "output": "result"}`. Add `"field": "email"` to read one field of the value that output gives.
   - Several sources of one input must come from different branches of one node (see "Several edges into one input"). A source listed twice is refused (`invalid_record`).
   - A source naming a node the graph doesn't have is `edge_names_missing_node`.
-  - A graph output naming a node the graph doesn't have is `graph_output_names_missing_node`, with `loc` `()` and `ctx` `output`, `source` and `missing`. One naming an output its node doesn't have is `graph_output_not_found`, with `loc` `()` and `ctx` `output`, `source` and `outputs`.
+  - A graph output naming a node the graph doesn't have is `graph_output_names_missing_node`, with `loc` `()` and `ctx` `output`, `source` and `missing`. One naming an output its node doesn't have is `graph_output_not_found`, with `loc` `()` and `ctx` `output` and `source`.
 - `{"constant": v}` is the input's value on every call of every run. The graph doesn't offer that input to a caller.
   - Each run made with `graph.run` or `graph.with_inputs` gets its own copy of the graph's constants and graph-input defaults, made once when the run is made (a frame by `clone()`, any other value by `copy.deepcopy`). A node must not change a value it is given, but one that changes a constant or a default, say by appending to a constant list, changes only that run's copy, never what the next run made from the graph gets. The copy has the same JSON, so it doesn't change which calls are reused. It costs in proportion to a constant's size: a frame's clone costs almost nothing, but a 10k-row `list[dict]` constant takes about 10 ms per run. A constant `copy.deepcopy` can't copy raises its `TypeError` when the run is made.
   - Nothing else is copied. A value a caller gives, a frame too, is handed to the nodes as it is. `run.again()` and `run.with_inputs` repeat the run's inputs as they now are, so a node that changes one carries that change into the next run. So does every run made from one `Run` object (`resume` twice, `with_answers`, `with_decline`), since they share one copy of the constants. An outcome reused from `previous=` ("Running again") is still the previous run's own value. It is provisional.
@@ -635,7 +635,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 **Other codes.**
 
 - `unknown_node` and `unknown_version`.
-- `unknown_input`: an entry names an input the node lacks. It doesn't list the inputs the node has, which `graph.describe()` shows, since a node with many wrong names would list them for each.
+- `unknown_input`: an entry names an input the node lacks.
 - `unknown_output`: an edge names an output that the node doesn't give. For a graph output it is `graph_output_not_found`. An edge that names a field the output's value doesn't have is `unknown_output_field`, or `unknown_output_field_of_whole_table_or_list` for a whole table or list.
 - `type_mismatch`: an edge between types that don't meet.
 - `union_members_alike_bound`: the edges bind a type variable to a union JSON writes alike, like `str | date` (see "A node for any type").
@@ -681,7 +681,7 @@ In the quick start, `lines` returns a `Series[str]`, `upper` takes one text, and
 
 - It works on one value, or on each item of a series of them.
 - A field of a value of unknown fields, such as a `dict`, is `Any`, and is read when it arrives. A value without that field fails the call as `invalid_edge_value_no_such_field` (`ctx`: `input`, `field`).
-- A name the type doesn't declare is `unknown_output_field`, which lists its fields in `ctx.fields`.
+- A name the type doesn't declare is `unknown_output_field`. The names it declares are in the output's `json_schema` in `graph.describe()`.
 
 **An outer value.** A node upstream of the series may return a value outside the loop. That value is the same on every call inside the loop: the document's name, say, on each call for one of its lines. Nothing is copied.
 
@@ -718,11 +718,11 @@ A `Table` input collects rows the same way.
 - Such a node may return the rows as a list, or as the table itself. A table returned for `Series[R]`, `R` a `TypedDict`, is read as a `Table[R]` is: its columns, each by its type, with a `None` only where the type takes one. It is kept by column. An edge that names a field (`series-split.result.email`) reads the column, and a node still receives plain `dict` rows. Each cell is a value of its field's type, as in rows returned in a list: a struct cell for a host's model is the model, and a text cell for an enum is its member, not a dict or a text. A cell is read once, when the node returns the table, and a node wired to the Series, as a `Series` or as a `Table` of the same rows, gets what that check gave. It is provisional.
 - A table returned for `Series[dict]`, `Series[dict[str, Any]]` or `Series[Any]` is read as a bare `Table`, whose rows are a `dict` each: it gives every column. A table returned for a `dict` with one type of value, such as `Series[dict[str, int]]`, is refused (`invalid_output`), since a bare table checks no cell.
 - Every field of a row type is required. A `NotRequired` field, or a `TypedDict` declared `total=False`, is refused when the node is declared (`row_field_optional`). Declare the field `X | None`. A table with a column some rows leave out is not supported.
-- A whole table or list wired to an input that takes no list is `type_mismatch_whole_table_or_list` (`kind`, `fields`). An input takes no list when every option of its type refuses `[]` as a whole, the same rule a call uses for `invalid_input_list_for_one_value`, so a list into `list[str]`, `tuple[int, ...]` or `int | list[str]` is plain `type_mismatch`, and so is a table into a list input. A field named on one is `unknown_output_field_of_whole_table_or_list`, with the same hint.
+- A whole table or list wired to an input that takes no list is `type_mismatch_whole_table_or_list` (`kind`). An input takes no list when every option of its type refuses `[]` as a whole, the same rule a call uses for `invalid_input_list_for_one_value`, so a list into `list[str]`, `tuple[int, ...]` or `int | list[str]` is plain `type_mismatch`, and so is a table into a list input. A field named on one is `unknown_output_field_of_whole_table_or_list`, with the same hint.
 
 **Which tables fit.**
 
-- A table fits a `Table[R]` input when it has every column `R` names, each of a type that fits. One it lacks is `type_mismatch_missing_column` (`column`, `column_type`, `has`).
+- A table fits a `Table[R]` input when it has every column `R` names, each of a type that fits. One it lacks is `type_mismatch_missing_column` (`column`, `column_type`).
 - A `Table[R]` input receives exactly the columns `R` names, whether the table was wired, given or collected.
 - A `Table[R]` output is cut to `R`'s columns too. A bare `Table` output keeps every column it returns.
 - A table written as the constant of a `Table` input is a list of rows. One given for it by a caller is a frame or a list of rows. `[]` is a table of no rows. Each column `R` names is read by its own type (a date from its ISO text, a host type from its own text), and other columns are left out. Rows are read strictly, as an answer's are, so `"1"` or `1.0` in an `int` column is refused. A missing column, or a cell its type refuses, is `invalid_value` as a constant and `invalid_input` when given, with `ctx.column` naming it.
@@ -1466,10 +1466,12 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 
 **How a sentence is filled.** Every kind has one wording: filled from a problem's `ctx`, its `sentence` is the `msg` of each problem it makes. Each `{key}` takes its value as Python's `str` writes it. So a whole float keeps its `.0`: `timeout`'s `{seconds}` is `30.0` for `30.0`, where a JavaScript host writes `30` (`timeout.seconds`, `run_timed_out.timeout`). There are two other cases:
 
-- a list is its items joined by `, `, or `none` when it is empty: `unknown_graph_input`'s `{inputs}` is `value, factor` for `["value", "factor"]`;
+- a list is its items joined by `, `, or `none` when it is empty: `several_edges_into_one_input`'s `{sources}` is `a.result, b.result` for `["a.result", "b.result"]`;
 - a text whose field has a full stop or a comma right after it drops the full stops it ends with, so they don't double: `invalid_input`'s `{reason}.` is `too small.` for `"too small."`.
 
 A key that may be left out has no field. A host's own sentence is filled the same way, in its own words for `, ` and `none`.
+
+**A problem says which name is wrong, never every name that is right.** The host has those: `registry.describe()` lists the nodes, `graph.describe()` a graph's inputs and nodes and each node's inputs and outputs, and an output's `json_schema` its fields or columns. A list of them would come once per wrong name, and a caller from outside may choose how many wrong names a call has. So a list in `ctx` is the fault itself, such as `several_edges_into_one_input`'s `sources`, or comes at most once however many names are wrong: `cannot_move_to_version`'s `versions` and, when a node is declared, `hook_parameter_unknown`'s `inputs`.
 
 A key that may be left out is absent when it doesn't apply, never `null`. A problem whose sentence names its node or a node's input or output has them in `ctx`, as `node_id`, `input` and `output`, so a sentence is filled from `ctx` alone. A graph input a call names is `ctx.name` (`invalid_input`, `missing_input`, `unknown_graph_input`).
 

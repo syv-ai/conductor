@@ -262,9 +262,7 @@ class NodeIdsValidator(Validator[Any, frozenset[str]]):
         if unknown:
             raise InvalidCallError(
                 [
-                    call_problems.node_not_in_graph(
-                        self._argument, node_id, node_id=node_id, nodes=list(self._nodes)
-                    )
+                    call_problems.node_not_in_graph(self._argument, node_id, node_id=node_id)
                     for node_id in unknown
                 ]
             )

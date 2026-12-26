@@ -107,7 +107,7 @@ def problem(nodes: dict[str, str], edges: list[tuple[str, str]]):
 # -- a whole table or list where one value is expected -----------------------------------------------------
 
 
-def test_a_whole_table_into_an_input_of_one_value_says_to_make_a_series_and_lists_the_fields():
+def test_a_whole_table_into_an_input_of_one_value_says_to_make_a_series():
     found = problem({"read": "contacts", "send": "send"}, [("read.result", "send.to")])
     assert (found.type, found.loc) == ("type_mismatch_whole_table_or_list", ("send", "to"))
     assert found.ctx == {
@@ -117,7 +117,6 @@ def test_a_whole_table_into_an_input_of_one_value_says_to_make_a_series_and_list
         "got": "Table[name: str, email: str]",
         "expected": "str",
         "kind": "table",
-        "fields": ["name", "email"],
     }
     assert found.msg == (
         "'read.result' is a whole table, but 'send.to' takes one str. To call 'send' once per row or item, "
@@ -126,19 +125,18 @@ def test_a_whole_table_into_an_input_of_one_value_says_to_make_a_series_and_list
 
 
 @pytest.mark.parametrize(
-    ("source", "kind", "fields"),
-    [("csv", "table", []), ("tags", "list", []), ("people", "list", ["name", "email"])],
+    ("source", "kind"),
+    [("csv", "table"), ("tags", "list"), ("people", "list")],
     ids=["a-table-of-any-columns", "a-list-of-plain-values", "a-list-of-records"],
 )
-def test_a_whole_table_or_list_into_an_input_of_one_value_says_to_make_a_series_and_lists_the_fields_it_knows(
-    source: str, kind: str, fields: list[str]
+def test_a_whole_table_or_list_into_an_input_of_one_value_says_to_make_a_series(
+    source: str, kind: str
 ):
     found = problem({source: source, "send": "send"}, [(f"{source}.result", "send.to")])
-    assert (found.type, found.loc, found.ctx["kind"], found.ctx["fields"]) == (
+    assert (found.type, found.loc, found.ctx["kind"]) == (
         "type_mismatch_whole_table_or_list",
         ("send", "to"),
         kind,
-        fields,
     )
     assert found.msg.startswith(
         f"'{source}.result' is a whole {kind}, but 'send.to' takes one str."
@@ -158,10 +156,8 @@ def test_a_field_named_on_a_whole_table_is_no_output_and_says_to_make_a_series()
     )
     assert found.ctx == {
         "source": "read.result.email",
-        "outputs": ["read.result"],
         "field": "email",
         "kind": "table",
-        "fields": ["name", "email"],
     }
     assert found.msg == (
         "'read.result.email' names a field of a whole table, and a whole table has no fields to wire. Put a node after it that returns "
@@ -171,10 +167,9 @@ def test_a_field_named_on_a_whole_table_is_no_output_and_says_to_make_a_series()
 
 def test_a_field_named_on_a_whole_list_says_to_make_a_series_too():
     found = problem({"people": "people", "send": "send"}, [("people.result.email", "send.to")])
-    assert (found.type, found.ctx["kind"], found.ctx["fields"]) == (
+    assert (found.type, found.ctx["kind"]) == (
         "unknown_output_field_of_whole_table_or_list",
         "list",
-        ["name", "email"],
     )
 
 
@@ -200,7 +195,7 @@ def test_a_field_of_a_record_of_unknown_columns_is_any_value_read_when_it_arrive
 # -- a column is missing -----------------------------------------------------------------------------------
 
 
-def test_a_table_without_a_column_the_input_names_says_which_and_what_the_table_has():
+def test_a_table_without_a_column_the_input_names_says_which():
     found = problem({"read": "contacts", "report": "report"}, [("read.result", "report.table")])
     assert (found.type, found.loc) == ("type_mismatch_missing_column", ("report", "table"))
     assert found.ctx == {
@@ -211,11 +206,10 @@ def test_a_table_without_a_column_the_input_names_says_which_and_what_the_table_
         "expected": "Table[name: str, amount: float]",
         "column": "amount",
         "column_type": "float",
-        "has": ["name", "email"],
     }
     assert (
         found.msg
-        == "'report.table' needs the column 'amount' (float), and 'read.result' doesn't have it. It has name, email. Add the column in a node in between, or wire a table that has it."
+        == "'report.table' needs the column 'amount' (float), and 'read.result' doesn't have it. Add the column in a node in between, or wire a table that has it."
     )
 
 
@@ -224,10 +218,9 @@ def test_rows_collected_without_a_column_the_table_input_names_say_the_same():
         {"read": "contacts", "records": "records", "report": "report"},
         [("read.result", "records.table"), ("records.result", "report.table")],
     )
-    assert (found.type, found.ctx["column"], found.ctx["has"], found.ctx["source"]) == (
+    assert (found.type, found.ctx["column"], found.ctx["source"]) == (
         "type_mismatch_missing_column",
         "amount",
-        ["name", "email"],
         "records.result",
     )
 

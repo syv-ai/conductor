@@ -91,9 +91,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
             InvalidCallError: See the class.
         """
         problems = [
-            call_problems.unknown_graph_input(
-                "inputs", name, name=str(name), inputs=list(self._inputs)
-            )
+            call_problems.unknown_graph_input("inputs", name, name=str(name))
             for name in given
             if name not in self._inputs
         ]

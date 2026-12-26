@@ -302,7 +302,6 @@ class Compiler:
                 compile_problems.graph_output_not_found(
                     output=name,
                     source=named,
-                    outputs=[place_text((source.node,), output) for output in node.outputs],
                 )
             )
         return ports
@@ -319,7 +318,6 @@ class Compiler:
             return compile_problems.unknown_node(
                 node_id,
                 node=node_record.node,
-                choices=sorted(definition.id for definition in self.definitions),
             )
         if node_record.version not in newest.versions:
             return compile_problems.unknown_version(
@@ -764,26 +762,21 @@ class Compiler:
         node = self.nodes.get(source.node)
         if node is None:  # not compiled, or on a cycle; a problem of its own says why
             return None
-        path, written = (source.node,), place_text((source.node,), source.output, source.field)
+        written = place_text((source.node,), source.output, source.field)
         if source.output not in node.outputs:
-            outputs = [place_text(path, output) for output in node.outputs]
-            self.problems.append(
-                compile_problems.unknown_output(node_id, name, source=written, outputs=outputs)
-            )
+            self.problems.append(compile_problems.unknown_output(node_id, name, source=written))
             return None
         port = node.outputs[source.output]
         if source.field is not None and (
-            parts := taken_apart(port.type)
+            kind := taken_apart(port.type)
         ):  # only a value with fields has fields to wire; a table or list must be taken apart first
             self.problems.append(
                 compile_problems.unknown_output_field_of_whole_table_or_list(
                     node_id,
                     name,
                     source=written,
-                    outputs=[place_text(path, output) for output in node.outputs],
                     field=source.field,
-                    kind=parts[0],
-                    fields=parts[1],
+                    kind=kind,
                 )
             )
             return None
@@ -796,7 +789,6 @@ class Compiler:
                     name,
                     source=written,
                     field=source.field,
-                    fields=list(port.type.fields),
                 )
             )
             return None

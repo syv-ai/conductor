@@ -742,9 +742,9 @@ except InvalidCallError as error:
     for p in error.problems:
         print(repr(p))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True True
 2 problem(s):
-  inputs.m — unknown_graph_input: The graph has no input 'm'. Its inputs are n.
+  inputs.m — unknown_graph_input: The graph has no input 'm'. Use the name of one of its inputs, or remove 'm' from the call.
   inputs.n — invalid_input: The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.
-Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Its inputs are n.", ctx={'name': 'm', 'inputs': ['n']})
+Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use the name of one of its inputs, or remove 'm' from the call.", ctx={'name': 'm'})
 Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'name': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", code="unreadable", ctx={"pages": 0})

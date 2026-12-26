@@ -634,25 +634,24 @@ def missing_input(*loc: str | int, name: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def node_not_in_graph(*loc: str | int, node_id: str, nodes: list[str]) -> str:
+def node_not_in_graph(*loc: str | int, node_id: str) -> str:
     """A call names a node the graph doesn't have.
 
     That is an id in ``forget=`` or ``up_to=``, the node ``registry.upgrade`` moves, or the node of a place given to
     ``make_graph``. A node inside a subgraph isn't one of the graph's own. Its subgraph node is, so ``"loud"`` is
     taken and ``"loud/shout"`` isn't.
 
-    To fix it, name one of the nodes in ``ctx.nodes``.
+    To fix it, name one of the graph's nodes, which ``graph.describe()`` lists, or leave the id out.
 
     Args:
         loc: ``"forget"`` or ``"up_to"`` and the id, for an id given in one of them. Otherwise the id alone.
         node_id: The id given.
-        nodes: The ids of the graph's nodes.
 
     Example:
         done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
-    return f"'{node_id}' isn't a node of this graph. Its nodes are {comma_separated(nodes)}."
+    return f"'{node_id}' isn't a node of this graph. Use the id of one of its nodes."
 
 
 @CALL_PROBLEMS.problem
@@ -901,20 +900,19 @@ def invalid_place(*loc: str | int, text: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def unknown_graph_input(*loc: str | int, name: str, inputs: list[str]) -> str:
+def unknown_graph_input(*loc: str | int, name: str) -> str:
     """A call gives a value under a name that isn't a graph input.
 
-    To fix it, use one of the names in ``ctx.inputs``.
+    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or remove the name from the call.
 
     Args:
         loc: ``"inputs"`` and the name.
         name: The name the value was given under.
-        inputs: The names of the graph inputs.
 
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
     """
-    return f"The graph has no input '{name}'. Its inputs are {comma_separated(inputs)}."
+    return f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}' from the call."
 
 
 @CALL_PROBLEMS.problem
