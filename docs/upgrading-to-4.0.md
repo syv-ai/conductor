@@ -84,7 +84,7 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `run_router(worker, ..., start=False)`, and `start=False` on a call | `Worker(..., hold_runs=True)` | `start=` |
 | `worker.resume(run_id, start=True)`, to start a run that failed though you hold runs | `worker.resume(run_id)`, then `worker.admit(run_id)`, for a run that ended early. If the process dies between the two, the run stays held until you admit it | `start=` |
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
-| `run_not_resumable` caught from a `resume` of a run that waits or is complete | Take the run it returns | `run_not_resumable` |
+| `run_not_resumable` caught from a `resume` | Take the run it returns, and read its `status` if you need to know that it was cancelled or declined | `run_not_resumable` |
 
 **Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
 
@@ -121,9 +121,9 @@ async def answer(
             return await worker.resume(run_id, allows=allows)
 ```
 
-A cancel and a decline go the same way, but a write with an `event` has ended the run. Then don't call `resume`. After one with no `event`, a `resume` tells the worker that holds the run at once. If it raises `run_not_resumable`, a worker heard the cancel or the decline before your `resume` did: your write worked. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+A cancel and a decline go the same way. But when `writes.cancel` returns `None`, the run had ended already, so don't call `resume`: it would go on with a run that failed. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
 
-**`resume` gives a run that waits or is complete as it is.** So the `resume` after your commit is no error when another worker took the run in between. Only a run that is `cancelled` or `declined` is still `run_not_resumable`. With `max_items`, a run that is running, waits or is complete refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running`.
+**`resume` gives a run that waits, or is complete, cancelled or declined, as it is.** So the `resume` after your commit has nothing to catch, whether another worker took the run in between or your own write ended it. A cancelled or declined run is still final: `resume` calls nothing and writes nothing. With `max_items`, any run that didn't end early refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running` and `run_not_resumable`.
 
 **`hold_runs=True` holds every run that would start, whichever way it comes.** `run_router(..., start=False)` held only what came over its routes: a run that your own code started or answered through the worker went on at once. Now that run is held too, and `resume` leaves it so. Where your own code should start a run at once, let it go in the same transaction as your write, with `worker.writes.admit(row)`, then commit, then call `worker.resume`. [Starting a run at once](serving-runs.md#starting-a-run-at-once) has the code. Two things go wrong otherwise:
 
@@ -140,8 +140,8 @@ Give every worker on one store the same value. Rows that 3.0 stored held stay he
 |---|---|
 | `POST /runs/{id}/answers` with `{"approve~3fa2c0d1": true}` | `{"answers": {"approve~3fa2c0d1": true}}` |
 | `POST /runs/{id}/again` with `{"text": "b"}` | `{"inputs": {"text": "b"}}`, and `"forget": ["fetch"]` beside it if you like |
-| `POST /runs/{id}/resume` of a run that waits or is complete: a 409 | a 202, with the run as it is |
-| `POST /runs/{id}/resume` with `max_items`, of a run that waits or is complete: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
+| `POST /runs/{id}/resume` of a run that waits, or is complete, cancelled or declined: a 409 | a 202, with the run as it is |
+| `POST /runs/{id}/resume` with `max_items`, of such a run: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
 
 4.0 answers a bare body with a 422 and writes nothing, so the person can answer again.
 
@@ -206,14 +206,14 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `invalid_decline_reason`, from `run.with_decline`, at the call that waits | `invalid_argument`, at `("reason",)` | `argument` is `reason`, `function` is `run.with_decline`, `decline` from a worker or `worker.writes`, and `reason` is the first error's message. `waiting_id` and `errors` are the same |
 | `invalid_argument`, of a waiting id that isn't text, from `decline` of a worker or of `worker.writes`, at `("waiting",)`, or `("declines",)` while the run is running | `invalid_argument`, reworded, at `("waiting_id",)` | `argument` is `waiting_id`, and `function` is `decline`, where it was `run.with_decline` or `Run.declines_as_json` |
 | `invalid_argument`, of any other argument | `invalid_argument`, reworded, since text JSON can't write is of the right type | the same: no `waiting_id` |
-| `run_not_resumable`, of a run that is `cancelled` or `declined` (`conductor-providers`) | `run_not_resumable`, reworded, a 409 | the same |
-| `run_not_resumable`, of a run that is `waiting` or `complete`, given a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
+| `run_not_resumable`, of a resume with no `max_items` (`conductor-providers`) | none: the run as it is, a 202 | none |
+| `run_not_resumable`, of a resume with a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
 | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
 | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
 | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
 - **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names the codes you have no sentence for.
-- **Three are gone:** `ask_not_declared_in_source`, `invalid_decline_reason` and `new_item_limit_while_running`.
+- **Four are gone:** `ask_not_declared_in_source`, `invalid_decline_reason`, `new_item_limit_while_running` and `run_not_resumable`.
 - **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. Search your sentences for the keys in the last column, and write those sentences without them.
 - **`several_edges_into_one_input` is unchanged**, but [more graphs](#graphs) have it.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.

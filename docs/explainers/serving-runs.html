@@ -1213,8 +1213,7 @@ app.include_router(run_router(Worker(DictStore(), nodes_for=lambda m: registry),
         json={"waiting_id": v["waiting"][0]["id"], "reason": "Over budget"})
     print("POST declines", r.status_code, r.json()["status"])
     r = await c.post(f"/runs/{run_id}/resume")
-    print("POST resume (declined run)", r.status_code,
-        [(p["type"], p["ctx"]) for p in r.json()["detail"]])
+    print("POST resume (declined run)", r.status_code, r.json()["status"])
     v = (await c.get(f"/runs/{run_id}")).json()
     print("GET after the decline", v["status"], v["cause"]["type"],
         v["cause"]["ctx"], "waiting:", v["waiting"])
@@ -1223,7 +1222,7 @@ app.include_router(run_router(Worker(DictStore(), nodes_for=lambda m: registry),
         for line in r.text.splitlines() if line.startswith("data:")])</pre>
   </div>
   <div class="sample dense">
-      <p class="muted"><code>drive()</code> hands the waiting run to <code>refusals()</code>, which calls each route a way it refuses, then declines the run and reads its events. The last lines read the responses each route declares in the app's OpenAPI schema.</p>
+      <p class="muted"><code>drive()</code> hands the waiting run to <code>refusals()</code>, which calls each route a way it refuses, then declines the run, resumes it, which gives it as it is, and reads its events. The last lines read the responses each route declares in the app's OpenAPI schema.</p>
       <pre data-lang="py">asyncio.run(drive())
 paths = app.openapi()["paths"]
 print("responses of /runs/{run_id}",
@@ -1268,13 +1267,13 @@ POST resume, new limit 409 [('new_item_limit_not_taken', {'status': 'waiting'})]
 POST answers, wrong type 422 [('invalid_answer', {'waiting_id': 'approve~60a01e27', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]})]
 POST declines, stale id 422 [('answer_stale', {'waiting_id': 'approve~00000000', 'current': 'approve~60a01e27'})]
 POST declines 202 declined
-POST resume (declined run) 409 [('run_not_resumable', {'status': 'declined'})]
+POST resume (declined run) 202 declined
 GET after the decline declined answer_declined {'reason': 'Over budget'} waiting: []
 event types: ['run_start', 'node_start', 'node_waiting', 'run_end', 'run_end']
 responses of /runs/{run_id} ['200', '404', '422']
 responses of /runs/{run_id}/resume ['202', '404', '409', '422']
-SERVING_PROBLEMS: ['no_such_run', 'run_not_resumable', 'new_item_limit_not_taken', 'raised_outside_a_node']
-STATUS: {'no_such_run': 404, 'run_not_resumable': 409, 'new_item_limit_not_taken': 409}</pre>
+SERVING_PROBLEMS: ['no_such_run', 'new_item_limit_not_taken', 'raised_outside_a_node']
+STATUS: {'no_such_run': 404, 'new_item_limit_not_taken': 409}</pre>
     </div>
   </div>
 </section>
