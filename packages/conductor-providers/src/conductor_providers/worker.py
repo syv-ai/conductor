@@ -387,7 +387,7 @@ class Worker(Generic[M, X]):
             inputs: The inputs to change, by name; the rest stay as the run had them.
             metadata: The new run's metadata, stored with it; the run is loaded on its nodes.
             forget: The ids of the nodes to call again though nothing they receive changed, as ``run.again`` takes
-                them.
+                them. A node inside a subgraph is named by its path, ``"round/notes"``.
             allows: The request's run filter.
 
         Returns:

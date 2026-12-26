@@ -111,7 +111,7 @@ class GraphDescription(ConductorModel):
     """A compiled graph as an editor draws it.
 
     Attributes:
-        nodes: Every node of the graph record, by id.
+        nodes: Every node of the graph record, by id, in the order they run in, as ``run.progress.nodes`` has them.
         inputs: The graph inputs, by name. Each is the port a caller gives a value for. Its ``default`` is the
             record's default, as JSON, and it's ``required`` when the record gives none.
         outputs: The graph outputs, by name, in the order of ``graph.outputs``. Each is the port a complete run gives.

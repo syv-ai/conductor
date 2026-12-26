@@ -326,7 +326,23 @@ So give a subgraph a first node with a precise input type.
 
 ## Finding what happened inside
 
-`run.results` and `graph.describe()` show a subgraph as one node. Its outputs in `run.results` are its graph's outputs, each what the inner node behind it returned.
+`graph.describe()` shows a subgraph as one node. In `run.results` its outputs are its graph's outputs, each what the inner node behind it returned. The inner nodes are there too, by their path, and `forget=` takes the same path to call one of them again:
+
+```python
+graph = Graph.compile(make_graph(split, shout, join), registry)
+run = graph.run({"text": "hi there"})
+print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
+print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
+print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
+
+again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+```
+
+`run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
+
+- An event's `loc` is the path in parts, so `"/".join(event.loc)` is its key in `run.results`. A `node_complete` has no values, so read them from a checkpoint's `event.run.results`.
+- To find which node a path names, such as to put a price on each step, follow the record: `registry["shout"].graph.nodes["upper"].node` is `"upper"`.
+- A served run shows only the graph's outputs. [`worker.load`](serving-runs.md#your-own-routes) gives the `Run`, with its `results`.
 
 Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 

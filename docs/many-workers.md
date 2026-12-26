@@ -42,7 +42,7 @@ No 2.x process may share a table with a later one, so stop them all first: [Upgr
 
 A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](serving-runs.md#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
-To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. The worker never gives back a run's inputs, so keep each run's inputs yourself to move it:
+To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. `worker.load` gives the old run, whose `inputs` are the ones the caller gave. They leave out each input whose value is the graph's default, so there the new run gets the edited graph's default. If the edit made such an input required, `create` refuses the move as `missing_input` and the old run goes on waiting: give the input yourself, as `{**old.inputs, "mark": old.graph.inputs["mark"].default}` for the value it had.
 
 ```python
 from collections.abc import Callable
@@ -56,11 +56,11 @@ worker = Worker(SqliteRunStore("runs.db"), nodes_for=lambda metadata: NodeRegist
 async def move_run(
     old_id: str,
     edited: GraphRecord,
-    inputs: dict[str, object],  # yours: the inputs you kept when the old run started
     metadata: dict[str, str],
     allows: Callable[[dict[str, str]], bool],
 ) -> str:
-    moved = await worker.create(edited, inputs, metadata, previous=old_id, allows=allows)
+    old = await worker.load(old_id, allows=allows)
+    moved = await worker.create(edited, old.inputs, metadata, previous=old_id, allows=allows)
     await worker.cancel(old_id, allows=allows, reason="Moved to the edited graph")
     return moved.id  # yours: point the old run's links here
 ```

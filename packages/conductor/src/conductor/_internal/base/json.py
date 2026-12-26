@@ -351,7 +351,8 @@ def _parts_in(value: Any) -> Iterator[Any] | None:
     if isinstance(value, (list, tuple)):
         return iter(value)
     if isinstance(value, BaseModel):
-        return (field for _, field in value)
+        # pydantic's own way through the fields: a host's RootModel may go through its items instead
+        return (field for _, field in BaseModel.__iter__(value))
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return (getattr(value, field.name) for field in dataclasses.fields(value))
     return None

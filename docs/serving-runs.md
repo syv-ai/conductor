@@ -203,7 +203,7 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer or decline is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](runs-in-your-database.md#starting-runs-when-you-choose). So is one that waits, or that is `complete`, `cancelled` or `declined`. `{"max_items": n}` gives a run that ended early a new item limit, and `{"max_items": null}` removes the limit; any other run refuses both. Left out, the run keeps the limit it has. |
-| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names. |
+| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names, one inside a subgraph as `"round/notes"`. |
 | `POST /runs/{id}/cancel` | Ends the run `cancelled`, for good. `{"reason": ...}` says why. See [Cancelling a run](#cancelling-a-run). |
 
 Each body with keys is read strictly: a key it doesn't have, or a value of another type, is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
@@ -351,12 +351,12 @@ async def print_events(run_id: str) -> None:
         print(number, body)
 ```
 
-A view has the graph's outputs, and only once the run is complete. To see what each node gave, also in a run that waits or failed, load the run itself. It is a `Run`, compiled on the nodes of its metadata, and as of the last checkpoint while a worker resumes it:
+A view has the graph's outputs, and only once the run is complete. To see what each node gave, one [inside a subgraph](subgraphs.md#finding-what-happened-inside) too, also in a run that waits or failed, load the run itself. It is a `Run`, compiled on the nodes of its metadata, and as of the last checkpoint while a worker resumes it:
 
 ```python
 async def steps(run_id: str) -> dict[str, dict[str, object]]:
     run = await worker.load(run_id, allows=lambda metadata: True)
-    return run.results  # by node id, then by output name
+    return run.results  # by node id, or a path such as "round/notes", then by output name
 ```
 
 It reads the whole run, which can be megabytes, so use `worker.read` for a run's status, what waits in it and its outputs. What you load is a copy: `run.resume()` on it calls nodes and stores nothing.

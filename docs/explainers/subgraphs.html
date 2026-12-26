@@ -651,7 +651,7 @@ print({n: d.per_item_of for n, d in inner.describe().nodes.items()})
 d = graph.describe().nodes["loud"]
 print([i.port.name for i in d.inputs], [o.name for o in d.outputs], d.per_item_of)</pre>
 <pre class="out">&lt;Graph of 2 nodes, runnable&gt; ['line'] ['result']
-{'shout': None, 'strip': None}
+{'strip': None, 'shout': None}
 ['line'] ['result'] lines.result</pre>
 </div>
 </div>
