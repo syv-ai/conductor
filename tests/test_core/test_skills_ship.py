@@ -28,11 +28,7 @@ SKILL_NAMES = ["conductor-add-node", "conductor-create-graph"]
 
 def skill_files() -> dict[str, bytes]:
     """Returns the content of each file of the skills in the checkout, by its path in the installed package."""
-    return {
-        path.relative_to(SOURCE).as_posix(): path.read_bytes()
-        for path in SKILLS.rglob("*")
-        if path.is_file()
-    }
+    return {path.relative_to(SOURCE).as_posix(): path.read_bytes() for path in SKILLS.rglob("*.md")}
 
 
 def build(package: str, directory: Path) -> None:

@@ -18,7 +18,7 @@ Conductor needs only pydantic, polars and typing-extensions. It has no web frame
 uv add syv-conductor
 ```
 
-If you work with a coding agent, `uvx library-skills` links conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code). It is enough that the project lists one of conductor's three packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph (provisional).
+If you work with a coding agent, `uvx library-skills` offers to link conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code, and `--all --yes` to link every skill it finds without being asked). It is enough that the project lists one of conductor's three packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph (provisional).
 
 ## A first graph
 

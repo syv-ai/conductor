@@ -145,7 +145,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 
 | Mistake | Fix |
 |---|---|
-| `try` around `Graph.compile` | it never raises for a bad graph. Read `is_runnable` and `problems` |
+| `try` around `Graph.compile` | it raises only for what isn't a graph record: text that isn't JSON, or a wrong shape (`InvalidCallError`, `invalid_record`). Catch that where the record comes from outside. Every other fault is in `problems`; read `is_runnable` |
 | Rebuilding the record to change a value per run | pass it with `graph.run(inputs)`, or use a graph input with a `default` the caller may change |
 | A loop node, or a `for` around `run` | wire a `Series` output to the node. The engine runs it once per item |
 | A table wired to an input of one value (`type_mismatch_whole_table_or_list`) | put a node between them that returns the table's rows as a `Series`, such as `series-split`, and wire its result or one field of it. To join two tables on a key, wire both whole into one node |
