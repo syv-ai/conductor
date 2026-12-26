@@ -3,8 +3,10 @@
 Some runs outlive a request. A node might ask a person to approve something, and the answer comes the next day. Or the server restarts halfway through a long run. For that, `syv-conductor-providers` gives you a FastAPI router that keeps runs in your database. You can start a run, follow its events, answer its questions, resume it and cancel it, with one server process or ten.
 
 ```bash
-uv add syv-conductor-providers
+uv add "syv-conductor-providers[fastapi]"
 ```
+
+`conductor_providers` has the worker and the store, and `conductor_providers.fastapi` the routes. Only the routes need FastAPI: leave out `[fastapi]` if you call the worker from another framework, or from none.
 
 The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
 
@@ -31,7 +33,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from conductor_providers.fastapi import RunChanges, StoredRun
+from conductor_providers import RunChanges, StoredRun
 
 #: A StoredRun's ten columns, by name, so a table may have columns of yours beside them
 COLUMNS = ", ".join(field.name for field in dataclasses.fields(StoredRun))
@@ -117,7 +119,7 @@ Test your store with one line, on an empty database of the test's own. `check_ru
 ```python
 from pathlib import Path
 
-from conductor_providers.fastapi.testing import check_run_store
+from conductor_providers.testing import check_run_store
 
 
 async def test_run_store(tmp_path: Path) -> None:
@@ -136,7 +138,7 @@ Here the store notes when each question started waiting, so you can hold a quest
 import json
 import time
 
-from conductor_providers.fastapi import RunOutcome
+from conductor_providers import RunOutcome
 
 
 class WaitingSinceStore(SqliteRunStore):
@@ -178,7 +180,8 @@ from threading import Event
 from typing import Annotated
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import Worker, run_router
+from conductor_providers import Worker
+from conductor_providers.fastapi import run_router
 from fastapi import Depends, FastAPI
 
 
@@ -300,14 +303,14 @@ Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "
 
 The worker's own codes are in `SERVING_PROBLEMS`:
 
-<!-- problems: conductor_providers.fastapi.SERVING_PROBLEMS -->
+<!-- problems: conductor_providers.SERVING_PROBLEMS -->
 
 If you show people your own text for each code, one test keeps your translations complete when a code is added:
 
 ```python
 import conductor_nodes
 from conductor import PROBLEMS
-from conductor_providers.fastapi import SERVING_PROBLEMS
+from conductor_providers import SERVING_PROBLEMS
 
 
 def test_every_code_is_translated(translations: dict[str, str]) -> None:
@@ -369,7 +372,7 @@ To see it in your logs, add `run_id_filter` to your log handler. Every record th
 ```python
 import logging
 
-from conductor_providers.fastapi import run_id_filter
+from conductor_providers import run_id_filter
 
 handler = logging.StreamHandler()
 handler.addFilter(run_id_filter)
@@ -429,7 +432,8 @@ The router is a thin layer over the `Worker`, and you can call the worker from r
 
 ```python
 from conductor import GraphRecord
-from conductor_providers.fastapi import RefusalRoute, RunView
+from conductor_providers import RunView
+from conductor_providers.fastapi import RefusalRoute
 from fastapi import APIRouter, Body, HTTPException
 
 saved_graphs: dict[str, GraphRecord] = {}  # yours: the graphs you offer
@@ -467,10 +471,10 @@ async def print_events(run_id: str) -> None:
 
 Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to start or resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
 
-A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Write the run with `worker.writes` and your store, then call `resume_here(worker, run_id)` from `conductor_providers.fastapi.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
+A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Write the run with `worker.writes` and your store, then call `resume_here(worker, run_id)` from `conductor_providers.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
 
 ```python
-from conductor_providers.fastapi.testing import resume_here
+from conductor_providers.testing import resume_here
 
 
 async def approve_in_a_test(store: SqliteRunStore, graph: GraphRecord, inputs: dict[str, object]) -> RunView:
@@ -521,7 +525,7 @@ A call the row refuses raises `InvalidCallError`, as the worker's own method doe
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
 
 ```python
-from conductor_providers.fastapi import RunWrite
+from conductor_providers import RunWrite
 
 
 def read_run(connection: sqlite3.Connection, run_id: str) -> StoredRun | None:
@@ -601,7 +605,7 @@ Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your tr
 Test your applier once, as you test your store. `check_run_writes` takes the store over the same table and a function that applies one write in a transaction of its own. A sync one is fine:
 
 ```python
-from conductor_providers.fastapi.testing import check_run_writes
+from conductor_providers.testing import check_run_writes
 
 
 async def test_run_writes(tmp_path: Path) -> None:
@@ -730,7 +734,7 @@ A run that ended early has no such write. `worker.resume` holds it, and `worker.
 `RunView.of_row(row)` is the run's view, made from a row you read, with no I/O: what `worker.read` and every route answer with, its `cause`, `progress` and `admitted` included. So a sync route of yours says why a run failed, or whether it waits to be admitted, from your own table:
 
 ```python
-from conductor_providers.fastapi import RunView
+from conductor_providers import RunView
 
 
 def read_ticket(path: str, run_id: str) -> RunView:

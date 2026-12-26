@@ -32,14 +32,17 @@ from conductor_providers.fastapi.bodies import (
     StartRun,
     declared,
 )
-from conductor_providers.fastapi.problems import (
-    STATUS,
-    new_item_limit_not_taken,
-    no_such_run,
-)
-from conductor_providers.fastapi.state import RunView
-from conductor_providers.fastapi.store import M
-from conductor_providers.fastapi.worker import Worker, X
+from conductor_providers.problems import new_item_limit_not_taken, no_such_run
+from conductor_providers.state import RunView
+from conductor_providers.store import M
+from conductor_providers.worker import Worker, X
+
+#: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
+#: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
+STATUS: dict[str, int] = {
+    no_such_run.code: 404,
+    new_item_limit_not_taken.code: 409,
+}
 
 #: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
 #: a client reads every refusal one way.

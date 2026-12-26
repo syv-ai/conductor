@@ -34,18 +34,18 @@ from pydantic import TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
-from conductor_providers.fastapi.held_run import (
+from conductor_providers.held_run import (
     HeldRun,
     ResumeSettings,
     refuse_a_context_without_a_run_id,
 )
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import (
+from conductor_providers.log import log
+from conductor_providers.problems import (
     new_item_limit_not_taken,
     no_such_run,
 )
-from conductor_providers.fastapi.state import RunState, RunView
-from conductor_providers.fastapi.store import (
+from conductor_providers.state import RunState, RunView
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     GuardedStore,
@@ -57,7 +57,7 @@ from conductor_providers.fastapi.store import (
     StoreFailedError,
     new_run_id,
 )
-from conductor_providers.fastapi.writes import HostWrites, new_run
+from conductor_providers.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
 X = TypeVar("X", default=None)

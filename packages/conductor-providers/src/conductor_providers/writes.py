@@ -31,9 +31,9 @@ from conductor import (
 )
 from pydantic import TypeAdapter
 
-from conductor_providers.fastapi.held_run import ResumeSettings
-from conductor_providers.fastapi.state import RunState, outcome_of
-from conductor_providers.fastapi.store import (
+from conductor_providers.held_run import ResumeSettings
+from conductor_providers.state import RunState, outcome_of
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     M,

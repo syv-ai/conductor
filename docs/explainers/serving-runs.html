@@ -479,7 +479,7 @@ body { margin: 0; }
     <p class="lede">Some runs outlive a request. A node asks a person to approve something and the answer comes tomorrow, or the server is deployed halfway through a long run. <code>syv-conductor-providers</code> keeps such runs in your database and serves them over HTTP, from one server process or ten.</p>
   </div>
   <div>
-    <p class="muted">It is a separate package, imported as <code>conductor_providers</code>. Everything in it is under <code>conductor_providers.fastapi</code>. You write a store, build a <code>Worker</code> on it, and mount <code>run_router</code> in front of the worker.</p>
+    <p class="muted">It is a separate package, imported as <code>conductor_providers</code>. You build a <code>Worker</code> on a store, and mount <code>run_router</code>, from <code>conductor_providers.fastapi</code>, in front of the worker.</p>
     <div class="links">
       <a href="overview.html">The overview</a>
       <a href="asking-a-person.html">Asking a person</a>
@@ -491,7 +491,7 @@ body { margin: 0; }
     <p><span class="lvl pub">Public</span>what you import, write or read back</p>
     <p><span class="lvl int">Internal</span>how conductor does it inside; you never import it, and it can change in any release</p>
   </div>
-  <p class="small" style="max-width:var(--col)">Public here is the <code>__all__</code> of <code>conductor_providers.fastapi</code>, <code>check_run_store</code>, and the routes with their bodies.</p>
+  <p class="small" style="max-width:var(--col)">Public here is the <code>__all__</code> of <code>conductor_providers</code>, of its <code>testing</code> and of its <code>fastapi</code>, and the routes with their bodies.</p>
   </div>
   </div>
   <div class="idea">
@@ -547,7 +547,7 @@ body { margin: 0; }
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="s-arrowhead"/></marker>
         </defs>
         <text class="s-title" x="20" y="24">your app</text>
-        <text class="s-title" x="200" y="24">conductor_providers.fastapi</text>
+        <text class="s-title" x="200" y="24">conductor_providers</text>
         <text class="s-title" x="740" y="24">yours</text>
 
         <rect class="s-host" x="20" y="44" width="140" height="64" rx="10"/>
@@ -556,7 +556,7 @@ body { margin: 0; }
 
         <rect class="s-ours" x="200" y="44" width="200" height="64" rx="10"/>
         <text class="s-label" x="300" y="70" text-anchor="middle">run_router</text>
-        <text class="s-sub" x="300" y="89" text-anchor="middle">router.py, bodies.py</text>
+        <text class="s-sub" x="300" y="89" text-anchor="middle">fastapi/router.py, bodies.py</text>
 
         <rect class="s-ours" x="200" y="150" width="200" height="64" rx="10"/>
         <text class="s-label" x="300" y="176" text-anchor="middle">Worker</text>
@@ -639,8 +639,8 @@ import asyncio
 import dataclasses
 import json
 
-from conductor_providers.fastapi import RunChanges, StoredRun
-from conductor_providers.fastapi.testing import check_run_store
+from conductor_providers import RunChanges, StoredRun
+from conductor_providers.testing import check_run_store
 </script>
       <pre data-lang="py" class="in-columns" data-break="    async def expired">class DictStore:
     def __init__(self, log=None):
@@ -711,7 +711,7 @@ ForgetsTheRev: update: wrote at rev 2 while the run was at rev 3; write only whi
       <p class="label">one_run.py</p>
       <script type="text/x-python">
 from conductor import Ask, Graph, InvalidCallError, NodeRegistry, make_graph
-from conductor_providers.fastapi import Worker
+from conductor_providers import Worker
 
 
 def dumps(value):
@@ -1149,8 +1149,9 @@ run_start events: 2  run_end events: 1</pre>
 import httpx
 from fastapi import FastAPI, Header
 
-from conductor_providers.fastapi import SERVING_PROBLEMS, run_router
-from conductor_providers.fastapi.problems import STATUS
+from conductor_providers import SERVING_PROBLEMS
+from conductor_providers.fastapi import run_router
+from conductor_providers.fastapi.router import STATUS
 </script>
       <pre data-lang="py">def run_metadata(x_user: str = Header("anna")) -> dict[str, str]:
     return {"user": x_user}
@@ -1350,7 +1351,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
   <div class="section-head">
     <p class="eyebrow">Where to go next</p>
     <h2 id="next-h">Read the package in this order</h2>
-    <p class="muted">Read <code>store.py</code> and <code>state.py</code> first, then <code>worker.py</code> and <code>held_run.py</code>, then <code>router.py</code> and <code>bodies.py</code>, with <code>problems.py</code> and <code>testing.py</code> beside them. They are in <code>packages/conductor-providers/src/conductor_providers/fastapi/</code>. <code>docs/serving-runs.md</code> is the guide, and the suite runs its code as written.</p>
+    <p class="muted">Read <code>store.py</code> and <code>state.py</code> first, then <code>worker.py</code> and <code>held_run.py</code>, then <code>fastapi/router.py</code> and <code>fastapi/bodies.py</code>, with <code>problems.py</code> and <code>testing.py</code> beside them. They are in <code>packages/conductor-providers/src/conductor_providers/</code>. <code>docs/serving-runs.md</code> is the guide, and the suite runs its code as written.</p>
     <div class="links">
       <a href="overview.html">Back to the overview</a>
     </div>

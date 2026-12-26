@@ -21,8 +21,8 @@ from uuid import UUID
 import pytest
 from conductor import GraphRecord, NodeRegistry
 from conductor.events import Event
-from conductor_providers.fastapi import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
-from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
+from conductor_providers import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
+from conductor_providers.testing import check_run_store, check_run_writes, resume_here
 from pydantic import BaseModel, Field, TypeAdapter
 from pytest import MonkeyPatch
 

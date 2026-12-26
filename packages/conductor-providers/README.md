@@ -1,10 +1,12 @@
 # syv-conductor-providers
 
-Serve [conductor](https://github.com/syv-ai/conductor) runs over HTTP with FastAPI. Start a run, follow it, answer its questions, resume it or cancel it, on as many server processes as you like.
+Keep [conductor](https://github.com/syv-ai/conductor) runs in your database, and serve them over HTTP with FastAPI. Start a run, follow it, answer its questions, resume it or cancel it, on as many server processes as you like.
 
 ```bash
-uv add syv-conductor-providers
+uv add "syv-conductor-providers[fastapi]"
 ```
+
+`conductor_providers` has the worker, the store and the views. It needs no web framework: leave out `[fastapi]` if you serve runs another way. `conductor_providers.fastapi` has the routes.
 
 You write a small store over your database, then mount the router:
 
@@ -12,7 +14,8 @@ You write a small store over your database, then mount the router:
 from collections.abc import Callable
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import RunStore, Worker, run_router
+from conductor_providers import RunStore, Worker
+from conductor_providers.fastapi import run_router
 from fastapi import FastAPI
 
 

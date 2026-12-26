@@ -40,12 +40,12 @@ from conductor.events import RunEnd
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import raised_outside_a_node
+from conductor_providers.log import log
+from conductor_providers.problems import raised_outside_a_node
 
 if TYPE_CHECKING:
     # the row's module reads this one's types, so the row is named here for the type checker alone
-    from conductor_providers.fastapi.store import StoredRun
+    from conductor_providers.store import StoredRun
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]

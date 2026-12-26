@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 from conductor import Ask, GraphRecord, InvalidCallError, NodeRegistry, make_graph
-from conductor_providers.fastapi import (
+from conductor_providers import (
     RunChanges,
     RunOutcome,
     RunView,
@@ -33,9 +33,9 @@ from conductor_providers.fastapi import (
     StoredRun,
     StoreFailedError,
     Worker,
-    run_router,
 )
-from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
+from conductor_providers.fastapi import run_router
+from conductor_providers.testing import check_run_store, check_run_writes, resume_here
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pytest import LogCaptureFixture, MonkeyPatch

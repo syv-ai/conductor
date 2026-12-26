@@ -105,7 +105,7 @@ from conductor import (
 )
 from conductor.events import RunEnd
 from conductor.testing import check_registry
-from conductor_providers.fastapi import Worker
+from conductor_providers import Worker
 
 registry = NodeRegistry()
 answers = [True, False]

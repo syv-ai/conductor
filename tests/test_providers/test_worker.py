@@ -41,7 +41,7 @@ from conductor import (
     make_graph,
 )
 from conductor.events import EventOf, NodeEmitted
-from conductor_providers.fastapi import (
+from conductor_providers import (
     RunChanges,
     RunOutcome,
     RunView,
@@ -4282,7 +4282,7 @@ async def test_a_sweep_that_raises_is_logged_and_the_next_one_takes_the_run(
     logged = [
         record.exc_info is not None
         for record in caplog.records
-        if record.name == "conductor_providers.fastapi"
+        if record.name == "conductor_providers"
     ]
     assert logged and all(logged)
 
@@ -4332,7 +4332,7 @@ async def test_a_renewal_that_raises_is_logged_and_the_next_one_renews_the_lease
     logged = [
         record.exc_info is not None
         for record in caplog.records
-        if record.name == "conductor_providers.fastapi"
+        if record.name == "conductor_providers"
     ]
     assert logged and all(logged)
 
@@ -5511,7 +5511,7 @@ async def test_a_handler_with_the_run_id_filter_gets_the_run_id_on_conductors_an
 
     by_logger = {(record.name, getattr(record, "run_id", "missing")) for record in caplog.records}
     assert ("conductor", broken) in by_logger
-    assert ("conductor_providers.fastapi", raised) in by_logger
+    assert ("conductor_providers", raised) in by_logger
     assert ("my_nodes", None) in by_logger
     assert logging.getLogger("conductor").filters == []
-    assert logging.getLogger("conductor_providers.fastapi").filters == []
+    assert logging.getLogger("conductor_providers").filters == []

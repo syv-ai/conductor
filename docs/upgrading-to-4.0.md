@@ -70,6 +70,20 @@ print(again.status)  # ready
 
 `run.resume(only_costs_nothing=True)` still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
 
+### Where the worker is imported from
+
+The worker, the store and the views need no FastAPI, so they moved out of `conductor_providers.fastapi`, and each name is in one place. Search for `conductor_providers`.
+
+| 3.0 | 4.0 |
+|---|---|
+| `from conductor_providers.fastapi import Worker`, and `RunStore`, `StoredRun`, `RunChanges`, `RunWrite`, `HostWrites`, `StoreFailedError`, `RunView`, `RunOutcome`, `SERVING_PROBLEMS`, `current_run_id` and `run_id_filter` | the same names from `conductor_providers` |
+| `from conductor_providers.fastapi import run_router`, and `RefusalRoute` | the same |
+| `from conductor_providers.fastapi.testing import check_run_store`, and `check_run_writes` and `resume_here` | the same names from `conductor_providers.testing` |
+| `syv-conductor-providers` in your dependencies, for the routes | `syv-conductor-providers[fastapi]`. `syv-conductor[all]` has FastAPI too, and `syv-conductor[providers]` no longer does |
+| `logging.getLogger("conductor_providers.fastapi")`, the worker's logger | `logging.getLogger("conductor_providers")` |
+
+Without FastAPI installed, `import conductor_providers.fastapi` is a `ModuleNotFoundError` that says what to install.
+
 ### The worker
 
 In 3.0, `create` and `again` only stored a run, and `answer` went on with one. Now every method of a `Worker` that changes a run goes on with it, and `worker.writes` only works a write out for you to apply.
@@ -99,7 +113,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from conductor import GraphRecord
-from conductor_providers.fastapi import RunStore, RunView, Worker
+from conductor_providers import RunStore, RunView, Worker
 
 
 async def start(worker: Worker[dict[str, str], Any], store: RunStore, record: GraphRecord, inputs: Mapping[str, object], run_id: str) -> RunView:
@@ -228,7 +242,7 @@ from re import Match
 
 import conductor_nodes
 from conductor import PROBLEMS, Problem
-from conductor_providers.fastapi import SERVING_PROBLEMS
+from conductor_providers import SERVING_PROBLEMS
 
 # leave out the catalogue of a package you don't use
 SENTENCES = {kind.code: kind.sentence for catalogue in (PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS) for kind in catalogue}
@@ -383,7 +397,7 @@ With `syv-conductor-providers`, give this every row of the runs table, as your s
 import json
 from collections.abc import Callable, Iterable
 
-from conductor_providers.fastapi import RunView, StoredRun
+from conductor_providers import RunView, StoredRun  # on 3.0: from conductor_providers.fastapi
 
 
 def check_rows(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:

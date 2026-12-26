@@ -1045,15 +1045,18 @@ print(run.outputs)</pre>
     ],
   };
 
-  /* conductor-providers: one package, fastapi; its columns are its files' imports. */
-  const FASTAPI_AT = "packages/conductor-providers/src/conductor_providers/fastapi/";
-  const file = (id, what, uses, at, pub) => ({ id, int: !pub, where: FASTAPI_AT + id + ".py", what, read: page("Serving runs", at), uses });
+  /* conductor-providers: the package and its fastapi package; the columns are the files' imports. */
+  const PROVIDERS_AT = "packages/conductor-providers/src/conductor_providers/";
+  const file = (id, what, uses, at, pub) => ({ id, int: !pub, where: PROVIDERS_AT + id + ".py", what, read: page("Serving runs", at), uses });
   const providers = {
-    source: "One package, <code>conductor_providers.fastapi</code>; a host imports its names from there. Drawn from the files' imports.",
+    source: "<code>conductor_providers</code>, and <code>conductor_providers.fastapi</code> for what needs FastAPI; a host imports their names from the two. Drawn from the files' imports.",
     cols: [
-      { head: "package", mods: [{ id: "fastapi", where: FASTAPI_AT + "__init__.py", what: "<code>run_router</code>, the <code>Worker</code> under it and the <code>RunStore</code> they keep runs in.", read: page("Serving runs"),
-        uses: ["router", "worker", "store", "state", "problems"] }] },
-      { head: "", mods: [file("router", "<code>run_router</code>: the HTTP routes over a worker.", ["bodies", "problems", "state", "store", "worker", "conductor"], "routes")] },
+      { head: "packages", mods: [
+        { id: "conductor_providers", where: PROVIDERS_AT + "__init__.py", what: "The <code>Worker</code> and the <code>RunStore</code> it keeps runs in.", read: page("Serving runs"),
+          uses: ["worker", "store", "state", "problems"] },
+        { id: "fastapi", where: PROVIDERS_AT + "fastapi/__init__.py", what: "<code>run_router</code>: a worker's runs over HTTP.", read: page("Serving runs", "routes"), uses: ["fastapi/router"] },
+      ] },
+      { head: "", mods: [file("fastapi/router", "<code>run_router</code>: the HTTP routes over a worker.", ["fastapi/bodies", "problems", "state", "store", "worker", "conductor"], "routes")] },
       { head: "", mods: [file("worker", "<code>Worker</code>: starts, answers, declines, resumes and cancels stored runs.", ["held_run", "problems", "state", "store", "conductor"], "one-run")] },
       { head: "", mods: [
         file("held_run", "<code>HeldRun</code>: one worker's lease on one run.", ["problems", "store", "conductor", "conductor.events"], "leases"),
@@ -1062,8 +1065,8 @@ print(run.outputs)</pre>
       { head: "", mods: [file("store", "<code>RunStore</code>, which the host writes, and the row it keeps.", ["problems", "state", "conductor", "conductor.events"], "the-store")] },
       { head: "", mods: [file("state", "The JSON the worker keeps in a run's row.", ["problems", "conductor"], "row")] },
       { head: "", mods: [
-        file("problems", "The worker's three problem codes and their HTTP status.", ["conductor"], "routes"),
-        file("bodies", "The request bodies the routes read.", ["conductor"], "routes"),
+        file("problems", "The worker's three problem codes.", ["conductor"], "routes"),
+        file("fastapi/bodies", "The request bodies the routes read.", ["conductor"], "routes"),
       ] },
       { head: "conductor", ext: true, mods: [{ id: "conductor" }, { id: "conductor.events" }] },
     ],
