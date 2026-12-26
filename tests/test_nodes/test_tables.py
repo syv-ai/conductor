@@ -5,6 +5,9 @@ The nodes are ``series-split``, ``series-stack``, ``series-collect``, ``table-co
 """
 
 import json
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
 from typing import Annotated, Any, TypedDict
 
 import conductor_nodes
@@ -17,6 +20,7 @@ from conductor import (
     Run,
     Series,
     Table,
+    host_type,
     make_graph,
     node,
 )
@@ -696,6 +700,236 @@ def test_collect_takes_rows_only():
         "Series[str]",
         "Table",
     )
+
+
+# -- the cells table-collect and series-stack are given ------------------------------------------------------
+
+
+@host_type("colour", title="Colour")
+class Colour(Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+class Line(TypedDict):
+    colour: Colour
+    note: str | None
+
+
+def run_with(*nodes: Any, **wired: Any) -> Run:
+    """Runs a graph of ``nodes``, of which some are declared in the test. ``wired`` is as ``make_graph`` takes it."""
+    held = NodeRegistry()
+    held.add_subregistry(conductor_nodes.registry)
+    held.add(*(definition for definition in nodes if definition.id not in held))
+    graph = Graph.compile(make_graph(*nodes, **wired), held)
+    assert graph.problems == []
+    return graph.run()
+
+
+def collected(
+    cells: list[Any], cell: Any = Any, *, row: Any = Any, rows: list[dict[str, Any]] | None = None
+) -> Run:
+    """Runs ``table-collect`` with ``cells`` as its new column ``new``.
+
+    Args:
+        cells: The cells, one per row.
+        cell: The type the node that gives them declares for one.
+        row: The type of a row, ``Any`` for a bare ``Table``.
+        rows: The rows, or ``None`` for one column ``id`` that counts them.
+    """
+
+    @_node("rows")
+    def given_rows() -> Table[row]:
+        return pl.DataFrame({"id": range(len(cells))}) if rows is None else rows
+
+    @_node("cells")
+    def given_cells() -> Series[cell]:
+        return cells
+
+    return run_with(
+        given_rows,
+        given_cells,
+        tables.collect,
+        edges=[("rows.result", "table-collect.rows"), ("cells.result", "table-collect.new")],
+        constants={"table-collect.columns": ["new"]},
+        outputs=COLLECTED,
+    )
+
+
+def stacked(*columns: Any, row: Any = Any) -> Run:
+    """Runs ``series-stack`` on a table for each of ``columns``, the cells of its one column ``cell``."""
+
+    @_node("tables")
+    def given_tables() -> Series[Table[row]]:
+        return [pl.DataFrame({"cell": column}) for column in columns]
+
+    return run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
+
+
+#: Two cells polars has no one type for, each pair by what polars would do to the first.
+NOT_KEPT = {
+    "a number as text": (1, "x"),
+    "a bool as a number": (True, 1),
+    "a last digit lost": (2**53 + 1, 0.5),
+    "a decimal as a float": (Decimal("0.1"), 0.5),
+    "a date as text": (date(2026, 1, 2), "x"),
+    "a date as a time of day": (date(2026, 1, 2), datetime(2026, 1, 2, 3)),
+    "a text as bytes": ("a", b"b"),
+    "a key more": ({"a": 1}, {"b": 1}),
+    "a number in a list as text": ([1], ["x"]),
+}
+
+
+class Counted(TypedDict):
+    id: int
+
+
+class AnyCell(TypedDict):
+    cell: Any
+
+
+def refused_columns(run: Run, node_id: str) -> list[tuple[Any, ...]]:
+    """Returns the code and the place of each fault in the node's return, which must be why the run failed."""
+    assert run.cause is not None and (run.cause.type, run.cause.loc) == (
+        "invalid_output",
+        (node_id,),
+    )
+    assert "Give the column a type a table keeps" in run.cause.msg
+    return [(fault["type"], *fault["loc"]) for fault in run.cause.ctx["errors"]]
+
+
+@pytest.mark.parametrize("cells", NOT_KEPT.values(), ids=NOT_KEPT)
+@pytest.mark.parametrize("row", [Any, Counted], ids=["a bare table", "a typed table"])
+def test_collect_refuses_a_new_column_whose_cells_a_table_would_change(
+    cells: tuple[Any, Any], row: Any
+):
+    assert refused_columns(collected(list(cells), row=row), "table-collect") == [
+        ("table_cell_not_kept", "new")
+    ]
+
+
+@pytest.mark.parametrize("cells", NOT_KEPT.values(), ids=NOT_KEPT)
+@pytest.mark.parametrize("row", [Any, AnyCell], ids=["a bare table", "a typed table"])
+def test_stack_refuses_a_column_whose_cells_the_stacked_table_would_change(
+    cells: tuple[Any, Any], row: Any
+):
+    first, second = cells
+    assert refused_columns(stacked([first], [second], row=row), "series-stack") == [
+        ("table_cell_not_kept", "cell")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cells", "cell", "kept"),
+    [
+        ([1, 2.5], Any, pl.Float64),
+        ([None, "x"], Any, pl.String),
+        ([Colour.RED, None], Colour | None, pl.String),
+        ([Decimal("1.2"), Decimal("1.25")], Any, pl.Decimal(38, 2)),
+        ([{"a": 1}, {"a": 2.5}], Any, pl.Struct({"a": pl.Float64})),
+    ],
+)
+def test_collect_keeps_cells_that_stay_equal_in_one_type(cells: list[Any], cell: Any, kept: Any):
+    made = collected(cells, cell).outputs["result"]
+    plain = [one.value if isinstance(one, Colour) else one for one in cells]
+    assert made.schema == {"id": pl.Int64, "new": kept} and made["new"].to_list() == plain
+
+
+def test_collect_reads_a_new_column_by_its_declared_type_and_keeps_the_others():
+    """A bare ``Table`` doesn't keep a list of dates, which a saved run would read back as texts. A new column
+    declared ``list[date]`` is kept, beside columns whose cells a frame holds in another form than their type's."""
+    days = [[date(2026, 1, 2)], []]
+    rows = [{"colour": Colour.RED, "note": None}, {"colour": Colour.BLUE, "note": None}]
+    made = collected(days, list[date], row=Line, rows=rows).outputs["result"]
+    assert made.schema == {"colour": pl.String, "note": pl.String, "new": pl.List(pl.Date)}
+    assert made.to_dicts() == [
+        {"colour": "red", "note": None, "new": days[0]},
+        {"colour": "blue", "note": None, "new": []},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("columns", "kept", "cells"),
+    [
+        (([1], [2.5]), pl.Float64, [1.0, 2.5]),
+        (([None], ["x"], [None]), pl.String, [None, "x", None]),
+        (
+            ([Decimal("1.2")], [Decimal("1.25")]),
+            pl.Decimal(38, 2),
+            [Decimal("1.20"), Decimal("1.25")],
+        ),
+        ((pl.Series([], dtype=pl.String), [1]), pl.Int64, [1]),
+        ((pl.Series([None], dtype=pl.String), [None]), pl.String, [None, None]),
+        ((pl.Series([], dtype=pl.String), pl.Series([None], dtype=pl.Int64)), pl.String, [None]),
+    ],
+    ids=[
+        "a whole number and a float",
+        "blanks",
+        "decimal places",
+        "no rows",
+        "only blanks",
+        "only blanks of two types",
+    ],
+)
+def test_stack_keeps_cells_that_stay_equal_in_one_type(
+    columns: tuple[Any, ...], kept: Any, cells: list[Any]
+):
+    table = stacked(*columns).results["series-stack"]["result"]
+    assert table.schema == {"cell": kept} and table["cell"].to_list() == cells
+
+
+def test_stack_keeps_the_order_of_columns_when_one_is_of_several_types():
+    @_node("tables")
+    def given_tables() -> Series[Table]:
+        return [
+            pl.DataFrame({"a": ["x"], "b": [1], "c": [True]}),
+            pl.DataFrame({"a": ["y"], "b": [2.5], "c": [False]}),
+        ]
+
+    run = run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
+    assert run.results["series-stack"]["result"].rows() == [("x", 1.0, True), ("y", 2.5, False)]
+
+
+def test_collect_and_stack_keep_the_name_of_a_column_named_by_no_text():
+    """The index column of a CSV file is often named ``""``."""
+
+    @_node("rows")
+    def given_rows() -> Table:
+        return pl.DataFrame({"": [1, 2], "column_1": ["a", "b"]})
+
+    @_node("tables")
+    def given_tables() -> Series[Table]:
+        return [
+            pl.DataFrame({"column_1": ["a"], "": [1]}),
+            pl.DataFrame({"column_1": ["b"], "": [2.5]}),
+        ]
+
+    made = run_with(
+        given_rows,
+        counts,
+        tables.collect,
+        edges=[("rows.result", "table-collect.rows"), ("counts.result", "table-collect.new")],
+        constants={"table-collect.columns": ["new"]},
+        outputs=COLLECTED,
+    ).outputs["result"]
+    assert made.to_dict(as_series=False) == {"": [1, 2], "column_1": ["a", "b"], "new": [1, 2]}
+
+    run = run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
+    assert run.cause is None, run.cause
+    assert run.results["series-stack"]["result"].to_dict(as_series=False) == {
+        "column_1": ["a", "b"],
+        "": [1.0, 2.5],
+    }
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [pl.Series("other", [1, 2]), (1, 2), range(1, 3)],
+    ids=["a polars Series", "a tuple", "a range"],
+)
+def test_collect_called_in_python_takes_any_sequence_of_cells(cells: Any):
+    made = tables.collect(pl.DataFrame({"id": [7, 8]}), columns=["new"], new=cells)["result"]
+    assert made.to_dict(as_series=False) == {"id": [7, 8], "new": [1, 2]}
 
 
 # -- text-list and text-split -------------------------------------------------------------------------------

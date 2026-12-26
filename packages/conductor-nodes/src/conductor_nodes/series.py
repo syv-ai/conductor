@@ -16,9 +16,12 @@ back a list. ``series-stack`` ends a loop whose nodes return a table for each it
 """
 
 import typing
+from typing import Any
 
 import polars as pl
 from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table
+
+from conductor_nodes._cells import table_of
 
 registry = NodeRegistry(category="series")
 
@@ -71,6 +74,33 @@ def collect[T](values: Series[T]) -> Series[T]:
 def stack[R](tables: Series[Table[R]]) -> Table[R]:
     """Puts the tables of every item into one table, one under the other, in the order of the items.
 
+    Each cell keeps its value. A column that is ``[1]`` in one table and ``[2.5]`` in another becomes ``[1.0, 2.5]``.
+    One that is ``[1]`` and ``["x"]`` has no type a table can keep it as, and fails the call with ``invalid_output``.
+
     With no tables at all, it returns an empty table with no columns.
     """
-    return pl.concat(tables, how="vertical_relaxed") if tables else pl.DataFrame()
+    if not tables:
+        return pl.DataFrame()
+    schema = tables[0].schema
+    names = schema.names()
+    alike = all(table.schema == schema for table in tables)
+    if alike or any(table.columns != names for table in tables):
+        # no cell changes where the tables are alike, and polars refuses tables of different columns
+        return pl.concat(tables, how="vertical_relaxed")
+    return typing.cast(
+        "Table[R]",
+        table_of({name: _joined([table[name] for table in tables]) for name in names}),
+    )
+
+
+def _joined(parts: list[pl.Series]) -> pl.Series | list[Any]:
+    """Joins the parts of one column, one from each table.
+
+    Polars joins parts of one type, and parts of several types where none has a value, so no cell can change. A part of
+    only ``None`` may have no type (``Null``), and goes with any. Any other parts are given as their cells, since polars
+    would change a cell to join them: ``1`` over ``"x"`` becomes ``"1"``.
+    """
+    dtypes = {part.dtype for part in parts} - {pl.Null}
+    if len(dtypes) > 1 and any(part.null_count() < len(part) for part in parts):
+        return [cell for part in parts for cell in part.to_list()]
+    return pl.concat([part.to_frame() for part in parts], how="vertical_relaxed").to_series()
