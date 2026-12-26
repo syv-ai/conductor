@@ -22,10 +22,12 @@ from pydantic.json_schema import CoreRef, GenerateJsonSchema, JsonRef, JsonSchem
 from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
+    EnumSchema,
     StringSchema,
 )
 
 from conductor._internal.base import (
+    enum_members,
     guessed_limit,
     json_hash,
     plain_json,
@@ -212,6 +214,10 @@ class DescribedJsonSchema(JsonSchemaOfParts):
     def bytes_schema(self, schema: BytesSchema) -> JsonSchemaValue:
         # conductor writes bytes as base64 text wherever they are (JSON_CONFIG)
         return {"type": "string", "contentEncoding": "base64url"}
+
+    def enum_schema(self, schema: EnumSchema) -> JsonSchemaValue:
+        # a reader may refuse an "enum" that lists a value twice
+        return super().enum_schema({**schema, "members": enum_members(schema)})
 
     def str_schema(self, schema: StringSchema) -> JsonSchemaValue:
         """Returns the schema of a text, without a pattern that has flags, which goes under ``x-limits``.

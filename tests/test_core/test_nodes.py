@@ -2905,6 +2905,28 @@ def test_a_literal_whose_values_arent_plain_json_is_refused_at_any_depth(
     assert problem.type == code
 
 
+def test_an_enum_with_two_names_for_one_member_is_a_type_with_that_member_once() -> None:
+    """Python makes ``CRIMSON`` another name of ``RED``, as many of a library's enums do, so it is no second value."""
+
+    @host_type("paint", title="Paint")
+    class Paint(Enum):
+        RED = "red"
+        CRIMSON = "red"
+        BLUE = "blue"
+
+    @node("mix", title="Mix", description="For a test.")
+    def mix(paint: Paint) -> Paint:
+        return paint
+
+    described = mix.describe().inputs[0]
+    assert [choice.id for choice in described.choices or ()] == ["red", "blue"]
+    assert described.json_schema["enum"] == ["red", "blue"]
+
+    graph = Graph.compile(make_graph(mix), registry_of(mix))
+    run = graph.run({"paint": Paint.CRIMSON})
+    assert Run.from_json(run.to_json(), graph).outputs == {"result": Paint.RED}
+
+
 @pytest.mark.parametrize(
     ("hint", "value", "instead"),
     [

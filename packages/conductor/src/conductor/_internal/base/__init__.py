@@ -21,6 +21,7 @@ validator. Every package may use them, so this one imports nothing from conducto
 
 from .core_schema import (
     HOSTS_OWN_CLASSES,
+    enum_members,
     looked_up,
     parts_of,
     schemas_in,
@@ -95,6 +96,7 @@ __all__ = [
     "WRITE_BY_NAME",
     "annotated",
     "canonical_json",
+    "enum_members",
     "fields_of",
     "finite_json_text",
     "forget_built_hints",

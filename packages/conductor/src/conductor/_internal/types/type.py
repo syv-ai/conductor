@@ -66,6 +66,7 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     annotated,
+    enum_members,
     forget_built_hints,
     looked_up,
     parts_of,
@@ -1410,7 +1411,7 @@ def _member(schema: Any, definitions: dict[str, Any], walked: frozenset[str]) ->
             whole,
             frozenset(),
             schema["cls"],
-            named=tuple(schema["members"]),
+            named=tuple(enum_members(schema)),
         )
     try:
         written = JsonSchemaOfParts().generate(whole, mode="serialization")
