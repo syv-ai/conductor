@@ -241,8 +241,8 @@ def test_a_graph_input_and_output_save_their_labels_only_when_given_and_read_the
 
 
 def test_a_record_saved_without_labels_reads_as_before():
-    """A record saved before graph ports had labels reads as one with none. A ``Source`` of a whole output, or a
-    ``"field"`` of ``null``, is read as a graph output, as it always was."""
+    """A record saved before graph ports had labels reads as one with none, and a ``"field"`` of ``null`` names no
+    field."""
     written = {
         "inputs": {"text": {}},
         "nodes": {"u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}},
@@ -254,11 +254,21 @@ def test_a_record_saved_without_labels_reads_as_before():
     assert record == GraphRecord(
         inputs={"text": GraphInputRecord()},
         nodes=record.nodes,
-        outputs={"result": Source("u", "result")},  # type: ignore[dict-item]  # a Source is read as one
+        outputs={"result": GraphOutputRecord(node="u", output="result")},
     )
     assert record.model_dump(mode="json")["outputs"] == {
         "result": {"node": "u", "output": "result"}
     }
+
+
+def test_an_edges_source_is_no_graph_output():
+    """A graph output has labels, and can't name a field, so it is a class of its own, in Python as for a checker."""
+    with pytest.raises(ValidationError) as refused:
+        GraphRecord(outputs={"result": Source("u", "result")})  # type: ignore[dict-item]
+
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [
+        ("model_type", ("outputs", "result"))
+    ]
 
 
 @pytest.mark.parametrize("label", ["title", "description"])

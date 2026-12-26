@@ -2628,8 +2628,7 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
 def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory_and_read_back():
     """A ``Question`` names the node definition that raised ``Ask``, and its version, whatever the node's id in the
     graph and the subgraph it is inside. So ``run.waiting`` and ``run.asked`` say which kind of question it is, the
-    same in memory and read back. A ``Waiting`` written as JSON without them, as conductor 2.0 wrote it, still reads,
-    with ``None`` for each."""
+    same in memory and read back. A ``Waiting`` written as JSON without them isn't one."""
 
     @node("vet", title="Vet", description="For a test.", asks=True, version=3)
     def vet(text: str) -> bool:
@@ -2663,9 +2662,14 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
     assert (asked.question.node, asked.question.version) == ("vet", 3)
 
     written = waiting.model_dump(mode="json")
+    assert Waiting.model_validate(written) == waiting
     del written["node"], written["version"]
-    read = Waiting.model_validate(written)
-    assert (read.id, read.node, read.version) == (waiting.id, None, None)
+    with pytest.raises(ValidationError) as refused:
+        Waiting.model_validate(written)
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [
+        ("missing", ("node",)),
+        ("missing", ("version",)),
+    ]
 
 
 def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_names():

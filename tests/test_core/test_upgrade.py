@@ -16,6 +16,7 @@ from typing import Annotated, Any
 import pytest
 from conductor import (
     Graph,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -115,7 +116,7 @@ def _graph(version: int = 1) -> GraphRecord:
                 },
             ),
         },
-        outputs={"result": Source("e", "result")},
+        outputs={"result": GraphOutputRecord(node="e", output="result")},
     )
 
 

@@ -550,6 +550,8 @@ def _every_event() -> list[Any]:
     waiting = Waiting(
         id="n",
         loc=("n",),
+        node="n",
+        version=1,
         prompt="Q?",
         questions=[
             {

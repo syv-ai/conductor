@@ -97,6 +97,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | Before | After |
   |---|---|
   | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: Run.reason_as_json(reason)}` |
+- **`Question.node` and `Question.version` are always there (breaking).** They are a `str` and an `int`, where each could be `None`, so a typed host drops its check. `None` stood for JSON that conductor 2.0 wrote. A `Waiting`, an `Asked` or an event stored then, and a row of a run that conductor-providers 2.0 left waiting, can't be read any more. A saved run holds neither, so it reads as before. What 2.1 and later wrote reads as before.
+- **A graph output given as a `Source` is refused (breaking).** `GraphRecord(outputs={"result": Source("b", "result")})` is pydantic's `model_type`, as a type checker already said. JSON reads as before, `"field": null` included.
+
+  | Before | After |
+  |---|---|
+  | `outputs={"result": Source("b", "result")}` | `outputs={"result": GraphOutputRecord(node="b", output="result")}` |
 
 ## [3.0.1]
 

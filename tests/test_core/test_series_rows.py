@@ -16,6 +16,7 @@ import pytest
 from conductor import (
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -113,7 +114,9 @@ def _graph(source: Any = contacts) -> Any:
                 ),
                 **readers,
             },
-            outputs={node_id: Source(node_id, "result") for node_id in reads},
+            outputs={
+                node_id: GraphOutputRecord(node=node_id, output="result") for node_id in reads
+            },
         ),
         registry_of(source, greet, one, every, names, mails),
     )

@@ -37,7 +37,6 @@ from conductor import (
     Param,
     Run,
     Series,
-    Source,
     Table,
     host_type,
     make_graph,
@@ -2047,7 +2046,7 @@ def test_a_saved_run_is_refused_by_an_edited_graph_but_not_by_a_change_of_displa
         return GraphRecord(
             inputs={"text": GraphInputRecord(default=default)},
             nodes={"s": node_record},
-            outputs={"result": Source("s", "result")},
+            outputs={"result": GraphOutputRecord(node="s", output="result")},
         )
 
     record = with_default("a")
