@@ -89,6 +89,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run_not_resumable`, of a run that is `waiting` or `complete`, given a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
   | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
   | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
+  | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
   A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
 - **`unknown_input` no longer lists the node's inputs (breaking).** The list came once per wrong name, so a graph's problems grew by names times inputs: 1,000 wrong names on a node of 1,000 inputs were 15 MB of JSON. `graph.describe()` has the inputs of a node with a wrong name, as it does of any.
@@ -103,6 +104,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | Before | After |
   |---|---|
   | `outputs={"result": Source("b", "result")}` | `outputs={"result": GraphOutputRecord(node="b", output="result")}` |
+- **`series-stack` says how its tables differ (breaking).** In `conductor-nodes`, tables with different columns, or the same ones in another order, failed the call with `execution_failed`, whose reason was only in the log. Now it is `columns_differ`: `ctx.table` is the first table that differs from the first one, counted from 1, `missing_count` and `extra_count` say how many columns it lacks and adds, and `missing` and `extra` name the first 5 of each, cut after 40 characters. `conductor_nodes.PROBLEMS` has the kind, so a host that translates its codes needs a sentence for it.
+- **`series-stack` stacks tables without a value in a column, whatever types they have (fix).** Tables whose column held only `None`, or had no rows, in types polars can't join, such as an `int` and a list, failed the call with `execution_failed`. Now the column gets the type of the first table that has one, where polars picked a type wide enough for all: an `int` column over a `float` one with no value in either is `int`, where it was `float`. Tables with blanks also stack in less than half the time: 10,000 tables, half of them with one, took 0.23 s and take 0.1 s.
 
 ## [3.0.1]
 
