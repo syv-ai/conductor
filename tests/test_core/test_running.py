@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from decimal import Decimal
 from itertools import count
 from logging import Handler, LogRecord
-from threading import Barrier, Condition, Semaphore, Thread, Timer
+from threading import Barrier, Condition, Lock, Semaphore, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict, get_args
 from weakref import finalize
@@ -736,7 +736,7 @@ def test_one_resume_calls_every_node_its_own_calls_make_ready_and_another_resume
 def test_concurrency_one_with_an_attempt_timeout_never_has_two_calls_in_flight():
     """A timed-out attempt isn't retried. Its thread still counts against the node's concurrency until it returns."""
     in_flight, most = 0, 0
-    lock = threading.Lock()
+    lock = Lock()
 
     @node(
         "slow-items",
