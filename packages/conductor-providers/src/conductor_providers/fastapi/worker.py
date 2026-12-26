@@ -143,7 +143,7 @@ class Worker(Generic[M, X]):
             max_runs: The most runs this worker resumes at once; ``None`` for no cap. While it resumes that many,
                 neither its sweep nor any of its methods takes another. A run left
                 untaken stays due, for another worker, or for this one as soon as one of its runs stops. The sweep
-                takes the runs whose lease ran out longest ago first, so none waits for ever (provisional).
+                takes the runs whose lease ran out longest ago first, so none waits for ever.
             lease: The seconds this worker holds a run between renewals.
             checkpoint_every: The fewest seconds between saves of a running run; ``0`` saves after every outcome
                 recorded. A run with an outcome since its last save is saved once they have passed, also while it
@@ -157,8 +157,7 @@ class Worker(Generic[M, X]):
             hold_runs: Whether a run waits for the host to let it start. With ``True``, every run this worker or its
                 ``writes`` would start is stored held: a new run, a run that takes an answer after it stopped, and a
                 run that ended early and is resumed. No worker takes a held run until ``admit`` lets it go. Give
-                every worker on one store the same value, since each one holds only the runs started through it
-                (provisional).
+                every worker on one store the same value, since each one holds only the runs started through it.
 
         Raises:
             InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
@@ -221,7 +220,7 @@ class Worker(Generic[M, X]):
         Each of ``create``, ``again``, ``answer``, ``decline``, ``cancel`` and ``admit`` takes what this worker's
         method of the same name takes, but the row the host read in place of a run's id, and returns what to write,
         which the host applies itself. This worker's methods of the same names call them, so both write the same row,
-        held under ``hold_runs`` too (provisional).
+        held under ``hold_runs`` too.
         """
         return self._writes
 
@@ -269,8 +268,7 @@ class Worker(Generic[M, X]):
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
                 ``no_such_run``. It is required, as on every other method, so a host's own route can't leave the
                 access check out by accident; ``lambda metadata: True`` lets every run through.
-            run_id: The new run's id, such as the id of a row of the host's own; ``None`` for a new random one
-                (provisional).
+            run_id: The new run's id, such as the id of a row of the host's own; ``None`` for a new random one.
 
         Returns:
             The new run: ``running``, or as another worker left it, when its sweep took the run first. Held, under
@@ -360,7 +358,7 @@ class Worker(Generic[M, X]):
             inputs: The inputs to change, by name; the rest stay as the run had them.
             metadata: The new run's metadata, stored with it; the run is loaded on its nodes.
             forget: The ids of the nodes to call again though nothing they receive changed, as ``run.again`` takes
-                them (provisional).
+                them.
             allows: The request's run filter.
 
         Returns:
@@ -562,8 +560,7 @@ class Worker(Generic[M, X]):
         Args:
             run_id: The run's id.
             allows: The request's run filter.
-            reason: Why the run is cancelled, such as ``"The run's time ran out"``: text, or ``None`` for none
-                (provisional).
+            reason: Why the run is cancelled, such as ``"The run's time ran out"``: text, or ``None`` for none.
 
         Returns:
             The run: ``cancelled`` when the cancel ended it at once, ``running`` when the cancel was asked, or as
@@ -583,7 +580,7 @@ class Worker(Generic[M, X]):
 
         A run stored under ``hold_runs`` is held: ``running``, with no lease, so no worker takes it until it is
         admitted. Admitting a run that isn't held writes nothing, so a host can admit a run twice. Admit runs under
-        limits of your own, such as so many running runs per user (provisional).
+        limits of your own, such as so many running runs per user.
 
         Args:
             run_id: The run's id.

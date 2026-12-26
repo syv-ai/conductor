@@ -39,7 +39,7 @@ from conductor._internal.context import ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import PORT_LABELS, ConstantEntry, GraphRecord, RecordValidator
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -354,8 +354,6 @@ class Graph[C]:
         It reads what the graph compiled, and never compiles again. It is a generator, so a host that stops at the
         first value found walks no further.
 
-        It is provisional: the name and shape may change.
-
         Args:
             cls: The class to find. A subclass counts, as with ``isinstance``.
             inputs: The graph inputs a caller gives a run, checked as ``graph.with_inputs`` checks them. Leave it
@@ -460,7 +458,7 @@ class Graph[C]:
     def fingerprint(self) -> str:
         """A short hash of the graph's shape.
 
-        It covers the graph record, without what conductor never reads (``GraphRecord.shape``): each node's
+        It covers the graph record, without what only a person reads or only the host keeps: each node's
         ``display``, and the ``title``, ``description`` and ``display`` of each graph input and output. It covers the
         fingerprint of every subgraph used in it too. Keys are sorted first. So a record that comes back from a JSON
         store with its keys in another order has the same fingerprint.
@@ -472,7 +470,11 @@ class Graph[C]:
 
         It stays the same across the releases of one major version: a release that changes it is a major one.
         """
-        own = self.record.shape()
+        every = {"__all__": set(PORT_LABELS)}
+        own = self.record.model_dump(
+            mode="json",
+            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
+        )
         subgraph_fingerprints = {
             p.id: p.inner.fingerprint
             for p in self._nodes.values()
@@ -535,8 +537,6 @@ class Graph[C]:
         queued answer reads back as the answer itself. What JSON can't write is refused as a whole, since the
         call's question isn't read here (``run.with_answers`` refuses the same value at its question). What depends
         on the question, such as an answer of the wrong type, is checked when the run is given the data.
-
-        It is provisional: the name and shape may change before 2.0.
 
         Args:
             answers: Answers by waiting id, as ``run.with_answers`` takes them.
