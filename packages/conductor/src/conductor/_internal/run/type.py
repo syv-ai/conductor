@@ -226,7 +226,7 @@ class Run[C]:
                 ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
-                inside it. ``None`` goes on as far as the run can, and an empty list calls nothing.
+                inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an empty list calls nothing.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
@@ -331,7 +331,8 @@ class Run[C]:
         blueprint = self.graph._blueprint
         not_called: set[BlueprintFunctionNode] = set()
         if up_to is not None:
-            named = NodeIdsValidator(self.graph._nodes, function=function, argument="up_to")(up_to)
+            own_nodes = {(node_id,) for node_id in self.graph._nodes}
+            named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
             not_called.update(blueprint.function_nodes.values())
             not_called -= with_all_upstream(blueprint.function_nodes_of(named))
         if YesOrNoValidator(function=function, argument="only_costs_nothing")(only_costs_nothing):
@@ -730,7 +731,8 @@ class Run[C]:
         running-again`` has the rules for what is reused.
 
         ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed, as ``graph.with_inputs`` does. A host
-        forgets a node when it has to check the node's access again, for example.
+        forgets a node when it has to check the node's access again, for example. ``forget=["round/notes"]`` calls the
+        node ``notes`` inside the subgraph node ``round`` again, and no other inside it unless its arguments change.
 
         The new run keeps this run's item limit. ``run.with_max_items`` changes it.
         """
@@ -820,6 +822,10 @@ class Run[C]:
     def results(self) -> dict[str, dict[str, object]]:
         """Every node's outputs so far, by node id and output name. It works whatever the run's status.
 
+        A node inside a subgraph is here by its path, as in ``run.progress.nodes``: ``results["round/notes"]`` is what
+        ``notes`` inside the subgraph node ``round`` gave, and ``results["round"]`` has the subgraph's own outputs. The
+        nodes come in the same order as there.
+
         A node called once shows what it returned. A node called per item shows a list with one entry per item, and
         ``None`` for an item with no value yet. A node called per item of a list that is itself made per item shows a
         list of lists. Say three documents are split into lines, and the second document is ``None``, so it is never
@@ -827,7 +833,7 @@ class Run[C]:
         ``None`` in place of a list means the list being looped over was never made, or no item of it could have a
         value.
         """
-        return results_of(self.graph, self._outcomes)
+        return results_of(self._outcomes)
 
     @property
     def outputs(self) -> dict[str, object]:
@@ -862,6 +868,8 @@ class Run[C]:
 
     def results_to_json(self) -> str:
         """Returns ``run.results`` as JSON text, by node id and output name, whatever the run's status.
+
+        A node inside a subgraph is there by its path too, such as ``"round/notes"``.
 
         Each value is written by its output's type, as ``outputs_to_json`` writes a graph output: a table as its
         columns, bytes as base64 text, and a node called per item as a list with one entry per item. A value
@@ -918,7 +926,7 @@ def make_run[C](
     inputs: dict[str, object],
     max_items: int | None,
     previous: Run[Any] | None,
-    forgotten: frozenset[str],
+    forgotten: frozenset[NodePath],
 ) -> Run[C]:
     """Returns a run of ``graph`` that hasn't started: what ``graph.with_inputs({"text": "a\\nb"})`` returns.
 

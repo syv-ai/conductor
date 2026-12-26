@@ -634,7 +634,8 @@ class Graph[C]:
                 edit changed, and what they feed, run again.
             forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
                 They are called again though nothing changed, such as to check access again. A subgraph node's id means
-                every node inside it. A node downstream that then gets the same arguments as before is still reused.
+                every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
+                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still reused.
                 Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
@@ -651,9 +652,9 @@ class Graph[C]:
         if self.problems:
             raise InvalidCallError(self.problems)
         limits = LimitsValidator()({"max_items": max_items})
-        forgotten = NodeIdsValidator(self._nodes, function="graph.with_inputs", argument="forget")(
-            forget
-        )
+        forgotten = NodeIdsValidator(
+            self._blueprint.nodes, function="graph.with_inputs", argument="forget"
+        )(forget)
         return make_run(
             self, self._inputs_validator({**inputs}), limits["max_items"], previous, forgotten
         )

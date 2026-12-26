@@ -520,7 +520,7 @@ Using a graph as a subgraph changes nothing about how its nodes behave.
 - Each inner node is called by its own `Policy`. Its `concurrency`, when set, counts its calls in the whole process, across every item the subgraph node runs for. Its retries and `attempt_timeout` are its own. The subgraph takes no `Policy`.
 - A cancel and the `timeout` of `resume()` stop the inner nodes as they stop any node.
 - `run.again` reuses the previous run's outcomes node by node.
-- `results` and `describe()` show the subgraph as one node. Its outputs are its graph's outputs, by name, each what the inner node behind it returned. It is never called itself, so a subgraph costs what its nodes cost.
+- `describe()` shows the subgraph as one node. In `run.results` its outputs are its graph's outputs, by name, each what the inner node behind it returned. The nodes inside are there too, by path ("Results"). It is never called itself, so a subgraph costs what its nodes cost.
 - It says `node_start` when the first node inside starts, and `node_complete` once every node inside has completed. Its count, there and in `run.progress`, is the sum of the counts of the nodes inside it. It has no `node_progress`.
 
 What is inside a subgraph is told with where it is.
@@ -980,7 +980,7 @@ Everything else is left out: another package's code (the standard library, `open
 
 **Outcomes carried on.** `again` passes on the reusable outcomes the run before it had and didn't use, until their node is complete. So an answer survives an edit and its revert. Each keeps the call it came from, so the call with the same item indexes still reuses it first. Once a node has an outcome for every call and none waits, its unused ones are dropped. So an edit that is undone in the next run calls the node again for the items the edit took out.
 
-**Forgetting.** `run.again(forget=["node"])` calls those nodes again though nothing changed, and `run.with_inputs`, `graph.with_inputs` and `graph.run` take `forget=` too. A subgraph node's id forgets its inner nodes. A node downstream that then gets the same arguments as before is reused. A host checks access again this way. The ids are checked against the graph of the new run, and without `previous=` there is nothing to forget. One id given as text is `invalid_argument`, and an id the graph has no node for, a node inside a subgraph included, is `node_not_in_graph` with `loc` `("forget", id)`.
+**Forgetting.** `run.again(forget=["node"])` calls those nodes again though nothing changed, and `run.with_inputs`, `graph.with_inputs` and `graph.run` take `forget=` too. A subgraph node's id forgets its inner nodes, and a path such as `forget=["round/notes"]`, as `run.progress.nodes` names it, only the node `notes` inside `round`, for every item it is called for. `up_to=` takes no such path. A node downstream that then gets the same arguments as before is reused. A host checks access again this way. The ids are checked against the graph of the new run, and without `previous=` there is nothing to forget. One id given as text is `invalid_argument`, and an id or a path the graph has no node for is `node_not_in_graph` with `loc` `("forget", id)`.
 
 **Never reuse.** `Policy(reuse_when_inputs_match=False)` is for a node whose result depends on the world, not on its inputs, such as a file read by its path or today's exchange rate. A run made from a previous one (`again`, `with_inputs`, `graph.with_inputs(previous=)`) calls it for every item, unless an `up_to=` leaves it out ("Going up to a node"). The policy is checked when that run is made, and again when a saved run is read: `Run.from_json` drops the outcomes a saved run could still reuse for a node whose current `Policy` says `reuse_when_inputs_match=False`, so the rule holds however the run was made. A saved run's reusable outcomes are kept by the same rules as a run made in memory keeps them, so one the node can't reuse now, such as a waiting question of a node whose code no longer asks, is dropped, and the saved run reads back.
 
@@ -1350,7 +1350,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 - `run.to_json()` and `Run.from_json(saved, graph)` (see "Saving a run").
 - `run.outputs_to_json()` is a complete run's `outputs` as JSON. Each is written by its output's type, as a save writes it: a table as its columns, a float that isn't finite as its text, a host's type by its own schema. A value with no JSON form is `run_unwritable`, naming the output.
-- `run.results_to_json()` is `run.results` as JSON, by node id and output name, on a run of any status. Each value is written by its output's type, as `outputs_to_json` writes it: a node called per item is a list with one entry per item, each written by the type, as in `run.results` ("Results"). Where `run.results` shows `None`, it writes `null`: a call not made yet, waiting, failed, skipped or not made for a `None` input, as a saved run has no value for it. A value with no JSON form is `run_unwritable`, naming the node and output, as `shout.result`.
+- `run.results_to_json()` is `run.results` as JSON, by node id and output name, on a run of any status. The nodes inside subgraphs are there too, so it can be many times larger than `run.outputs_to_json()`, which has the graph's outputs alone. Each value is written by its output's type, as `outputs_to_json` writes it: a node called per item is a list with one entry per item, each written by the type, as in `run.results` ("Results"). Where `run.results` shows `None`, it writes `null`: a call not made yet, waiting, failed, skipped or not made for a `None` input, as a saved run has no value for it. A value with no JSON form is `run_unwritable`, naming the node and output, as `shout.result`.
 
 **How far a run is.** `run.progress` is a `RunProgress`. It is worked out from the run's outcomes each time it is read. So a run read back with `Run.from_json` in another process has the same progress, and none of it is saved.
 
@@ -1387,6 +1387,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 **Results.** `run.results` is every node's outputs so far, by node id.
 
+- A node inside a subgraph is there by its path, as `run.progress.nodes` names it: `run.results["round/notes"]` is what `notes` inside the subgraph node `round` gave. The nodes come in the order they have there, with a subgraph node right after the nodes inside it. A key with `/` in it is always a node inside a subgraph.
 - A node that runs once has one value.
 - A node that runs per item has what a `Series` input wired to it would be given: a list in item order, with `None` where an item has no value or no outcome yet, and `[]` for a series returned with no items.
 - Where no item could have a value, because the series was never returned, the list is `None`. That is when there was a `None` outside the loop, or a skipped branch. Until the series is returned there is nothing so far, which is `None` too.

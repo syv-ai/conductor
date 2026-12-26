@@ -956,7 +956,7 @@ complete ['A!', 'B!', 'C!']
       <ul class="plain muted">
         <li>It keeps the calls that were made: their results, and a <a href="asking-a-person.html#questions">question</a> still waiting. A skipped call, or one not made because an input got <code>None</code>, has nothing to reuse.</li>
         <li>It also carries on what the previous run could have reused and didn't, for each node that isn't complete. When a node is complete, its unused reusable outcomes are dropped.</li>
-        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again()</code> take <code>forget=</code> too. A node downstream that then gets the same arguments is reused.</li>
+        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again()</code> take <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
       </ul>
     </div>
   </div>
