@@ -211,7 +211,7 @@ Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened fo
 
 **The check is for the person the context names, when the call is made.** Whoever may see the run sees what it opened, and a finished call isn't checked again when someone else goes on with the run. In a [served run](serving-runs.md#who-sees-which-run), the context is made from the metadata of the one who started it. So whoever may answer its questions can choose what it opens, with that person's rights. Your `run_filter` decides who may see and answer it.
 
-**Keep a run's JSON to the host.** A run made from another person's run keeps that run's results to reuse. `run.results` doesn't show them, but `run.to_json()` has them.
+**Keep a run's JSON to the host.** A run made from another person's run keeps that run's results that may be reused, such as a summary a later node made of the document. `run.results` doesn't show them, but `run.to_json()` has them.
 
 ### Finding your values in a graph
 

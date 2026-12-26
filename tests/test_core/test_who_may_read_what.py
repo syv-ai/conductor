@@ -284,8 +284,16 @@ def test_a_node_that_opens_a_document_inside_its_function_needs_the_same_policy(
     assert run.again(context=page.bo).status == status
 
 
-def test_a_run_made_from_anothers_has_its_results_in_the_json_alone(page: ModuleType) -> None:
-    refused = page.opening.run(context=page.ida).again(context=page.bo)
+def test_a_run_made_from_anothers_has_what_later_nodes_made_in_its_json_alone(
+    page: ModuleType,
+) -> None:
+    def shout(text: str) -> str:
+        return text.upper()
 
-    assert page.TEXTS["pay"] not in str(refused.results)
-    assert page.TEXTS["pay"] in refused.to_json()
+    node = page.reading.node("shout", title="Shout", description="For a test.")(shout)
+    record = make_graph(page.open_document, node, constants={"open.document": {"id": "pay"}})
+    refused = Graph.compile(record, page.reading).run(context=page.ida).again(context=page.bo)
+
+    assert refused.status == "failed"
+    assert page.TEXTS["pay"].upper() not in str(refused.results)
+    assert page.TEXTS["pay"].upper() in refused.to_json()
