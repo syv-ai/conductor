@@ -439,17 +439,30 @@ def _watched(
 def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     """Makes up a value for each port that one can be made up for.
 
+    A list is made up only where a constant has to give it. Any other list input may be a graph input, so a hook or an
+    ``Upgrade`` that wants certain items isn't failed for not getting them.
+
     Returns:
         The values, by name. Or, when a required port that takes only a constant gets none, the names of every
         such port, sorted: only a constant can give it a value, so the node needs an example.
     """
-    values = {name: made for name, port in ports.items() if (made := _made_up(port)) is not _CANNOT}
+    values = {
+        name: made
+        for name, port in ports.items()
+        if (port.needs_a_constant or not _is_a_list(port))
+        and (made := _made_up(port)) is not _CANNOT
+    }
     missing = sorted(
         name for name, port in ports.items() if name not in values and port.needs_a_constant
     )
     if missing:
         return missing
     return values
+
+
+def _is_a_list(port: Port) -> bool:
+    """Whether a port's type is ``list[X]``, or ``list[X] | None``."""
+    return [typing.get_origin(option) for option in port.type.options] == [list]
 
 
 def _made_up(port: Port) -> Any:
@@ -473,10 +486,15 @@ def _made_up(port: Port) -> Any:
 def _candidates(hint: Any, param: Param) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
-    The port's own type checks each one, and the first it accepts is used.
+    The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
+    allow, and at least one, since a hook that reads an empty list may have nothing to do.
     """
-    if typing.get_origin(hint) is Literal:
+    origin = typing.get_origin(hint)
+    if origin is Literal:
         return [typing.get_args(hint)[0]]
+    if origin is list:
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
     if not isinstance(hint, type):
         return []
     if issubclass(hint, bool):

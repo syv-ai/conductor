@@ -21,9 +21,10 @@ from pydantic import (
     ValidatorFunctionWrapHandler,
     WrapValidator,
 )
+from pydantic_core import PydanticSerializationError, to_json
 
 from conductor._internal.base import ConductorModel, Name, Source
-from conductor._internal.problem import conductor_error, value_free_errors
+from conductor._internal.problem import conductor_error, no_json_form, value_free_errors
 from conductor._internal.types import KindByKey
 
 
@@ -54,6 +55,24 @@ def _one_fault(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
 
 #: A field whose value a graph carries, such as a constant: a fault inside it is reported at the field.
 CARRIED = WrapValidator(_one_fault)
+
+
+def _json_writes_it(value: Any) -> Any:
+    """Checks that JSON can write a text a record holds, or the host's own data in it, since a record is JSON.
+
+    Raises:
+        PydanticCustomError: ``no_json_form`` if it can't, as for a text with half of an emoji's pair.
+    """
+    try:
+        to_json(value)
+    except PydanticSerializationError:
+        raise no_json_form() from None
+    return value
+
+
+#: A text for a person, a node definition's id or the host's data in a record, which is refused if JSON can't write it.
+#: A name is checked as a name, and a constant or a default when the graph is compiled, by the type of its input.
+WRITABLE = AfterValidator(_json_writes_it)
 
 
 def _sorted_once(sources: tuple[Source, ...]) -> tuple[Source, ...]:
@@ -147,7 +166,7 @@ class NodeRecord(ConductorModel):
     model_config = ConductorModel.model_config | JSON_ONLY
 
     #: The id of the node definition this node uses.
-    node: str
+    node: Annotated[str, WRITABLE]
     #: The version of the node definition, read strictly, as JSON's own number: ``true``, ``1.0`` and ``"2"`` are
     #: refused. Left out of the saved record when it is 1, like each field below when empty.
     version: StrictInt = Field(default=1, exclude_if=lambda version: version == 1)
@@ -159,6 +178,6 @@ class NodeRecord(ConductorModel):
     #: out of the graph's inputs and outputs.
     off: StrictBool = Field(default=False, exclude_if=lambda off: not off)
     #: The host's own data, like position, size or a title a person edited. Conductor saves it and never looks at it.
-    display: Annotated[Mapping[str, JsonValue], CARRIED] = Field(
+    display: Annotated[Mapping[str, JsonValue], CARRIED, WRITABLE] = Field(
         default_factory=dict, exclude_if=empty
     )

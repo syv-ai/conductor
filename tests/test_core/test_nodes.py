@@ -2264,6 +2264,95 @@ def test_a_port_a_hook_declares_wrong_keeps_the_declarations_code_and_never_its_
     assert "secret-default" not in problem.model_dump_json() and "'count'" in problem.msg
 
 
+@node("a-node", title="A node", description="For a test.")
+def a_node() -> int:
+    return 1
+
+
+class _NamesANode(TypedDict):
+    count: "a_node"  # type: ignore[valid-type]
+
+
+class _AddsToANode(TypedDict):
+    count: "a_node | None"  # type: ignore[valid-type]
+
+
+class _NothingInAModule(TypedDict):
+    count: "typing.Nope"  # type: ignore[name-defined]
+
+
+class _ArgumentsOfAnInt(TypedDict):
+    count: "int[str]"  # type: ignore[type-arg]
+
+
+class _OptionalNode(TypedDict):
+    count: "typing.Optional[a_node]"  # type: ignore[valid-type]
+
+
+@host_type("unfinished", title="Unfinished")
+class _Unfinished(BaseModel, frozen=True):
+    count: "NoSuchType"  # type: ignore[name-defined]  # noqa: F821
+
+
+@pytest.mark.parametrize(
+    "names_no_type",
+    [
+        _NamesANode,
+        Series[_NamesANode],
+        _AddsToANode,
+        _NothingInAModule,
+        _ArgumentsOfAnInt,
+        _OptionalNode,
+        list[_NamesNothing],
+        _Unfinished,
+        Series["NoSuchType"],  # type: ignore[name-defined]  # noqa: F821
+    ],
+    ids=[
+        "a-node",
+        "a-node-in-a-series",
+        "a-node-or-none",
+        "nothing-in-a-module",
+        "arguments-of-an-int",
+        "an-optional-node",
+        "nothing-in-a-list",
+        "nothing-in-a-model",
+        "nothing-in-a-series",
+    ],
+)
+def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(names_no_type: Any):
+    """A type may name another as text. A text that names something else, or nothing, is found when it is read."""
+    [problem] = _computing(lambda: {"count": names_no_type}).problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == (
+        "compute_hook_returned_invalid",
+        "type_not_supported",
+    )
+
+
+def test_a_type_that_names_what_isnt_defined_is_refused_naming_it():
+    """The type is a pydantic model already, so the refusal says which name is missing, not to use another type."""
+
+    def count(given: _Unfinished) -> int:
+        return 1
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        node("count", title="Count", description="For a test.")(count)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "type_not_supported"
+    assert "it names 'NoSuchType', which isn't defined there" in problem.msg
+
+
+def test_a_host_types_field_that_names_no_type_is_refused_where_the_class_is_declared():
+    @dataclass(frozen=True)
+    class Counted:
+        count: "a_node"  # type: ignore[valid-type]
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        host_type("counted", title="Counted")(Counted)
+
+    assert refused.value.problems[0].type == "type_not_supported"
+
+
 @pytest.mark.parametrize(
     "not_a_type",
     [5, "str", object(), [int], {"a": int}, {int}],
@@ -2903,6 +2992,28 @@ def test_a_literal_whose_values_arent_plain_json_is_refused_at_any_depth(
 
     (problem,) = raised.value.problems
     assert problem.type == code
+
+
+def test_an_enum_with_two_names_for_one_member_is_a_type_with_that_member_once() -> None:
+    """Python makes ``CRIMSON`` another name of ``RED``, as many of a library's enums do, so it is no second value."""
+
+    @host_type("paint", title="Paint")
+    class Paint(Enum):
+        RED = "red"
+        CRIMSON = "red"
+        BLUE = "blue"
+
+    @node("mix", title="Mix", description="For a test.")
+    def mix(paint: Paint) -> Paint:
+        return paint
+
+    described = mix.describe().inputs[0]
+    assert [choice.id for choice in described.choices or ()] == ["red", "blue"]
+    assert described.json_schema["enum"] == ["red", "blue"]
+
+    graph = Graph.compile(make_graph(mix), registry_of(mix))
+    run = graph.run({"paint": Paint.CRIMSON})
+    assert Run.from_json(run.to_json(), graph).outputs == {"result": Paint.RED}
 
 
 @pytest.mark.parametrize(

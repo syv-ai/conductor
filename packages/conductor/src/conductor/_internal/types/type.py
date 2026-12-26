@@ -50,7 +50,6 @@ from pydantic import (
 )
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic.fields import FieldInfo
-from pydantic.json_schema import GenerateJsonSchema
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
@@ -66,7 +65,9 @@ from conductor._internal.base import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
+    JsonSchemaOfParts,
     annotated,
+    enum_members,
     forget_built_hints,
     looked_up,
     parts_of,
@@ -100,6 +101,7 @@ from .hint import (
     type_fields,
     types_and_left_out,
     union_members,
+    unreadable_type,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
 from .json_schema import DescribedJsonSchema, takes_null
@@ -654,6 +656,7 @@ class Type:
                 else read
             )
             adapter = TypeAdapter(given, config=JSON_CONFIG)
+            adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
             raise NodeDeclarationError(
@@ -663,8 +666,20 @@ class Type:
             ) from None
         except PydanticSchemaGenerationError:
             raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=self.id)
+                declaration_problems.type_not_supported(
+                    type=self.id,
+                    reason="pydantic has no schema for it, as it has for a pydantic model or a dataclass",
+                )
             ) from None
+        except NameError as undefined:
+            raise unreadable_type(self.id, undefined) from None
+        except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it
+            raise
+        # a part that is no type, or a text that can't be read, may make pydantic raise anything
+        except Exception:
+            _ = self.id  # a type that can't be named is refused for that first
+            refuse_what_is_no_type(self.hint)
+            raise
         # a StringConstraints that sets more than a pattern is pydantic's, and held to its type as a Param's limits are
         for constraints in (other for other in others if isinstance(other, StringConstraints)):
             given = [
@@ -1411,10 +1426,10 @@ def _member(schema: Any, definitions: dict[str, Any], walked: frozenset[str]) ->
             whole,
             frozenset(),
             schema["cls"],
-            named=tuple(schema["members"]),
+            named=tuple(enum_members(schema)),
         )
     try:
-        written = GenerateJsonSchema().generate(whole, mode="serialization")
+        written = JsonSchemaOfParts().generate(whole, mode="serialization")
     except PydanticInvalidForJsonSchema:
         written = {}
     written = written.get("$defs", {}).get(written.get("$ref", "").rpartition("/")[2], written)
@@ -1615,7 +1630,34 @@ def _check_is_type(hint: Any) -> None:
         NodeDeclarationError: ``type_not_supported`` if the hint is no type.
     """
     if not isinstance(get_origin(hint) or hint, type):
-        raise NodeDeclarationError(declaration_problems.type_not_supported(type=repr(hint)))
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(type=repr(hint), reason="it is no type")
+        )
+
+
+def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> None:
+    """Refuses a hint with a part that is no type, or with one written as text that can't be read.
+
+    Pydantic looks at such a part only as it builds the hint, and may raise anything for it. It takes a dataclass's
+    instance for a class, for one, and raises an ``AttributeError`` for the name it doesn't have. So this is asked
+    once pydantic has raised, and returns when the parts are all types and the error is another's.
+
+    Args:
+        hint: The hint. The fields of a host's class in it are looked at too.
+        walked: The classes already looked at on the way down (by ``id``), so one that holds itself ends.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported``.
+    """
+    try:
+        _ = Type(hint).id  # naming a type checks each part of it
+    except NodeDeclarationError as refused:
+        if refused.problems[0].type == declaration_problems.type_not_supported.code:
+            raise
+    for part in hint_parts(hint):
+        if declares_fields(part) and id(part) not in walked:
+            for field in field_hints(part).values():
+                refuse_what_is_no_type(field, walked | {id(part)})
 
 
 def _row_name(row: Any, enclosing: tuple[Any, ...]) -> str:
