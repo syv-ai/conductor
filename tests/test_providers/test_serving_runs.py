@@ -386,7 +386,8 @@ def test_a_cancel_sent_to_either_worker_stops_the_run_for_good_and_a_new_run_reu
             served.open_the_gate()  # a cancel waits for the node call already started, and keeps its outcome
             await a.until_status(run_id, "cancelled")
 
-            assert (await b.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            resumed = await b.client.post(f"/runs/{run_id}/resume", json={})
+            assert (resumed.status_code, resumed.json()["status"]) == (202, "cancelled")
             again = await b.client.post(f"/runs/{run_id}/again", json={})
             await b.until_status(again.json()["id"], "waiting")
             assert served.calls == ["gate"]
