@@ -200,11 +200,15 @@ class NodeComplete(_NodeEvent):
 
 
 class NodeFailed(_NodeEvent):
-    """A call of the node failed and won't be retried, so the run ends.
+    """A call of the node failed and won't be retried. The run ends, unless the node's ``Policy`` skips failed calls.
 
     The function raised an exception that the node's ``Policy`` doesn't retry, or it ran out of retries. After this
     event, the stream still sends ``NodeComplete`` for the nodes that are complete. A node that isn't complete gets
     no more events. The stream ends with ``RunEnd(status="failed")``, with this event's ``cause``.
+
+    With ``Policy(on_failure="skip")``, the event comes once for each call that failed, and the run goes on without
+    that call. The node's ``NodeProgress`` and ``NodeComplete`` follow as they do for any node, with the call among the
+    ``skipped`` ones of their ``count``. ``run.failed_calls`` lists the same problems.
 
     If the stream's ``cancel`` was set by then, the stream ends with ``RunEnd(status="cancelled")`` instead, whatever
     the call failed with. A stream whose ``hand_back`` was set by then hands the run back, and the call is made again

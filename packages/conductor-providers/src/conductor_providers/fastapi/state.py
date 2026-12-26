@@ -4,8 +4,8 @@ A row's ``state`` is ``RunState``: where the run is, how far it is, the replies 
 asked of it, with its reason. It grows with the graph's nodes, since the progress has one count per node, and not with
 the run's calls or their values. So queuing an answer or asking a cancel writes only it and the row's ``status``,
 though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
-person, and the outputs. It can be megabytes, so it is written only when what waits may have changed, and when the run
-stops. A checkpoint that finds no new question writes ``state``, with the new progress, and leaves ``outcome`` as it
+person, the failed calls the run went on without, and the outputs. It can be megabytes, so it is written only when what
+it lists may have changed, and when the run stops. A checkpoint that finds no new question or failure writes ``state``, with the new progress, and leaves ``outcome`` as it
 is. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any release; it
 may read ``outcome``, as a ``RunOutcome``, which is public.
 
@@ -52,24 +52,29 @@ _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
 
 
 class RunOutcome(BaseModel):
-    """What waits in a run and what it gave, read without loading the run: a row's ``outcome``, as JSON.
+    """What waits in a run, what failed in it and what it gave, read without loading the run: a row's ``outcome``, as
+    JSON.
 
     A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
     to note when each question started waiting. An ``update`` that gives no ``outcome`` leaves it as it is, so read it
     only when ``changes`` has it.
 
     It is written when the run is stored, when the run stops, when it takes an answer, by the first checkpoint of each
-    resume call, and by a later checkpoint only when a call has asked since. So while the run is running, the row's
+    resume call, and by a later checkpoint only when a call has asked, or failed and been skipped, since. So while the run is running, the row's
     ``outcome`` is what waits in the run's last checkpoint, whichever write it came with. How far the run is changes
     with every call, so it isn't here: ``RunView.of_row(row).progress`` gives it.
 
     Attributes:
         waiting: What waits for a person.
         outputs: The graph's outputs by name once the row's status is ``complete``; ``None`` until then.
+        failed_calls: Why each call failed that the run went on without, as ``run.failed_calls`` lists them: those of
+            nodes whose ``Policy`` says ``on_failure="skip"``. A ``complete`` run may have some. A row whose outcome has
+            no such key reads as ``[]``.
     """
 
     waiting: list[Waiting]
     outputs: dict[str, object] | None
+    failed_calls: list[Problem] = Field(default_factory=list[Problem])
 
 
 def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
@@ -91,11 +96,10 @@ def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
         InvalidCallError: An output can't be written as JSON (``run_unwritable``).
     """
     outputs = from_json(run.outputs_to_json()) if status == "complete" else None
-    return RunOutcome(waiting=run.waiting, outputs=outputs)
+    return RunOutcome(waiting=run.waiting, outputs=outputs, failed_calls=run.failed_calls)
 
 
-#: The outcome of a run that ends with nothing waiting and isn't loaded: one a cancel ends at once, and one whose saved
-#: run can't be loaded. Neither is complete, so it has no outputs.
+#: The outcome of a run that ends as its saved run can't be loaded. It isn't complete, so it has no outputs.
 _NOTHING_WAITING = RunOutcome(waiting=[], outputs=None)
 
 
@@ -114,6 +118,12 @@ class _WaitingId(BaseModel):
     """One entry of an outcome's ``waiting``, of which only the id is read."""
 
     id: str
+
+
+class _ListedFailures(BaseModel):
+    """An outcome's ``failed_calls``, read without the rest of the outcome."""
+
+    failed_calls: list[Problem] = Field(default_factory=list[Problem])
 
 
 class _ListedWaiting(BaseModel):
@@ -289,12 +299,16 @@ class RunState(BaseModel):
             update={"cancel_asked": True, "cancel_reason": self._first_reason(reason)}
         )
 
-    def cancelled_at_once(self, reason: str | None) -> Stopped:
+    def cancelled_at_once(self, reason: str | None, outcome: str) -> Stopped:
         """This state once a run that no worker holds, with nothing queued, is cancelled: ``cancelled`` at once,
         with conductor's ``run_cancelled``, which keeps ``reason`` in ``ctx.reason``.
 
         That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
         to take. There is no resume call to stop, and none is made.
+
+        Args:
+            reason: Why the run is cancelled; ``None`` for none.
+            outcome: The row's ``outcome``, as JSON. The run isn't loaded, so its failed calls are read from here.
 
         Returns:
             What the row takes: its ``run`` is left as it is, and nothing waits in its outcome.
@@ -310,7 +324,10 @@ class RunState(BaseModel):
                 "progress": _with_nothing_waiting(self.progress),
             }
         )
-        return Stopped(state, None, _NOTHING_WAITING, None)
+        failed_calls = _ListedFailures.model_validate_json(outcome).failed_calls
+        return Stopped(
+            state, None, RunOutcome(waiting=[], outputs=None, failed_calls=failed_calls), None
+        )
 
     def _first_reason(self, reason: str | None) -> str | None:
         """The reason a cancel for ``reason`` is kept with: the pending cancel's, when one is pending.
@@ -543,6 +560,7 @@ class RunView(RunOutcome):
             worker raised while resuming the run, what waits in the run's last checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
+        failed_calls: Why each call failed that the run went on without, as of the same run as ``waiting``.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
         admitted: ``False`` for a held run: one stored under the worker's ``hold_runs``, which no worker takes
@@ -587,6 +605,7 @@ class RunView(RunOutcome):
             cause=state.cause,
             waiting=outcome.waiting,
             outputs=outcome.outputs,
+            failed_calls=outcome.failed_calls,
             progress=state.progress,
             refused=state.refused,
             admitted=not state.is_held(stored.lease_until),

@@ -6,7 +6,7 @@ The example graph in this file::
     shout(line: str, mark: str) -> str       # wired to lines.result: called once per line
     join(texts: Series[str]) -> str          # wired to shout.result: called once, with ["A!", "B!"]
 
-A run stores one outcome per call (``outcome.py`` has the four kinds), by the node's path and then by the call's
+A run stores one outcome per call (``outcome.py`` has the five kinds), by the node's path and then by the call's
 item indexes, one index per loop the node is inside. After the run, ``RunOutcomes`` has::
 
     ("lines",): {():   Done({"result": ["a", "b"]})}

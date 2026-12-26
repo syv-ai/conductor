@@ -16,7 +16,8 @@ from .type import ProblemCatalogue
 #: This module's section of the problems page, with its kinds.
 RUN_PROBLEMS = ProblemCatalogue(
     "Why a run stopped",
-    "A run that ends early has one of these as its `run.cause`. It is also the `problem` of a `node_failed` event. "
+    "A run that ends early has one of these as its `run.cause`. It is also the `cause` of a `node_failed` event, and `run.failed_calls` "
+    "has those of calls the run went on without. "
     "For a call that failed, `loc` is the node's id and the call's item indexes, like `(\"shout\", 1)`. Inside a "
     "subgraph, the subgraph node's id comes first. For the run as a whole, `loc` is `()`. `resume()` goes on from "
     "where the run stopped.",

@@ -298,10 +298,11 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
-        # how many calls waited at this call's last checkpoint; none is written yet
-        waiting: int | None = None
+        # how many calls waited, and had failed and been skipped, at this call's last checkpoint; none is written yet
+        listed: tuple[int, int] | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
         failures: list[Problem] = []
+        told_of_stop = False
         try:
             run = await settings.load(row, row.metadata)
             last = run
@@ -320,7 +321,7 @@ class HeldRun:
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
-                        waiting = await self._write_checkpoint(event.run, waiting)
+                        listed = await self._write_checkpoint(event.run, listed)
                         last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
@@ -329,14 +330,20 @@ class HeldRun:
                     else:
                         if isinstance(event, NodeFailed):
                             failures.append(event.cause)
-                            if self._stop.is_set() and len(failures) > 1:
-                                continue  # calls that read the stop event all fail for it, so one tells of them
+                            if self._stop.is_set():
+                                if told_of_stop:
+                                    continue  # calls that read the stop event all fail for it, so one tells of them
+                                told_of_stop = True
                         if not await self._store.add_event(
                             self.run_id, self.take, event.model_dump_json()
                         ):
                             self._stop.set()  # the run was taken again
             if not self._stop.is_set():
+                # a failure the run went on without has its outcome, and isn't made again
+                skipped = {failure.loc for failure in last.failed_calls}
                 for failure in failures:
+                    if failure.loc in skipped:
+                        continue
                     log.warning(
                         "a call of run %s failed as the worker shut down, and the next worker makes it again unless it "
                         "still returned: %s at %s",
@@ -371,13 +378,15 @@ class HeldRun:
             cause = raised_outside_a_node(error=type(error).__name__)
         return lambda state: state.failed(cause, last)
 
-    async def _write_checkpoint(self, checkpoint: Run[Any], waiting: int | None) -> int:
-        """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what waits may have changed.
+    async def _write_checkpoint(
+        self, checkpoint: Run[Any], listed: tuple[int, int] | None
+    ) -> tuple[int, int]:
+        """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what it lists may have changed.
 
         The outcome is far larger than the rest of the write when many questions wait, since each carries its call's
-        inputs. Within one resume call what waits only grows: a run is given replies only between resume calls, and a
-        waiting call waits until then. So while as many calls wait as at the call's last checkpoint, the same ones
-        do. The row still lists them too, since only the take that holds a run writes its ``outcome``: a reply or a
+        inputs. Within one resume call what waits only grows, and so does what failed and was skipped: a run is given replies only between resume calls, and a
+        waiting call waits until then. So while as many calls wait and failed as at the call's last checkpoint, they are
+        the same ones. The row still lists them too, since only the take that holds a run writes its ``outcome``: a reply or a
         cancel sent meanwhile writes ``state`` alone. So the outcome is neither built nor written.
 
         A resume call's first checkpoint always writes it. Before that the row may list a question as the code before
@@ -385,26 +394,28 @@ class HeldRun:
 
         Args:
             checkpoint: The run as the checkpoint saves it, still going on.
-            waiting: How many calls waited at the resume call's last checkpoint; ``None`` for its first.
+            listed: How many calls waited, and how many had failed and been skipped, at the resume call's last
+                checkpoint; ``None`` for its first.
 
         Returns:
-            How many calls wait in this one.
+            The two numbers of this one.
         """
 
-        def written() -> tuple[str, RunProgress, RunOutcome | None]:
+        def written() -> tuple[str, RunProgress, tuple[int, int], RunOutcome | None]:
             saved, progress = checkpoint.to_json(), checkpoint.progress
-            if waiting == progress.waiting:
-                return saved, progress, None
+            now = progress.waiting, len(checkpoint.failed_calls)
+            if listed == now:
+                return saved, progress, now, None
             # the row stays running, so its outcome is the checkpoint's as a running row shows it
-            return saved, progress, outcome_of(checkpoint, "running")
+            return saved, progress, now, outcome_of(checkpoint, "running")
 
-        saved, progress, outcome = await asyncio.to_thread(written)
+        saved, progress, now, outcome = await asyncio.to_thread(written)
         await self._write(
             lambda row: self._store.update(
                 row, state=row.state.with_progress(progress), run=saved, outcome=outcome
             )
         )
-        return progress.waiting
+        return now
 
     async def _finish(self, ended: Callable[[RunState], Stopped]) -> None:
         """Write how a resume call ended.

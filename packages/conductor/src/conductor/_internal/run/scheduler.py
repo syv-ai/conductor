@@ -104,10 +104,11 @@ The scheduler has five jobs, described below. Its methods come in the same order
    (``_put_every_call_on_ready``) once nothing is ready, nothing is running, and an outcome was recorded since it
    was left. If a call before it waits on a person's answer upstream, it waits for that answer too.
 
-4. **Stopping, the item limit and checkpoints.** The first call that fails ends the run as ``failed``. The
-   exception is a run the host has asked to stop by the time the failure comes back. A run handed back stays handed
-   back, and the call is made again when the run goes on. A cancelled run ends ``cancelled``, unless the call ran past
-   its ``attempt_timeout`` (``_fail`` says why).
+4. **Stopping, the item limit and checkpoints.** The first call that fails ends the run as ``failed``. There are two
+   exceptions. The first is a run the host has asked to stop by the time the failure comes back. A run handed back
+   stays handed back, and the call is made again when the run goes on. A cancelled run ends ``cancelled``. The second is
+   a node whose ``Policy`` says ``on_failure="skip"``. Its failed call gets an outcome of its own, ``Failed``, and the
+   run goes on without it (``_write_outcome``).
 
    ``stop`` reports a cancel, a hand back, or the run's ``timeout``. The first time it says to stop, the run ends
    with the state it gives, even if it says otherwise later. A series with more items than ``max_items`` ends the
@@ -134,7 +135,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    With or without a listener, a node with calls this scheduler didn't make because an input got ``None`` is
    logged as one line at ``INFO`` once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
-   by an earlier ``resume()`` isn't logged again.
+   by an earlier ``resume()`` isn't logged again. A node with calls that failed and were skipped is logged the same way,
+   as a ``WARNING`` (``_log_failed_calls``).
 """
 
 from __future__ import annotations
@@ -145,7 +147,7 @@ import heapq
 import itertools
 import logging
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -172,7 +174,7 @@ from .call import call, jsonable
 from .emitted import CallScope
 from .events import NodeEmitted
 from .node_events import NodeEvents
-from .outcome import Done, NoneInput, NotReady, Outcome, Unanswered
+from .outcome import Done, Failed, NoneInput, NotReady, Outcome, Unanswered
 from .outcomes import RunOutcomes, length
 from .reuse import ReusableOutcomes, call_fingerprint
 from .state import EndedEarly, LastResume
@@ -467,6 +469,8 @@ class Scheduler:
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
         #: call that wasn't made. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
+        #: How many ``Failed`` outcomes this scheduler wrote for each node. ``_log_failed_calls`` logs them.
+        self.failed_calls: Counter[BlueprintFunctionNode] = Counter()
 
     def run(self) -> LastResume:
         """Calls every node that is ready, until nothing more can be called or ``end`` is called.
@@ -525,6 +529,7 @@ class Scheduler:
         if self.node_events is not None:
             self.node_events.scheduler_ended()
         self._log_none_inputs()
+        self._log_failed_calls()
         return self.stopped
 
     def end(self, stopped: EndedEarly | Literal["running"]) -> None:
@@ -557,10 +562,15 @@ class Scheduler:
         So a run whose cancel is set never ends in a way a ``resume()`` goes on from. The run's own ``timeout`` doesn't
         count as asked: no node is told that it passed, so what a call did then stands.
         """
+        self.end(self._host_asked() or ending)
+
+    def _host_asked(self) -> EndedEarly | Literal["running"] | None:
+        """Returns how the host has asked the run to stop: ``cancelled``, or ``"running"`` for a hand back.
+
+        ``None`` when it hasn't, also once the run's own ``timeout`` has passed.
+        """
         asked = self.stop() if self.stop is not None else None
-        if asked is None or (asked != "running" and not asked.for_good):
-            asked = ending
-        self.end(asked)
+        return asked if asked == "running" or (asked is not None and asked.for_good) else None
 
     @property
     def going(self) -> bool:
@@ -656,8 +666,12 @@ class Scheduler:
 
         What follows comes in this order: a checkpoint if one is due, the listener, the item limit check, and the
         downstream calls. The listener hears of every outcome written, so a reused one over the item limit still
-        starts its node. A ``Problem`` instead of an outcome means the call failed. Then nothing is written, and
-        the run ends as ``failed``.
+        starts its node.
+
+        A ``Problem`` instead of an outcome means the call failed. Then nothing is written, and the run ends as
+        ``failed``. If the node's ``Policy`` says ``on_failure="skip"``, a ``Failed`` is written instead and the run goes
+        on. But a failure once the run is ending, or once the host asked it to stop, is never written: the function may
+        have raised because it was told to stop, so a later ``resume()`` makes the call again.
 
         Args:
             node: The node of the call.
@@ -666,8 +680,12 @@ class Scheduler:
         """
         # Only for speed: isinstance on a pydantic model costs four times as much, and no class derives from Problem.
         if type(outcome) is Problem:
-            self._fail(node, outcome)
-            return
+            if node.policy.on_failure == "fail" or not self.going or self._host_asked():
+                self._fail(node, outcome)
+                return
+            self.failed_calls[node] += 1
+            cause = outcome.model_copy(update={"loc": ()})
+            outcome = Failed(node.compiled_node.outputs_when_skipped, cause)
         self.outcomes.record(node, item_indexes, outcome)
         self.recorded_since_last_pass = self.changed = True
         if self.checkpoints is not None:
@@ -681,7 +699,7 @@ class Scheduler:
             self._make_downstream_ready(node, item_indexes)
 
     def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
-        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``.
+        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``, and gets no outcome.
 
         The first failure ends the run as ``failed``, unless the host asked it to stop by then (``_end_early``). How a
         run ended stands, so a failure after it changes nothing.
@@ -1310,7 +1328,7 @@ class Scheduler:
         del self.running[(attempt.node, attempt.item_indexes)]
         # before NodeFailed, so the thread given up on adds no event after it
         self._close_scope(attempt)
-        self._fail(attempt.node, self._timeout(attempt))
+        self._write_outcome(attempt.node, attempt.item_indexes, self._timeout(attempt))
 
     def _timeout(self, attempt: _Attempt) -> Problem:
         """Returns the problem ``timeout`` for the call of ``attempt``."""
@@ -1537,4 +1555,18 @@ class Scheduler:
                 "its input" if len(names) == 1 else "its inputs",
                 comma_separated(map(repr, names)),
                 "its type doesn't" if len(names) == 1 else "their types don't",
+            )
+
+    def _log_failed_calls(self) -> None:
+        """Logs one line for each node with calls that failed and that the run went on without.
+
+        The run may be ``complete`` all the same, so the line is a ``WARNING``. For two failed calls of ``fetch`` inside
+        a loop, it is "fetch failed for 2 items, and the run went on without them. See run.failed_calls."
+        """
+        for node, calls in self.failed_calls.items():
+            LOGGER.warning(
+                "%s failed%s, and the run went on without %s. See run.failed_calls.",
+                place_text(node.node_path),
+                f" for {plural(calls, 'item')}" if node.loops else "",
+                "it" if calls == 1 else "them",
             )

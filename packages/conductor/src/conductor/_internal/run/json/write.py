@@ -19,11 +19,11 @@ from pydantic_core import PydanticSerializationError
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath, place_text
 from conductor._internal.graph import Edge
 from conductor._internal.port import Port
-from conductor._internal.problem import InvalidCallError, call_problems
+from conductor._internal.problem import InvalidCallError, Problem, call_problems
 from conductor._internal.types import Type
 
 from ..blueprint import BlueprintFunctionNode
-from ..outcome import Done, NoneInput, Outcome, Skipped, Unanswered
+from ..outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
 from ..results import result_edges
 from .codec import saved_type
@@ -230,6 +230,7 @@ def saved_outcomes[S: SavedOutcomes](
     values_by_output: dict[str, list[Any]] = {name: [] for name in outputs}
     questions: dict[int, Unanswered] = {}
     none_inputs: dict[int, str] = {}
+    failed: dict[int, Problem] = {}
     for call_number, outcome in enumerate(outcomes):
         match outcome:
             case Done():
@@ -251,6 +252,10 @@ def saved_outcomes[S: SavedOutcomes](
                 states.append(None)
                 fingerprints.append(None)
                 none_inputs[call_number] = outcome.input
+            case Failed():
+                states.append(None)
+                fingerprints.append(None)
+                failed[call_number] = outcome.cause
             case None:
                 states.append(None)
                 fingerprints.append(None)
@@ -281,6 +286,7 @@ def saved_outcomes[S: SavedOutcomes](
         fingerprints=fingerprints,
         questions=questions,
         none_inputs=none_inputs,
+        failed=failed,
         skipped=skipped,
         skipped_items=skipped_items,
     )
@@ -321,7 +327,7 @@ def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) 
 
     Returns:
         The name of the graph input, or the output as ``place_text`` writes it. ``None`` when each value writes fine
-        on its own, so the fault is in what a node said: the ``NodeError`` that ended the run, or an ``Ask``.
+        on its own, so the fault is in what a node said: a ``NodeError`` the run keeps, or an ``Ask``.
     """
     alone: list[tuple[str, Any]] = [(name, {"inputs": {name}}) for name in saved.inputs]
     for path in function_nodes:

@@ -506,7 +506,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">A node's <b>Policy</b> says where it runs.</p>
-      <p class="muted">In <code>run.resume()</code>, a node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried.</p>
+      <p class="muted">In <code>run.resume()</code>, a node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
     </div>
     <div>
       <p class="term">A run you hold <b>stays put</b>.</p>
@@ -833,7 +833,7 @@ declined []</pre>
 
     </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the thread for calls in order or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout fails with timeout.">
+      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the thread for calls in order or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout is given up, and is made again if it has retries left.">
         <defs>
           <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="pak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -941,15 +941,15 @@ async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
     <div class="sample">
     <p class="label">A sample and what it prints</p>
 <pre data-lang="py">@node("stuck", title="Stuck", description="...",
-      policy=Policy(attempt_timeout=0.05, retries=3))
+      policy=Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01))
 def stuck(line: str) -> str:
     time.sleep(0.3)
     return line
 
 run = chain(lines, stuck).run({"text": "a"})
 print(run.status, run.cause.model_dump(mode="json"))</pre>
-<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds, and a timed-out call isn't retried. Its Policy(attempt_timeout=) sets how long it may take.", 'ctx': {'seconds': 0.05}}</pre>
-    <p class="small">Three retries are allowed, and none is made. <code>python -m conductor.about retries-and-timeouts</code> says why.</p>
+<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds. Its Policy(attempt_timeout=) sets how long an attempt may take, and Policy(retries=) how many more are made.", 'ctx': {'seconds': 0.05}}</pre>
+    <p class="small">The call is made three times, and each attempt is given up after 0.05 seconds. Its function runs on, beside the next one: <code>python -m conductor.about retries-and-timeouts</code> says what that means for a node that pays or sends something.</p>
   </div>
   </div>
 </section>
@@ -963,7 +963,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
       <div class="section-head">
         <p class="eyebrow">When a node raises</p>
         <h2 id="failures-h">A failure is a <code>Problem</code>, and the run stops starting calls <span class="lvl pub">Public</span></h2>
-        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
+        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. A node with <code>Policy(on_failure="skip")</code> is the exception: its failed call is left out, the run goes on, and <code>run.failed_calls</code> has the problem. Any other failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
       </div>
       <p class="muted">The third line of <code>parse</code> was never called. With <code>parse</code>'s default policy its calls go in item order on one thread, and the failure of item 1 stopped the run before item 2.</p>
     </div>

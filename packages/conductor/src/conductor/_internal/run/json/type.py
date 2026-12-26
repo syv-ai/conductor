@@ -21,7 +21,7 @@ from pydantic import (
 from pydantic import Field as PydanticField
 
 from conductor._internal.base import JSON_CONFIG
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import Problem, conductor_error
 from conductor._internal.series import SeriesItems
 
 from ..outcome import Unanswered
@@ -83,13 +83,19 @@ class SavedOutcomes(BaseModel):
                     "fingerprints": ["<fp a>", "<fp b>", "<fp c>"],
                     "questions": {"1": {"prompt": "Approve 'b'?", "defaults": {"result": true}}}}
 
+    A call that failed, of a node whose ``Policy`` says ``on_failure="skip"``, keeps its problem under ``failed``,
+    without a ``loc``, since its call number says which call it was::
+
+        "fetch": {"states": ["done", null], "outputs": {"result": ["<html>", null]}, "fingerprints": ["<fp a>", null],
+                  "failed": {"1": {"type": "external_failed", "msg": "The server did not answer."}}}
+
     A key after ``outputs`` is left out of the JSON when it is empty.
 
     The lists hold together as a run writes them, or the saved run is refused with ``saved_lists_disagree`` at the
     node (``_lists_agree``). Each output's list and ``fingerprints`` are as long as ``states``. ``skipped``,
-    ``skipped_items``, ``questions`` and ``none_inputs`` name only calls that can have them: ``skipped_items`` an
-    item of a ``Series`` saved as a list, ``questions`` a call that is done or waiting, and ``none_inputs`` a call
-    with no state and no question. Only a done or a waiting call has a fingerprint. A question names only the node's
+    ``skipped_items``, ``questions``, ``none_inputs`` and ``failed`` name only calls that can have them:
+    ``skipped_items`` an item of a ``Series`` saved as a list, ``questions`` a call that is done or waiting, and
+    ``none_inputs`` and ``failed`` a call with no state, no question and not the other of the two. Only a done or a waiting call has a fingerprint. A question names only the node's
     outputs (``question_disagreement``). And a done call has ``null`` where its output's type, or its items', takes
     no ``None`` only where ``skipped`` or ``skipped_items`` says the node returned ``SKIPPED`` there
     (``takes_none``): a node that returned ``None`` there would have failed with ``invalid_output``.
@@ -105,6 +111,7 @@ class SavedOutcomes(BaseModel):
             shown beside their answer under ``outputs``.
         none_inputs: By call number, the input that got ``None`` and doesn't take it, so the call wasn't
             made.
+        failed: By call number, why the call failed, for one the run went on without.
         skipped: By output name, the call numbers of the done calls that returned ``SKIPPED`` for that output.
         skipped_items: By output name and call number, the indexes of the ``SKIPPED`` items in a returned series.
         takes_none: In a graph's codec, by output name, whether the output's type takes ``None``, and whether its
@@ -117,6 +124,7 @@ class SavedOutcomes(BaseModel):
     fingerprints: list[str | None]
     questions: dict[NonNegativeInt, Unanswered] = PydanticField(default_factory=dict)
     none_inputs: dict[NonNegativeInt, str] = PydanticField(default_factory=dict)
+    failed: dict[NonNegativeInt, Problem] = PydanticField(default_factory=dict)
     skipped: dict[str, list[NonNegativeInt]] = PydanticField(default_factory=dict)
     skipped_items: dict[str, dict[NonNegativeInt, list[NonNegativeInt]]] = PydanticField(
         default_factory=dict
@@ -144,8 +152,8 @@ class SavedOutcomes(BaseModel):
             return "'fingerprints' is not as long as 'states'"
         if not self._calls_can_have_them():
             return (
-                "'skipped', 'skipped_items', 'questions' or 'none_inputs' names a call that does not exist or "
-                "cannot have it"
+                "'skipped', 'skipped_items', 'questions', 'none_inputs' or 'failed' names a call that does not exist "
+                "or cannot have it"
             )
         for question in self.questions.values():
             if (wrong := question_disagreement(question, self.outputs)) is not None:
@@ -160,8 +168,8 @@ class SavedOutcomes(BaseModel):
         return self._null_where_none_is_refused()
 
     def _calls_can_have_them(self) -> bool:
-        """Says whether each call number under ``skipped``, ``skipped_items``, ``questions`` and ``none_inputs`` is
-        a call that can have that entry, as the class says."""
+        """Says whether each call number under ``skipped``, ``skipped_items``, ``questions``, ``none_inputs`` and
+        ``failed`` is a call that can have that entry, as the class says."""
         calls = len(self.states)
         if any(n >= calls for numbers in self.skipped.values() for n in numbers):
             return False
@@ -178,9 +186,11 @@ class SavedOutcomes(BaseModel):
             n >= calls or self.states[n] == SAVED_SKIPPED for n in self.questions
         ):  # a question is kept by a call that is done or waiting
             return False
+        if self.none_inputs.keys() & self.failed.keys():
+            return False
         return not any(
             n >= calls or self.states[n] is not None or n in self.questions
-            for n in self.none_inputs
+            for n in (*self.none_inputs, *self.failed)
         )
 
     def _null_where_none_is_refused(self) -> str | None:

@@ -780,6 +780,37 @@ The call failed twice and worked the third time. If the service says how long to
 
 By default a node has no such limit, so a server with ten runs open may call it ten times at once. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
 
+### When one item may fail
+
+One broken photo in an album of a thousand needn't stop the other 999. With `Policy(on_failure="skip")`, a call that has failed for good is left out, as after a branch not taken, and the run goes on:
+
+```python
+from conductor import NodeError
+
+
+@registry.node("photo-size", title="Photo size", description="Measures a photo.", policy=Policy(on_failure="skip"))
+def photo_size(photo: str) -> int:
+    if photo.endswith(".txt"):
+        raise NodeError(f"{photo} is no photo.", code="not_a_photo")
+    return len(photo)
+
+
+@registry.node("album", title="Album", description="Splits an album into its photos.")
+def album(names: str) -> Series[str]:
+    return names.split()
+
+
+run = Graph.compile(make_graph(album, photo_size), registry).run({"names": "sea.jpg notes.txt sun.jpg"})
+print(run.status, run.outputs)  # complete {'result': [7, None, 7]}
+
+for problem in run.failed_calls:
+    print(problem.loc, problem.msg)  # ('photo-size', 1) notes.txt is no photo.
+```
+
+**Read `run.failed_calls` after every run of such a graph.** The run is `complete` and has no `cause`, even if every photo failed. The policy takes any exception, so a bug in the node looks the same as a broken photo until you read the problems. A node with failed calls is also logged as a warning.
+
+A node that collects the results gets a list without the failed items. `run.again()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it.
+
 ## A node that runs graphs
 
 A node's function may run another graph inside its call, as an agent offers whole graphs to its model as tools. Conductor has no feature for this, and needs none: the node runs each graph with the calls a host makes. Here the run's context (see [What the host gives the run](#what-the-host-gives-the-run)) holds the model the agent talks to and a cancel event, and a scripted model stands in for a real one:

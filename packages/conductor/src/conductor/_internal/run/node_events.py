@@ -30,6 +30,7 @@ From those, ``NodeEvents`` makes:
 - ``NodeStart``, once per node. It comes before the node's first call, or with its first outcome that isn't
   ``Skipped``. A node inside a subgraph starts the subgraph node first.
 - ``NodeWaiting``, with every ``Unanswered`` outcome.
+- ``NodeFailed``, with every ``Failed`` outcome, and when the scheduler reports that a call failed and ends the run.
 - ``NodeProgress``, for a node inside a loop. It comes after an outcome, at most four times a second, and once
   more with the final count.
 - ``NodeComplete``, once per node, when the scheduler says no call is ready, or that it has ended. While it waits
@@ -40,7 +41,7 @@ From those, ``NodeEvents`` makes:
   that takes a second, it completes during the first ``shout``.
 - A ``NodeProgress`` and a ``NodeComplete`` carry the node's ``CallCount``, the same count ``run.progress`` has
   for it. A subgraph node completes once every node inside it has, and its count is theirs added up.
-- ``NodeRetry`` and ``NodeFailed``, passed on as the scheduler reports them, and ``NodeEmitted``, passed on as a
+- ``NodeRetry``, passed on as the scheduler reports it, and ``NodeEmitted``, passed on as a
   call hands a value to ``emit``.
 
 Nothing here starts a thread. The only clock it reads is the one that spaces out ``NodeProgress`` and the checks for
@@ -58,7 +59,7 @@ from typing import Any, assert_never
 from conductor._internal.base import ItemIndexes, Loc, NodePath
 from conductor._internal.problem import Problem
 
-from .blueprint import BlueprintFunctionNode, BlueprintNode, all_upstream
+from .blueprint import BlueprintFunctionNode, BlueprintNode, all_upstream, outcome_loc
 from .events import (
     EventBase,
     NodeComplete,
@@ -69,7 +70,7 @@ from .events import (
     NodeStart,
     NodeWaiting,
 )
-from .outcome import Done, NoneInput, Outcome, Skipped, Unanswered
+from .outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes
 from .progress import CallCount, call_count, is_complete
 from .waiting import waiting_of
@@ -165,7 +166,8 @@ class NodeEvents:
         """``outcome`` was written for the call ``item_indexes`` of ``node``.
 
         An outcome that came without a call, because it was reused or is ``NoneInput``, starts its node just as a
-        call would. A ``Skipped`` outcome doesn't. An ``Unanswered`` one also sends ``NodeWaiting``.
+        call would. A ``Skipped`` outcome doesn't. An ``Unanswered`` one also sends ``NodeWaiting``, and a ``Failed``
+        one ``NodeFailed``.
         """
         self.changed.add(node)
         match outcome:
@@ -173,6 +175,9 @@ class NodeEvents:
                 pass
             case Done() | NoneInput():
                 self.call_starts(node)
+            case Failed():
+                self.call_starts(node)
+                self.call_failed(node, outcome.cause_at(outcome_loc(node, item_indexes)))
             case Unanswered():
                 self.call_starts(node)
                 self.emit(
@@ -222,7 +227,8 @@ class NodeEvents:
     def call_failed(self, node: BlueprintFunctionNode, cause: Problem) -> None:
         """A call of ``node`` failed with ``cause``, and won't be retried.
 
-        The run then fails, or ends as the host asked if it had asked the run to stop by then.
+        The run then fails, or ends as the host asked if it had asked the run to stop by then. A run goes on after a
+        call whose node's ``Policy`` says ``on_failure="skip"``.
         """
         self.emit(NodeFailed(loc=node.node_path, cause=cause))
 

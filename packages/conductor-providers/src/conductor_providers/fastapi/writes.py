@@ -257,7 +257,7 @@ class HostWrites(Generic[M]):
             return None
         if row.queues:
             return run_write(stored.rev, state=row.state.asked_to_stop(reason))
-        stopped = row.state.cancelled_at_once(reason)
+        stopped = row.state.cancelled_at_once(reason, stored.outcome)
         return run_write(stored.rev, state=stopped.state, outcome=stopped.outcome)
 
     def admit(self, stored: StoredRun) -> RunWrite | None:
