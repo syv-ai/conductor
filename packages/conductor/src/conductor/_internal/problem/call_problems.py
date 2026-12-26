@@ -651,7 +651,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
         done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
-    return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph."
+    return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph. Only forget= takes a path, such as 'loud/shout', for a node inside a subgraph."
 
 
 @CALL_PROBLEMS.problem

@@ -136,6 +136,9 @@ class Run[C]:
         call: ``edited.with_inputs({**old.inputs, "mark": "!"}, ...)``. Two values are the same when a saved run
         writes them as the same JSON, so ``1`` isn't ``1.0`` or ``True``.
 
+        An input the edit made required is ``missing_input`` when the caller left it out, or gave the default's own
+        value. The old value to give is ``old.graph.inputs["mark"].default``.
+
         For the value of every graph input, look up the defaults too: ``{**{name: port.default for name, port in
         run.graph.inputs.items() if not port.required}, **run.inputs}``. A default there is JSON, as in
         ``graph.describe()``.
@@ -226,7 +229,8 @@ class Run[C]:
                 ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
-                inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an empty list calls nothing.
+                inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an
+                empty list calls nothing.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
@@ -726,9 +730,9 @@ class Run[C]:
 
         The new run may reuse this run's outcomes. A call that gets the same arguments as a call of its node did before
         takes that call's outcome, and the node isn't called for it. That includes a person's answer, and a question
-        still waiting. The rest is ``run.inputs``, with the graph's defaults for what isn't there. Inputs are given and
-        checked as ``graph.with_inputs`` takes them. ``python -m conductor.about
-        running-again`` has the rules for what is reused.
+        still waiting. Every other graph input keeps the value it has in this run, a default too. Inputs are given and
+        checked as ``graph.with_inputs`` takes them. ``python -m conductor.about running-again`` has the rules for what
+        is reused.
 
         ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed, as ``graph.with_inputs`` does. A host
         forgets a node when it has to check the node's access again, for example. ``forget=["round/notes"]`` calls the
@@ -737,7 +741,10 @@ class Run[C]:
         The new run keeps this run's item limit. ``run.with_max_items`` changes it.
         """
         return self.graph.with_inputs(
-            {**self.inputs, **inputs}, max_items=self.max_items, previous=self, forget=forget
+            {**self._outcomes.graph_inputs, **inputs},
+            max_items=self.max_items,
+            previous=self,
+            forget=forget,
         )
 
     def again(

@@ -100,13 +100,14 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run.to_json()` | 5.8 MB | 5.8 MB |
 
 - **`forget=` takes a node inside a subgraph, by its path (additive).** `run.again(forget=["round/notes"])` calls `notes` again, and what depends on it when what it gave changed. Only the whole subgraph could be forgotten. `graph.with_inputs`, `graph.run`, `run.with_inputs`, `worker.again`, `writes.again` and `POST /runs/{run_id}/again` take it too. `up_to=` keeps to the graph's own nodes.
-- **`run.inputs` has what the caller gave, and not the graph's defaults (breaking).** An input whose value is the graph's default isn't in it. It had the defaults filled in, so a run moved to an edited graph the documented way, `edited.with_inputs(old.inputs, max_items=old.max_items, previous=old)`, kept the old graph's defaults and said nothing, or was refused as `unknown_graph_input` for an input the caller never gave. `run.with_inputs` and `run.again` start from the same inputs.
+- **`run.inputs` has what the caller gave, and not the graph's defaults (breaking).** An input whose value is the graph's default isn't in it. It had the defaults filled in, so a run moved to an edited graph the documented way, `edited.with_inputs(old.inputs, max_items=old.max_items, previous=old)`, kept the old graph's defaults and said nothing, or was refused as `unknown_graph_input` for an input the caller never gave. `run.with_inputs` and `run.again` keep every value the run has, as before.
 
   | Say `mark` has the default `"!"`, and the edit makes it `"?"` | Before | After |
   |---|---|---|
   | `graph.run({"line": "a"}).inputs` | `{"line": "a", "mark": "!"}` | `{"line": "a"}` |
   | that run moved to the edited graph | `a!` | `a?` |
   | a run given `{"line": "a", "mark": "!"}`, moved | `a!` | `a?`: a saved run doesn't say who gave a value, so give `mark` in the call to keep it |
+  | either run moved to a graph where `mark` is required | `a!` | `missing_input`: give `mark`, whose old value is `old.graph.inputs["mark"].default` |
 
   The saved run is as before, so 3.0 and 4.0 read each other's, and a run 3.0 saved moves the same way. What a node is called with, what is reused and the fingerprints are as before.
 - **A table's column named `""` keeps its name (fix).** An index column of a CSV has no name, and conductor renamed it `column_0`, in rows, in a table's JSON and in a saved run read back. A table with a column `column_0` too was refused as `not_a_table`. A field named `""` of a `TypedDict` in a cell was renamed too. A node that reads `column_0` for such a column reads `""`.

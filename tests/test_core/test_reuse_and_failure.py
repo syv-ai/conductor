@@ -33,6 +33,7 @@ from conductor import (
     ExternalError,
     FunctionDefinition,
     Graph,
+    GraphInputRecord,
     GraphRecord,
     InvalidCallError,
     NodeError,
@@ -3894,6 +3895,55 @@ def test_a_run_moves_to_a_graph_that_no_longer_has_an_input_the_caller_left_out(
         make_graph(marked, constants={"marked.mark": "."}), registry_of(marked)
     )
     assert constant.with_inputs(old.inputs, previous=old).resume().outputs == {"result": "a."}
+
+
+def test_a_run_moved_to_a_graph_that_requires_an_input_the_caller_left_out_is_told_so():
+    old = _marking("!").run({"line": "a"})
+    required = Graph.compile(
+        make_graph(marked, inputs={"line": "marked.line", "mark": "marked.mark"}).model_copy(
+            update={"inputs": {"line": GraphInputRecord(), "mark": GraphInputRecord()}}
+        ),
+        registry_of(marked),
+    )
+    with pytest.raises(InvalidCallError) as refused:
+        required.with_inputs(old.inputs, previous=old)
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("missing_input", ("inputs", "mark"))
+    ]
+    before = {**old.inputs, "mark": old.graph.inputs["mark"].default}
+    assert required.with_inputs(before, previous=old).resume(up_to=[]).outputs == old.outputs
+
+
+@pytest.mark.parametrize("kept", [lambda run: run, _stored], ids=["in-memory", "stored"])
+def test_a_run_made_from_a_run_keeps_its_own_value_where_only_its_json_is_the_defaults(kept):
+    """``run.inputs`` leaves the value out, and a node can still tell the two apart."""
+
+    @node("keys", title="Keys", description="For a test.")
+    def keys(sizes: dict[str, int], mark: str) -> str:
+        return ",".join(sizes) + mark
+
+    graph = Graph.compile(
+        make_graph(keys, defaults={"keys.sizes": {"b": 1, "a": 2}}), registry_of(keys)
+    )
+    run = kept(graph.run({"sizes": {"a": 2, "b": 1}, "mark": "!"}))
+    assert dict(run.inputs) == {"mark": "!"}
+    assert run.outputs == {"result": "a,b!"}
+    assert run.again({"mark": "?"}).outputs == {"result": "a,b?"}
+    assert run.again(forget=["keys"]).outputs == {"result": "a,b!"}
+
+
+def test_a_default_a_node_changed_into_what_json_cannot_write_shows_in_the_runs_inputs():
+    """A node must not change a value it is given. One that does has its run read all the same."""
+
+    @node("spoils", title="Spoils", description="For a test.")
+    def spoils(values: Any) -> int:
+        values.append(object())
+        return len(values)
+
+    graph = Graph.compile(make_graph(spoils, defaults={"spoils.values": [1]}), registry_of(spoils))
+    ready = graph.with_inputs()
+    assert dict(ready.inputs) == {}
+    assert list(ready.resume().inputs) == ["values"]
 
 
 def test_a_run_made_from_a_run_keeps_what_was_given_and_calls_nothing_again():

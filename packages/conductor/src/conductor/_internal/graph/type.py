@@ -260,7 +260,8 @@ class Graph[C]:
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
         item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
-        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems`` lists all of them.
+        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems``
+        lists all of them.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -629,14 +630,15 @@ class Graph[C]:
             inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
             max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
             previous: An earlier run of this graph, or of an older version of it, to reuse work from, as
-                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't called again where it gets the same arguments it got there, as
-                long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
-                edit changed, and what they feed, run again.
+                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't
+                called again where it gets the same arguments it got there, as long as its id, version, code, ports
+                and loops are the same. So after an edit, only the nodes the edit changed, and what they feed, run
+                again.
             forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
                 They are called again though nothing changed, such as to check access again. A subgraph node's id means
                 every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
-                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still reused.
-                Without ``previous`` there is nothing to forget, and only the ids are checked.
+                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still
+                reused. Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
             The run, with the status ``ready``.
