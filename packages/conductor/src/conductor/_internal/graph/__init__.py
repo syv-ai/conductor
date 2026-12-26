@@ -13,6 +13,7 @@ The files:
 - ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
   state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
   it needs.
+- ``no_value.py``: which outputs of a compiled graph may be ``None`` on a run, or skipped because of one.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.
 - ``validator.py``: the checks on what a graph is given, such as a caller's inputs and a run's limits.

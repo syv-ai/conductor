@@ -35,7 +35,7 @@ def compile_record(record: GraphRecord, definitions: Definitions[Any]) -> Graph[
     """
     graphs: dict[tuple[str, int], Graph[Any]] = {}
     broken: dict[tuple[str, int], list[Problem | ProblemsInside]] = {}
-    outer = Compiler(record, definitions, graphs)
+    outer = Compiler(record, definitions, graphs, in_subgraph=False)
     seen: set[tuple[str, int]] = set()
     stack: list[tuple[SubgraphDefinition, Compiler | None]] = [
         (definition, None) for definition in outer.subgraphs
@@ -51,7 +51,7 @@ def compile_record(record: GraphRecord, definitions: Definitions[Any]) -> Graph[
                 graphs[key] = compiler.graph([])
         elif key not in seen:
             seen.add(key)
-            compiler = Compiler(definition.graph, definitions, graphs)
+            compiler = Compiler(definition.graph, definitions, graphs, in_subgraph=True)
             stack.append((definition, compiler))
             stack += [(inner, None) for inner in compiler.subgraphs]
     outer.compile()
