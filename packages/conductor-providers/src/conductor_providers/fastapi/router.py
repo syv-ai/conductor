@@ -1,8 +1,7 @@
 """``run_router``: the HTTP routes over a ``Worker``.
 
-Each route reads its request, calls one method of the worker and answers with what it gave back. ``POST /runs`` and
-``/again`` call two: they store the run, then resume it. The worker does
-the real work: it keeps runs in the store, resumes them, and takes over the runs of a worker that died.
+Each route reads its request, calls one method of the worker and answers with what it gave back. The worker does the
+real work: it keeps runs in the store, resumes them, and takes over the runs of a worker that died.
 """
 
 import asyncio
@@ -19,12 +18,20 @@ from conductor import (
     RegistryDescription,
     RunProgress,
 )
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from conductor_providers.fastapi.bodies import Cancel, Decline, Resume, StartRun, declared
+from conductor_providers.fastapi.bodies import (
+    Again,
+    Answers,
+    Cancel,
+    Decline,
+    Resume,
+    StartRun,
+    declared,
+)
 from conductor_providers.fastapi.problems import (
     STATUS,
     new_item_limit_while_running,
@@ -106,7 +113,6 @@ def run_router(
     *,
     metadata: Callable[..., M],
     run_filter: Callable[..., Callable[[M], bool]],
-    start: bool = True,
 ) -> APIRouter:
     """The runs routes over ``worker``; mount them with ``app.include_router(...)``.
 
@@ -124,9 +130,6 @@ def run_router(
         run_filter: A FastAPI dependency giving, for this request, a test of a run's metadata: whether the
             request may read and act on that run. ``lambda metadata: metadata["user"] == user.id`` lets a person
             see only their own runs. A run it turns away is a 404, as one that isn't there.
-        start: Whether the routes start the runs they make running. ``False`` stores every one held: ``POST /runs``,
-            ``again``, ``answers`` and ``resume`` pass it on, so no route starts a run, and you admit each with
-            ``worker.admit`` under limits of your own (provisional).
 
     Returns:
         The router, whose lifespan runs the worker.
@@ -173,10 +176,9 @@ def run_router(
     ) -> RunView:
         """Start a run of any graph. This is an author's route, so guard it with a dependency of your own."""
         sent = StartRun.read(await request.body())
-        created = await worker.create(
-            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows, start=start
+        return await worker.create(
+            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
         )
-        return await worker.resume(created.id, allows=allows, start=start)
 
     @router.post("/estimate", openapi_extra=start_body, responses=_refusals(no_such_run))
     async def estimate_run(
@@ -217,17 +219,12 @@ def run_router(
     async def answer_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
-        answers: Annotated[
-            dict[str, Any],
-            Body(
-                description="An answer for each waiting call, by its `id` in the run's `waiting`."
-            ),
-        ],
+        body: Answers,
     ) -> RunView:
         """Answer what waits by its ids, whatever the run's status: the run goes on with them, and an answer it refuses
         is a 422, such as any answer to a ``cancelled`` or ``declined`` run; while the run is running, the answers are queued until it
         stops, and one it refuses then is in its ``refused``."""
-        return await worker.answer(run_id, answers, allows=allows, start=start)
+        return await worker.answer(run_id, body.answers, allows=allows)
 
     @router.post("/runs/{run_id}/declines", status_code=202, responses=_refusals(no_such_run))
     async def decline_run(
@@ -252,26 +249,21 @@ def run_router(
         body: Resume = Resume(),
     ) -> RunView:
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
-        the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet is
-        started. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
-        return await worker.resume(run_id, body.max_items, allows=allows, start=start)
+        the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet, and
+        that isn't held for the host to admit, is started. A run that waits or is complete is answered as it is, but
+        refuses a ``max_items``. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
+        return await worker.resume(run_id, body.max_items, allows=allows)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
     async def run_again(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
-        inputs: Annotated[
-            dict[str, Any],
-            Body(
-                description="The inputs to change, each by its name; the rest stay as the run had them."
-            ),
-        ],
+        body: Again,
         requester: Annotated[M, Depends(metadata)],
     ) -> RunView:
         """A new run with these inputs changed, of this request's own and on its own nodes. A call that gets what it
-        got before isn't made again."""
-        again = await worker.again(run_id, inputs, requester, allows=allows, start=start)
-        return await worker.resume(again.id, allows=allows, start=start)
+        got before isn't made again, unless ``forget`` names its node."""
+        return await worker.again(run_id, body.inputs, requester, forget=body.forget, allows=allows)
 
     @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
     async def cancel_run(
