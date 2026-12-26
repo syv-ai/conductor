@@ -156,6 +156,19 @@ def plain_json(value: Any, fallback: Callable[[Any], Any] | None = None) -> Json
     return _read_back(_written(value, JSON_CONFIG["ser_json_inf_nan"], fallback))
 
 
+def writable_text(text: str) -> str:
+    """Returns ``text`` with each lone surrogate in it, half of an emoji's pair, written as its escape, ``\\ud83d``.
+
+    JSON can't write a lone surrogate, and neither can UTF-8. Any other text is returned as it is, so a text has a
+    JSON form when it is its own ``writable_text``.
+    """
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return text.encode(errors="backslashreplace").decode()
+    return text
+
+
 # json.dumps builds a new encoder on each call when it is given any setting, which is most of a small value's cost
 _CANONICAL = JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 

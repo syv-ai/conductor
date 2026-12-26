@@ -2578,6 +2578,22 @@ def test_collecting_inputs_downstream_of_opposite_branches_per_item_are_a_proble
     ) == ["series_from_different_branches"]
 
 
+def test_series_from_different_branches_names_the_node_they_go_into():
+    """The problem is at the node itself, so only ``ctx`` tells a host's own sentence which one it is."""
+    registry = registry_of(split, parity, two_series)
+    record = make_graph(
+        ("n", split),
+        ("r", parity),
+        ("c", two_series),
+        edges=[("n.result", "r.n"), ("r.yes", "c.a"), ("r.no", "c.b")],
+    )
+
+    (problem,) = Graph.compile(record, registry).problems
+
+    assert (problem.type, problem.loc) == ("series_from_different_branches", ("c",))
+    assert (problem.ctx["node_id"], problem.ctx["inputs"]) == ("c", ["a", "b"])
+
+
 @node("item-and-two-series", title="Item and two series", description="For a test.")
 def item_and_two_series(item: str, a: Series[str], b: Series[str]) -> str:
     return item

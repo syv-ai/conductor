@@ -7,11 +7,11 @@ nothing and change nothing.
 
 from __future__ import annotations
 
-import threading
 import time
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from threading import Lock
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
@@ -32,7 +32,7 @@ from conductor import (
 from tests.test_core.nodes import calls_without_outcome
 
 CALLS: Counter[str] = Counter()
-_LOCK = threading.Lock()
+_LOCK = Lock()
 
 
 def _called(name: str) -> None:

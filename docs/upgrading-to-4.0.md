@@ -202,10 +202,12 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 
 | 3.0 code, and when | 4.0 code | What changed in `ctx` |
 |---|---|---|
-| `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs |
-| `unknown_output`, of an output the node doesn't have | `unknown_output`, reworded | no `outputs`, and it never has `field` |
-| `unknown_output`, with `ctx.field` | `unknown_output_field` | `field` is always there. No `outputs`, which had each field as `node.output.field` |
-| `unknown_output_field_of_whole_table_or_list` | the same | no `outputs`, no `fields` |
+| `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs. New `version`, the version the node was read as |
+| `unknown_output`, of an output the node doesn't have | `unknown_output`, reworded | no `outputs`, and it never has `field`. New `node_id` and `input` |
+| `unknown_output`, with `ctx.field` | `unknown_output_field` | `field` is always there. No `outputs`, which had each field as `node.output.field`. New `node_id` and `input` |
+| `unknown_output_field_of_whole_table_or_list` | the same | no `outputs`, no `fields`. New `node_id` and `input` |
+| `edge_names_missing_node` | the same | new `node_id` and `input` |
+| `series_from_different_branches` | the same | new `node_id` |
 | `type_mismatch_whole_table_or_list` | the same | no `fields` |
 | `type_mismatch_missing_column` | `type_mismatch_missing_column`, reworded | no `has` |
 | `graph_output_not_found` | `graph_output_not_found`, reworded | no `outputs` |
@@ -340,7 +342,7 @@ The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/mai
 
 - **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
 - **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
-- **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save. So a store sees a few more writes, and a crash loses less.
+- **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save, whatever the `Policy` of the node it waits for. So a store sees a few more writes, and a crash loses less. A node's `node_complete` comes during such a call too, within about a quarter of a second, no longer after it. An `attempt_timeout` or a `concurrency` that a node has only for that can go.
 - **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:
   - A new run made from it, with `again`, `with_inputs` or `previous`, makes the calls of such nodes again, once. The saved run itself loads, goes on, and makes no finished call again.
   - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale` by `run.with_answers`. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`. A 4.0 worker takes the id a waiting run's row lists, whichever version wrote it.

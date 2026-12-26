@@ -7,8 +7,8 @@ out), and what a saved run keeps.
 complete, waits for a person, fails or stops. ``run.stream()`` does the same and yields events, the last of them
 ``run_end``. Breaking out of the loop, cancelling the task that reads it, or setting ``cancel`` stops it.
 
-A node's ``Policy`` decides how it is called. Either it is called one item at a time on the thread that called
-``resume()``, or on threads of its own, with retries and a timeout on each attempt.
+A node's ``Policy`` decides how it is called. Either it is called one item at a time, on the thread that called
+``resume()`` or on the one thread a stream makes such calls on, or on pool threads, with a timeout on each attempt.
 """
 
 import asyncio
@@ -17,17 +17,19 @@ import contextvars
 import gc
 import logging
 import math
+import subprocess
+import sys
 import threading
 import time
 from asyncio import CancelledError
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from decimal import Decimal
 from itertools import count
 from logging import Handler, LogRecord
-from threading import Barrier, Condition, Semaphore, Thread, Timer
+from threading import Barrier, Condition, Lock, Semaphore, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict, get_args
 from weakref import finalize
@@ -498,6 +500,194 @@ def test_a_call_sees_the_context_variables_of_the_code_that_resumes_or_streams_i
     assert seen == ["resumed", "streamed"]
 
 
+def _streamed(run: Run[Any], **settings: Any) -> Run[Any]:
+    """Streams ``run`` to its end and returns the run of the last event."""
+    return _events(run, **settings)[-1].run
+
+
+@pytest.mark.parametrize("go", [Run.resume, _streamed], ids=["resume", "stream"])
+def test_a_call_made_in_order_sees_the_context_variables_the_calls_before_it_set(
+    go: Callable[[Run[Any]], Run[Any]],
+) -> None:
+    """``opens`` sets a variable, as a tracer's span does, ``reads`` reads it, and ``closes`` resets it by its token.
+
+    A token works only in the context it was made in, so the three calls share one. A call on a pool thread,
+    ``pooled``, gets a copy of that context.
+    """
+    tokens: list[Token[str]] = []
+
+    @node("opens", title="Opens", description="For a test.")
+    def opens(text: str) -> str:
+        tokens.append(_SET_BY_HOST.set("a span"))
+        return text
+
+    @node("reads", title="Reads", description="For a test.")
+    def reads(text: str) -> str:
+        return _SET_BY_HOST.get()
+
+    @node("pooled", title="Pooled", description="For a test.", policy=Policy(concurrency=2))
+    def pooled(text: str) -> str:
+        return f"{text}, {_SET_BY_HOST.get()}"
+
+    @node("closes", title="Closes", description="For a test.")
+    def closes(text: str) -> str:
+        _SET_BY_HOST.reset(tokens.pop())
+        return f"{text}, {_SET_BY_HOST.get()}"
+
+    graph = Graph.compile(
+        make_graph(opens, reads, pooled, closes), registry_of(opens, reads, pooled, closes)
+    )
+
+    run = contextvars.copy_context().run(go, graph.with_inputs({"text": "x"}))
+    assert run.outputs == {"result": "a span, a span, not set"}
+
+
+def test_a_call_on_a_pool_thread_doesnt_see_a_variable_a_running_call_has_set_for_itself():
+    """``b_own`` sets a variable while it runs, and puts it back before it returns. The second call of ``a_pooled``
+    starts meanwhile, and must not see it."""
+    set_now, seen = ThreadEvent(), ThreadEvent()
+
+    @node(
+        "a_pooled", title="Pooled", description="For a test.", policy=Policy(attempt_timeout=BOUND)
+    )
+    def a_pooled(n: int) -> str:
+        if n == 0:
+            set_now.wait(BOUND)
+        else:
+            seen.set()
+        return _SET_BY_HOST.get()
+
+    @node("b_own", title="Own", description="For a test.")
+    def b_own(n: Series[int]) -> bool:
+        token = _SET_BY_HOST.set("only during b_own")
+        set_now.set()
+        try:
+            return seen.wait(BOUND / 2)
+        finally:
+            _SET_BY_HOST.reset(token)
+
+    graph = make_graph(
+        numbers,
+        a_pooled,
+        b_own,
+        edges=[("numbers.result", "a_pooled.n"), ("numbers.result", "b_own.n")],
+        outputs={"own": "b_own.result", "pooled": "a_pooled.result"},
+    )
+    prepared = Graph.compile(graph, registry_of(numbers, a_pooled, b_own)).with_inputs(
+        {"n": [0, 1]}
+    )
+
+    assert _streamed(prepared).outputs == {"own": True, "pooled": ["not set", "not set"]}
+
+
+def test_a_stream_makes_the_calls_of_nodes_without_threads_in_order_on_one_thread():
+    """The calls come in the order ``resume()`` makes them, all on one thread."""
+    calls: list[tuple[str, str]] = []
+    threads: set[int] = set()
+
+    def called(name: str, text: str) -> str:
+        calls.append((name, text))
+        threads.add(threading.get_ident())
+        return text
+
+    @node("first", title="First", description="For a test.")
+    def first(text: str) -> str:
+        return called("first", text)
+
+    @node("second", title="Second", description="For a test.", policy=Policy(concurrency=1))
+    def second(text: str) -> str:
+        return called("second", text)
+
+    graph = Graph.compile(
+        make_graph(split, first, second, join), registry_of(split, first, second, join)
+    )
+    run = graph.with_inputs({"text": _numbers(20)})
+
+    run.resume()
+    resumed = calls.copy()
+    calls.clear()
+    threads.clear()
+    assert _streamed(run).status == "complete"
+    assert calls == resumed and len(threads) == 1
+
+
+def test_a_run_in_a_long_call_doesnt_hold_up_another_run_that_ends_a_call_it_waits_for():
+    """Run ``busy`` waits for ``gate``, which run ``other`` is calling, and is in a call of ``long`` meanwhile.
+
+    ``other`` lets the runs it wakes go first only if they can make a call now. ``busy`` can't: its ``long`` returns
+    only once ``other`` has ended.
+    """
+    gate_called, long_called, other_ended = ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+    @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
+    def gate(text: str) -> bool:
+        gate_called.set()
+        return long_called.wait(BOUND)
+
+    @node("long", title="Long", description="For a test.")
+    def long(line: str) -> bool:
+        time.sleep(0.05)  # until the run waits for this call
+        long_called.set()
+        return other_ended.wait(BOUND / 2)
+
+    registry = registry_of(gate, long)
+    other = Graph.compile(make_graph(gate), registry).with_inputs({"text": "x"})
+    busy = Graph.compile(
+        make_graph(gate, long, edges=[], outputs={"long": "long.result"}), registry
+    ).with_inputs({"text": "x", "line": "y"})
+
+    def end_other() -> None:
+        _streamed(other)
+        other_ended.set()
+
+    thread = Thread(target=end_other)
+    thread.start()
+    assert gate_called.wait(BOUND)
+    ended = _streamed(busy)
+    thread.join(BOUND)
+    assert ended.outputs == {"result": True, "long": True}
+
+
+def test_a_call_that_fails_after_the_timeout_passed_fails_a_stream_as_it_fails_resume():
+    @node("late", title="Late", description="For a test.")
+    def late(text: str) -> str:
+        time.sleep(0.2)
+        raise NodeError("no")
+
+    prepared = Graph.compile(make_graph(late), registry_of(late)).with_inputs({"text": "x"})
+
+    assert prepared.resume(timeout=0.01).status == "failed"
+    assert _streamed(prepared, timeout=0.01).status == "failed"
+
+
+def test_a_process_that_exits_doesnt_wait_for_a_streams_call_in_order():
+    """The call would take a minute. Its thread is a daemon, so the process ends without it."""
+    script = """
+import asyncio, time
+from conductor import Graph, NodeRegistry, make_graph
+
+registry = NodeRegistry()
+
+@registry.node("long", title="Long", description="For a test.")
+def long(text: str) -> str:
+    print("called", flush=True)
+    time.sleep(60)
+    return text
+
+async def main():
+    async for event in Graph.compile(make_graph(long), registry).with_inputs({"text": "x"}).stream():
+        if event.type == "node_start":
+            await asyncio.sleep(0.2)
+            return
+
+asyncio.run(main())
+"""
+    ended = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=True
+    )
+    assert ended.stdout == "called\n"
+
+
 def test_the_retry_delay_doubles_each_time_and_another_item_is_called_while_a_retry_waits():
     tries: dict[str, int] = {}
     finished: list[str] = []
@@ -736,7 +926,7 @@ def test_one_resume_calls_every_node_its_own_calls_make_ready_and_another_resume
 def test_concurrency_one_with_an_attempt_timeout_never_has_two_calls_in_flight():
     """A timed-out attempt isn't retried. Its thread still counts against the node's concurrency until it returns."""
     in_flight, most = 0, 0
-    lock = threading.Lock()
+    lock = Lock()
 
     @node(
         "slow-items",
@@ -2464,8 +2654,8 @@ def _stopped_in_the_call(stop: str, then: Callable[[], Any]) -> Any:
     """Runs ``lines`` then ``echo`` with ``max_items=2``, and returns the run as it ended.
 
     In its first call, ``lines`` stops the run and then does ``then``. When ``stop`` is ``"cancel"`` or
-    ``"hand_back"`` it sets that event of the stream. Otherwise it sleeps past ``timeout``. The call runs on the scheduler's own thread, so whether to stop
-    isn't checked again before the call ends.
+    ``"hand_back"`` it sets that event of the stream. Otherwise it sleeps past ``timeout``. The node is called one item
+    at a time, so whether to stop isn't checked again before the call ends.
     """
     stop_now: list[Callable[[], None]] = []
 
@@ -2954,25 +3144,33 @@ def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not
     assert any(kept == 2 and at < 0.5 for at, kept in seen), seen
 
 
-def _one_long(long_call: ThreadEvent) -> Graph:
+def _one_long(long_call: ThreadEvent, policy: Policy) -> Graph:
     """Returns a graph whose node ``paid`` returns at once for 0, and for 1 only once ``long_call`` is set.
 
     The call for 1 returns whether the event was set in time.
     """
 
-    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=2))
+    @node("paid", title="Paid", description="For a test.", policy=policy)
     def paid(n: int) -> bool:
         return n == 0 or long_call.wait(BOUND / 2)
 
     return Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
 
 
-def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_long_call_is_back():
+@pytest.mark.parametrize(
+    "policy",
+    [Policy(), Policy(concurrency=1), Policy(concurrency=2)],
+    ids=["in order", "one in the process", "on pool threads"],
+)
+def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_long_call_is_back(
+    policy: Policy,
+):
     """The long call returns only once the host has the quick call's outcome, so it says whether that came first."""
     saved = ThreadEvent()
 
     async def end() -> Run[Any]:
-        async for event in _one_long(saved).with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.3):
+        run = _one_long(saved, policy).with_inputs({"n": [0, 1]})
+        async for event in run.stream(checkpoint_every=0.3):
             if event.type == "run_checkpoint" and event.run.results["paid"]["result"][0]:
                 saved.set()
         return event.run
@@ -2980,7 +3178,7 @@ def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_lon
     assert _bounded(end()).outputs == {"result": [True, True]}
 
 
-def test_an_outcome_is_in_a_checkpoint_while_calls_on_the_runs_own_thread_are_retried():
+def test_an_outcome_is_in_a_checkpoint_while_calls_made_one_at_a_time_are_retried():
     """``paid`` succeeds only once the host has the outcome of ``numbers``. Until then each call is retried at once,
     and the first call runs out of retries while others are still to be tried, so the run never just waits."""
     saved = ThreadEvent()
@@ -3040,7 +3238,7 @@ def test_no_second_checkpoint_comes_while_a_run_waits_and_records_nothing():
 
     async def with_the_quick_outcome_alone() -> int:
         seen = 0
-        graph = _one_long(long_call)
+        graph = _one_long(long_call, Policy(concurrency=2))
         async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.01):
             if event.type == "run_checkpoint":
                 if event.run.results["paid"]["result"] == [True, None]:
@@ -3056,7 +3254,7 @@ def test_no_checkpoint_comes_before_the_interval_has_passed():
 
     async def kinds() -> list[str]:
         seen = []
-        graph = _one_long(long_call)
+        graph = _one_long(long_call, Policy(concurrency=2))
         async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=60):
             seen.append(event.type)
             if event.type == "node_start":

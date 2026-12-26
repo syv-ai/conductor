@@ -156,7 +156,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 | A `Series` wired to a `list[T]` input (`type_mismatch_series_into_list`) | declare the input `Series[T]`, which takes every item as one list |
 | Items of two Series at one node (`series_not_nested`) | put one inside the other: wire the first into the node that makes the second. Or give one of them whole to a `Series` input |
 | `except` around `run` for a pause, an error or a timeout | these are statuses. Read `run.status`, and `run.cause` for why it ended early |
-| `graph.run` in a server's event loop | use `async for event in run.stream()`. The nodes are called on a thread of their own |
+| `graph.run` in a server's event loop | use `async for event in run.stream()`. The nodes are called on threads of the stream's own |
 
 ## Debugging
 

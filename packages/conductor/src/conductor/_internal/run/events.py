@@ -337,8 +337,8 @@ class RunCheckpoint(_EventWithRun):
 
     It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes once a call's outcome
     was written since the last copy, and at least that many seconds have passed since that copy or since the stream
-    started. So an outcome written sooner is in the copy that comes when the seconds have passed, also while the run
-    only waits for a call on a thread. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
+    started. So an outcome written sooner is in the copy that comes when the seconds have passed, also while a long
+    call runs. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
 
     Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"`` gives
     ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on.
@@ -348,17 +348,16 @@ class RunCheckpoint(_EventWithRun):
     until the save is done. One that fell due meanwhile comes once the host has taken the last, with the run as it is
     then.
 
-    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on threads. The
-    run may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes
-    before those calls are back. If the process dies while it waits for them, the host has everything but them.
+    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
+    Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run
+    may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes before
+    those calls are back. If the process dies while it waits for them, the host has everything but them. During a call
+    of any other node, the run stops for ``cancel``, ``hand_back`` or ``timeout`` only once the call is back.
     Once the run has stopped, every copy is made, whether or not the last one was taken.
 
     The second case is ``stream(hand_back=event)``, once ``event`` is set. The stream makes no more calls, waits
     for the calls on threads, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
     copy has the outcomes of those calls, and another process can go on with it.
-
-    Calls only run on threads for a node whose ``Policy`` has a ``concurrency`` above 1 or an ``attempt_timeout``.
-    Every other call is made one at a time, on the stream's own thread, and no copy comes until it returns.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.
 

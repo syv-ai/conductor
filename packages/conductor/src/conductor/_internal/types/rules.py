@@ -39,6 +39,7 @@ from conductor._internal.base import (
     HOSTS_OWN_CLASSES,
     JSON_CORE_CONFIG,
     canonical_json,
+    enum_members,
     looked_up,
     plain_json,
     under_definitions,
@@ -201,7 +202,7 @@ def _named_value_fault(schema: Mapping[str, Any]) -> Problem | None:
     kind = schema.get("type")
     if kind not in ("literal", "enum"):
         return None
-    values = schema["expected"] if kind == "literal" else schema["members"]
+    values = schema["expected"] if kind == "literal" else enum_members(schema)
     reader = SchemaValidator(schema, config=JSON_CORE_CONFIG)
     for value in values:
         try:

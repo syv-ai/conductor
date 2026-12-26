@@ -314,13 +314,16 @@ def graph_output_names_missing_node(*, output: str, source: str, missing: str) -
 
 
 @COMPILE_PROBLEMS.problem
-def edge_names_missing_node(*loc: str | int, missing: str, source: str, target: str) -> str:
+def edge_names_missing_node(
+    node_id: str, input: str, /, *, missing: str, source: str, target: str
+) -> str:
     """An edge comes from a node the graph record doesn't have.
 
     To fix it, add the node, or remove the edge.
 
     Args:
-        loc: The node the edge leads into, and the input.
+        node_id: The node the edge leads into.
+        input: The input it leads into.
         missing: The id of the node that isn't in the graph record.
         source: The edge's source, as text, like ``"a.result"``.
         target: The input the edge leads into, as ``node.input``.
@@ -523,7 +526,7 @@ def output_default_bound_invalid(
 
 
 @COMPILE_PROBLEMS.problem
-def series_from_different_branches(*loc: str | int, inputs: list[str]) -> str:
+def series_from_different_branches(node_id: str, /, *, inputs: list[str]) -> str:
     """A node has two ``Series`` inputs, and they read branches that never both have a value for the same item.
 
     A node with two ``Series`` inputs leaves out an item when one of them has no value for it. In the example, each word
@@ -533,7 +536,7 @@ def series_from_different_branches(*loc: str | int, inputs: list[str]) -> str:
     branch. Or wire both branches into one input.
 
     Args:
-        loc: The node.
+        node_id: The node.
         inputs: The two inputs.
 
     Example:
@@ -1037,19 +1040,24 @@ def union_members_alike_bound(
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_input(node_id: str, input: str, /) -> str:
+def unknown_input(node_id: str, input: str, /, *, version: int) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
     ``registry.describe()`` has the inputs the node's newest version declares. ``graph.describe()`` has those of the
     version in the graph and those its hook added, but shows none for a node whose hook failed, or wasn't called for a
     value it reads. That value may be what the wrong name was meant for.
 
-    To fix it, use the name of one of the node's inputs, or remove the entry. If a newer version of the node renamed the
-    input, ``registry.upgrade`` moves the constant to the new name.
+    The inputs are those of the version the record names, and a node that names none is version 1. So a name that only a
+    newer version has is refused too, and ``ctx.version`` says which one was read.
+
+    To fix it, use the name of one of that version's inputs, or remove the entry. Where the name is a newer version's,
+    write that ``version`` on the node. If a newer version of the node renamed the input, ``registry.upgrade`` moves the
+    constant to the new name.
 
     Args:
         node_id: The node.
         input: The name that isn't an input of the node.
+        version: The version of the node definition the node was read as.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
@@ -1057,8 +1065,9 @@ def unknown_input(node_id: str, input: str, /) -> str:
         }, "outputs": {"result": {"node": "u", "output": "result"}}})
     """
     return (
-        f"'{node_id}' has no input '{input}'. Use the name of one of its inputs, or remove '{input}' from the node. "
-        "registry.describe() has the inputs a node's newest version declares."
+        f"'{node_id}' is version {version} of its node, which has no input '{input}'. Use the name of one of its inputs, "
+        f"or remove '{input}' from the node. A node saved without a version is version 1, and registry.describe() has "
+        "the inputs of the newest."
     )
 
 
@@ -1082,7 +1091,7 @@ def unknown_node(*loc: str | int, node: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output(*loc: str | int, source: str) -> str:
+def unknown_output(node_id: str, input: str, /, *, source: str) -> str:
     """An edge's source is an output that its node doesn't have.
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
@@ -1091,7 +1100,8 @@ def unknown_output(*loc: str | int, source: str) -> str:
     the edge is in: inside a subgraph, that is the subgraph's own graph.
 
     Args:
-        loc: The node the edge leads into, and the input.
+        node_id: The node the edge leads into.
+        input: The input it leads into.
         source: The edge's source, as text, like ``"a.result"``.
 
     Example:
@@ -1104,7 +1114,7 @@ def unknown_output(*loc: str | int, source: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output_field(*loc: str | int, source: str, field: str) -> str:
+def unknown_output_field(node_id: str, input: str, /, *, source: str, field: str) -> str:
     """An edge reads one field of an output's value, and the value has no field by that name.
 
     An edge may name one field of the value an output gives, like ``node.output.field``. The fields are those the
@@ -1115,7 +1125,8 @@ def unknown_output_field(*loc: str | int, source: str, field: str) -> str:
     example, ``a.result`` is a text.
 
     Args:
-        loc: The node the edge leads into, and the input.
+        node_id: The node the edge leads into.
+        input: The input it leads into.
         source: The edge's source, as text, like ``"a.result.email"``.
         field: The field the edge names.
 
@@ -1133,7 +1144,10 @@ def unknown_output_field(*loc: str | int, source: str, field: str) -> str:
 
 @COMPILE_PROBLEMS.problem
 def unknown_output_field_of_whole_table_or_list(
-    *loc: str | int,
+    node_id: str,
+    input: str,
+    /,
+    *,
     source: str,
     field: str,
     kind: Literal["table", "list"],
@@ -1145,7 +1159,8 @@ def unknown_output_field_of_whole_table_or_list(
     ``each.result.email``.
 
     Args:
-        loc: The node the edge leads into, and the input.
+        node_id: The node the edge leads into.
+        input: The input it leads into.
         source: The edge's source, as text, like ``"a.result"``.
         field: The field the edge names.
         kind: Whether the source is a table or a list.
