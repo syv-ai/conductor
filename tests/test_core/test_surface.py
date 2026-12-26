@@ -11,6 +11,7 @@ import ast
 import asyncio
 import copy
 import functools
+import itertools
 import json
 import math
 import pickle
@@ -867,11 +868,21 @@ def _declared(pyproject: Path) -> set[str]:
     }
 
 
-def _installed_with(package: str) -> set[str]:
-    """The distributions installing ``package`` installs: its runtime ``dependencies``, and each distribution one of
-    them pins to one version (``==``), as pydantic pins pydantic-core. A pinned one is the declared one's own part:
-    its version is the declared one's to choose, so declaring it again could only add a second pin."""
-    declared = {_requirement_name(requirement) for requirement in _project(package)["dependencies"]}
+def _installed_with(package: str, module: Path) -> set[str]:
+    """The distributions a host has installed when it imports ``module`` of ``package``.
+
+    They are the package's runtime ``dependencies``, and those of the extra a folder of its source is named after, as
+    ``conductor_providers/fastapi/`` is after the extra ``fastapi``. Then each distribution one of them pins to one
+    version (``==``), as pydantic pins pydantic-core. A pinned one is the declared one's own part: its version is the
+    declared one's to choose, so declaring it again could only add a second pin.
+    """
+    project = _project(package)
+    extras = project.get("optional-dependencies", {})
+    needed = [extras[folder] for folder in module.parent.parts if folder in extras]
+    declared = {
+        _requirement_name(requirement)
+        for requirement in [*project["dependencies"], *itertools.chain(*needed)]
+    }
     pinned = {
         _requirement_name(requirement)
         for name in declared
@@ -917,18 +928,19 @@ def test_each_package_declares_no_dependency_but_those_allowed_here(package):
 @pytest.mark.parametrize("package", IMPORTS)
 def test_each_package_installs_every_distribution_its_source_imports(package):
     """What a package's source imports is read from the source itself, so a dependency dropped from its
-    ``pyproject.toml`` while the code still imports it fails here. Beside the check above, a dependency is both
+    ``pyproject.toml`` while the code still imports it fails here. An extra's is declared for the folder named after
+    it alone, so the rest of the package imports without it. Beside the check above, a dependency is both
     allowed and needed: declared within what is allowed, and every import declared."""
-    modules = {
-        name.split(".")[0]
-        for source in sorted((PACKAGES / package / "src").rglob("*.py"))
-        for name in _imported(source.read_text(encoding="utf-8"))
-    } - sys.stdlib_module_names
-    imported = {_distribution_of(module) for module in modules} - {
-        _requirement_name(_project(package)["name"])
-    }
+    own = _requirement_name(_project(package)["name"])
+    root = PACKAGES / package / "src"
+    undeclared = set()
+    for source in sorted(root.rglob("*.py")):
+        module = source.relative_to(root)
+        names = {name.split(".")[0] for name in _imported(source.read_text(encoding="utf-8"))}
+        imported = {_distribution_of(name) for name in names - sys.stdlib_module_names} - {own}
+        undeclared |= {f"{module}: {one}" for one in imported - _installed_with(package, module)}
 
-    assert sorted(imported - _installed_with(package)) == []
+    assert sorted(undeclared) == []
 
 
 @pytest.mark.parametrize("line", ["import fastapi", "import yaml", "from app.models import Flow"])

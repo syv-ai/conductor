@@ -1,4 +1,4 @@
-"""The tests of ``state`` that read names ``conductor_providers.fastapi`` doesn't make public.
+"""The tests of ``state`` that read names ``conductor_providers`` doesn't make public.
 
 Everything else ``RunState`` does is tested through the worker, in ``test_worker.py``. Here it is tested on ``state``
 itself which questions' first queued reply is a decline (``declined_first``).
@@ -7,7 +7,7 @@ itself which questions' first queued reply is a decline (``declined_first``).
 from __future__ import annotations
 
 from conductor import Graph
-from conductor_providers.fastapi.state import RunState
+from conductor_providers.state import RunState
 
 from tests.test_providers.in_memory import asking
 

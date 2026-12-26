@@ -113,7 +113,7 @@ With `syv-conductor-providers`, give this every row of the runs table, as your s
 import json
 from collections.abc import Callable, Iterable
 
-from conductor_providers.fastapi import StoredRun
+from conductor_providers import StoredRun  # in 3.0: from conductor_providers.fastapi
 
 
 def check_rows(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:
