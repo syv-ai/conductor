@@ -35,7 +35,7 @@ from typing import Any, Protocol
 
 from pydantic import JsonValue
 
-from conductor._internal.base import REQUIRED, annotated
+from conductor._internal.base import REQUIRED, annotated, forget_built_hints
 from conductor._internal.context import ContextParameter, is_context
 from conductor._internal.port import (
     DeclaredInputValidator,
@@ -365,6 +365,8 @@ def _read_signature(
     Raises:
         NodeDeclarationError: A parameter or the return type is one a node can't have.
     """
+    # a hint written as text is built here, and from Python 3.14 every hint is
+    forget_built_hints()
     parameters = (
         inspect.signature(function).parameters
     )  # done first, so something that isn't a function gets Python's own "is not a callable object"

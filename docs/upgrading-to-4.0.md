@@ -35,7 +35,7 @@ A type checker finds each of these but the check for `None`. The old call raises
 
 `forget=` names the nodes to call again though nothing they receive changed. `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take it. It is a list: one id given as text is refused, and so is an id the graph doesn't have (`node_not_in_graph`, with `forget` first in its `loc`).
 
-`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead:
+`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead. The whole graph must be able to run for that: a node with a problem, or a required input left empty, refuses it, also where `up_to=` never goes. So if your editor holds unfinished graphs, still cut out the nodes that can't run and every node that depends on them, and use `up_to=` on the rest:
 
 ```python
 from conductor import ExternalError, Graph, NodeRegistry, make_graph
@@ -159,13 +159,16 @@ Some public classes had members that only conductor itself used and the referenc
 | `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
 | `definition.described_as(...)` | `definition.describe()` |
 | `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
-| `definition.code_text`, `definition.running_calls` | nothing: they are conductor's own |
+| `definition.code_text` | nothing, if you used it to see which nodes changed: see [below](#a-nodes-code) |
+| `definition.running_calls` | nothing: it is conductor's own |
 | `record.graph_inputs_taken` | `record.inputs_offered`, which leaves out what only nodes switched off take |
 | `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
 | `policy.most_at_once` | `policy.concurrency or 1` |
 | `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
 | `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
 | `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
+
+<a id="a-nodes-code"></a>**To see which nodes' code changed**, you need no `code_text`. Conductor compares each node's code itself when a run reuses another's work, and calls a node again when its code changed. `up_to=` keeps it from calling the nodes you don't ask for. Some code conductor doesn't see, such as another package's or a data file a node opens. For that, hash your own files, and give the nodes that use a changed one as `forget=`.
 
 ### Your own words for problems
 
@@ -279,13 +282,16 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 | `"0"` for a `date \| int`, on an edge from an output of type `Any` | 1970-01-01 | the number 0 |
 | `"2026-01-02"` | 2026-01-02 | 2026-01-02 |
 
-The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule.
+The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's input, a constant, a default, an answer, a table's rows and an edge from an `Any` output. A node whose own default or choice is such a text is refused where it is declared. A caller that has seconds sends the date's ISO text, or the node takes an `int` and converts it. The fields of a model or a dataclass of your own keep their own rule. So does a `pydantic.TypeAdapter` you call yourself, one of a `Table[R]` too: it still reads digits in a date column as a count of seconds.
 
 ### Tables
 
 **A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
 
 **A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
+
+- **If you read tables outside a run**, with a `pydantic.TypeAdapter(Table)`, you get `""` there too. A rule of your own on column names may then refuse a file it took before.
+- **A question about such a table** has another waiting id in a new run, since the table it is asked about has changed.
 
 ### Outputs
 
@@ -427,7 +433,7 @@ This holds for 3.0. A 2.x process must not share a table with either.
 
 ## What you can take away
 
-- A graph cut down to one node, compiled only to run that node: use `up_to=`.
+- A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
 - The second call after `worker.create` and `worker.again`.
 - A `try` around `worker.resume` for a run that another worker had finished already.
 - Code that starts a run again when `POST /runs` was a 409 or a 500 though the run was stored: the route gives the run.

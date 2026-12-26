@@ -5,8 +5,11 @@ counts ``int | str`` and ``str | int`` as equal. So ``Series[str | int]`` may co
 other graph was compiled with, and a graph's types would depend on what the process did before.
 
 Conductor builds a hint of its own from others only with ``annotated``, ``union_of`` and ``with_arguments``. They make
-each one anew, so its members are in the order its caller gave. A node's hook is its author's code, and builds its types
-with ``typing`` itself. So ``forget_built_hints`` empties ``typing``'s caches just before each hook is called.
+each one anew, so its members are in the order its caller gave.
+
+Other hints are built by ``typing`` itself while conductor runs: those a node's hook returns, those written as text,
+as every hint of a module with ``from __future__ import annotations`` is, and what a ``type X = ...`` alias stands for.
+``forget_built_hints`` empties ``typing``'s caches just before each of these is built.
 
 For that this module uses three things ``typing`` doesn't document: an alias's ``copy_with``, the constructor of the
 class an ``Annotated`` and a ``Union`` are made of, and ``_cleanups``, the list of what empties each cache.
@@ -76,10 +79,13 @@ def forget_built_hints() -> None:
     A hint something else keeps stays as it is. One built again is a new object, equal to the old one and with the same
     hash, so what is looked up by it is still found.
 
-    The caches are the whole process's. So another thread can fill them again between this call and the moment the hook
-    builds its type. The hook then still gets the other order, if that thread builds a type of the same members in that
-    order just then. No lock guards against it: a lock around a hook would hold every other compile back behind a slow
-    hook, and could deadlock with a lock of the host's own.
+    The caches are the whole process's. So another thread can fill them again between this call and the moment a hint is
+    built. The hint then still gets the other order, if that thread builds one of the same members in that order just
+    then. No lock guards against it: a lock around a hook would hold every other compile back behind a slow hook, and
+    could deadlock with a lock of the host's own.
+
+    Of two hints built after one call that are equal but for their order, such as the two a hook returns, the second
+    gets the order of the first. That is the same in every process.
     """
     for empty in _typing._cleanups:
         empty()

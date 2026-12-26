@@ -312,3 +312,92 @@ def test_a_waiting_id_and_what_a_run_reuses_are_the_same_whatever_the_process_co
     assert len(printed) == 1
     waiting_id, outcomes = json.loads(printed.pop())
     assert waiting_id.startswith("approve~") and outcomes["both"]["fingerprints"]
+
+
+_WRITTEN_AS_TEXT = """
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, TypedDict
+
+from conductor import Graph, NodeRegistry, Param, host_type, make_graph, node
+
+type Named = Annotated[int | str, Param()]
+type NamedBack = Annotated[str | int, Param()]
+
+
+class Row(TypedDict):
+    cell: Annotated[int | str, Param()]
+
+
+class Mirrored(TypedDict):
+    cell: Annotated[str | int, Param()]
+
+
+@host_type("held", title="Held")
+@dataclass(frozen=True)
+class Held:
+    cell: Annotated[int | str, Param()]
+
+
+@host_type("held-back", title="Held back")
+@dataclass(frozen=True)
+class HeldBack:
+    cell: Annotated[str | int, Param()]
+
+
+def made(id: str, returned: Any) -> Any:
+    def give():
+        return None
+
+    give.__annotations__["return"] = returned
+    return node(id, title=id, description="For a test.")(give)
+
+
+@node("take", title="Take", description="For a test.")
+def take[T](value: T) -> T:
+    return value
+
+
+pairs = [
+    ("Row", "Mirrored", "cell"),
+    ("Held", "HeldBack", "cell"),
+    ("Named", "NamedBack", None),
+    ("Annotated[int | str, Param()]", "Annotated[str | int, Param()]", None),
+]
+
+
+def seen(order: int) -> list[Any]:
+    found = []
+    for index, (*texts, field) in enumerate(pairs):
+        given = made(f"give-{index}-{order}", texts[order])
+        registry = NodeRegistry()
+        registry.add(given)
+        registry.add(take)
+        source = f"{given.id}.result" + (f".{field}" if field else "")
+        graph = Graph.compile(make_graph(given, take, edges=[(source, "take.value")]), registry)
+        assert not graph.problems, graph.problems
+        ports = graph.describe().nodes
+        described = ports[given.id].outputs[0]
+        found.append([ports["take"].outputs[0].json_schema, described.type, described.json_schema])
+    return found
+
+
+# half of the processes read the mirrored types first
+orders = (1, 0) if os.environ["PYTHONHASHSEED"] == "2" else (0, 1)
+read = {order: seen(order) for order in orders}
+print(json.dumps([read[0], read[1]]))
+"""
+
+
+def test_a_type_written_as_text_has_the_order_it_is_written_in() -> None:
+    """``typing`` builds such a type when conductor first reads it, so after whatever the process did before."""
+    printed = printed_in_processes(_WRITTEN_AS_TEXT, ("1", "2"))
+
+    assert len(printed) == 1
+    first, mirrored = json.loads(printed.pop())
+    for (bound, *_), (bound_back, *_) in zip(first, mirrored, strict=True):
+        members, back = bound.get("anyOf"), bound_back.get("anyOf")
+        assert members == [{"type": "integer"}, {"type": "string"}] and back == members[::-1]

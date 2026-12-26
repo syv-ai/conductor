@@ -53,7 +53,7 @@ from pydantic import (
 )
 from typing_extensions import ReadOnly
 
-from conductor._internal.base import annotated, union_of, with_arguments
+from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 
 #: The qualifiers a ``TypedDict``'s field may be written in. They say whether a value may leave the field out, or
@@ -191,6 +191,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
     origin, arguments = get_origin(hint) or hint, get_args(hint)
     if not declares_fields(origin):
         return {}
+    # a field written as text is built here, in the order it is written
+    forget_built_hints()
     if issubclass(origin, BaseModel):
         # pydantic finds a field written as text when the model is first used, so it is asked to do that now, in
         # the namespaces of the model's own module and of where it was defined, never this function's; it
@@ -289,6 +291,15 @@ def a_number(cls: type) -> bool:
     return issubclass(cls, (int, float)) and not issubclass(cls, bool)
 
 
+def alias_value(alias: TypeAliasType) -> Any:
+    """Returns the hint a named type alias was written as, with a name written as text left as it is.
+
+    Python builds it the first time it is asked for, so ``typing``'s caches are emptied first.
+    """
+    forget_built_hints()
+    return alias.__value__
+
+
 @functools.cache
 def aliased(alias: Any) -> Any:
     """Returns what a named type alias stands for.
@@ -296,8 +307,9 @@ def aliased(alias: Any) -> Any:
     Names written as strings inside the alias are resolved in the module where the alias was written.
     """
     holder = type(
-        "_", (), {"__annotations__": {"value": alias.__value__}, "__module__": alias.__module__}
+        "_", (), {"__annotations__": {"value": alias_value(alias)}, "__module__": alias.__module__}
     )
+    forget_built_hints()
     return typing.get_type_hints(holder, include_extras=True)["value"]
 
 
@@ -354,7 +366,7 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
     if (is_alias(hint) or is_typed_dict(hint)) and id(origin) not in walked:
         walked |= {id(origin)}
         if is_alias(hint):
-            parts.append(hint.__value__)
+            parts.append(alias_value(hint))
         else:
             parts += field_hints(hint).values()
     for part in parts:

@@ -62,6 +62,7 @@ from conductor._internal.base import JSON_LEAVES, fields_of, is_json_data, witho
 from conductor._internal.problem import cell_not_kept, cell_of_another_type, conductor_error
 from conductor._internal.types import (
     Type,
+    alias_value,
     allows_extra,
     declares_fields,
     field_hints,
@@ -345,7 +346,7 @@ def _stripped(hint: Any) -> tuple[Any, str | None]:
     while True:
         if is_alias(hint):
             alias = alias or str(hint.__name__)
-            hint = hint.__value__
+            hint = alias_value(hint)
         elif get_origin(hint) is Annotated:
             hint = get_args(hint)[0]
         elif _is_root_model(hint) and NoneType not in union_members(

@@ -45,6 +45,7 @@ from .fields import UnreadableFieldError, field_of
 from .fit import fit
 from .hint import (
     a_number,
+    alias_value,
     allows_extra,
     declares_fields,
     field_hints,
@@ -81,6 +82,7 @@ __all__ = [
     "Type",
     "TypeRefusal",
     "a_number",
+    "alias_value",
     "allows_extra",
     "as_written",
     "check_one_of",

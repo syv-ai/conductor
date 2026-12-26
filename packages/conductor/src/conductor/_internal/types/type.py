@@ -67,6 +67,7 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     annotated,
+    forget_built_hints,
     looked_up,
     parts_of,
     plain_json,
@@ -645,6 +646,7 @@ class Type:
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
+        forget_built_hints()  # pydantic builds a field of a host's class written as text
         try:
             given: Any = (
                 TypeAliasType("Fields", read)
