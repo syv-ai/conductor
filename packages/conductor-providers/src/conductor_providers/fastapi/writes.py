@@ -77,7 +77,8 @@ class HostWrites(Generic[M]):
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
 
     Nothing here resumes a run. Once the host has committed, ``Worker.resume`` with the run's id goes on with it, or the
-    next sweep of any serving worker does.
+    next sweep of any serving worker does. When a method gave ``None``, nothing was written, so call ``Worker.read``
+    instead: a ``resume`` would try a failed run again.
 
     Args:
         settings: What the worker's resume calls are made with; its ``nodes_for`` gives a run's registry.

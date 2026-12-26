@@ -421,12 +421,8 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
         assert (await store.ended(run_id)).status == "cancelled"
         assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "cancelled")
 
-        # ended for good, so a resume is refused; a new run made from it goes on from its calls
-        final = await client.post(f"/runs/{run_id}/resume")
-        assert (final.status_code, [p["type"] for p in final.json()["detail"]]) == (
-            409,
-            ["run_not_resumable"],
-        )
+        # ended for good, so a resume gives it as it is; a new run made from it goes on from its calls
+        assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "cancelled")
         again = await client.post(f"/runs/{run_id}/again", json={})
         assert _status(again) == (202, "running")
         run_id = again.json()["id"]
@@ -662,11 +658,13 @@ async def test_a_decline_body_is_the_waiting_id_and_the_reason_and_nothing_else(
     ("end", "status"),
     [("cancel", "cancelled"), ("declines", "declined")],
 )
-async def test_the_routes_refuse_an_answer_a_decline_and_a_resume_to_a_run_cancelled_or_declined_alike(
+async def test_the_routes_refuse_a_reply_to_a_run_cancelled_or_declined_and_a_resume_gives_it_as_it_is(
     end: str, status: str
 ) -> None:
-    """A run that was cancelled and one a person declined have both ended for good, so each route refuses both with
-    the same status and code: 422 ``not_waiting`` for a reply, 409 ``run_not_resumable`` for a resume."""
+    """A run that was cancelled and one a person declined have both ended for good, and the routes treat them alike.
+
+    A reply is a 422, ``not_waiting``. A resume is a 202 with the run as it is, and with a new item limit a 409. To a
+    request the run filter turns away, the run isn't there."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
@@ -685,16 +683,23 @@ async def test_the_routes_refuse_an_answer_a_decline_and_a_resume_to_a_run_cance
             for route, body in (
                 ("answers", {"answers": {waiting_id: True}}),
                 ("declines", {"waiting_id": waiting_id}),
-                ("resume", {}),
+                ("resume", {"max_items": 5}),
             )
         ]
+        resumed = await client.post(f"/runs/{run_id}/resume")
+        hidden = await client.post(f"/runs/{run_id}/resume", headers={"x-user": "bo"})
+    assert (resumed.status_code, resumed.json()) == (202, ended.json())
+    assert (hidden.status_code, [p["type"] for p in hidden.json()["detail"]]) == (
+        404,
+        ["no_such_run"],
+    )
     assert [
         (answer.status_code, [(p["type"], p["ctx"]["status"]) for p in answer.json()["detail"]])
         for answer in refused
     ] == [
         (422, [("not_waiting", status)]),
         (422, [("not_waiting", status)]),
-        (409, [("run_not_resumable", status)]),
+        (409, [("new_item_limit_not_taken", status)]),
     ]
 
 
@@ -757,10 +762,8 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
         assert refusal(
             await client.post(f"/runs/{waits}/declines", json={"waiting_id": waiting_id})
         ) == (422, [("not_waiting", {"waiting_id": waiting_id, "status": "declined"})])
-        assert refusal(await client.post(f"/runs/{waits}/resume")) == (
-            409,
-            [("run_not_resumable", {"status": "declined"})],
-        )
+        assert _status(await client.post(f"/runs/{waits}/resume")) == (202, "declined")
+        assert refusal(await client.post("/runs/nonesuch/resume")) == (404, [("no_such_run", {})])
 
 
 async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() -> None:
@@ -840,7 +843,7 @@ def test_each_route_declares_the_refusals_it_can_answer_with_in_one_shape(
     """Every 404, 409 and 422 has FastAPI's 422 body and FastAPI's words for it, whether or not the host's
     dependencies read a parameter, since FastAPI declares a 422 itself only for a parameter it reads."""
     content = {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
-    no_run, not_resumable, refused = (
+    no_run, limit_not_taken, refused = (
         {"description": description, "content": content}
         for description in ("Not Found", "Conflict", "Validation Error")
     )
@@ -872,7 +875,7 @@ def test_each_route_declares_the_refusals_it_can_answer_with_in_one_shape(
         ("get", "/runs/{run_id}/events"): on_a_run,
         ("post", "/runs/{run_id}/answers"): on_a_run,
         ("post", "/runs/{run_id}/declines"): on_a_run,
-        ("post", "/runs/{run_id}/resume"): {**on_a_run, "409": not_resumable},
+        ("post", "/runs/{run_id}/resume"): {**on_a_run, "409": limit_not_taken},
         ("post", "/runs/{run_id}/again"): on_a_run,
         ("post", "/runs/{run_id}/cancel"): on_a_run,
     }

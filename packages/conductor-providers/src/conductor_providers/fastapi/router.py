@@ -36,7 +36,6 @@ from conductor_providers.fastapi.problems import (
     STATUS,
     new_item_limit_not_taken,
     no_such_run,
-    run_not_resumable,
 )
 from conductor_providers.fastapi.state import RunView
 from conductor_providers.fastapi.store import M
@@ -53,7 +52,7 @@ _REFUSED: dict[str, Any] = {
 
 def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
     """The ``responses`` a route declares for the worker's own codes it can refuse with, each at the status
-    ``STATUS`` gives it: ``_refusals(no_such_run, run_not_resumable)`` declares a 404 and a 409.
+    ``STATUS`` gives it: ``_refusals(no_such_run, new_item_limit_not_taken)`` declares a 404 and a 409.
 
     The 422 for what conductor or FastAPI refuses is declared where a route's input is: FastAPI declares it for every
     parameter it reads, and ``_body`` for a body read as text.
@@ -79,10 +78,10 @@ class RefusalRoute(APIRoute):
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
-    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for ``run_not_resumable``
-    and ``new_item_limit_not_taken``, and 422 for every other code. A request FastAPI refuses, such as a
-    header that isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused
-    value in: a refusal never quotes what the request sent (``python -m conductor.about errors``).
+    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for
+    ``new_item_limit_not_taken``, and 422 for every other code. A request FastAPI refuses, such as a header that
+    isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused value in: a
+    refusal never quotes what the request sent (``python -m conductor.about errors``).
 
     ``run_router``'s routes use it. Give it to a router of your own, ``APIRouter(route_class=RefusalRoute)``, and a
     route that calls the ``Worker`` or conductor needs no ``try`` of its own.
@@ -241,7 +240,7 @@ def run_router(
     @router.post(
         "/runs/{run_id}/resume",
         status_code=202,
-        responses=_refusals(no_such_run, run_not_resumable, new_item_limit_not_taken),
+        responses=_refusals(no_such_run, new_item_limit_not_taken),
     )
     async def resume_run(
         run_id: str,
@@ -250,8 +249,9 @@ def run_router(
     ) -> RunView:
         """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
         the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet, and
-        that isn't held for the host to admit, is started. A run that waits or is complete is answered as it is, but
-        refuses a ``max_items``. A ``cancelled`` or ``declined`` run has ended for good, and is refused."""
+        that isn't held for the host to admit, is started. A run that waits, or that is ``complete``, ``cancelled``
+        or ``declined``, which ended it for good, is answered as it is. Only a run that ended early takes a
+        ``max_items``, and any other refuses it."""
         return await worker.resume(run_id, body.max_items, allows=allows)
 
     @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
@@ -272,7 +272,7 @@ def run_router(
         body: Cancel = Cancel(),
     ) -> RunView:
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
-        waits in it, and an answer, a decline or a resume is refused. The calls already made are kept, for a new run to
+        waits in it, and an answer or a decline is refused. The calls already made are kept, for a new run to
         reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
         running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
         unless it takes a decline sent before the cancel. A run that has already ended is answered as it is.
