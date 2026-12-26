@@ -8,7 +8,7 @@ from threading import Event as ThreadEvent
 from typing import Any
 
 from conductor import GraphRecord, NodeError, NodeRegistry, Policy, Series, make_graph
-from conductor_providers.fastapi import RunOutcome, RunView, Worker
+from conductor_providers import RunOutcome, RunView, Worker
 from pytest import LogCaptureFixture
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore

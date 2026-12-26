@@ -499,10 +499,11 @@ class Run[C]:
         answered: dict[tuple[BlueprintFunctionNode, ItemIndexes], Outcome] = {}
         # Working out the status looks at every outcome, so it is only done when a refusal needs it.
         status = cache(lambda: self.status)
+        moved = cache(self._waiting_by_fingerprint)
         for waiting_id, one in given.items():
             try:
                 node, item_indexes, loc, found = self._waiting_call(
-                    waiting_id, parts[waiting_id], status
+                    waiting_id, parts[waiting_id], status, moved
                 )
             except InvalidCallError as refused:
                 problems.extend(refused.problems)
@@ -566,7 +567,7 @@ class Run[C]:
             waiting_id
         )
         node, item_indexes, _, declined = self._waiting_call(
-            waiting_id, parts[waiting_id], cache(lambda: self.status)
+            waiting_id, parts[waiting_id], lambda: self.status, self._waiting_by_fingerprint
         )
         reason = ReasonValidator(function="run.with_decline", waiting_id=waiting_id)(reason)
         # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
@@ -585,7 +586,7 @@ class Run[C]:
             ),
         )
 
-    def with_cancel(self) -> Run[C]:
+    def with_cancel(self, *, reason: str | None = None) -> Run[C]:
         """Returns a new run that the host cancelled, and so ended for good. No node is called.
 
         The run is ``cancelled``, with ``run_cancelled`` as its ``cause``, as one a ``resume(cancel=)`` ended. It is for
@@ -593,45 +594,36 @@ class Run[C]:
         outcome, and nothing waits any more, as in a run ``with_decline`` ended. A run that has already ended for good,
         ``complete``, ``cancelled`` or ``declined``, has nothing to cancel, and is returned as it is.
 
+        ``run.with_cancel(reason="Moved to another graph")`` says why, in the ``ctx["reason"]`` of the run's ``cause``.
+
+        Args:
+            reason: Why the run is cancelled, for the host to show. It goes in the problem's ``ctx``, and the message
+                doesn't quote it.
+
         Returns:
             A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
+
+        Raises:
+            InvalidCallError: ``invalid_argument`` at ``("reason",)`` for a reason that isn't text JSON can write, or
+                ``None``, whatever the run's status. It is checked as ``with_decline`` checks its reason.
         """
+        reason = ReasonValidator(function="run.with_cancel")(reason)
         if self.status in RUN_ENDED_FOR_GOOD:
             return self
         return dataclasses.replace(
             self,
             _outcomes=self._outcomes.without_waiting(),
-            _last_resume=EndedEarly(status="cancelled", cause=run_problems.run_cancelled()),
+            _last_resume=EndedEarly(
+                status="cancelled", cause=run_problems.run_cancelled(reason=reason)
+            ),
         )
-
-    @staticmethod
-    def reason_as_json(reason: object) -> str | None:
-        """Checks a reason a host keeps to give a run later, a decline's or a cancel's, and returns it as text.
-
-        A server can't give a running run a decline, so it queues it as JSON until the run stops, as it queues an
-        answer (``graph.answers_as_json``). The reason is checked by the rule ``run.with_decline`` checks it by: text
-        JSON can write, or ``None`` for none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe
-        base64 text and a ``str`` enum member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone
-        surrogate are refused. The refusal is a decline's but for ``ctx.function``, and with no ``ctx.waiting_id``.
-
-        Args:
-            reason: The reason.
-
-        Returns:
-            The reason as text, or ``None``.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``Run.reason_as_json``
-                and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
-                ``no_json_form`` for text JSON can't write.
-        """
-        return ReasonValidator(function="Run.reason_as_json")(reason)
 
     def _waiting_call(
         self,
         waiting_id: str,
         parts: tuple[Loc, NodePath, ItemIndexes, str | None],
         status: Callable[[], RunStatus],
+        moved: Callable[[NodePath], Mapping[str, str]],
     ) -> tuple[BlueprintFunctionNode, ItemIndexes, Loc, Unanswered]:
         """Finds the call that ``waiting_id`` names, still waiting on the question the id was written for.
 
@@ -642,6 +634,8 @@ class Run[C]:
             waiting_id: The id, as a host gave it.
             parts: The id split by ``WaitingIdValidator``: its loc, node path, item indexes and fingerprint.
             status: Returns the run's status, for a refusal's message. It is only called when the id is refused.
+            moved: Returns the questions waiting on a node (``_waiting_by_fingerprint``), for a refusal's ``moved_to``.
+                It looks at every call of the node, so a caller with many ids keeps what it returns.
 
         Returns:
             The call's node, its item indexes, its loc, and its outcome.
@@ -664,7 +658,7 @@ class Run[C]:
             ):  # each item index in the id comes right after the node whose loop it counts
                 pass
             case _, Unanswered() | Done() | Skipped() | NoneInput() | Failed() | None:
-                moved_to = self._moved_to(nodes, fingerprint) if fingerprint is not None else None
+                moved_to = moved(nodes).get(fingerprint) if fingerprint is not None else None
                 raise InvalidCallError(
                     [
                         call_problems.not_waiting(
@@ -682,29 +676,31 @@ class Run[C]:
                         *loc,
                         waiting_id=waiting_id,
                         current=write_waiting_id(outcome_loc(node, item_indexes), asked),
-                        moved_to=self._moved_to(nodes, fingerprint),
+                        moved_to=moved(nodes).get(fingerprint),
                     )
                 ]
             )
         return node, item_indexes, loc, found
 
-    def _moved_to(self, nodes: NodePath, fingerprint: str) -> str | None:
-        """Returns the id of the call where a stale question now waits, or ``None``.
+    def _waiting_by_fingerprint(self, nodes: NodePath) -> dict[str, str]:
+        """Returns the waiting id of each question waiting on the node at ``nodes``, by the question's fingerprint.
 
         A waiting id names a call and the question it asked. After an edit, the same question may be waiting on another
-        call of the node at ``nodes``. This finds it by the question's fingerprint.
+        call of the node, and its fingerprint finds it. Of two calls with one fingerprint, the first is given.
         """
         # None when the id names a subgraph, a node the graph doesn't have, or no node at all ("" reads as ())
         node = self.graph._blueprint.function_nodes.get(nodes)
+        found: dict[str, str] = {}
         if node is None:
-            return None
+            return found
         for item_indexes, outcome in self._outcomes.of(nodes).items():
-            if (
-                isinstance(outcome, Unanswered)
-                and question_fingerprint(node, outcome) == fingerprint
-            ):
-                return write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
-        return None
+            if not isinstance(outcome, Unanswered):
+                continue
+            if (fingerprint := question_fingerprint(node, outcome)) is not None:
+                found.setdefault(
+                    fingerprint, write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
+                )
+        return found
 
     def with_inputs(
         self,

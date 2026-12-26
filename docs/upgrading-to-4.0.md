@@ -25,7 +25,7 @@ The most likely change comes first. The last column is a pattern to search your 
 | `run.again(changed, max_items=50)`, and `run.with_inputs` with it | `run.with_max_items(50).again(changed)` | `max_items` |
 | `only_costs_nothing="no"`, or any other value that isn't a `bool` | `only_costs_nothing=False` | `only_costs_nothing` |
 | `GraphRecord(outputs={"result": Source("join", "result")})` | `GraphRecord(outputs={"result": GraphOutputRecord(node="join", output="result")})` | `Source(` |
-| `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: Run.reason_as_json(reason)}` | `declines_as_json` |
+| `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: reason}`: a reason is text, or `None`, and `run.with_decline` checks it when you give it | `declines_as_json` |
 | `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
 | `definition.input_names`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
@@ -70,6 +70,20 @@ print(again.status)  # ready
 
 `run.resume(only_costs_nothing=True)` still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
 
+### Where the worker is imported from
+
+The worker, the store and the views need no FastAPI, so they moved out of `conductor_providers.fastapi`, and each name is in one place. Search for `conductor_providers`.
+
+| 3.0 | 4.0 |
+|---|---|
+| `from conductor_providers.fastapi import Worker`, and `RunStore`, `StoredRun`, `RunChanges`, `RunWrite`, `HostWrites`, `StoreFailedError`, `RunView`, `RunOutcome`, `SERVING_PROBLEMS`, `current_run_id` and `run_id_filter` | the same names from `conductor_providers` |
+| `from conductor_providers.fastapi import run_router`, and `RefusalRoute` | the same |
+| `from conductor_providers.fastapi.testing import check_run_store`, and `check_run_writes` and `resume_here` | the same names from `conductor_providers.testing` |
+| `syv-conductor-providers` in your dependencies, for the routes | `syv-conductor-providers[fastapi]`. `syv-conductor[all]` has FastAPI too, and `syv-conductor[providers]` no longer does |
+| `logging.getLogger("conductor_providers.fastapi")`, the worker's logger | `logging.getLogger("conductor_providers")` |
+
+Without FastAPI installed, `import conductor_providers.fastapi` is a `ModuleNotFoundError` that says what to install.
+
 ### The worker
 
 In 3.0, `create` and `again` only stored a run, and `answer` went on with one. Now every method of a `Worker` that changes a run goes on with it, and `worker.writes` only works a write out for you to apply.
@@ -84,9 +98,14 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `run_router(worker, ..., start=False)`, and `start=False` on a call | `Worker(..., hold_runs=True)` | `start=` |
 | `worker.resume(run_id, start=True)`, to start a run that failed though you hold runs | `worker.resume(run_id)`, then `worker.admit(run_id)`, for a run that ended early. If the process dies between the two, the run stays held until you admit it | `start=` |
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
+| `Worker(..., resume_timeout=600)` | `Worker(..., timeout=600)` | `resume_timeout` |
+| `Worker(...)` with no `resume_timeout`, and runs you want ended after five minutes | `Worker(..., timeout=300)`. [The default is no limit](#no-time-limit) | `Worker(` |
+| `worker.resume(run_id, max_items=None)`, to resume with the limit the run has | `worker.resume(run_id)`. `None` now removes the limit | `max_items` |
 | `run_not_resumable` caught from a `resume` | Take the run it returns, and read its `status` if you need to know that it was cancelled or declined | `run_not_resumable` |
 
 **Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
+
+<a id="no-time-limit"></a>**A run has no time limit unless you set one.** In 3.0 each resume call ended `timed_out` after 300 seconds, a healthy one too. In 4.0 it goes on until the run is done, waits or fails. Set `timeout=` if you relied on the limit to end runs that hang. It starts no new call after that time, and waits for the calls going on, so give a node that may hang an `attempt_timeout` too.
 
 **`worker.writes` checks no access.** `worker.answer(..., allows=...)` turned away a run the request may not see. `worker.writes` takes a row and no `allows`, so check the metadata of each row you read yourself, that of a `previous` run too.
 
@@ -99,7 +118,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from conductor import GraphRecord
-from conductor_providers.fastapi import RunStore, RunView, Worker
+from conductor_providers import RunStore, RunView, Worker
 
 
 async def start(worker: Worker[dict[str, str], Any], store: RunStore, record: GraphRecord, inputs: Mapping[str, object], run_id: str) -> RunView:
@@ -123,7 +142,9 @@ async def answer(
             return await worker.resume(run_id, allows=allows)
 ```
 
-A cancel and a decline go the same way. Whichever method returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](serving-runs.md#after-the-commit): it would try a failed run again. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+A cancel and a decline go the same way. When `writes.answer` or `writes.admit` returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](serving-runs.md#after-the-commit): it would try a failed run again. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+
+**A cancel ends a run that failed, stopped or timed out too.** In 3.0, `worker.cancel`, `writes.cancel` and `POST /cancel` left such a run as it was, so a later resume went on with it. Now it ends `cancelled`, with your reason and one more `run_end` in its events, as `run.with_cancel()` ends it. `writes.cancel` returns `None` only for a run that is complete, cancelled or declined. If you kept a column of your own to mark such a run as closed, you no longer need it. A 3.0 process still leaves the run as it is.
 
 **`resume` gives a run that waits, or is complete, cancelled or declined, as it is.** So the `resume` after your commit has nothing to catch, whether another worker took the run in between or your own write ended it. A cancelled or declined run is still final: `resume` calls nothing and writes nothing. With `max_items`, any run that didn't end early refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running` and `run_not_resumable`.
 
@@ -143,6 +164,9 @@ Give every worker on one store the same value. Rows that 3.0 stored held stay he
 | `POST /runs/{id}/answers` with `{"approve~3fa2c0d1": true}` | `{"answers": {"approve~3fa2c0d1": true}}` |
 | `POST /runs/{id}/again` with `{"text": "b"}` | `{"inputs": {"text": "b"}}`, and `"forget": ["fetch"]` beside it if you like |
 | `POST /runs/{id}/resume` of a run that waits, or is complete, cancelled or declined: a 409 | a 202, with the run as it is |
+| `POST /runs/{id}/resume` with `{"max_items": null}`: the run keeps its limit | the run has no limit any more, and a run that didn't end early refuses it, a 409. Send no `max_items` to keep the limit |
+| `POST /runs/{id}/cancel`: a 200 | a 202, as the other routes that change a run |
+| `POST /runs/{id}/cancel` of a run that failed, stopped or timed out: the run as it is | the run, `cancelled` |
 | `POST /runs/{id}/resume` with `max_items`, of such a run: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
 
 4.0 answers a bare body with a 422 and writes nothing, so the person can answer again.
@@ -230,7 +254,7 @@ from re import Match
 
 import conductor_nodes
 from conductor import PROBLEMS, Problem
-from conductor_providers.fastapi import SERVING_PROBLEMS
+from conductor_providers import SERVING_PROBLEMS
 
 # leave out the catalogue of a package you don't use
 SENTENCES = {kind.code: kind.sentence for catalogue in (PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS) for kind in catalogue}
@@ -322,7 +346,7 @@ The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/mai
 - **A call past its `attempt_timeout` is made again when its node has `retries`.** 3.0 failed the run at the first one, whatever `retries` said. The attempt that was given up can't be stopped, so its function may still run beside the next attempt. Look at every node of yours with both settings: one that pays, sends or writes something needs a guard, such as an idempotency key, or `retries=0`. With `concurrency` set, the given-up attempt counts until it returns, and a call that finds every place held by such attempts for `attempt_timeout` seconds fails with `timeout`. The message of `timeout` no longer says that a timed-out call isn't retried.
 - **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:
   - A new run made from it, with `again`, `with_inputs` or `previous`, makes the calls of such nodes again, once. The saved run itself loads, goes on, and makes no finished call again.
-  - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale`. So is the id a run's row lists, however often a client reads the run again. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`.
+  - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale` by `run.with_answers`. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`. A 4.0 worker takes the id a waiting run's row lists, whichever version wrote it.
 - **`series-stack` says why it failed.** Tables with different columns were `execution_failed`, and are `columns_differ`. A column with no value in any table gets the type of the first table that gives it one, where polars picked one wide enough for all.
 
 ## What to change in stored data
@@ -386,7 +410,7 @@ With `syv-conductor-providers`, give this every row of the runs table, as your s
 import json
 from collections.abc import Callable, Iterable
 
-from conductor_providers.fastapi import RunView, StoredRun
+from conductor_providers import RunView, StoredRun  # on 3.0: from conductor_providers.fastapi
 
 
 def check_rows(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:
@@ -432,13 +456,14 @@ Seven things to know while both run, or after you have gone back:
 - **Clients send the old bodies as long as a 3.0 process runs.** An answer that lands on 4.0 is then a 422, and the person tries again. [The routes](#the-routes) says why the new ones must wait.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
 - **3.0 refuses a few graphs that 4.0 takes**, and can't load their runs. They have two `Series` inputs on one node, one from a branch and one from a subgraph's output that doesn't need the other branch (`series_from_different_branches`).
-- <a id="a-union-in-the-other-order"></a>**A 3.0 worker may have [the types of a graph](#runs) in the other order**, whichever version saved the run: after it compiled another graph with the types the other way round, or always, for a graph that joins them both ways itself or uses a node that declares them the other way round from an earlier node of yours. Then it refuses an answer or a decline under the waiting id that 4.0 wrote, as `answer_stale`, and 4.0 refuses the one it wrote. The run goes on waiting and loses nothing, and the id without its `~` part is taken by both. A new run that one of them makes from the other's makes the calls of such nodes again, each time. This can also happen between two 3.0 workers, and ends once the last 3.0 process is gone and what it saved in the other order is answered.
+- <a id="a-union-in-the-other-order"></a>**A 3.0 worker may have [the types of a graph](#runs) in the other order**, whichever version saved the run: after it compiled another graph with the types the other way round, or always, for a graph that joins them both ways itself or uses a node that declares them the other way round from an earlier node of yours. Then it refuses an answer or a decline under the waiting id that 4.0 wrote, as `answer_stale`. The run goes on waiting and loses nothing, and the id without its `~` part is taken by both. 4.0 takes the id that a waiting run's row lists, whichever of them wrote it. A new run that one of them makes from the other's makes the calls of such nodes again, each time. This can also happen between two 3.0 workers, and ends once the last 3.0 process is gone and what it saved in the other order is answered.
 - **3.0 names a column with no name by its place**, `column_0` for the first. So a run that 4.0 saved can't be read there if its table has a column of that name too, or if a row type declares the column `""`.
 
 This holds for 3.0. A 2.x process must not share a table with either.
 
 ## What you can take away
 
+- Your copy of the guide's SQLite store. `SqliteRunStore`, from `conductor_providers`, reads the tables that one made, `runs` and `events`. Keep your own if you added columns, or write runs in your own transactions.
 - A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
 - The second call after `worker.create` and `worker.again`.
 - Code that catches a node's failure and returns it as data, or as a branch of its own, only so that one item doesn't end the run: use [`Policy(on_failure="skip")`](writing-nodes.md#when-one-item-may-fail) once 3.0 is gone.
