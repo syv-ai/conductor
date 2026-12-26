@@ -47,21 +47,16 @@ class RunningCalls:
 
     The run that starts a call calls ``finish`` once when the call is over. A run that ends calls ``stop_waiting``.
 
-    A call that ran past its ``attempt_timeout`` can't be stopped, so it keeps its place until its function returns. The
-    run that gave up on it says so with ``give_up``. Then every run can tell a node whose calls are slow from one whose
-    every place is held by calls nobody waits for (``all_given_up_since``).
-
-    Attributes:
-        all_given_up_since: The ``time.monotonic()`` since when every running call is one given up. ``None`` while one
-            of them is still wanted, and once one has ended.
+    A call that ran past its ``attempt_timeout`` can't be stopped, so it keeps its place until its function returns.
+    ``full_since`` lets a run that waits tell whether every place is held by such calls. It goes by when each call
+    started, so it holds for a call whose run has ended.
     """
 
     def __init__(self) -> None:
         self._lock = Lock()
         self._turns_taken = Condition(self._lock)  # notified when a run is taken out of ``_turns``
-        self._running: set[Hashable] = set()
-        self._given_up: set[Hashable] = set()  # those of the running calls that were given up
-        self.all_given_up_since: float | None = None
+        # when each running call started, by ``time.monotonic()``, the last to start at the end
+        self._running: dict[Hashable, float] = {}
         self._waiting: dict[Waiter, None] = {}  # a dict keeps the order they asked in
         self._turns: set[Waiter] = (
             set()
@@ -81,29 +76,18 @@ class RunningCalls:
         with self._lock:
             self._take_turn(waiter)
             if len(self._running) < concurrency:
-                self._running.add(call)
-                self.all_given_up_since = None
+                self._running[call] = time.monotonic()
                 self._waiting.pop(waiter, None)
                 return True
             self._waiting[waiter] = None
             return False
 
-    def give_up(self, call: Hashable) -> None:
-        """Notes that the run that made ``call`` no longer waits for it. It counts until ``finish`` all the same.
-
-        If every running call is now given up, the runs waiting to start one are woken, so they can limit their wait.
-        A call that is over already is left alone.
-        """
+    def full_since(self, concurrency: int) -> float | None:
+        """Returns the ``time.monotonic()`` at which the last place was taken, or ``None`` while one is free."""
         with self._lock:
-            if call not in self._running:
-                return
-            self._given_up.add(call)
-            if len(self._given_up) < len(self._running):
-                return
-            self.all_given_up_since = time.monotonic()
-            waiting = list(self._waiting)
-        for waiter in waiting:
-            waiter.wake()
+            if len(self._running) < concurrency:
+                return None
+            return self._running[next(reversed(self._running))]
 
     def finish(self, call: Hashable, give_parked_runs_a_turn: bool = False) -> None:
         """Counts ``call`` out, and wakes every run waiting to start one.
@@ -114,9 +98,7 @@ class RunningCalls:
                 something else. ``True`` for a node that is called one item at a time, not on pool threads.
         """
         with self._lock:
-            self._running.remove(call)
-            self._given_up.discard(call)
-            self.all_given_up_since = None
+            del self._running[call]
             waiting = list(self._waiting)
             parked = (
                 {waiter for waiter in waiting if waiter.parked}

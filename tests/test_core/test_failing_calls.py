@@ -8,6 +8,7 @@ import asyncio
 import time
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
+from contextlib import suppress
 from threading import Event as ThreadEvent
 from threading import Lock, Thread, Timer
 from typing import Any
@@ -242,6 +243,54 @@ def test_a_run_ends_though_attempts_another_run_gave_up_hold_every_place(release
     assert [runs[name].cause and runs[name].cause.type for name in "ab"] == ["timeout", "timeout"]
     assert calls == ["a"]
     assert 0.3 <= waited < BOUND / 2
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_a_run_ends_though_the_run_whose_attempt_holds_the_place_died_or_is_busy(
+    release: ThreadEvent, raises: bool
+):
+    """The run that made the hanging call never gives up on it: another node of it ends the run with a ``SystemExit``,
+    or keeps its thread. The second run ends all the same."""
+    began, over = ThreadEvent(), ThreadEvent()
+    registry = _registry()
+
+    @registry.node(
+        "hangs",
+        title="Hangs",
+        description="For a test.",
+        policy=Policy(concurrency=1, attempt_timeout=0.3),
+    )
+    def hangs(text: str) -> str:
+        began.set()
+        release.wait(BOUND)
+        return text
+
+    @registry.node("other", title="Other", description="For a test.")
+    def other(word: str) -> str:
+        assert began.wait(BOUND)
+        if raises:
+            raise SystemExit
+        over.wait(BOUND)
+        return word
+
+    outputs = {"text": "hangs.result", "word": "other.result"}
+    both = Graph.compile(make_graph(hangs, other, edges=[], outputs=outputs), registry)
+
+    def first() -> None:
+        with suppress(SystemExit):
+            both.run({"text": "a", "word": "b"})
+
+    thread = Thread(target=first)
+    thread.start()
+    assert began.wait(BOUND)
+    asked = time.monotonic()
+    run = Graph.compile(make_graph(hangs), registry).run({"text": "b"})
+    waited = time.monotonic() - asked
+    over.set()
+    thread.join(BOUND)
+
+    assert (run.status, run.cause and run.cause.type) == ("failed", "timeout")
+    assert waited < BOUND / 2
 
 
 def test_a_wait_goes_on_once_a_given_up_attempt_returns(release: ThreadEvent):

@@ -77,9 +77,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
    function runs on. With ``concurrency`` set, it keeps its place in the count until it returns, so the retry may have
    to wait for it. Without it, there is no limit to keep, and it is counted out at once.
 
-   When given-up attempts hold every place of a node, whichever runs made them, no call of it can start, and nobody
-   knows for how long. So once a call has waited ``attempt_timeout`` seconds for a place while that is so, the run ends
-   ``failed`` with ``timeout`` (``_waited_too_long``). It does with ``on_failure="skip"`` too: the calls that wait have
+   When attempts past their ``attempt_timeout`` hold every place of a node, whichever runs made them, no call of it can
+   start, and nobody knows for how long. So once a call has waited ``attempt_timeout`` seconds for a place while that is
+   so, the run ends ``failed`` with ``timeout`` (``_end_if_waiting_too_long``). It does with ``on_failure="skip"`` too: the calls that wait have
    not failed at their work, and a later ``resume()`` makes them.
 
    What the given-up attempt still emits and returns counts until the next attempt begins. If its function returns
@@ -147,6 +147,7 @@ import functools
 import heapq
 import itertools
 import logging
+import math
 import time
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable
@@ -256,14 +257,13 @@ class _Timer:
         when: The ``time.monotonic()`` at which it is due.
         order: A counter, so two timers due at the same time go in the order they were set.
         kind: ``"retry"`` makes ``attempt`` when it is due. ``"deadline"`` means ``attempt`` is on a thread, and
-            its ``attempt_timeout`` runs out when the timer is due. ``"place"`` means ``attempt`` waits for a place
-            while given-up attempts hold every one, and may have waited too long when the timer is due.
+            its ``attempt_timeout`` runs out when the timer is due.
         attempt: The attempt to make, or the attempt whose time runs out.
     """
 
     when: float
     order: int
-    kind: Literal["retry", "deadline", "place"] = field(compare=False)
+    kind: Literal["retry", "deadline"] = field(compare=False)
     attempt: _Attempt = field(compare=False)
 
 
@@ -417,11 +417,8 @@ class Scheduler:
         #: The deadlines of the attempts on threads. A heap, so the one due first comes off first. There is one per
         #: running attempt at most, so taking one out is quick, however many retries wait.
         self.deadlines: list[_Timer] = []
-        #: The other timers, such as the retries to make. A heap too.
-        self.timers: list[_Timer] = []
-        #: The nodes that have a ``"place"`` timer. One is enough, since the first call to wait is the first that has
-        #: waited too long.
-        self.watched_for_a_place: set[BlueprintFunctionNode] = set()
+        #: The retries to make, a heap too.
+        self.retries: list[_Timer] = []
         #: Gives each timer its ``order``.
         self.timer_order = itertools.count()
 
@@ -553,10 +550,9 @@ class Scheduler:
                 self.running.pop((node, attempt.item_indexes), None)
             waiting.clear()
         self.waiting_to_start.clear()
-        for timer in self.timers:
-            if timer.kind == "retry":
-                self._close_scope(timer.attempt)
-                self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
+        for timer in self.retries:
+            self._close_scope(timer.attempt)
+            self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
 
     def _end_early(self, ending: EndedEarly) -> None:
         """Ends the run as ``ending``, for what a call did, unless the host asked the run to stop by then. Then it stops
@@ -862,9 +858,6 @@ class Scheduler:
             if attempt.after is not None and attempt.after.returned_at is not None:
                 break
             if not running_calls.try_start(attempt, node.most_at_once, self):
-                if self._waited_too_long(attempt, running_calls):
-                    # Whatever the policy: a call that never began didn't fail at its work, so it isn't skipped.
-                    self._fail(node, self._timeout(attempt))
                 break
             # nothing is called between try_start and the try, so nothing can raise before it
             self.counted[attempt] = running_calls
@@ -909,22 +902,37 @@ class Scheduler:
                 attempt.deadline = self._set_timer(policy.attempt_timeout, "deadline", attempt)
         return False
 
-    def _waited_too_long(self, attempt: _Attempt, running_calls: RunningCalls) -> bool:
-        """Returns whether ``attempt`` has waited for a place for ``attempt_timeout`` seconds while given-up attempts
-        held every one.
+    def _end_if_waiting_too_long(self) -> None:
+        """Ends the run as ``failed`` if a call has waited too long for a place (``_waits_until``).
 
-        If they hold every place and it hasn't waited that long yet, a timer is set for when it has. Waiting behind an
-        attempt that is still wanted never counts, however long it takes.
+        It does whatever the node's ``Policy`` says. The call never began, so it didn't fail at its work, and it isn't
+        skipped. Nor is it, or any other that waits, lost: none has an outcome, so a later ``resume()`` makes them.
         """
-        given_up_since, node = running_calls.all_given_up_since, attempt.node
-        if given_up_since is None or node.policy.attempt_timeout is None:
-            return False
-        too_long_at = max(given_up_since, attempt.waiting_since) + node.policy.attempt_timeout
-        seconds_left = too_long_at - time.monotonic()
-        if seconds_left > 0 and node not in self.watched_for_a_place:
-            self.watched_for_a_place.add(node)
-            self._set_timer(seconds_left, "place", attempt)
-        return seconds_left <= 0
+        for node, waiting in self.waiting_to_start.items():
+            if self._waits_until(node) <= time.monotonic():
+                self._fail(node, self._timeout(waiting[0]))
+                return
+
+    def _waits_until(self, node: BlueprintFunctionNode) -> float:
+        """Returns the ``time.monotonic()`` until which the first call of ``node`` that waits for a place goes on
+        waiting.
+
+        That is ``attempt_timeout`` seconds after every attempt that holds a place has passed its own
+        ``attempt_timeout``, or after the call began to wait, if that was later. It is ``inf`` while a place is free,
+        and for a node that sets no ``attempt_timeout`` or no ``concurrency``. Any attempt that starts or returns
+        moves it, so a wait behind attempts that are still wanted never ends this way.
+
+        It goes by when the attempts started, not by whether their runs gave up on them. A run that ended, or is busy
+        with a call of its own, gives up on nothing.
+        """
+        attempt_timeout, concurrency = node.policy.attempt_timeout, node.policy.concurrency
+        if attempt_timeout is None or concurrency is None:
+            return math.inf
+        full_since = self._count_of(node).full_since(concurrency)
+        if full_since is None:
+            return math.inf
+        waiting_since = self.waiting_to_start[node][0].waiting_since
+        return max(full_since + attempt_timeout, waiting_since) + attempt_timeout
 
     def _hand_to_call_thread(self, attempt: _Attempt) -> None:
         """Hands ``attempt`` to the helper thread that makes a stream's calls one at a time, and starts the thread for
@@ -1086,8 +1094,14 @@ class Scheduler:
 
         Then it takes in everything that came meanwhile (``_take_news``).
         """
-        due = [timers[0].when for timers in (self.deadlines, self.timers) if timers]
-        timeout = min(due) - time.monotonic() if due else None
+        due = min(
+            itertools.chain(
+                (timers[0].when for timers in (self.deadlines, self.retries) if timers),
+                map(self._waits_until, self.waiting_to_start),
+            ),
+            default=math.inf,
+        )
+        timeout = None if due == math.inf else due - time.monotonic()
         if self.stop is not None:
             timeout = (
                 _SECONDS_BETWEEN_STOP_CHECKS
@@ -1131,9 +1145,10 @@ class Scheduler:
         for _ in range(self.returned.qsize()):
             self._returned(self.returned.get(block=False))
         now = time.monotonic()
-        for timers in (self.deadlines, self.timers):
+        for timers in (self.deadlines, self.retries):
             while timers and timers[0].when <= now:
                 self._due(heapq.heappop(timers))
+        self._end_if_waiting_too_long()
 
     def _returned(
         self, returned: tuple[_Attempt, Any, BaseException | Problem | None] | BaseException | None
@@ -1251,8 +1266,8 @@ class Scheduler:
 
     def _drop_retry(self, retry: _Attempt) -> None:
         """Takes ``retry``, which hasn't begun, off the timers or out of its node's attempts that wait to start."""
-        for timer in self.timers:
-            if timer.kind == "retry" and timer.attempt is retry:
+        for timer in self.retries:
+            if timer.attempt is retry:
                 self._drop_timer(timer)
                 return
         waiting = self.waiting_to_start[retry.node]
@@ -1262,13 +1277,12 @@ class Scheduler:
             self._count_of(retry.node).stop_waiting(self)
 
     def _set_timer(
-        self, seconds: float, kind: Literal["retry", "deadline", "place"], attempt: _Attempt
+        self, seconds: float, kind: Literal["retry", "deadline"], attempt: _Attempt
     ) -> _Timer:
         """Sets a timer that is due ``seconds`` from now, and returns it.
 
         A ``"retry"`` timer makes ``attempt`` when it is due. A ``"deadline"`` timer is for the ``attempt_timeout``
-        of ``attempt``, which starts on a thread now. A ``"place"`` timer looks again at the calls of the node that
-        wait for a place.
+        of ``attempt``, which starts on a thread now.
         """
         timer = _Timer(time.monotonic() + seconds, next(self.timer_order), kind, attempt)
         heapq.heappush(self._timers_of(timer), timer)
@@ -1276,7 +1290,7 @@ class Scheduler:
 
     def _timers_of(self, timer: _Timer) -> list[_Timer]:
         """Returns the heap ``timer`` belongs in."""
-        return self.deadlines if timer.kind == "deadline" else self.timers
+        return self.deadlines if timer.kind == "deadline" else self.retries
 
     def _drop_timer(self, timer: _Timer) -> None:
         """Takes ``timer`` off the timers, if it is still there. Timers sort by ``when`` and ``order``, and no two
@@ -1298,9 +1312,6 @@ class Scheduler:
             self._add_to_waiting(attempt)
             if attempt.node.threaded:
                 self._start_waiting_calls(attempt.node)
-        elif timer.kind == "place":
-            self.watched_for_a_place.discard(attempt.node)
-            self._start_waiting_calls(attempt.node)
         elif attempt.returned_at is None or attempt.returned_at > timer.when:
             self._time_out(attempt)
 
@@ -1310,7 +1321,7 @@ class Scheduler:
 
         Its function may run on, on a thread nothing can stop. So the pool is let go: what runs or is queued there
         goes on, and the next attempt to start makes a pool with every thread free. The attempt goes on counting
-        towards its node's ``concurrency``, as given up. A node that sets none has no limit to keep, so there it is
+        towards its node's ``concurrency``. A node that sets none has no limit to keep, so there it is
         counted out, and the retry can start beside it.
         """
         node, item_indexes = attempt.node, attempt.item_indexes
@@ -1319,22 +1330,16 @@ class Scheduler:
         self._cancel_queued(attempt)
         if node.policy.concurrency is None:
             self._count_out(attempt)
-        elif (running_calls := self.counted.get(attempt)) is not None:
-            running_calls.give_up(attempt)
         if self.pool is not None:
             self.pool.shutdown(wait=False)
             self.pool = None
         if self._make_again(attempt, self._timeout(attempt)):
             self._checkpoint_if_due()
-        else:
-            self._fail_with_timeout(attempt)
-
-    def _fail_with_timeout(self, attempt: _Attempt) -> None:
-        """The call of ``attempt`` fails with the problem ``timeout``, and isn't made again."""
-        del self.running[(attempt.node, attempt.item_indexes)]
+            return
+        del self.running[(node, item_indexes)]
         # before NodeFailed, so the thread given up on adds no event after it
         self._close_scope(attempt)
-        self._write_outcome(attempt.node, attempt.item_indexes, self._timeout(attempt))
+        self._write_outcome(node, item_indexes, self._timeout(attempt))
 
     def _timeout(self, attempt: _Attempt) -> Problem:
         """Returns the problem ``timeout`` for the call of ``attempt``."""
