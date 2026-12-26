@@ -27,7 +27,14 @@ from conductor._internal.base import (
     is_name,
     place_text,
 )
-from conductor._internal.node import NodeDefinition
+from conductor._internal.node import (
+    NodeDefinition,
+    input_default,
+    input_names,
+    output_names,
+    required_constants,
+    required_inputs,
+)
 from conductor._internal.problem import (
     InvalidCallError,
     Problem,
@@ -168,7 +175,7 @@ def make_graph(
     node_inputs = [
         (node_id, name)
         for node_id, definition in definitions.items()
-        for name in definition.input_names
+        for name in input_names(definition)
     ]
     declared_at = {place: position for position, place in enumerate(node_inputs)}
     entries: dict[str, dict[str, dict[str, Any]]] = {node_id: {} for node_id in definitions}
@@ -349,7 +356,7 @@ def _graph_inputs(
     open_inputs = [
         (node_id, name)
         for node_id, definition in definitions.items()
-        for name in definition.required_inputs
+        for name in required_inputs(definition)
         if not gap and (node_id, name) not in filled
     ]
     automatic = [
@@ -398,7 +405,7 @@ def _declared_inputs(
         own = [
             default
             for node_id, input_name in inputs
-            if (default := definitions[node_id].input_default(input_name)) is not MISSING
+            if (default := input_default(definitions[node_id], input_name)) is not MISSING
         ]
         declared[name] = {}
         if len(given) > 1:
@@ -450,7 +457,7 @@ def _graph_outputs(
         (node_id, output)
         for node_id, definition in definitions.items()
         if node_id not in led_out
-        for output in definition.output_names
+        for output in output_names(definition)
         if (node_id, output) not in taken
     ]
     counts = Counter(output for _, output in leaves)
@@ -524,10 +531,10 @@ def _chain_edges(
     edges: list[tuple[str, str]] = []
     chain = list(definitions.items())
     for (before_id, before), (after_id, after) in zip(chain, chain[1:], strict=False):
-        outputs = list(before.output_names)
-        open_inputs = [name for name in after.required_inputs if (after_id, name) not in filled]
+        outputs = list(output_names(before))
+        open_inputs = [name for name in required_inputs(after) if (after_id, name) not in filled]
         needs_constant = [
-            name for name in after.required_constants if (after_id, name) not in filled
+            name for name in required_constants(after) if (after_id, name) not in filled
         ]
         if len(outputs) == 1 and len(open_inputs) == 1:
             edges.append(

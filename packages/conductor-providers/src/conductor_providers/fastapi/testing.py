@@ -47,9 +47,9 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
 from conductor_providers.fastapi.state import (
-    RunOutcome,
     RunState,
     RunView,
+    outcome_of,
 )
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
@@ -145,7 +145,7 @@ def _new_run(
         0,
         state=state,
         run=run.to_json(),
-        outcome=RunOutcome.of(run, state.status),
+        outcome=outcome_of(run, state.status),
         lease=(owner, lease_until),
     )
     return StoredRun(
@@ -737,7 +737,7 @@ async def check_run_writes(
     metadata: object = None,
 ) -> list[str]:
     """Every way ``apply``, how you apply a ``RunWrite`` in your own transaction, differs from what the worker relies
-    on, as plain messages (provisional).
+    on, as plain messages.
 
     It checks that a write lands only at the ``rev`` it was worked out from, and of several sent at once, exactly
     one; that it writes every column it changes, ``None`` included, and moves ``rev`` one on; and that its event is

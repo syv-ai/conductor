@@ -74,7 +74,7 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
                     declaration_problems.predicate_refuses_every_number(predicate=repr(part))
                 )
     except NodeDeclarationError as error:
-        raise error.within(name) from None
+        raise NodeDeclarationError(error.problems[0], name) from None
     try:
         return Port(name, hint, _read_default(whole, default), is_output=is_output)
     except ValidationError as error:
