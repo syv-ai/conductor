@@ -63,6 +63,8 @@ from conductor._internal.node import (
     Hook,
     NodeDefinition,
     SubgraphDefinition,
+    context_parameter,
+    input_ports,
     required_constants,
     required_inputs,
 )
@@ -199,8 +201,8 @@ def _problems_of(
             values = dict(given[0])
         else:
             match older:
-                case FunctionDefinition(inputs=inputs):
-                    made = _made_up_values(inputs)
+                case FunctionDefinition():
+                    made = _made_up_values(input_ports(older))
                 case SubgraphDefinition():  # its inputs' types aren't known until a graph that uses it is compiled
                     made = {}
             if isinstance(made, list):
@@ -276,7 +278,9 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     """
     if version.compute_added_inputs is None and version.compute_outputs is None:
         return []
-    values = _made_up_values({name: version.inputs[name] for name in required_constants(version)})
+    values = _made_up_values(
+        {name: input_ports(version)[name] for name in required_constants(version)}
+    )
     if isinstance(values, list):
         return [problems.needs_example(version.id, version.version, inputs=values)]
     failed = [

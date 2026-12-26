@@ -17,6 +17,7 @@ from typing import Any
 from pydantic_core import PydanticSerializationError
 
 from conductor._internal.base import place_text, plain_json
+from conductor._internal.node import context_parameter
 from conductor._internal.problem import InvalidCallError, Problem, author_code_problem, run_problems
 from conductor._internal.table import json_fallback
 
@@ -72,7 +73,7 @@ def call(
         try:
             returned = (
                 definition.function(**arguments)
-                if definition.context is None
+                if context_parameter(definition) is None
                 else definition.function(context, **arguments)
             )
         except BaseException as error:  # noqa: BLE001  the scheduler turns it into a problem, or a call that waits for a person

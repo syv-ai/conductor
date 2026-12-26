@@ -36,7 +36,7 @@ from pydantic import MISSING, JsonValue
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
 from conductor._internal.context import ContextValidator
-from conductor._internal.node import EventValidator, NodeDefinition
+from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
 from conductor._internal.record import PORT_LABELS, ConstantEntry, GraphRecord, RecordValidator
@@ -490,7 +490,7 @@ class Graph[C]:
         including those inside subgraphs.
         """
         contexts = {
-            path: node.compiled_node.definition.context
+            path: context_parameter(node.compiled_node.definition)
             for path, node in self._blueprint.function_nodes.items()
         }
         return ContextValidator(

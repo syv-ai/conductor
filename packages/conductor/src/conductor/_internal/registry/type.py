@@ -48,6 +48,7 @@ from conductor._internal.node import (
     NodeTitles,
     SubgraphDefinition,
     description_of,
+    input_ports,
     node,
     retitled,
     subgraph,
@@ -702,7 +703,7 @@ def _types_declared_by(definitions: Iterable[NodeDefinition]) -> list[type]:
         for step in definition.versions.values():
             match step:
                 case FunctionDefinition():
-                    ports = (*step.inputs.values(), *step.outputs.values())
+                    ports = (*input_ports(step).values(), *step.outputs.values())
                 case SubgraphDefinition():  # a subgraph declares no classes of its own
                     continue
             found.extend(cls for port in ports for cls in port.whole.classes)
