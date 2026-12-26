@@ -99,10 +99,11 @@ A few things to notice:
 - `columns` names the new columns. Each name becomes an input of `table-collect`, here `greeting`, with one value per row.
 - `table-collect` works out its output when the graph is compiled, so `make_graph` needs to be told the graph returns it, with `outputs=`.
 - For a value that's the same on every row, like the name of the file the contacts came from, use `constant_columns` instead.
+- Each new cell keeps its value. A column a table can't keep, such as `[1, "x"]` or objects of different keys, fails the call with `invalid_output`, which names the column. Use `series-collect` for such values.
 
 If you wire a whole table or list into an input that takes one value, compiling reports a `type_mismatch`. It asks for a node in between that splits the table or list up, and `series-split` is that node.
 
-`series-collect` is the simple way back: it returns the value of every item as one list. `series-stack` is for a loop that gives a table per item, say the lines of each invoice. It stacks them into one table.
+`series-collect` is the simple way back: it returns the value of every item as one list. `series-stack` is for a loop that gives a table per item, say the lines of each invoice. It stacks them into one table. The tables have the same columns, and each cell keeps its value: `[1]` over `[2.5]` is `[1.0, 2.5]`, and `[1]` over `["x"]` fails the call with `invalid_output`.
 
 How loops work in full: `python -m conductor.about one-or-many`.
 

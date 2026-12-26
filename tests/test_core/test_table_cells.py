@@ -8,6 +8,7 @@ import datetime
 import functools
 import json
 import math
+import tracemalloc
 from collections import deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -45,11 +46,12 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     ValidationInfo,
+    create_model,
     field_serializer,
     model_serializer,
     model_validator,
 )
-from pydantic_core import core_schema
+from pydantic_core import PydanticCustomError, core_schema
 
 from .nodes import registry_of
 
@@ -619,6 +621,61 @@ def test_a_column_whose_type_would_change_a_cell_is_refused(
     assert _refusal(column, _rows(*cells_of(*cells)))["type"] == "table_cell_not_kept"
 
 
+def _peak_memory(call: Any) -> int:
+    """The most bytes Python held at once for ``call``, which leaves out what polars itself holds."""
+    tracemalloc.start()
+    try:
+        call()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    ("column", "table_of"),
+    [
+        (None, lambda objects: _rows(*objects)),
+        (Any, lambda objects: _rows(*objects)),
+        (None, lambda objects: _written("json", *objects)),
+        (Any, lambda objects: _written("json", *objects)),
+        (Any, lambda objects: pl.DataFrame({"cell": pl.Series(objects, dtype=pl.Object)})),
+        (None, lambda objects: _rows(objects)),
+        (None, lambda objects: _rows(*([one] for one in objects))),
+        (None, lambda objects: _rows(*({"k": [one]} for one in objects))),
+    ],
+    ids=[
+        "rows",
+        "rows of Any",
+        "JSON",
+        "JSON of Any",
+        "a frame of Any",
+        "in one list",
+        "in lists",
+        "in lists in objects",
+    ],
+)
+def test_objects_of_different_keys_are_refused_before_polars_gives_each_the_keys_of_all(
+    column: Any, table_of: Any
+):
+    """A thousand objects with a key each would be a million cells, of about 40 MB."""
+    table = table_of([{f"k{number}": 1} for number in range(1000)])
+
+    def refused() -> None:
+        assert "have different keys" in _refusal(column, table)["msg"]
+
+    assert _peak_memory(refused) < 5_000_000
+
+
+def test_rows_with_a_column_each_are_kept_and_their_blanks_are_held_one_column_at_a_time():
+    """A thousand columns of a thousand cells, which as Python lists held all at once are 8 MB."""
+    tables = TypeAdapter(Table)
+    rows = [{f"k{number}": 1} for number in range(1000)]
+    kept = tables.validate_python(rows)
+
+    assert kept.shape == (1000, 1000) and kept["k7"].drop_nulls().to_list() == [1]
+    assert _peak_memory(lambda: tables.validate_python(rows)) < 5_000_000
+
+
 def test_a_refusal_names_the_type_of_the_cell_and_what_it_would_become():
     error = _refusal(None, _rows("x", 2))
 
@@ -936,6 +993,79 @@ def test_a_written_column_with_no_value_is_of_the_type_its_word_names(word: str,
 
     assert kept["cell"].to_list() == cells
     assert json.loads(tables.dump_json(kept)) == _written(word, *cells)
+
+
+@pytest.mark.parametrize("declared", [False, True], ids=["bare", "declared"])
+@pytest.mark.parametrize(
+    ("word", "kind", "cell", "read", "code"),
+    [
+        ("int", int, True, 1, "int_type"),
+        ("int", int, "1", 1, "int_type"),
+        ("date", datetime.date, 0, datetime.date(1970, 1, 1), "date_type"),
+    ],
+)
+def test_a_tables_json_is_read_in_the_mode_of_its_reader(
+    word: str, kind: Any, cell: Any, read: Any, code: str, declared: bool
+):
+    """A ``TypeAdapter`` is lax unless it is given ``strict=True``."""
+    tables = _table_of(kind if declared else None)
+    table = _written(word, cell)
+    text = json.dumps(table)
+
+    for kept in (tables.validate_python(table), tables.validate_json(text)):
+        assert repr(kept["cell"].to_list()) == repr([read])
+    for strictly in (
+        lambda: tables.validate_python(table, strict=True),
+        lambda: tables.validate_json(text, strict=True),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            strictly()
+        assert [error["type"] for error in refused.value.errors()] == [code]
+
+
+def _over_an_edge_from_any(value: Any) -> Run:
+    """The run of a node of output ``Any`` that returns ``value``, wired into a ``Table`` input."""
+
+    @node("fetch", title="Fetch", description="For a test.")
+    def fetch(text: str) -> Any:
+        return value
+
+    @node("cells", title="Cells", description="For a test.")
+    def cells(table: Table) -> list[str]:
+        return [str(cell) for cell in table["cell"].to_list()]
+
+    record = make_graph(fetch, cells, edges=[("fetch.result", "cells.table")])
+    return Graph.compile(record, registry_of(fetch, cells)).run({"text": "x"})
+
+
+def test_an_edge_from_any_reads_a_tables_json_laxly_but_never_a_yes_or_no_as_a_number():
+    epoch = _over_an_edge_from_any(_written("date", 0))
+    assert epoch.outputs["result"] == ["1970-01-01"]
+
+    yes = _over_an_edge_from_any(_written("int", True))
+    assert yes.status == "failed" and yes.cause is not None
+    assert [error["type"] for error in yes.cause.ctx["errors"]] == ["bool_is_not_a_number"]
+
+
+@pytest.mark.parametrize(
+    ("config", "cell"),
+    [
+        ({"ser_json_timedelta": "float"}, datetime.timedelta(seconds=90)),
+        ({"ser_json_temporal": "seconds"}, datetime.timedelta(seconds=90)),
+        ({"ser_json_temporal": "seconds"}, DAY),
+        ({"ser_json_temporal": "milliseconds"}, DAY),
+    ],
+)
+def test_a_table_a_hosts_model_writes_with_numbers_for_times_reads_back(
+    config: dict[str, Any], cell: Any
+):
+    stored: Any = create_model(
+        "Stored", __config__=ConfigDict(**JSON_CONFIG, **config), table=Table
+    )
+    written = stored(table=_rows(cell)).model_dump_json()
+
+    assert isinstance(json.loads(written)["table"]["columns"][0]["values"][0], float)
+    assert stored.model_validate_json(written).table["cell"].to_list() == [cell]
 
 
 @pytest.mark.parametrize(
@@ -1447,6 +1577,44 @@ def test_each_fault_in_rows_a_caller_gives_is_at_its_row_and_column():
         [1, "cost"],
         [1, "entry", "day"],
     ]
+
+
+@pytest.mark.parametrize("hint", [Table, Table[TaskRow]], ids=["bare", "declared"])
+def test_a_row_that_isnt_an_object_is_refused_in_the_words_for_json(hint: Any):
+    """A caller may have sent the rows over HTTP, where there is no dictionary."""
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(hint, [1])
+
+    (problem,) = refused.value.problems
+    assert problem.ctx["errors"] == [
+        {"type": "dict_type", "loc": [0], "msg": "Input should be an object"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("message", "written"),
+    [
+        ("too few", {"msg": "The value did not pass its type's own check"}),
+        (
+            "Input should be greater than or equal to {ge}",
+            {"msg": "Input should be greater than or equal to 3", "ctx": {"ge": 3}},
+        ),
+    ],
+    ids=["words of its own", "pydantic's words"],
+)
+def test_a_hosts_own_refusal_of_a_table_a_caller_gives_keeps_its_type_and_its_ctx(
+    message: str, written: dict[str, Any]
+):
+    """Its type is one pydantic knows. Its ``ctx`` is given only as far as pydantic's own message reads it."""
+
+    def refuse(table: pl.DataFrame) -> pl.DataFrame:
+        raise PydanticCustomError("greater_than_equal", message, {"ge": 3, "rows": table.height})
+
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(Annotated[Table, AfterValidator(refuse)], _rows(1))
+
+    (problem,) = refused.value.problems
+    assert problem.ctx["errors"] == [{"type": "greater_than_equal", "loc": [], **written}]
 
 
 @GIVEN_BY
