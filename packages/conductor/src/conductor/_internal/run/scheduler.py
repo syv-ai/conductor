@@ -51,7 +51,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
    another, ``None`` is put on the ``returned`` queue of every run waiting for that node. Each of those runs then
    tries again, and asks ``stop`` before each call it starts. The first to ask is the one that starts. A run that
    has just made a call on its own thread lets the runs it woke ask first, if they were parked (waiting in
-   ``_wait``). It doesn't wait for a run that is busy with something else.
+   ``_wait``). It doesn't wait for a run that wasn't parked. A run it woke may first make a ready call of another
+   node on its own thread, and is waited for meanwhile.
 
    An attempt runs on a pool thread when its node has ``concurrency`` above 1 or an ``attempt_timeout``, and comes
    back through ``returned``. Any other attempt is made on the scheduler's own thread. A call counts as running
@@ -474,7 +475,7 @@ class Scheduler:
             # A node's RunningCalls should only keep this run while an attempt of the node waits to start here.
             _each(list(self.running.values()), self._cancel_queued)
             _each(list(self.running.values()), self._close_scope)
-            _each(self._nodes_waiting(), lambda node: self._count_of(node).stop_waiting(self))
+            _each(list(self.waiting_to_start), lambda node: self._count_of(node).stop_waiting(self))
             if self.pool is not None:
                 self.pool.shutdown(wait=False, cancel_futures=True)
         if self.node_events is not None:
@@ -674,7 +675,9 @@ class Scheduler:
                     heapq.heappush(self.ready, (downstream.position, downstream_indexes))
 
     def _when_nothing_is_ready(self) -> bool:
-        """Called when ``ready`` is empty. Finds more to try, and says whether ``run`` goes on.
+        """Called when ``ready`` is empty and no waiting call can be made. Finds more to try.
+
+        It says whether ``run`` goes on.
 
         It goes through these steps in order:
 
@@ -753,7 +756,7 @@ class Scheduler:
         """
         return any(
             self._start_waiting_calls(node)
-            for node in self._nodes_waiting()
+            for node in list(self.waiting_to_start)
             if not node.policy.threaded
         )
 
@@ -884,14 +887,10 @@ class Scheduler:
         """
         self.returned.put(None)
 
-    def _nodes_waiting(self) -> list[BlueprintFunctionNode]:
-        """Returns the nodes that have attempts waiting to start."""
-        return list(self.waiting_to_start)
-
     def _start_on_threads(self) -> None:
         """Starts the waiting attempts that can start on a pool thread now. One for the scheduler's own thread is made
         by the run loop, in its turn (``_make_waiting_call``)."""
-        for node in self._nodes_waiting():
+        for node in list(self.waiting_to_start):
             if node.policy.threaded:
                 self._start_waiting_calls(node)
 
@@ -1004,9 +1003,8 @@ class Scheduler:
         if returned is None:
             self._start_on_threads()
             return
-        for node in (
-            self._nodes_waiting()
-        ):  # busy with other news, so a run that woke it doesn't wait for its turn
+        # busy with other news, so a run that woke it doesn't wait for its turn
+        for node in list(self.waiting_to_start):
             self._count_of(node).turned_away(self)
         if isinstance(returned, BaseException):
             raise returned
