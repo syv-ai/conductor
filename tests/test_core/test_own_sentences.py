@@ -196,12 +196,11 @@ def test_an_error_of_a_hosts_own_type_is_worded_by_its_own_code() -> None:
 
 
 @pytest.mark.parametrize("given", ["SE1", "DK123"], ids=["a code of its own", "a ValueError"])
-@pytest.mark.parametrize("words", [{}, {"not_an_iban": "{text} er ikke et IBAN-nummer"}])
-def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_that_fit(
-    given: str, words: dict[str, str]
+def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_of_its_own(
+    given: str,
 ) -> None:
     """The error of a type's own check comes without its ``ctx``, which may quote the value."""
-    worded = DANISH.with_sentences(errors={"value_error": "værdien er forkert", **words})
+    worded = DANISH.with_sentences(errors={"value_error": "værdien er forkert"})
 
     assert worded.words(_refused(IBAN, given)) == "'age' kan ikke bruges: værdien er forkert."
 
@@ -212,7 +211,11 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_that_fi
 @pytest.mark.parametrize(
     ("sentences", "errors", "said"),
     [
-        ({"mising_input": "x"}, {}, "'mising_input' is no code of this catalogue, which has miss"),
+        (
+            {"mising_input": "x"},
+            {},
+            "'mising_input' is no code of this catalogue; the closest are miss",
+        ),
         ({"zzzz": "x"}, {}, "'zzzz' is no code of this catalogue"),
         ({"missing_input": "{nam}"}, {}, r"has \{nam\}, and the ctx of 'missing_input' has name"),
         ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has no keys"),
@@ -222,20 +225,25 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_that_fi
         ({}, {"cell_changed": "{reason}"}, "has column, cell, given, became"),
         ({}, {"value_error": "{error}"}, "has column"),
         ({}, {"not_an_iban": "{text"}, "a brace that is no field"),
+        ({}, {"not_an_iban": "{text}"}, "'not_an_iban' is no code of pydantic's or conductor's"),
+        ({}, {"greater_than_equals": "{ge}"}, "closest are greater_than_equal"),
+        ({}, {"none_required": "{got}"}, r"has \{got\}"),
+        ({"missing_input": None}, {}, "'missing_input' is a NoneType, not text"),
+        ({}, {"missing": None}, "'missing' is a NoneType, not text"),
     ],
 )
 def test_a_sentence_that_could_not_be_filled_is_refused_where_it_is_given(
-    sentences: dict[str, str], errors: dict[str, str], said: str
+    sentences: dict[str, Any], errors: dict[str, Any], said: str
 ) -> None:
     with pytest.raises(TypeError, match=said):
         PROBLEMS.with_sentences(sentences, errors=errors)
 
 
 def test_every_fault_is_named_at_once() -> None:
-    with pytest.raises(TypeError, match=r"'nope'.*\{a\}.*\{b\}.*\{c\}"):
-        PROBLEMS.with_sentences(
-            {"nope": "x", "missing_input": "{a} {b}"}, errors={"missing": "{c}"}
-        )
+    unfilled: Any = {"nope": "x", "cycle": None, "missing_input": "{a} {b}"}
+
+    with pytest.raises(TypeError, match=r"'nope'.*'cycle' is a NoneType.*\{a\}.*\{b\}.*\{c\}"):
+        PROBLEMS.with_sentences(unfilled, errors={"missing": "{c}"})
 
 
 def test_a_new_catalogue_is_given_and_later_sentences_go_on_top() -> None:

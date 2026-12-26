@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import inspect
 import typing
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from difflib import get_close_matches
 from inspect import Parameter
 from types import MappingProxyType
@@ -36,7 +36,7 @@ from pydantic import Field, JsonValue
 from conductor._internal.base import ConductorModel
 from conductor._internal.utils import comma_separated
 
-from .error_codes import error_keys, is_of_a_types_own_check
+from .error_codes import error_keys, is_of_a_types_own_check, known_error_codes
 from .sentences import NOTHING, fields, filled, sentence_faults
 
 
@@ -214,6 +214,12 @@ def _check_parameter(function: str, parameter: Parameter) -> None:
                 )
 
 
+def _closest(code: object, codes: Iterable[str]) -> str:
+    """Names the codes that look like ``code``, for the end of a fault that says there is no such code."""
+    near = get_close_matches(str(code), codes)
+    return f"; the closest are {comma_separated(near)}" if near else ""
+
+
 def _without_none(annotation: Any) -> Any:
     """Turns ``X | None`` into ``X``.
 
@@ -309,9 +315,10 @@ class ProblemCatalogue:
                 and that has no words here.
 
         Raises:
-            TypeError: A code names no kind of this catalogue, a ``{key}`` is none its ``ctx`` has, or a sentence has
-                another brace. It lists every such fault. A code in ``errors`` that neither pydantic nor conductor has
-                is taken for one of the host's own, so a misspelt one isn't found.
+            TypeError: A code names no kind of this catalogue, a ``{key}`` is none its ``ctx`` always has, or a sentence
+                isn't text or has another brace. It lists every such fault. A code in ``errors`` that neither pydantic
+                nor conductor has is taken for one of the host's own, so a misspelt one is found only if its words have
+                a ``{key}``: an error of a type's own check comes without its ``ctx``.
         """
         faults = []
         for code, sentence in sentences.items():
@@ -320,16 +327,15 @@ class ProblemCatalogue:
                     code, sentence, self._kinds[code].ctx_type.__annotations__
                 )
                 continue
-            near = get_close_matches(code, self._kinds)
-            faults.append(
-                f"'{code}' is no code of this catalogue"
-                + (f", which has {comma_separated(near)}" if near else "")
-            )
+            faults.append(f"'{code}' is no code of this catalogue{_closest(code, self._kinds)}")
         for code, words in errors.items():
             keys = error_keys(code)
-            faults += sentence_faults(
-                code, words, None if keys is None else dict.fromkeys((*keys, "column"))
-            )
+            found = sentence_faults(code, words, (*(keys or ()), "column"))
+            if found and keys is None:
+                found.append(
+                    f"'{code}' is no code of pydantic's or conductor's{_closest(code, known_error_codes())}"
+                )
+            faults += found
         if faults:
             raise TypeError(f"with_sentences can't take what it was given: {'; '.join(faults)}")
         worded = ProblemCatalogue.joined(self)

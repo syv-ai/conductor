@@ -52,21 +52,22 @@ def filled(sentence: str, ctx: Mapping[str, object], nothing: str = "none") -> s
     return _FIELD.sub(value, sentence)
 
 
-def sentence_faults(code: str, sentence: str, keys: Collection[str] | None) -> list[str]:
+def sentence_faults(code: str, sentence: object, keys: Collection[str]) -> list[str]:
     """Returns what is wrong with a host's sentence for ``code``, one text per fault.
 
     Args:
         code: The code of the problem or the error it is for.
-        sentence: The host's sentence.
-        keys: The keys its fields may name, or ``None`` when nothing is known of them.
+        sentence: The host's sentence. It may come from a file of translations, so it may be anything.
+        keys: The keys its fields may name.
     """
+    if not isinstance(sentence, str):
+        return [f"the sentence for '{code}' is a {type(sentence).__name__}, not text"]
     faults = []
     if re.search(r"[{}]", _FIELD.sub("", sentence)):
         faults.append(f"the sentence for '{code}' has a brace that is no field such as {{name}}")
-    if keys is not None:
-        faults += [
-            f"the sentence for '{code}' has {{{name}}}, and the ctx of '{code}' has {comma_separated(keys, empty='no keys')}"
-            for name in dict.fromkeys(_FIELD.findall(sentence))
-            if name not in keys
-        ]
+    faults += [
+        f"the sentence for '{code}' has {{{name}}}, and the ctx of '{code}' has {comma_separated(keys, empty='no keys')}"
+        for name in dict.fromkeys(_FIELD.findall(sentence))
+        if name not in keys
+    ]
     return faults

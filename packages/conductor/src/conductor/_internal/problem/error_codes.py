@@ -12,8 +12,9 @@ from types import MappingProxyType
 
 from conductor._internal.base import pydantic_error_keys
 
-#: Every code conductor raises an error under itself, with the keys its ``ctx`` always has. ``conductor_error`` refuses
-#: a code that isn't here, and one without its keys. A code pydantic has too is here where conductor raises it.
+#: Every code conductor raises an error under itself, with the keys every error of the code has in
+#: its ``ctx``, also where pydantic raises it too. ``conductor_error`` refuses a code that isn't here, and one without
+#: its keys.
 OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "added_input_exists": ("name",),
@@ -47,7 +48,7 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "loops_without_series": (),
         "no_json_form": (),
         "no_sources": (),
-        "none_required": ("got",),
+        "none_required": (),
         "not_a_choice": (),
         "not_a_field": ("text",),
         "not_a_limit": (),
@@ -77,6 +78,11 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 #: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
 #: An error with one of them has no ``ctx`` in a problem about a value.
 QUOTING_KEYS = frozenset({"error", "tag", "encoding_error", "tz_actual"})
+
+
+def known_error_codes() -> frozenset[str]:
+    """Returns the code of every error pydantic or conductor raises."""
+    return frozenset((*OWN_ERRORS, *pydantic_error_keys()))
 
 
 def error_keys(code: str) -> tuple[str, ...] | None:
