@@ -9,19 +9,21 @@ has a value on a call.
 Compiling asks what a node needs. Whether an output may be skipped on a run is another question, which ``no_value.py``
 answers: a node that joins two of a node's three branches needs neither of them, and is skipped when the third is taken.
 
-Each function is given the nodes compiled so far, by id, and reads each upstream node's
-``branches_required_for``.
+A node inside a subgraph may need a graph input too (``RequiredGraphInput``), which the subgraph node's own input fills.
+So an output of a subgraph node needs the branches of the inputs it reads inside, and no others, as it would drawn flat.
+
+Each function is given the nodes compiled so far, by id.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from conductor._internal.base import place_text
+from conductor._internal.base import NodePath, place_text
 from conductor._internal.problem import Problem, compile_problems
 
-from .input import CollectingInput, Edge, Input, inside_a_subgraph_node
-from .node import CompiledNode, RequiredBranch
+from .input import CollectingInput, Edge, GraphInput, Input, inside_a_subgraph_node
+from .node import CompiledFunctionNode, CompiledNode, RequiredBranch, RequiredGraphInput
 
 
 def conflicting_edges(
@@ -48,7 +50,7 @@ def conflicting_edges(
     problems: list[Problem] = []
     for name, node_input in inputs.items():
         sources = node_input.sources
-        branches = [_drawn_here(_required_for(s, nodes)) for s in sources]
+        branches = [_drawn_here(_branches(s, nodes)) for s in sources]
         loops_of_inputs = list(dict.fromkeys(s.loops_of_value for s in sources))
         if not all(
             _never_together(a, b) for i, a in enumerate(branches) for b in branches[i + 1 :]
@@ -67,7 +69,7 @@ def conflicting_edges(
             refused.add(name)
     # the collecting inputs whose edges come from inside a loop
     aligned = [
-        (name, [_required_for(s, nodes) for s in node_input.sources])
+        (name, [_branches(s, nodes) for s in node_input.sources])
         for name, node_input in inputs.items()
         if isinstance(node_input, CollectingInput)
         and not node_input.port.keeps_none_items
@@ -83,39 +85,77 @@ def conflicting_edges(
     return refused, problems
 
 
-def required_branches(
-    inputs: Mapping[str, Input], nodes: Mapping[str, CompiledNode]
-) -> frozenset[RequiredBranch]:
-    """Returns the branches a node with these ``inputs`` needs to be called.
+def required_by_input(
+    node_input: Input, nodes: Mapping[str, CompiledNode], *, in_subgraph: bool
+) -> frozenset[RequiredBranch | RequiredGraphInput]:
+    """Returns what must be taken, or have a value, for ``node_input`` to have a value.
 
-    For each input, those are the branches that every edge into it needs. A collecting input needs only the
-    branches taken outside the loop it collects. A branch taken per item inside the loop just leaves items out of
-    the list. The node is still called.
+    That is what every edge into it needs. A collecting input needs only the branches taken outside the loop it
+    collects. A branch taken per item inside the loop just leaves items out of the list. The node is still called.
 
     Args:
-        inputs: The compiled input of each input of the node, by name.
-        nodes: The nodes compiled so far, by id: every node an edge into ``inputs`` comes from.
+        node_input: The compiled input.
+        nodes: The nodes compiled so far, by id: every node an edge into ``node_input`` comes from.
+        in_subgraph: Whether the graph being compiled is a subgraph's, whose graph inputs may get no value.
     """
-    needed: set[RequiredBranch] = set()
-    for node_input in inputs.values():
-        if not node_input.sources:
-            continue
-        branches = [_required_for(s, nodes) for s in node_input.sources]
-        shared = branches[0].intersection(*branches[1:])
-        if isinstance(node_input, CollectingInput):
-            shared = frozenset(branch for branch in shared if branch.depth <= len(node_input.loops))
-        needed |= shared
+    if isinstance(node_input, GraphInput) and in_subgraph:
+        return frozenset([RequiredGraphInput(node_input.name)])
+    if not node_input.sources:
+        return frozenset()
+    each = [required_for(edge.node, edge.output, nodes) for edge in node_input.sources]
+    shared = each[0].intersection(*each[1:])
+    if isinstance(node_input, CollectingInput):
+        return frozenset(needed for needed in shared if needed.depth <= len(node_input.loops))
+    return shared
+
+
+def required_for(
+    path: NodePath, output: str, nodes: Mapping[str, CompiledNode]
+) -> frozenset[RequiredBranch | RequiredGraphInput]:
+    """Returns what must be taken, or have a value, for an output of a function node to have a value.
+
+    That is what the node needs to be called. If ``output`` is a branch, it's added too, since it has a value only
+    where the node gave it one.
+
+    An output from inside a subgraph node needs what it needs inside, with each branch there named by the path of its
+    node from this graph, and what the subgraph node's input needs in place of each graph input. Say the subgraph ``e``
+    is ``route -> shout`` and ``route -> whisper``, one on each output of ``route``, and has a node ``sign`` that
+    reads the graph input ``name`` alone. Then ``shout.result`` needs ``RequiredBranch(("e", "route"), "long", 0)``,
+    and what the input ``text`` of ``e`` that ``route`` reads needs. ``sign.result`` needs only what the input
+    ``name`` needs.
+
+    Args:
+        path: The node's path from this graph.
+        output: The output's name.
+        nodes: The nodes of this graph compiled so far, by id.
+    """
+    node = nodes[path[0]]
+    if isinstance(node, CompiledFunctionNode):
+        if not node.outputs[output].is_branch:
+            return node.required
+        return node.required | {RequiredBranch(path, output, len(node.loops))}
+    needed = set(node.required_by_loops)
+    for inside in required_for(path[1:], output, node.inner._nodes):
+        if isinstance(inside, RequiredBranch):
+            needed.add(inside.in_outer_graph((node.id,), node.loops))
+        else:
+            # one that only nodes switched off take is no input of the subgraph node
+            needed |= node.required_by_input.get(inside.name, frozenset())
     return frozenset(needed)
-
-
-def _required_for(edge: Edge, nodes: Mapping[str, CompiledNode]) -> frozenset[RequiredBranch]:
-    """Returns the branches that must be taken for the output ``edge`` reads to have a value."""
-    return nodes[edge.wired_to.node].branches_required_for(edge.wired_to.output)
 
 
 def _drawn_here(branches: frozenset[RequiredBranch]) -> frozenset[RequiredBranch]:
     """Returns the branches of nodes drawn in the graph being compiled, leaving out those inside subgraph nodes."""
     return frozenset(branch for branch in branches if not inside_a_subgraph_node(branch.node))
+
+
+def _branches(edge: Edge, nodes: Mapping[str, CompiledNode]) -> frozenset[RequiredBranch]:
+    """Returns the branches that must be taken for the output ``edge`` reads to have a value."""
+    return frozenset(
+        needed
+        for needed in required_for(edge.node, edge.output, nodes)
+        if isinstance(needed, RequiredBranch)
+    )
 
 
 def _never_together(a: frozenset[RequiredBranch], b: frozenset[RequiredBranch]) -> bool:

@@ -181,6 +181,8 @@ In the description, the output's `type` is `str`: what `upper` returns for one l
 
 A branch is a function node's output. A subgraph node's outputs are never branches, even one the subgraph reads from a branch inside, so no two of them may be wired into one input outside: that is `several_edges_into_one_input`. To join two branches, wire them into one input inside the subgraph, and return what that node gives.
 
+A branch outside that you wire into a subgraph node counts only for the outputs that need that input inside. An output that does without it has a value whichever way the branch goes, so it can't share an input with another branch of the same node: that is `several_edges_into_one_input` too.
+
 Such an output may still be skipped, so `describe()` shows it as one that may be skipped: `"required": false`, with no `default`. A skipped branch inside skips the nodes after the subgraph node that read it, as it would drawn flat, and two lists collected on different branches of one node inside are refused with `series_from_different_branches`, as they are drawn flat.
 
 ## A `None` or a skip coming in

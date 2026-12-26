@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import functools
 import typing
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -77,6 +78,26 @@ class RequiredBranch(NamedTuple):
         )
 
 
+class RequiredGraphInput(NamedTuple):
+    """A graph input that must have a value for a node of a subgraph to be called.
+
+    A subgraph is compiled once, for every node that uses it, so what its graph inputs get isn't known yet. A node
+    inside names the ones it needs, and each subgraph node puts what its own input needs in their place
+    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so no
+    node there needs one.
+
+    Attributes:
+        name: The graph input.
+    """
+
+    name: str
+
+    @property
+    def depth(self) -> int:
+        """Always 0: a graph input has one value for the whole graph, outside every loop."""
+        return 0
+
+
 @dataclass(frozen=True, kw_only=True)
 class _CompiledNodeBase:
     """What both kinds of compiled node have. It's never made on its own.
@@ -90,7 +111,6 @@ class _CompiledNodeBase:
             edges carry.
         outputs: Each output, by name, as compiled: as the definition declares it, or as a ``compute_outputs``
             hook returned it.
-        required_branches: The branches that must be taken upstream for the node to be called.
         off: Whether the record switches the node off (``NodeRecord.off``). A run then never calls it, or any node
             inside it, and skips each of its calls.
     """
@@ -99,7 +119,6 @@ class _CompiledNodeBase:
     loops: tuple[tuple[NodePath, str], ...]
     inputs: dict[str, Input]
     outputs: dict[str, Port]
-    required_branches: frozenset[RequiredBranch]
     off: bool
 
     def edge_reading(self, output: str) -> Edge:
@@ -123,18 +142,6 @@ class _CompiledNodeBase:
             per_item=port.is_series,
         )
 
-    def branches_required_for(self, output: str) -> frozenset[RequiredBranch]:
-        """Returns the branches that must be taken for ``output`` to have a value.
-
-        These are the branches the node needs to be called at all. If ``output`` is a branch, it's added too, since
-        it has a value only where the node gave it one.
-        """
-        return (
-            self.required_branches | {RequiredBranch((self.id,), output, len(self.loops))}
-            if self.outputs[output].is_branch
-            else self.required_branches
-        )
-
     def described_outputs(self) -> list[PortDescription]:
         """Returns each output as an editor shows it.
 
@@ -150,9 +157,12 @@ class CompiledFunctionNode(_CompiledNodeBase):
 
     Attributes:
         definition: The node definition, as its author declared it with ``@node``.
+        required: What must be taken or have a value upstream for the node to be called. It is called with all its
+            inputs, so it needs what each of them needs (``branches.py``).
     """
 
     definition: FunctionDefinition[..., Any]
+    required: frozenset[RequiredBranch | RequiredGraphInput]
 
     @property
     def asks(self) -> bool:
@@ -281,10 +291,16 @@ class CompiledSubgraphNode(_CompiledNodeBase):
     Attributes:
         definition: The node definition, as its author declared it with ``subgraph(...)``.
         inner: The subgraph's graph record, compiled on its own. It's never run on its own.
+        required_by_input: What each input needs to have a value, by name. An output needs only what the inputs it
+            reads inside need, since the nodes inside are called one by one.
+        required_by_loops: What the lists the node loops over need. Every output needs that, since nothing inside is
+            called without an item.
     """
 
     definition: SubgraphDefinition
     inner: Graph[Any]
+    required_by_input: Mapping[str, frozenset[RequiredBranch | RequiredGraphInput]]
+    required_by_loops: frozenset[RequiredBranch | RequiredGraphInput]
 
     @property
     def asks(self) -> bool:
@@ -309,23 +325,6 @@ class CompiledSubgraphNode(_CompiledNodeBase):
         """
         edge = self.inner._edge_reading(output).in_outer_graph((self.id,), self.loops)
         return replace(edge, wired_to=Source(self.id, output), type=self.outputs[output].type)
-
-    def branches_required_for(self, output: str) -> frozenset[RequiredBranch]:
-        """Returns the branches that must be taken for ``output`` to have a value.
-
-        These are the branches this node needs to be called, and those the output needs inside the subgraph, named
-        by the path of their node from this graph. The output is never a branch itself.
-
-        Say the subgraph ``e`` is ``route -> shout`` and ``route -> whisper``, one on each output of ``route``. Its
-        record declares the graph outputs ``loud`` (``shout.result``) and ``quiet`` (``whisper.result``). Then
-        ``branches_required_for("loud")`` is ``RequiredBranch(("e", "route"), "long", 0)``, and the one for
-        ``quiet`` names ``short``.
-        """
-        source, output_inside = self.inner._node_returning(output)
-        inside = source.branches_required_for(output_inside)
-        return self.required_branches | {
-            branch.in_outer_graph((self.id,), self.loops) for branch in inside
-        }
 
     def described_outputs(self) -> list[PortDescription]:
         """Returns each output as an editor shows it: as its subgraph's graph describes its outputs (``inner.outputs``).

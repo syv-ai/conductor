@@ -51,7 +51,7 @@ from conductor._internal.record import (
 )
 from conductor._internal.types import Param, choice_key
 
-from .branches import conflicting_edges, required_branches
+from .branches import conflicting_edges, required_by_input, required_for
 from .edge_types import (
     alike_unions,
     bind_ports,
@@ -77,6 +77,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
     RequiredBranch,
+    RequiredGraphInput,
 )
 from .order import node_order
 from .type import Definitions, Graph
@@ -96,14 +97,14 @@ class _InputPlans:
         inputs: The compiled input of each input, by name.
         loops: The loops the node is in, outermost first. In the example, ``shout`` is in the loop over
             ``lines.result``.
-        required_branches: The branches that must be taken upstream for the node to be called.
+        required: What each input needs to have a value, by name: branches taken upstream, and graph inputs.
         bound: The type each type variable (like ``T``) of the node's inputs gets from the edges into the node.
             ``None`` for a node with no type variables, which is nearly every node.
     """
 
     inputs: dict[str, Input]
     loops: tuple[tuple[NodePath, str], ...]
-    required_branches: frozenset[RequiredBranch]
+    required: Mapping[str, frozenset[RequiredBranch | RequiredGraphInput]]
     bound: Mapping[TypeVar, Any] | None
 
 
@@ -133,6 +134,7 @@ class Compiler:
         compiled_subgraphs: The graph of each subgraph compiled so far that has no problems, by its id and version.
             Every compiler in one ``Graph.compile`` call shares it. A subgraph this record names that isn't here has
             problems, or contains itself.
+        in_subgraph: Whether the record is a subgraph's, whose graph inputs may get no value from the node that uses it.
         problems: The problems found so far, with a ``ProblemsInside`` for each node whose subgraph can't be used.
         resolved: The definition each node of the record names, at its version, by node id. A node whose definition
             is found is here even if it then fails to compile.
@@ -152,9 +154,12 @@ class Compiler:
         record: GraphRecord,
         definitions: Definitions[Any],
         compiled_subgraphs: Mapping[tuple[str, int], Graph[Any]],
+        *,
+        in_subgraph: bool,
     ) -> None:
         self.record, self.definitions = record, definitions
         self.compiled_subgraphs = compiled_subgraphs
+        self.in_subgraph = in_subgraph
         self.problems: list[Problem | ProblemsInside] = []
         self.resolved: dict[str, NodeDefinition] = {}
         self.not_resolved: dict[str, Problem] = {}
@@ -383,7 +388,9 @@ class Compiler:
                 loops=planned.loops,
                 inputs=planned.inputs,
                 outputs=outputs,
-                required_branches=planned.required_branches,
+                required=frozenset[RequiredBranch | RequiredGraphInput]().union(
+                    *planned.required.values()
+                ),
                 off=node_record.off,
                 definition=definition,
             )
@@ -403,8 +410,8 @@ class Compiler:
         declares.
 
         The compiled node works out the loops each output depends on itself (``edge_reading``), as it would if the
-        subgraph's nodes were drawn in this graph. Its outputs are never branches, so ``branches_required_for`` gives
-        only the branches the node itself needs.
+        subgraph's nodes were drawn in this graph. Its outputs are never branches, and each needs only
+        what the inputs it reads inside need (``required_for``).
 
         A subgraph whose own graph has problems, or that contains itself, isn't in ``compiled_subgraphs``. Then the
         node is left out, since the inputs and outputs of a graph with problems aren't known, and a
@@ -432,7 +439,10 @@ class Compiler:
             loops=planned.loops,
             inputs=planned.inputs,
             outputs=inner._outputs,
-            required_branches=planned.required_branches,
+            required_by_input=planned.required,
+            required_by_loops=frozenset[RequiredBranch | RequiredGraphInput]().union(
+                *(required_for(node, output, self.nodes) for node, output in planned.loops)
+            ),
             off=node_record.off,
             definition=definition,
             inner=inner,
@@ -460,7 +470,7 @@ class Compiler:
         2. Inputs whose edges can't be used together are refused (``conflicting_edges``).
         3. The node's loops are worked out from the inputs, and inputs the loops can't give a value are refused
            (``node_loops``).
-        4. The branches the node needs are worked out from the inputs left (``required_branches``).
+        4. What each input left needs is worked out (``required_by_input``).
 
         A refused input gets ``MissingInput``, and the graph gets a problem saying why. The node is still kept, so
         an editor can draw it, but the graph won't run.
@@ -532,7 +542,10 @@ class Compiler:
             inputs[name] = MissingInput(inputs[name].port)
         loops, inputs, problems = node_loops(node_id, inputs)
         self.problems += problems
-        needs = required_branches(inputs, self.nodes)
+        needs = {
+            name: required_by_input(each, self.nodes, in_subgraph=self.in_subgraph)
+            for name, each in inputs.items()
+        }
         return _InputPlans(inputs, loops, needs, bound)
 
     def _edge_input(self, node_id: str, port: Port, sources: list[Edge] | None) -> Input:
