@@ -3064,7 +3064,7 @@ def test_identical_items_finishing_out_of_order_after_forget_both_reuse_the_prev
     first = graph.run({"text": "p,q"})
     calls.clear()
 
-    again = first.with_forgotten("a", "c").resume()
+    again = first.with_inputs(forget=["a", "c"]).resume()
 
     assert (
         again.status == "complete"
@@ -3101,16 +3101,19 @@ def test_forget_runs_a_node_again_though_nothing_changed_and_a_reader_that_recei
     run = graph.run({"items": ["a", "b"]})
     calls.clear()
 
-    again = run.with_forgotten("f").resume()
+    again = run.with_inputs(forget=["f"]).resume()
 
     assert calls == ["fetch a", "fetch b"] and again.results == run.results
-    assert run.with_forgotten().resume().results == run.results and calls == ["fetch a", "fetch b"]
+    assert run.with_inputs(forget=[]).resume().results == run.results and calls == [
+        "fetch a",
+        "fetch b",
+    ]
 
 
 def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks():
     graph, calls = _counted()
     run = graph.run({"items": ["a"]})
-    forgotten = run.with_forgotten("f")
+    forgotten = run.with_inputs(forget=["f"])
     calls.clear()
 
     assert forgotten.status == "ready" and forgotten.results["f"] == {"result": None}
@@ -3118,8 +3121,10 @@ def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks(
         "fetch a"
     ]
     with pytest.raises(InvalidCallError) as refused:
-        run.with_forgotten("nope")
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("node_not_in_graph", ("nope",))]
+        run.with_inputs(forget=["nope"])
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("node_not_in_graph", ("forget", "nope"))
+    ]
 
 
 def test_a_forgotten_nodes_table_is_not_written_in_the_saved_run():
@@ -3130,7 +3135,7 @@ def test_a_forgotten_nodes_table_is_not_written_in_the_saved_run():
     graph = Graph.compile(_record({"s": split}), registry_of(split))
     run = graph.run({"text": "a,b"})
 
-    written = json.loads(run.with_forgotten("s").to_json())
+    written = json.loads(run.with_inputs(forget=["s"]).to_json())
 
     assert "s" not in written["outcomes"] and "s" not in written.get("reusable", {})
 
@@ -3322,7 +3327,7 @@ def test_an_identical_item_waits_for_an_earlier_one_whose_upstream_asks_a_person
     named = first.with_answers({w.id: "bo" for w in first.waiting}).resume()
     answered = named.with_answers({w.id: place(w) == "a@0" for w in named.waiting}).resume()
 
-    again = answered.with_forgotten("p").resume()
+    again = answered.with_inputs(forget=["p"]).resume()
     second_told = again.with_answers(again.waiting[1], "bo").resume()
     assert (
         second_told.status == "waiting"

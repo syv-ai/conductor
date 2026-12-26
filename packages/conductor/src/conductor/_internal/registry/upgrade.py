@@ -63,7 +63,7 @@ def upgraded(
     node_record = graph.nodes.get(node_id)
     if node_record is None:
         raise InvalidCallError(
-            [call_problems.node_not_in_graph(node_id, nodes=sorted(graph.nodes))]
+            [call_problems.node_not_in_graph(node_id, node_id=node_id, nodes=sorted(graph.nodes))]
         )
     if node_record.node not in nodes:
         raise InvalidCallError(
