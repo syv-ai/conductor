@@ -495,10 +495,11 @@ class Run[C]:
         answered: dict[tuple[BlueprintFunctionNode, ItemIndexes], Outcome] = {}
         # Working out the status looks at every outcome, so it is only done when a refusal needs it.
         status = cache(lambda: self.status)
+        moved = cache(self._waiting_by_fingerprint)
         for waiting_id, one in given.items():
             try:
                 node, item_indexes, loc, found = self._waiting_call(
-                    waiting_id, parts[waiting_id], status
+                    waiting_id, parts[waiting_id], status, moved
                 )
             except InvalidCallError as refused:
                 problems.extend(refused.problems)
@@ -562,7 +563,7 @@ class Run[C]:
             waiting_id
         )
         node, item_indexes, _, declined = self._waiting_call(
-            waiting_id, parts[waiting_id], cache(lambda: self.status)
+            waiting_id, parts[waiting_id], lambda: self.status, self._waiting_by_fingerprint
         )
         reason = ReasonValidator(function="run.with_decline", waiting_id=waiting_id)(reason)
         # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
@@ -618,6 +619,7 @@ class Run[C]:
         waiting_id: str,
         parts: tuple[Loc, NodePath, ItemIndexes, str | None],
         status: Callable[[], RunStatus],
+        moved: Callable[[NodePath], Mapping[str, str]],
     ) -> tuple[BlueprintFunctionNode, ItemIndexes, Loc, Unanswered]:
         """Finds the call that ``waiting_id`` names, still waiting on the question the id was written for.
 
@@ -628,6 +630,8 @@ class Run[C]:
             waiting_id: The id, as a host gave it.
             parts: The id split by ``WaitingIdValidator``: its loc, node path, item indexes and fingerprint.
             status: Returns the run's status, for a refusal's message. It is only called when the id is refused.
+            moved: Returns the questions waiting on a node (``_waiting_by_fingerprint``), for a refusal's ``moved_to``.
+                It looks at every call of the node, so a caller with many ids keeps what it returns.
 
         Returns:
             The call's node, its item indexes, its loc, and its outcome.
@@ -650,7 +654,7 @@ class Run[C]:
             ):  # each item index in the id comes right after the node whose loop it counts
                 pass
             case _, Unanswered() | Done() | Skipped() | NoneInput() | None:
-                moved_to = self._moved_to(nodes, fingerprint) if fingerprint is not None else None
+                moved_to = moved(nodes).get(fingerprint) if fingerprint is not None else None
                 raise InvalidCallError(
                     [
                         call_problems.not_waiting(
@@ -668,29 +672,31 @@ class Run[C]:
                         *loc,
                         waiting_id=waiting_id,
                         current=write_waiting_id(outcome_loc(node, item_indexes), asked),
-                        moved_to=self._moved_to(nodes, fingerprint),
+                        moved_to=moved(nodes).get(fingerprint),
                     )
                 ]
             )
         return node, item_indexes, loc, found
 
-    def _moved_to(self, nodes: NodePath, fingerprint: str) -> str | None:
-        """Returns the id of the call where a stale question now waits, or ``None``.
+    def _waiting_by_fingerprint(self, nodes: NodePath) -> dict[str, str]:
+        """Returns the waiting id of each question waiting on the node at ``nodes``, by the question's fingerprint.
 
         A waiting id names a call and the question it asked. After an edit, the same question may be waiting on another
-        call of the node at ``nodes``. This finds it by the question's fingerprint.
+        call of the node, and its fingerprint finds it. Of two calls with one fingerprint, the first is given.
         """
         # None when the id names a subgraph, a node the graph doesn't have, or no node at all ("" reads as ())
         node = self.graph._blueprint.function_nodes.get(nodes)
+        found: dict[str, str] = {}
         if node is None:
-            return None
+            return found
         for item_indexes, outcome in self._outcomes.of(nodes).items():
-            if (
-                isinstance(outcome, Unanswered)
-                and question_fingerprint(node, outcome) == fingerprint
-            ):
-                return write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
-        return None
+            if not isinstance(outcome, Unanswered):
+                continue
+            if (fingerprint := question_fingerprint(node, outcome)) is not None:
+                found.setdefault(
+                    fingerprint, write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
+                )
+        return found
 
     def with_inputs(
         self,

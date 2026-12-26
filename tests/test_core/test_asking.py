@@ -920,6 +920,34 @@ def test_refusing_an_answer_takes_time_by_its_faults_not_by_their_square(fault: 
     assert time.monotonic() - began < 10
 
 
+@pytest.mark.slow
+def test_refusing_stale_ids_takes_time_by_their_number_not_by_its_square():
+    """A caller answers every item of a list under ids that are out of date. 2,000 took 13 seconds."""
+
+    @node("items", title="Items", description="For a test.")
+    def items(n: int) -> Series[int]:
+        return list(range(n))
+
+    @node("check", title="Check", description="For a test.", asks=True)
+    def check(item: int, of: int) -> bool:
+        raise Ask("Is it right?")
+
+    graph = Graph.compile(
+        make_graph(items, check, inputs={"n": "items.n", "of": "check.of"}),
+        registry_of(items, check),
+    )
+    run = graph.run({"n": 2_000, "of": 1})
+    asked_again = run.again({"of": 2})
+
+    began = time.monotonic()
+    refused = _refused(
+        lambda: asked_again.with_answers({waiting.id: True for waiting in run.waiting})
+    )
+
+    assert [f.type for f in refused] == ["answer_stale"] * 2_000
+    assert time.monotonic() - began < 3
+
+
 def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_queued_or_not():
     """A dataclass can't leave a field out, so a branch not chosen is ``SKIPPED`` in it, read as left out: the
     ``Ask``'s default for it is taken, as a queued answer, which leaves it out of its JSON, takes it too."""
