@@ -340,7 +340,7 @@ again = run.again(forget=["shout/upper"])  # calls upper for each word, and reus
 
 `run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
 
-- An event's `loc` is the path in parts, so `"/".join(event.loc)` is its key in `run.results`. A `node_complete` has no values, so read them from a checkpoint's `event.run.results`.
+- An event's `loc` is the path in parts, so `"/".join(map(str, event.loc))` is its key in `run.results`. A `node_complete` has no values, so read them from a checkpoint's `event.run.results`.
 - To find which node a path names, such as to put a price on each step, follow the record: `registry["shout"].graph.nodes["upper"].node` is `"upper"`.
 - A served run shows only the graph's outputs. [`worker.load`](serving-runs.md#your-own-routes) gives the `Run`, with its `results`.
 

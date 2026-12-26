@@ -145,7 +145,7 @@ Each input gets one of three things:
 
 `inputs` declares what the graph takes, each with a `default` if it has one, as `{"csv": {"default": "..."}}`, and `outputs` names what the graph returns. A graph's inputs and outputs work like a function's parameters and return value: here it takes `csv` and returns `summary`.
 
-To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set. To check who may read them, [look at the plain JSON values too](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md#finding-your-values-in-a-graph).
+To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set. To check who may read them, [look at the plain JSON values too](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md#finding-your-values-in-a-graph).
 
 ## When something is wrong
 

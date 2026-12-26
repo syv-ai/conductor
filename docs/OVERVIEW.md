@@ -81,7 +81,7 @@ A node raises `Ask` when a person has to answer. That call waits, and so does ev
 
 Reuse reaches one run back. If you change a setting from A to B and then back to A, the last run calls the node again: once the node is done in the run with B, that run drops what it didn't use. To use a run further back, give that one as `previous=`.
 
-A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`. A node inside a subgraph is named by its path, as in `run.progress.nodes`: `forget=["round/notes"]`. `run.results["round/notes"]` is what it gave.
+A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
 
 `run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream` and `graph.run` take `up_to=` too.
 
@@ -147,6 +147,8 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 # The value given for 'percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
 ```
 
+`with_titles` titles types and categories too, by id: `registry.with_titles(types={"str": "Tekst"}, categories={"logic": "Logik"})`. A node and its ports also take a `description`, and a port `choices`, a title per choice id. What you leave out keeps the node's words, and so do a `Deprecation`'s message and the ports a hook makes. The palette, a graph's description and a waiting call's questions show the titles. They never change a fingerprint, a result or a saved run. Add the nodes first: a key that names nothing in the registry is refused. The rest is in `python -m conductor.about types`.
+
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A `{name}` or an `{input}` is the name in the graph, not its title: an editor that marks the field a problem's `loc` names can say "this field" instead. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
@@ -162,3 +164,71 @@ LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input", "divi
 def test_every_problem_has_danish_words() -> None:
     assert every_problem.codes - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
 ```
+
+## Finding your values in a graph
+
+A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place:
+
+```python
+from pydantic import BaseModel, ConfigDict
+
+from conductor import host_type
+
+
+@host_type("address", title="Address")
+class Address(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    street: str
+    city: str
+
+
+@registry.node("city", title="City", description="Picks the city out of an address.")
+def city(address: Address) -> str:
+    return address.city
+
+
+address_graph = Graph.compile(make_graph(city, constants={"city.address": {"street": "Nørregade 1", "city": "Aarhus"}}), registry)
+print([(loc, address.city) for loc, address in address_graph.values_of(Address)])  # [(('city', 'address'), 'Aarhus')]
+```
+
+It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once. It doesn't look inside a table.
+
+**It isn't an access check by itself.** Some inputs take any value: one of `Any` or `dict[str, Any]`, a type variable no edge binds, or a model that allows extra fields. A constant there stays the plain JSON the record holds, and a later node may still read it as an `Address`. So look at every value, `values_of(object)`, and read the plain ones too:
+
+```python
+from collections.abc import Iterator, Mapping
+from contextlib import suppress
+from typing import Any
+
+from pydantic import ValidationError
+
+
+def addresses_in(graph: Graph, inputs: Mapping[str, object] | None = None) -> Iterator[Address]:
+    """Every address the graph sets, or that `inputs` gives it, also one kept as plain JSON."""
+    for _, value in graph.values_of(object, inputs=inputs):
+        if isinstance(value, Address):
+            yield value
+        elif isinstance(value, dict):
+            with suppress(ValidationError):
+                yield Address.model_validate(value)
+
+
+loose = NodeRegistry()
+
+
+@loose.node("pass-on", title="Pass on", description="Passes any value on.")
+def pass_on(value: Any) -> Any:
+    return value
+
+
+hidden = loose.subgraph("hidden", title="Hidden", description="Passes on an address set inside it.")(
+    make_graph(pass_on, constants={"pass-on.value": {"street": "Vestergade 2", "city": "Odense"}})
+)
+hiding = Graph.compile(make_graph(hidden), loose)
+print(list(hiding.values_of(Address)))                    # []
+print([address.city for address in addresses_in(hiding)])  # ['Odense']
+```
+
+To refuse such an input instead, look at `takes_any` on its port in `graph.describe()`. That has the graph's own nodes, not the ones inside a subgraph, so check each subgraph's record the same way.
+
+A graph can also make a value while it runs, such as by reading it from a text. So the node that opens a document checks once more that the person in the run's [context](writing-nodes.md#what-the-host-gives-the-run) may read it.
