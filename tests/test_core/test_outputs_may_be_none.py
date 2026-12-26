@@ -32,7 +32,7 @@ from conductor import (
     make_graph,
     subgraph,
 )
-from pydantic import MISSING
+from pydantic import MISSING, BeforeValidator
 
 REGISTRY = NodeRegistry()
 
@@ -115,6 +115,28 @@ def thirds(n: int) -> Third:
     if n % 3 == 0:
         return Third(low=n)
     return Third(middle=n) if n % 3 == 1 else Third(high=n)
+
+
+@dataclass
+class OneWay:
+    only: int = SKIPPED
+
+
+@_node("maybe-one")
+def maybe_one(n: int) -> OneWay:
+    return OneWay(only=n) if n > 4 else OneWay()
+
+
+@_node("zero-for-none")
+def zero_for_none(
+    n: int,
+) -> Annotated[int, BeforeValidator(lambda value: 0 if value is None else value)]:
+    return n
+
+
+@_node("no-way")
+def no_way(n: int) -> Way:
+    return Way()
 
 
 @_node("numbers")
@@ -284,6 +306,26 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
             "m.result", NEVER, 2, 4, id="every-branch-joined",
         ),
         pytest.param(
+            {"r: route": {"n": "x"}, "o: maybe-one": {"n": "r.odd"}, "m: double": {"n": ["o.only", "r.even"]}},
+            "m.result", MAY_BE_SKIPPED, 1, None, id="a-node-with-one-branch-may-take-none",
+        ),
+        pytest.param(
+            {**ITEMS, "r: route": {"n": "l.result"}},
+            "r.odd", ITEMS_MAY_BE_NONE, 2, [None, 1], id="a-branch-per-item-leaves-the-list-there",
+        ),
+        pytest.param(
+            {"r: route": {"n": "x"}, "l: numbers": {"n": "r.odd"}, "d: double": {"n": "l.result"}},
+            "d.result", MAY_BE_SKIPPED, 2, None, id="a-list-on-a-branch",
+        ),
+        pytest.param(
+            {**ITEMS, "r: route": {"n": "x"}, "a: add": {"n": "l.result", "m": "r.odd"}},
+            "a.result", SKIPPED_OR_NONE, 2, None, id="a-branch-that-every-item-reads",
+        ),
+        pytest.param(
+            {**ITEMS, "f: find": {"n": "l.result"}, "z: zero-for-none": {"n": "f.result"}},
+            "z.result", ITEMS_MAY_BE_NONE, 2, [None, 1], id="a-type-whose-check-takes-none",
+        ),
+        pytest.param(
             {**THIRDS, "m: double": {"n": ["r.low", "r.middle"]}},
             "m.result", MAY_BE_SKIPPED, 2, None, id="two-of-three-branches-joined",
         ),
@@ -310,7 +352,7 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(
             {**ITEMS, "r: thirds": {"n": "l.result"}, "m: double": {"n": ["r.low", "r.middle"]}},
-            "m.result", MAY_BE_SKIPPED, 3, [0, 2, None], id="two-of-three-per-item",
+            "m.result", ITEMS_MAY_BE_NONE, 3, [0, 2, None], id="two-of-three-per-item",
         ),
         pytest.param(
             {**ITEMS, "r: thirds": {"n": "l.result"}, "t: total": {"values": ["r.low", "r.middle"]}},
@@ -421,6 +463,16 @@ def test_an_output_that_may_be_none_is_described_as_one_of_its_type_or_none():
     assert json.loads(left_out.model_dump_json())["default"] is None
     assert (limited.title, limited.type) == ("Size", "int")
     assert limited.json_schema == {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+
+
+def test_joining_every_branch_is_required_though_a_call_may_take_none():
+    """No type says that a call may give none of its node's branches a value, and an if and an else is the common
+    shape, so what joins them is described as always there. The reference names the exception beside the promise."""
+    graph = compile_wired(
+        {"r: no-way": {"n": "x"}, "m: double": {"n": ["r.even", "r.odd"]}}, "m.result"
+    )
+    assert said(graph.outputs["m_result"]) == NEVER
+    assert graph.run({"x": 1}).outputs == {"m_result": None}
 
 
 def test_an_output_with_choices_that_may_be_none_may_be_missing_too():
@@ -570,7 +622,7 @@ def test_a_graph_with_a_problem_is_described_all_the_same():
 
 
 #: The branches of each node that has some.
-BRANCHES = (("even", "odd"), ("low", "middle", "high"))
+BRANCHES = (("only",), ("even", "odd"), ("low", "middle", "high"))
 
 
 def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
@@ -625,16 +677,19 @@ def test_a_run_gives_only_what_the_outputs_say(seed: int):
     """Whatever the graph, a run gives ``None`` only where the description says it may, and skips no output that is
     ``required``."""
     chance = Random(seed)
-    nodes = [node.id for node in REGISTRY.describe().nodes if not node.asks and node.id != "height"]
+    nodes = [
+        node.id
+        for node in REGISTRY.describe().nodes
+        if not node.asks and node.id not in ("height", "no-way")
+    ]
     graph = _random_graph(chance, nodes)
     for x in range(5):
         for name, value in graph.run({"x": x}).outputs.items():
             port = graph.outputs[name]
             levels = len(port.loops) or int(port.is_series)
             found = set(_nones(value, levels))
-            may_be_skipped = not port.required and port.default is MISSING
             assert 0 not in found or not port.required, (name, value)
-            assert not any(found) or may_be_skipped or takes_null(port), (name, value)
+            assert not any(found) or takes_null(port), (name, value)
 
 
 def test_a_long_graph_is_described_without_many_calls_inside_one_another():

@@ -99,7 +99,7 @@ from .hint import (
     union_of,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import DescribedJsonSchema
+from .json_schema import DescribedJsonSchema, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
@@ -301,8 +301,12 @@ class Type:
 
     @functools.cached_property
     def or_none(self) -> Type:
-        """This type or ``None``: ``int | None`` for ``int``, and the type itself when it takes ``None`` already."""
-        return self if self.optional else Type(union_of((self.hint, type(None))))
+        """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
+
+        It is the type itself when its ``json_schema`` takes ``null`` already. That isn't what ``optional`` asks: a
+        host's check may take ``None`` and make a number of it, and its schema is then still a number's.
+        """
+        return self if takes_null(self.json_schema) else Type(union_of((self.hint, type(None))))
 
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.

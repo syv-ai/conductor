@@ -11,8 +11,9 @@ The rules are the ones a run follows (``RunOutcomes`` in ``run/outcomes.py``), a
   type doesn't take ``None`` may get it.
 - A branch of a node left out that way is skipped, not ``None``. A branch may be skipped on any call too, since the
   node may take another, and every output of a node switched off is. So is what reads one of them.
-- An input that joins branches is skipped only when none of them is taken. So one that joins every branch of a node
-  always gets a value, and one that joins two of three may be skipped (``_joined``).
+- An input that joins branches is skipped only when none of them is taken. So one that joins two of three may be
+  skipped, and one that joins every branch of a node counts as always given a value (``_joined``). A call may give none
+  of its branches a value, but no type says so. A node with one branch is the exception: it is there to be left out.
 - An input that collects a loop leaves out what is missing per item. It gets no list at all only when the list
   looped over may be ``None``, or when something outside the loop may leave out every item.
 
@@ -45,7 +46,7 @@ class GraphInputGets(NamedTuple):
     """The reason "the graph input ``name`` gets ``None``", or "is skipped", for a subgraph's graph.
 
     A subgraph is worked out once, for every node that uses it. So its reasons name its graph inputs, and each such
-    node looks up what its own inputs may get (``NoValue.with_inputs``).
+    node looks up what its own inputs may get (``WhyNoValue.with_inputs``).
     """
 
     name: str
@@ -58,8 +59,8 @@ class GraphInputGets(NamedTuple):
 Reason = RequiredBranch | GraphInputGets | Literal["inside"]
 
 
-class NoValue(NamedTuple):
-    """Why a place in a graph may have no value. A place with no reasons always has one.
+class WhyNoValue(NamedTuple):
+    """Why a place in a graph may have no value: the reasons for it, none for a place that always has one.
 
     Attributes:
         none: The reasons it may be ``None``.
@@ -70,13 +71,13 @@ class NoValue(NamedTuple):
     skipped: frozenset[Reason] = frozenset()
 
     @classmethod
-    def of_graph_input(cls, name: str) -> NoValue:
+    def of_graph_input(cls, name: str) -> WhyNoValue:
         """Returns the reasons of a subgraph's graph input: what the subgraph node's input ``name`` gets."""
         return cls(
             frozenset([GraphInputGets(name, "none")]), frozenset([GraphInputGets(name, "skipped")])
         )
 
-    def with_inputs(self, inputs: Mapping[str, NoValue]) -> NoValue:
+    def with_inputs(self, inputs: Mapping[str, WhyNoValue]) -> WhyNoValue:
         """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get.
 
         A branch inside is just ``"inside"`` there, since no edge of that graph can join it with the others.
@@ -90,11 +91,11 @@ class NoValue(NamedTuple):
                 for reason in reasons
             )
 
-        return NoValue(from_outside(self.none), from_outside(self.skipped))
+        return WhyNoValue(from_outside(self.none), from_outside(self.skipped))
 
 
 _INSIDE: frozenset[Reason] = frozenset(["inside"])
-_TAKES_NONE = NoValue(none=_INSIDE)
+_TAKES_NONE = WhyNoValue(none=_INSIDE)
 
 
 class NoValues:
@@ -104,7 +105,7 @@ class NoValues:
     """
 
     def __init__(
-        self, nodes: Mapping[str, CompiledNode], graph_inputs: Mapping[str, NoValue]
+        self, nodes: Mapping[str, CompiledNode], graph_inputs: Mapping[str, WhyNoValue]
     ) -> None:
         """Works out every node.
 
@@ -122,16 +123,16 @@ class NoValues:
             if isinstance(node, CompiledSubgraphNode)
         }
         #: What a call of each function node may be, by node id and depth: left out for a ``None``, or skipped.
-        self._calls: dict[tuple[str, int], NoValue] = {}
+        self._calls: dict[tuple[str, int], WhyNoValue] = {}
         #: What each input of each subgraph node may get, by node id and depth.
-        self._inputs: dict[tuple[str, int], dict[str, NoValue]] = {}
+        self._inputs: dict[tuple[str, int], dict[str, WhyNoValue]] = {}
         for node in nodes.values():
             for depth in range(NOT_INSIDE, len(node.loops) + 1):
                 inputs = {name: self._input(each, depth) for name, each in node.inputs.items()}
                 if isinstance(node, CompiledSubgraphNode):
                     self._inputs[node.id, depth] = inputs
                 else:
-                    self._calls[node.id, depth] = NoValue(
+                    self._calls[node.id, depth] = WhyNoValue(
                         none=_union(
                             inputs[name].none
                             for name, each in node.inputs.items()
@@ -140,7 +141,7 @@ class NoValues:
                         skipped=_union(each.skipped for each in inputs.values()),
                     )
 
-    def output(self, path: NodePath, output: str, depth: int) -> NoValue:
+    def output(self, path: NodePath, output: str, depth: int) -> WhyNoValue:
         """Returns why ``output`` of the function node at ``path`` may have no value.
 
         Args:
@@ -151,7 +152,7 @@ class NoValues:
         """
         node = self._nodes[path[0]]
         if node.off:
-            return NoValue(skipped=_INSIDE)
+            return WhyNoValue(skipped=_INSIDE)
         around = min(depth, len(node.loops))
         if isinstance(node, CompiledSubgraphNode):
             inside = depth - len(node.loops) if around == len(node.loops) else NOT_INSIDE
@@ -163,21 +164,21 @@ class NoValues:
             _INSIDE if around == len(node.loops) and port.whole.optional else frozenset[Reason]()
         )
         if not port.is_branch:
-            return NoValue(call.none | returned, call.skipped)
+            return WhyNoValue(call.none | returned, call.skipped)
         not_taken = (
             frozenset([RequiredBranch(path, output, around)])
             if around == len(node.loops)
             else frozenset[Reason]()
         )
-        return NoValue(returned, call.skipped | call.none | not_taken)
+        return WhyNoValue(returned, call.skipped | call.none | not_taken)
 
-    def _input(self, node_input: Input, depth: int) -> NoValue:
+    def _input(self, node_input: Input, depth: int) -> WhyNoValue:
         """Returns why an input may get no value for one call, when the item is known in ``depth`` loops."""
         match node_input:
             case ConstantInput() | MissingInput():
-                return NoValue()
+                return WhyNoValue()
             case GraphInput(name=name):
-                return self._graph_inputs.get(name, NoValue())
+                return self._graph_inputs.get(name, WhyNoValue())
             case EdgeInput(sources=edges):
                 return self._joined([self._edge(edge, depth) for edge in edges])
             case CollectingInput(port=port, series=series, loops=loops, sources=edges):
@@ -185,25 +186,25 @@ class NoValues:
                     [self._edge(edge, min(depth, len(loops))) for edge in edges]
                 )
                 # further out, the run asks only what every item gets
-                collected = self.output(*series, depth) if depth >= len(loops) else NoValue()
+                collected = self.output(*series, depth) if depth >= len(loops) else WhyNoValue()
                 none = collected.none if port.keeps_none_items else collected.none | every_item.none
-                return NoValue(none, collected.skipped | every_item.skipped)
+                return WhyNoValue(none, collected.skipped | every_item.skipped)
             case _:
                 assert_never(node_input)
 
-    def _edge(self, edge: Edge, depth: int) -> NoValue:
+    def _edge(self, edge: Edge, depth: int) -> WhyNoValue:
         """Returns why what ``edge`` carries may be no value, when the item is known in ``depth`` loops."""
         wired_to, own_depth = edge.wired_to, len(edge.loops)
         if edge.per_item and depth > own_depth:
             # one item of a list that is there, or one field of it
             item = self._nodes[wired_to.node].outputs[wired_to.output].type
-            return _TAKES_NONE if edge.type.optional or item.optional else NoValue()
+            return _TAKES_NONE if edge.type.optional or item.optional else WhyNoValue()
         value = self.output(edge.node, edge.output, depth)
         if edge.per_item or depth < own_depth or wired_to.field is None:
             return value
-        return NoValue(value.none | _INSIDE, value.skipped) if edge.type.optional else value
+        return WhyNoValue(value.none | _INSIDE, value.skipped) if edge.type.optional else value
 
-    def _joined(self, edges: list[NoValue]) -> NoValue:
+    def _joined(self, edges: list[WhyNoValue]) -> WhyNoValue:
         """Returns why an input may get no value from ``edges``, which come from different branches.
 
         On one call, the other edges are skipped when an edge's branch is taken. So a reason that takes the value from
@@ -213,15 +214,15 @@ class NoValues:
         if len(edges) == 1:
             return edges[0]
         # further out than the branches are taken, an edge with no reasons has a value for some item
-        if NoValue() in edges:
-            return NoValue()
+        if WhyNoValue() in edges:
+            return WhyNoValue()
         ways = [
             frozenset(reason for reason in edge.skipped if isinstance(reason, RequiredBranch))
             for edge in edges
         ]
         needed_by_all = ways[0].intersection(*ways[1:])
         left_open = not self._one_is_always_taken([way - needed_by_all for way in ways])
-        return NoValue(
+        return WhyNoValue(
             _union(edge.none for edge in edges),
             _union(edge.skipped - way for edge, way in zip(edges, ways, strict=True))
             | needed_by_all
@@ -234,7 +235,7 @@ class NoValues:
         Say ``route`` has the branches ``a`` and ``b``, and ``again`` reads ``b`` and has ``c`` and ``d``. The ways
         ``{a}``, ``{b, c}`` and ``{b, d}`` leave nothing open. Without the last, a call that takes ``b`` and ``d`` goes
         none of them. It looks for a node every way needs a branch of, and asks the same of the ways on each of
-        that node's branches, until a way needs nothing more.
+        that node's branches, until a way needs nothing more. A node with only one branch always leaves a way open.
         """
         # no call takes two branches of one node
         possible = [way for way in ways if len({branch.node for branch in way}) == len(way)]
@@ -250,6 +251,8 @@ class NoValues:
             by_branch: dict[str, list[frozenset[RequiredBranch]]] = {
                 name: [] for name, port in self._nodes[node[0]].outputs.items() if port.is_branch
             }
+            if len(by_branch) == 1:
+                return False
             for way in asked:
                 (taken,) = (branch for branch in way if branch.node == node)
                 by_branch[taken.output].append(way - {taken})

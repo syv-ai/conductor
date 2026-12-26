@@ -76,6 +76,41 @@ def with_keys(written: JsonSchemaValue, added: Mapping[str, Any]) -> JsonSchemaV
     return {**written, **added}
 
 
+def takes_null(written: JsonSchemaValue) -> bool:
+    """Returns whether the JSON schema ``written`` takes ``null``.
+
+    ``{}`` takes any value, ``null`` among them. ``{"anyOf": [{"type": "integer"}, {"type": "null"}]}`` takes it, and
+    ``{"type": "integer"}`` doesn't.
+    """
+    definitions = written.get("$defs", {})
+
+    def taken(part: Any, inside: frozenset[str]) -> bool:
+        """Whether ``part`` takes ``null``, read inside the definitions ``inside``. One that leads back to itself, or
+        that isn't there, doesn't say so."""
+        if isinstance(part, bool):
+            return part
+        if "$ref" in part:
+            name = part["$ref"].rpartition("/")[2]
+            if name in inside or name not in definitions:
+                return False
+            if not taken(definitions[name], inside | {name}):
+                return False
+        kinds = part.get("type", "null")
+        return (
+            "null" in ([kinds] if isinstance(kinds, str) else kinds)
+            and None in part.get("enum", [None])
+            and part.get("const") is None
+            and all(taken(each, inside) for each in part.get("allOf", []))
+            and all(
+                any(taken(each, inside) for each in part[key])
+                for key in ("anyOf", "oneOf")
+                if key in part
+            )
+        )
+
+    return taken(written, frozenset())
+
+
 class DescribedJsonSchema(GenerateJsonSchema):
     """Pydantic's JSON schema generator, changed to write the limits JSON Schema has no keyword for.
 

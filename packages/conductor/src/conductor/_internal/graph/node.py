@@ -44,9 +44,10 @@ class RequiredBranch(NamedTuple):
     Then ``shout`` is called only where ``route`` gave ``long`` a value, so it needs
     ``RequiredBranch(("route",), "long", depth=0)``.
 
-    The compiler uses these in two checks. Two edges may share an input when they need different branches of one
-    node drawn in the same graph, since those never both have a value. And two lists collected on different
+    Compiling asks for these, to tell whether two edges may share an input: they may when they need different branches
+    of one node drawn in the same graph, since those never both have a value. Two lists collected on different
     branches of one node are refused (``series_from_different_branches``), wherever that node is, a subgraph included.
+    Describing a graph's outputs names a branch this way too, as a reason an output may be skipped (``no_value.py``).
 
     Attributes:
         node: The path of the function node the branch belongs to, from the graph being compiled. That's
