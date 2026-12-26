@@ -694,6 +694,33 @@ def test_admit_every_held(path: str, run_ids: list[str]) -> None:
 
 A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
 
+### Starting a run at once
+
+Under `hold_runs`, a run your own code starts or answers is held like any other. To start it at once, let it go in the write itself:
+
+```python
+def let_go(stored: StoredRun) -> StoredRun:
+    """The row of a new run, to insert so that a worker may take it."""
+    admit = worker.writes.admit(stored)
+    return stored if admit is None else dataclasses.replace(stored, **admit.changes)
+
+
+def answer_and_let_go(row: StoredRun, answers: dict[str, object]) -> RunWrite | None:
+    """An answer that lets the run go too, as one write. A run that was held before stays held."""
+    write = worker.writes.answer(row, answers)
+    was_held = worker.writes.admit(row) is not None
+    if write is None or was_held:
+        return write
+    admit = worker.writes.admit(dataclasses.replace(row, **write.changes))
+    return write if admit is None else dataclasses.replace(write, changes={**write.changes, **admit.changes})
+```
+
+Insert the row `let_go` gives, or apply the write `answer_and_let_go` gives, then commit, then call `worker.resume`. If your process dies after the commit, the next sweep of any worker starts the run.
+
+Don't call `worker.create` or `worker.answer` and then `worker.admit` for this. They are two writes, and a process that dies between them leaves the run held, where no sweep takes it: it waits until you admit it. A run that was held before your answer waits for its turn under your limit, so leave it to `admit_tickets`, or it passes the limit.
+
+A run that ended early has no such write. `worker.resume` holds it, and `worker.admit` then starts it. If the process dies between the two, the run shows `admitted: false` until you admit it.
+
 ### Reading a run from your table
 
 `RunView.of_row(row)` is the run's view, made from a row you read, with no I/O: what `worker.read` and every route answer with, its `cause`, `progress` and `admitted` included. So a sync route of yours says why a run failed, or whether it waits to be admitted, from your own table:

@@ -7,10 +7,10 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 ## The order
 
 1. **Change your code** on a branch, with 4.0 installed ([what to change in code](#what-to-change-in-code)). A host that doesn't use `syv-conductor-providers` skips the worker and the routes.
-2. **Run [the check](#what-to-change-in-stored-data) on your live data**, on that branch and on 3.0.
-3. **Mend what it lists while 3.0 still runs.** Finish on 3.0 the runs it lists. A run keeps the record it started with, so mending your stored record doesn't help it.
+2. **Run [the check](#what-to-change-in-stored-data) on your live data**, on that branch, and on 3.0 to compare with.
+3. **Mend what it lists while 3.0 still runs.** Finish the runs it lists on 3.0, or cancel them, as [the table there](#what-to-change-in-stored-data) says. A run keeps the record it started with, so mending your stored record doesn't help it.
 4. **Deploy.** You need not stop 3.0 first: [3.0 and 4.0 can run side by side](#30-and-40-side-by-side), and you can go back.
-5. **Deploy the clients of your HTTP routes** only once the last 3.0 process is gone, since two routes take [another body](#the-routes), and 3.0 can lose an answer sent in the new one.
+5. **Deploy the clients of your HTTP routes** only once the last 3.0 process is gone, since two routes take [another body](#the-routes), and 3.0 can lose an answer sent in the new one. From when the last 3.0 process is gone until a client is deployed, every answer it sends is a 422, so keep that time short.
 
 The tables need no migration. Runs that wait, run or are held carry on in 4.0. Fingerprints and the ids of questions stay the same.
 
@@ -82,7 +82,7 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `worker.answer(..., resume=False)`, and `cancel` and `admit` with it | `worker.writes.answer(row, answers)`, and apply the write it returns | `resume=` |
 | `worker.decline(...)` in a transaction | `worker.writes.decline(row, waiting_id)`, applied in the same way | `.decline(` |
 | `run_router(worker, ..., start=False)`, and `start=False` on a call | `Worker(..., hold_runs=True)` | `start=` |
-| `worker.resume(run_id, start=True)`, to start a run that failed though you hold runs | `worker.resume(run_id)`, then `worker.admit(run_id)` | `start=` |
+| `worker.resume(run_id, start=True)`, to start a run that failed though you hold runs | `worker.resume(run_id)`, then `worker.admit(run_id)`, for a run that ended early. If the process dies between the two, the run stays held until you admit it | `start=` |
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
 | `run_not_resumable` caught from a `resume` of a run that waits or is complete | Take the run it returns | `run_not_resumable` |
 
@@ -121,11 +121,16 @@ async def answer(
             return await worker.resume(run_id, allows=allows)
 ```
 
-A cancel and a decline go the same way, but a write with an `event` has ended the run. Then don't call `resume`, which would be `run_not_resumable`. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+A cancel and a decline go the same way, but a write with an `event` has ended the run. Then don't call `resume`. After one with no `event`, a `resume` tells the worker that holds the run at once. If it raises `run_not_resumable`, a worker heard the cancel or the decline before your `resume` did: your write worked. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
 
 **`resume` gives a run that waits or is complete as it is.** So the `resume` after your commit is no error when another worker took the run in between. Only a run that is `cancelled` or `declined` is still `run_not_resumable`. With `max_items`, a run that is running, waits or is complete refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running`.
 
-**`hold_runs=True` holds every run that would start, whichever way it comes.** `run_router(..., start=False)` held only what came over its routes: a run that your own code started or answered through the worker went on at once. Now that run is held too, and `resume` leaves it so. Where your own code should start a run at once, end with `await worker.admit(run_id, allows=...)`, after `create` or `answer`, or in place of the `resume` after your commit. Give every worker on one store the same value. Rows that 3.0 stored held stay held.
+**`hold_runs=True` holds every run that would start, whichever way it comes.** `run_router(..., start=False)` held only what came over its routes: a run that your own code started or answered through the worker went on at once. Now that run is held too, and `resume` leaves it so. Where your own code should start a run at once, let it go in the same transaction as your write, with `worker.writes.admit(row)`, then commit, then call `worker.resume`. [Starting a run at once](serving-runs.md#starting-a-run-at-once) has the code. Two things go wrong otherwise:
+
+- **`worker.create` or `worker.answer`, then `worker.admit`, can leave a run held for good.** If the process dies between the two, no sweep takes the run.
+- **Admitting a run that was held before you answered it passes your own limit.** Leave that one to what admits your runs.
+
+Give every worker on one store the same value. Rows that 3.0 stored held stay held.
 
 **A method that starts a run needs a serving worker.** `create` and `again` now raise a `RuntimeError` on a worker that never entered `serving()`, as `answer` and `resume` do, and store nothing.
 
@@ -258,10 +263,10 @@ Four kinds of stored data can't be read in 4.0:
 
 - a record with a number as text where a date goes;
 - a run with a very deep table cell;
-- a run with a table whose row type declares a column named `""`;
+- a run with a table whose row type declares a column named `""`, or a field named `""` inside a cell;
 - a question conductor 2.0 wrote.
 
-This check finds them. It changes nothing and calls no node. It stands by itself, and runs on 3.0 as on 4.0:
+This check finds them when it runs on 4.0. On 3.0 it finds only the third kind, which 3.0 can't read either, so run it there to see which lines are new. It changes nothing and calls no node, and it stands by itself:
 
 <!-- the Python from here runs by itself -->
 
@@ -332,13 +337,13 @@ for line in check_rows(stored_runs, nodes_for=lambda metadata: registry):
     print(line)
 ```
 
-A line that 3.0 gives too, such as for an unfinished draft, was there before the upgrade.
+A line that 3.0 gives too was there before the upgrade, such as for an unfinished draft. A run with a column or a field named `""` is one of those, and still wants what the table says.
 
 | The line says | What to do |
 |---|---|
 | `invalid_value`, and that a number written as text is not a date | In a record, write the date you mean, as `"2026-01-02"`. 3.0 read `"0"` as 1970-01-01. Finish a run of such a record on 3.0: 4.0 can't load it |
 | `saved_run_unreadable`, and that a cell has more than 20 lists and objects inside one another | Finish the run on 3.0. For new runs, see [Tables](#tables) |
-| `saved_run_unreadable`, and that the column `''` is missing | 3.0 saved the column as `column_0`. Finish the run on 3.0. New runs keep the name |
+| `saved_run_unreadable`, and that the column `''` is missing, or `Field required` for a cell with a field named `""` | 3.0 saved the name as another one, and can't read the run back either. Cancel it, and start a new run with the same inputs on 4.0, which keeps the name. `again` can't, since it loads the old run |
 | `not read: ValidationError`, for the `node` and `version` of what waits | Conductor 2.0 wrote the row, and the run has waited since. Its question can't be shown in 4.0, though the run takes an answer. Answer it or cancel it on 3.0, which writes the row anew |
 | Anything on a `complete`, `cancelled` or `declined` run | The run still shows as before, unless the line says `not read`. Only a new run made from it, with `again` or `previous`, is refused |
 

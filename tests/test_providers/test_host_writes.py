@@ -1188,6 +1188,58 @@ async def test_the_pages_one_table_store_and_its_applier_pass_both_checks(
     assert await check_run_store(page.TicketStore(str(tmp_path / "store.db"))) == []
 
 
+async def test_the_page_starts_a_run_at_once_in_the_write_itself_under_hold_runs(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """Another worker finishes each run with no admit and no resume, as after a death right after the commit."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    page = _one_table_section(monkeypatch)
+    store = page.TicketStore(str(tmp_path / "tickets.db"))
+    page.worker = worker = _worker(store, registry, hold_runs=True)
+    new = worker.writes.create(graph, inputs, {"user": "anna"}, run_id="r1")
+    await store.create(page.let_go(new))
+    assert (await resume_here(worker, "r1")).status == "waiting"
+
+    write = page.answer_and_let_go(await store.get("r1"), {waiting_id: True})
+    assert await store.update("r1", write.rev, write.changes, write.event)
+    assert (await resume_here(worker, "r1")).status == "complete"
+
+
+async def test_the_page_leaves_a_run_held_that_was_held_before_its_answer(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """Of two questions, the first answer holds the run. The second must not let it pass the host's own limit."""
+    registry = NodeRegistry()
+
+    @registry.node("left", title="Left", description="For a test.", asks=True)
+    def left(text: str) -> bool:
+        raise Ask("Left?")
+
+    @registry.node("right", title="Right", description="For a test.", asks=True)
+    def right(text: str) -> bool:
+        raise Ask("Right?")
+
+    graph = make_graph(
+        left,
+        right,
+        edges=[],
+        inputs={"text": ["left.text", "right.text"]},
+        outputs={"left": "left.result", "right": "right.result"},
+    )
+    page = _one_table_section(monkeypatch)
+    store = page.TicketStore(str(tmp_path / "tickets.db"))
+    page.worker = worker = _worker(store, registry, hold_runs=True)
+    new = worker.writes.create(graph, {"text": "a"}, {"user": "anna"}, run_id="r1")
+    await store.create(page.let_go(new))
+    assert len((await resume_here(worker, "r1")).waiting) == 2
+
+    for answer, name in ((worker.writes.answer, "left"), (page.answer_and_let_go, "right")):
+        write = answer(await store.get("r1"), {name: True})
+        assert await store.update("r1", write.rev, write.changes, write.event)
+        assert not (await worker.read("r1", allows=EVERY_RUN)).admitted
+
+
 async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in_a_transaction(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
