@@ -735,7 +735,8 @@ class Compiler:
     def _sources(self, node_id: str, name: str, sources: tuple[Source, ...]) -> list[Edge] | None:
         """Returns what the edges from ``sources`` into one input carry.
 
-        The edges are sorted by their nodes' order among the node ids, then by the order of each node's outputs.
+        The edges are sorted by their nodes' order among the node ids, then by the order of each node's outputs, then
+        by the field they read, with the whole output first.
 
         Returns:
             The edges, or ``None`` when one of them can't be used. That's when its node isn't in the graph record,
@@ -761,7 +762,18 @@ class Compiler:
                 return None
             edges.append(edge)
         if len(edges) > 1:
-            edges.sort(key=self._edge_order)
+            # each output's place among all the outputs of its node
+            places = {
+                (wired_id, output): place
+                for wired_id in {source.node for source in sources}
+                for place, output in enumerate(self.nodes[wired_id].outputs)
+            }
+
+            def order(edge: Edge) -> tuple[int, int, str]:
+                node, output, field = edge.wired_to.node, edge.wired_to.output, edge.wired_to.field
+                return self.position[node], places[node, output], field or ""
+
+            edges.sort(key=order)
         return edges
 
     def _edge(self, source: Source, node_id: str, name: str) -> Edge | None:
@@ -806,19 +818,6 @@ class Compiler:
             )
             return None
         return replace(node.edge_reading(source.output), wired_to=source, type=read_type)
-
-    def _edge_order(self, edge: Edge) -> tuple[int, int, str]:
-        """Returns where an edge goes among several into one input.
-
-        Edges are sorted by their node's place among the node ids, then by their output's place on that node, then
-        by the field they read, with the whole output first.
-        """
-        wired_to = edge.wired_to
-        return (
-            self.position[wired_to.node],
-            list(self.nodes[wired_to.node].outputs).index(wired_to.output),
-            wired_to.field or "",
-        )
 
 
 def _edges_into(node_record: NodeRecord) -> dict[str, tuple[Source, ...]]:
