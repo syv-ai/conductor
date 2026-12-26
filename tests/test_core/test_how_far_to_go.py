@@ -179,8 +179,8 @@ def test_a_wrong_up_to_or_only_costs_nothing_is_refused_at_the_call(function: st
     assert _refused(lambda: go(up_to="mail")) == [("invalid_argument", ("up_to",), named)]
     assert _refused(lambda: go(up_to=[5])) == [("invalid_argument", ("up_to",), named)]
     assert _refused(lambda: go(up_to=["mail", "b", "a"])) == [
-        ("node_not_in_graph", ("b",), None),
-        ("node_not_in_graph", ("a",), None),
+        ("node_not_in_graph", ("up_to", "b"), None),
+        ("node_not_in_graph", ("up_to", "a"), None),
     ]
     for wrong in ("no", 1, None):
         assert _refused(lambda wrong=wrong: go(only_costs_nothing=wrong)) == [
@@ -427,7 +427,7 @@ def test_a_subgraph_named_means_all_of_it_and_one_that_is_read_only_what_is_need
     assert sorted(_called()) == ["fetch", "mail"]
     ready = graph.with_inputs({"text": "x"})
     assert _refused(lambda: ready.resume(up_to=["both/mail"])) == [
-        ("node_not_in_graph", ("both/mail",), None)
+        ("node_not_in_graph", ("up_to", "both/mail"), None)
     ]
 
 
@@ -483,7 +483,11 @@ def test_a_needed_node_that_fails_fails_the_run_and_the_other_branch_still_goes(
     run = graph.run(dict.fromkeys(graph.inputs, "x"), up_to=["answer"])
 
     assert run.status == "failed" and run.cause is not None and run.cause.loc == ("fetch",)
-    assert run.resume(up_to=["mail"]).status == "ready" and _called() == ["mail"]
+    for up_to in ([], ["mail"]):
+        pressed = run.resume(up_to=up_to)
+        assert pressed.status == "ready" and pressed.cause is None and _called() == up_to
+        assert pressed.resume().status == "failed"
+        _called()
 
 
 def test_a_node_outside_never_fails_the_run() -> None:
@@ -510,17 +514,94 @@ def test_the_item_limit_stops_a_needed_series_and_no_other() -> None:
     assert mailed.status == "ready" and _called() == ["mail"]
     assert mailed.resume().status == "stopped"
     assert mailed.with_max_items(3).resume().status == "complete"
+
+
+@pytest.mark.parametrize("up_to", [["mail"], []])
+@pytest.mark.parametrize("called_again", [["lines", "mail"], ["mail"]])
+def test_a_run_over_its_item_limit_still_stops_after_going_up_to_another_node(
+    up_to: list[str], called_again: list[str]
+) -> None:
+    """The earlier run has an outcome for every item of the series. If they were reused, the run would be complete,
+    though a plain ``resume()`` stops at the limit. That holds for a series called again and for one reused."""
+    graph = _graph(lines, answer, mail, edges=[("lines.result", "answer.text")])
+    first = graph.run({"lines": "a,b,c", "mail": "x"})
+    stopped = first.with_max_items(2).again(forget=called_again)
+    assert stopped.status == "stopped"
     _called()
 
-    # a series to reuse that is over the limit is left for the resume that needs it
-    limited = graph.run(inputs).with_max_items(2).with_inputs()
+    pressed = Run.from_json(stopped.resume(up_to=up_to).to_json(), graph)
+    assert pressed.status == "ready" and _called() == up_to
+    # the series is shown, and nothing for its items
+    assert pressed.results["lines"] == {"result": ["a", "b", "c"]}
+    assert pressed.results["answer"] == {"result": [None, None, None]}
+    assert pressed.resume().status == stopped.resume().status == "stopped"
+    # what the items may reuse is still there under a higher limit
     _called()
-    mailed = Run.from_json(limited.resume(up_to=["mail"]).to_json(), graph)
-    assert mailed.status == "ready" and mailed.results["lines"] == {"result": None}
-    assert mailed.resume().status == "stopped" and _called() == ["mail"]
+    done = pressed.with_max_items(3).resume()
+    assert done.results == first.results and "answer" not in _called()
 
 
-def test_an_answered_series_over_the_limit_outside_stays_to_be_reused() -> None:
+def test_a_skipped_item_of_a_series_over_the_limit_is_left_too() -> None:
+    """A skipped call has an outcome without being made, so it could make the run complete just as a reused one."""
+
+    @node("choose", title="Choose", description="For a test.")
+    def choose(text: str) -> Way:
+        return Way(right=text)
+
+    @node("both", title="Both", description="For a test.")
+    def both(text: str, left: str) -> str:
+        return text + left
+
+    graph = _graph(
+        lines,
+        choose,
+        both,
+        mail,
+        edges=[("lines.result", "both.text"), ("choose.left", "both.left")],
+    )
+    inputs = {"lines": "a,b,c", "choose": "x", "mail": "x"}
+    first = graph.run(inputs).with_max_items(2).with_inputs()
+
+    pressed = first.resume(up_to=["choose", "mail"])
+    assert pressed.status == "ready" and pressed.progress.nodes["both"].skipped == 0
+    assert pressed.resume().status == first.resume().status == "stopped"
+
+
+def test_only_the_items_of_the_inner_series_over_the_limit_are_left() -> None:
+    @node("words", title="Words", description="For a test.")
+    def words(text: str) -> Series[str]:
+        return text.split()
+
+    graph = _graph(
+        lines,
+        words,
+        answer,
+        mail,
+        edges=[("lines.result", "words.text"), ("words.result", "answer.text")],
+    )
+    first = graph.run({"lines": "a b c,d", "mail": "x"}).with_max_items(2).with_inputs()
+
+    pressed = first.resume(up_to=["mail"])
+    assert pressed.status == "ready"
+    assert pressed.results["answer"] == {"result": [[None, None, None], ["answer(d)"]]}
+    assert pressed.resume().status == first.resume().status == "stopped"
+
+
+def test_a_reused_series_over_the_limit_stops_the_run_when_a_node_it_may_call_runs_per_item() -> (
+    None
+):
+    """Only ``free`` may be called, once per line. ``lines`` is reused, so its items are known, and are too many."""
+    free = _writes_down("free", Policy(costs_nothing=True))
+    graph = _graph(lines, free)
+    limited = graph.run({"text": "a,b,c"}).with_max_items(2).with_inputs(forget=["free"])
+    _called()
+
+    estimated = limited.resume(only_costs_nothing=True)
+    assert estimated.status == "stopped" and _called() == []
+    assert estimated.resume(only_costs_nothing=True).status == "stopped"
+
+
+def test_an_answered_series_over_the_limit_outside_is_reused_and_shown() -> None:
     @node("pick", title="Pick", description="For a test.", asks=True)
     def pick(text: str) -> Series[str]:
         raise Ask("Which?")
@@ -531,7 +612,9 @@ def test_an_answered_series_over_the_limit_outside_stays_to_be_reused() -> None:
 
     mailed = run.again(up_to=["mail"])
     assert mailed.status == "ready"
-    assert mailed.with_max_items(None).resume().results["pick"] == {"result": ["a", "b", "c"]}
+    assert mailed.results["pick"] == {"result": ["a", "b", "c"]}
+    assert mailed.resume().status == "stopped"
+    assert mailed.with_max_items(None).resume().status == "complete"
 
 
 def test_a_timeout_leaves_the_named_nodes_to_the_next_resume() -> None:
@@ -638,7 +721,7 @@ def test_forget_without_a_previous_run_only_checks_the_ids() -> None:
     for forget, code, loc in (
         ("fetch", "invalid_argument", ("forget",)),
         (None, "invalid_argument", ("forget",)),
-        (["nope"], "node_not_in_graph", ("nope",)),
+        (["nope"], "node_not_in_graph", ("forget", "nope")),
     ):
         function = "graph.with_inputs" if code == "invalid_argument" else None
         assert _refused(lambda forget=forget: graph.with_inputs(INPUTS, forget=forget)) == [

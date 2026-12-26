@@ -91,11 +91,11 @@ class Run[C]:
     """One run of a graph: its inputs and the outcome of every call so far.
 
     A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_cancel``,
-    ``with_inputs``, ``with_max_items``) returns a new ``Run`` with that change and calls no node. It says what the
-    run is and what it may reuse. ``resume`` and ``stream`` say how far to go now, and ``again`` does both halves. ``resume`` and
-    ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep what they return:
-    ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs`` can't be changed.
-    ``to_json`` saves all of it.
+    ``with_inputs``, ``with_max_items``) returns a new ``Run`` with that change and calls no node. Such a method says
+    what the run is and what it may reuse. ``resume`` and ``stream`` say how far to go now, and ``again`` does both
+    halves. ``resume`` and ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep
+    what they return: ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs``
+    can't be changed. ``to_json`` saves all of it.
 
     A run is made by ``graph.with_inputs(...)``, ``graph.run(...)`` or ``Run.from_json(saved, graph)``. Each checks
     what the run is made of.
@@ -158,7 +158,8 @@ class Run[C]:
 
         A run stops as ``stopped`` when a series that a node is called per item of has more items than the limit. Say
         a run started with ``max_items=30`` met 40 items. ``run.with_max_items(100).resume()`` goes on from there.
-        ``None`` removes the limit. The limit is saved with the run, and a run made from this one keeps it.
+        ``None`` removes the limit. The limit is saved with the run, and ``with_inputs`` and ``again``
+        keep it.
 
         Raises:
             InvalidCallError: ``invalid_limit`` if ``max_items`` isn't a whole number of at least 1, or ``None``.
@@ -190,14 +191,15 @@ class Run[C]:
         ``up_to=["answer"]`` goes no further than the node ``answer``: it calls that node and every node it needs, and
         no other. A call that has an outcome, or may reuse one, isn't made again. An editor uses it to run one node.
         A node outside is never called, whatever its ``Policy``. It keeps the outcomes it has, and reuses those of an
-        earlier run that still hold. So the run is ``ready`` afterwards when such a node has calls left to make, and
-        ``complete`` when none has. A later ``resume()`` goes on as if ``up_to`` had never been said. ``up_to`` isn't saved
-        with the run.
+        earlier run that still hold. So once the named nodes are done, the run is ``ready`` when a node outside has
+        calls left to make, ``waiting`` when one still waits for a person, and else ``complete``. A later ``resume()``
+        goes on as if ``up_to`` had never been said. ``up_to`` isn't saved with the run.
 
         ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says ``costs_nothing``, by the same rule. A
-        host uses it to learn how many calls each costly node will have, before any of them is made. Say only ``files`` costs nothing
-        in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf", "b.pdf"]}).resume(only_costs_nothing=True)``
-        calls only ``files``, and ``progress.nodes["summarize"].total`` is 2. The run is ``ready`` afterwards, unless
+        host uses it to learn how many calls each costly node will have, before any of them is made. Say only
+        ``files`` costs nothing in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf",
+        "b.pdf"]}).resume(only_costs_nothing=True)`` calls only ``files``, and
+        ``progress.nodes["summarize"].total`` is 2. The run is ``ready`` afterwards, unless
         one of these calls fails, asks, or meets a series over the item limit. The next ``resume()`` doesn't make those
         calls again. With ``up_to`` as well, a node is called only if both allow it.
 
@@ -207,8 +209,8 @@ class Run[C]:
             cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, and the run
                 ends ``cancelled``, for good (provisional). To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
-            up_to: The ids of the nodes to go up to, as a list. A subgraph node's id means every node inside it.
-                ``None`` goes on as far as the run can, and an empty list calls nothing.
+            up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
+                inside it. ``None`` goes on as far as the run can, and an empty list calls nothing.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
@@ -216,10 +218,9 @@ class Run[C]:
 
         Raises:
             InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
-                ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of text or
+                ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids or
                 ``only_costs_nothing`` isn't a ``bool``, and ``node_not_in_graph`` for an id in ``up_to`` that the graph
-                has no node for. ``invalid_context`` if ``context`` isn't an instance
-                of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
+                has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
         not_called = self._not_called("run.resume", up_to, only_costs_nothing)
@@ -244,8 +245,9 @@ class Run[C]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
-        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on a
-        thread of their own, so a slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it ends.
+        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on a thread of their
+        own, so a slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it
+        ends.
         A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
         ``event_type``. The stream is typed ``Event``, so a type checker sees ``event`` as an ``object``: narrow it with
         ``isinstance(event.event, PageRead)``.
@@ -295,8 +297,9 @@ class Run[C]:
     ) -> frozenset[BlueprintFunctionNode]:
         """Returns the function nodes that ``up_to`` or ``only_costs_nothing`` keeps a ``resume()`` from calling.
 
-        With ``up_to``, those are the nodes that the named ones don't need. A subgraph node that a named one reads is
-        gone into only as far as the nodes behind the outputs read.
+        With ``up_to``, those are the nodes that aren't named and that no named one needs. A subgraph node that a named
+        one reads is gone into only as far as the nodes behind the outputs read. With ``only_costs_nothing``, they are
+        the nodes whose ``Policy`` doesn't say ``costs_nothing``.
 
         Args:
             function: The function the two are given to, for a refusal's message.

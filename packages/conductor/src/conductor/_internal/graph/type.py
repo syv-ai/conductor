@@ -558,17 +558,17 @@ class Graph[C]:
                 ``run.again`` does. A node isn't called again where it gets the same arguments it got there, as
                 long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
                 edit changed, and what they feed, run again.
-            forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list. They are called
-                again though nothing changed, such as to check access again. A subgraph node's id means every node
-                inside it. A node downstream that then gets the same arguments as before is still reused. Without
-                ``previous`` there is nothing to forget, and only the ids are checked.
+            forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
+                They are called again though nothing changed, such as to check access again. A subgraph node's id means
+                every node inside it. A node downstream that then gets the same arguments as before is still reused.
+                Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
             The run, with the status ``ready``.
 
         Raises:
             InvalidCallError: The graph has problems. Or ``max_items`` isn't a whole number of at least 1
-                (``invalid_limit``). Or ``forget`` isn't a list of text (``invalid_argument``), or names a node this
+                (``invalid_limit``). Or ``forget`` isn't a list of ids (``invalid_argument``), or names a node this
                 graph doesn't have (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every
                 fault in the inputs is listed.
         """

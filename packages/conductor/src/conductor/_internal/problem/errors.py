@@ -544,9 +544,8 @@ class InvalidCallError(ValidationError, ConductorError):
     ``ValidationError``: one is a developer's fault and the other a node's failure, not a refused value.
 
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``,
-    ``Run.from_json``, ``Graph.compile`` (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade``
-    and ``make_graph``.
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
     from a caller, isn't raised. Compiling puts its problems in ``graph.problems``, and a run keeps the problem as

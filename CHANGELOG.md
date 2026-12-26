@@ -10,7 +10,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   |---|---|
   | a graph cut down to one node and what it needs, compiled and run with `previous=` | `graph.with_inputs(inputs, previous=kept).resume(up_to=["answer"])` on the whole graph |
 
-- **`forget=` takes the place of `run.with_forgotten` (breaking).** `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take the ids of the nodes to call again as a list. One id given as text is refused as `invalid_argument`, where `with_forgotten(*"ab")` forgot `a` and `b`. An unknown id is `node_not_in_graph`, as before. Without `previous=`, only the ids are checked, so a host passes `previous=None` and `forget=` alike.
+- **`forget=` takes the place of `run.with_forgotten` (breaking).** `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take the ids of the nodes to call again as a list. One id given as text is refused as `invalid_argument`, where `with_forgotten(*"ab")` forgot `a` and `b`. An unknown id is `node_not_in_graph`, as before, and its `loc` now says which argument held it: `("forget", "nope")`, where it was `("nope",)`. Without `previous=`, only the ids are checked, so a host passes `previous=None` and `forget=` alike.
 
   | Before | After |
   |---|---|
@@ -18,7 +18,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `compiled.with_inputs(inputs, previous=kept).with_forgotten(*reruns)` | `compiled.with_inputs(inputs, previous=kept, forget=reruns)` |
   | `run.with_forgotten("fetch").resume()` | `run.again(forget=["fetch"])` |
 
-- **A run made from a run keeps its item limit (breaking).** `max_items` is gone from `run.with_inputs` and `run.again`, where `None` kept the limit while it removed it everywhere else. `run.with_max_items` is the one way to change a run's limit. `graph.with_inputs` and `graph.run` take `max_items` as before.
+- **`run.with_inputs` and `run.again` keep the run's item limit (breaking).** `max_items` is gone from both, where `None` kept the limit while it removed it everywhere else. `run.with_max_items` is the one way to change a run's limit. `graph.with_inputs` and `graph.run` take `max_items` as before.
 
   | Before | After |
   |---|---|
@@ -26,7 +26,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `run.with_inputs(changed, max_items=50)` | `run.with_max_items(50).with_inputs(changed)` |
 
 - **`graph.run` and `run.again` take everything their two halves take (additive).** `graph.run` gains `forget`, `up_to` and `only_costs_nothing`, and `run.again` those and `cancel`.
-- **`only_costs_nothing=True` still calls only the nodes that cost nothing, and now reuses and skips the others (breaking).** It left every other node untried, so in a run made from another it counted a call that would be reused as one still to make. Now such a call is reused, and one after a branch not taken is skipped. So `run.progress` after it, and `POST /estimate` with a `previous`, count them under `finished`, a question of the previous run still waiting under `waiting`, and the nodes after them that cost nothing are called. The calls left are `total` less `finished`. A run whose every call is reused is `complete`. An estimate with nothing to reuse and nothing skipped is as before.
+- **`only_costs_nothing=True` still calls only the nodes that cost nothing, and now reuses and skips the others (breaking).** It left every other node untried, so in a run made from another it counted a call that would be reused as one still to make. Now such a call is reused, and one after a branch not taken is skipped. So `run.progress` after it, and `POST /estimate` with a `previous`, count them under `finished`, a question of the previous run still waiting under `waiting`, and the nodes after them that cost nothing are called. The calls left are `total` less `finished` less `waiting`. A run whose every call is reused is `complete`. An estimate with nothing to reuse and nothing skipped is as before.
 - **`only_costs_nothing` takes only `True` or `False` (breaking).** Anything else is refused as `invalid_argument`. Before, `"no"` counted as yes.
 - **A table with objects of different keys in one column is refused at a cost that follows its size (fix).** Polars gave every object the keys of all the others before the column was refused, so 4,000 objects with a key each, 55 KB of JSON, took 1.3 GB. The keys are now compared before polars has the column, at any depth. A column with two faults, one of them such keys, may name the keys as `ctx.reason` where it named the other, and then has `table_cell_not_kept` in `ctx.errors` where it could have `column_not_saved`.
 - **Rows of a bare `Table` that each have columns of their own take half the memory they took in 3.0.0 (fix)**, as much as in 2.x.

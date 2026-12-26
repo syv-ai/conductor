@@ -623,14 +623,17 @@ def missing_input(*loc: str | int, name: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def node_not_in_graph(node_id: str, /, *, nodes: list[str]) -> str:
-    """A call names a node the graph doesn't have, in ``forget=`` or ``up_to=``.
+def node_not_in_graph(*loc: str | int, node_id: str, nodes: list[str]) -> str:
+    """A call names a node the graph doesn't have.
 
-    A node inside a subgraph is named with its subgraph node, so ``"loud"`` is taken and ``"loud/shout"`` isn't.
+    That is an id in ``forget=`` or ``up_to=``, the node ``registry.upgrade`` moves, or the node of a place given to
+    ``make_graph``. A node inside a subgraph isn't one of the graph's own. Its subgraph node is, so ``"loud"`` is
+    taken and ``"loud/shout"`` isn't.
 
     To fix it, name one of the nodes in ``ctx.nodes``.
 
     Args:
+        loc: ``"forget"`` or ``"up_to"`` and the id, for an id given in one of them. Otherwise the id alone.
         node_id: The id given.
         nodes: The ids of the graph's nodes.
 
@@ -825,9 +828,9 @@ def invalid_argument(
 
     A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline``,
     ``graph.answers_as_json`` and ``Run.declines_as_json``. A reason given alone, to ``Run.reason_as_json`` or a
-    cancel of the server that runs the graph, is text JSON can write, or ``None``. ``forget`` and ``up_to`` are lists of
-    node ids, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or ``False``. A type checker finds most of these
-    faults too.
+    cancel of the server that runs the graph, is text JSON can write, or ``None``. ``forget`` and ``up_to``
+    take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
+    ``False``. A type checker finds most of these faults too.
 
     To fix it, give the argument the type the function's signature says. ``ctx.errors`` has every fault in it, each
     with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a

@@ -39,9 +39,11 @@ class Policy:
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
     from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
-    every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it. ``costs_nothing=True`` is for a cheap node that touches nothing outside the
-    run, like one that splits a table. ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can
-    see how many calls the costly nodes will make before any of them runs.
+    every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
+
+    ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
+    ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can see how many calls the costly nodes
+    will make before any of them runs.
 
     Only a function node has a policy. A subgraph is never called itself, and each node inside it has its own. The
     values are checked strictly when the policy is made, so ``1`` isn't a yes or no, and a keyword it

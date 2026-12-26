@@ -3122,7 +3122,9 @@ def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks(
     ]
     with pytest.raises(InvalidCallError) as refused:
         run.with_inputs(forget=["nope"])
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("node_not_in_graph", ("nope",))]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("node_not_in_graph", ("forget", "nope"))
+    ]
 
 
 def test_a_forgotten_nodes_table_is_not_written_in_the_saved_run():

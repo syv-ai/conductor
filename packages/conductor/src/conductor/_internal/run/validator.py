@@ -237,8 +237,8 @@ class NodeIdsValidator(Validator[Any, frozenset[str]]):
     subgraph node, so ``"loud"`` is taken and ``"loud/shout"`` is refused.
 
     Raises (when called):
-        InvalidCallError: One ``invalid_argument`` when they aren't a list of text. Else ``node_not_in_graph`` for
-            each id the graph has no node for, in the order given.
+        InvalidCallError: One ``invalid_argument`` when they aren't given that way. Else ``node_not_in_graph`` for
+            each id the graph has no node for, in the order given, with the argument first in its ``loc``.
     """
 
     def __init__(self, nodes: Collection[str], *, function: str, argument: str) -> None:
@@ -262,7 +262,9 @@ class NodeIdsValidator(Validator[Any, frozenset[str]]):
         if unknown:
             raise InvalidCallError(
                 [
-                    call_problems.node_not_in_graph(node_id, nodes=list(self._nodes))
+                    call_problems.node_not_in_graph(
+                        self._argument, node_id, node_id=node_id, nodes=list(self._nodes)
+                    )
                     for node_id in unknown
                 ]
             )

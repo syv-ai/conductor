@@ -36,8 +36,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
    loop is running.
 
    With ``run.resume(up_to=...)`` or ``only_costs_nothing=True``, some nodes are never called (``not_called``). Their
-   calls are tried like any other, so they reuse what holds and are skipped after a branch not taken. Only the step
-   that would call the function leaves them untried.
+   calls are tried like any other, so they reuse what holds and are skipped after a branch not taken. They are left
+   untried where the function would be called, and inside a series over the item limit (job 4).
 
 2. **Threads, retries and timeouts.** Every call is made as an ``_Attempt``. An attempt waits in
    ``waiting_to_start`` until fewer than ``most_at_once`` calls of its node are running (``_count_of``).
@@ -89,7 +89,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    ``stop`` reports a cancel, a hand back, or the run's ``timeout``. The first time it says to stop, the run ends
    with the state it gives, even if it says otherwise later. A series with more items than ``max_items`` ends the
-   run as ``stopped``.
+   run as ``stopped``, if a node that may be called returned it or runs per item of it. Any other such series is
+   kept, and no call for its items is tried, so the next ``resume()`` stops at it.
 
    In each case ``end`` is called, and no more calls start. The attempts already on threads are waited for, and
    their outcomes are kept, so a later ``resume()`` never makes those calls again. With ``checkpoint_every``, the
@@ -128,7 +129,7 @@ from queue import Empty, SimpleQueue
 from typing import Any, Literal
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import ItemIndexes, Source, place_text
+from conductor._internal.base import ItemIndexes, NodePath, place_text
 from conductor._internal.node import LONGEST_WAIT, RunningCalls
 from conductor._internal.problem import (
     LOGGER,
@@ -384,6 +385,15 @@ class Scheduler:
         self.left_uncalled: set[tuple[BlueprintFunctionNode, ItemIndexes]] = set()
 
         # 4. Stopping, the item limit and checkpoints.
+        #: The series that end the run when they are over the item limit, each as a node's path and its output: those a
+        #: loop runs over that a node this ``resume()`` may call returned, or runs per item of.
+        self.limited_series: set[tuple[NodePath, str]] = set()
+        for node in self.nodes:
+            if node not in not_called:
+                self.limited_series.update(
+                    (node.node_path, output) for output in node.looped_outputs
+                )
+                self.limited_series.update(node.loops)
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         self.checkpoints = (
             _Checkpoints(checkpoint, checkpoint_every, time.monotonic() + checkpoint_every)
@@ -530,8 +540,9 @@ class Scheduler:
         - Otherwise an ``_Attempt`` is made, and the outcome is recorded once the node has returned.
 
         A node this ``resume()`` never calls (``not_called``) goes the same way up to the last step, where the call is
-        left untried instead. Nor does it end the run: a call that would fail before it is made, or reuse a series
-        over the item limit, is left untried too, and what it would reuse stays in the pool.
+        left untried instead. It is left untried in two more cases. A call that would fail before it is made would end
+        the run. And a call for an item of a series over the item limit could make the run complete, by a reuse or a
+        skip, where a plain ``resume()`` stops at the limit.
 
         Args:
             node: The node to call.
@@ -540,6 +551,8 @@ class Scheduler:
         if item_indexes in self.outcomes.of(node.node_path) or (node, item_indexes) in self.running:
             return
         may_call = node not in self.not_called
+        if not may_call and self._in_series_over_item_limit(node, item_indexes):
+            return
         try:
             arguments = self.outcomes.arguments_for(node, item_indexes)
         # An edge reads a field that the value it reads from doesn't have.
@@ -561,13 +574,7 @@ class Scheduler:
         fingerprint = call_fingerprint(node, item_indexes, arguments, self.outcomes)
         if (
             previous := self.reusable.take(
-                node,
-                item_indexes,
-                fingerprint,
-                in_turn=lambda: self._in_turn(node, item_indexes),
-                takes=lambda outcome: (
-                    may_call or self._series_over_item_limit(node, outcome) is None
-                ),
+                node, item_indexes, fingerprint, lambda: self._in_turn(node, item_indexes)
             )
         ) is not None:
             if previous is NotReady.NOT_ITS_TURN:
@@ -1172,9 +1179,9 @@ class Scheduler:
         upstream call came back from a thread first, it isn't in turn, and takes nothing.
 
         A call counts as tried when it has an outcome, is running, or found nothing to reuse and may not be called
-        (``left_uncalled``). A call that isn't ready, because an upstream
-        call waits for a person, isn't tried in this ``resume()``. So no call after it is in turn, and the run waits
-        for that person too.
+        (``left_uncalled``). A call that isn't ready, because an upstream call waits for a person, isn't tried in this
+        ``resume()``. So no call after it is in turn, and the run waits for that person too. Nor is a call for an item
+        of a series over the item limit tried, so the calls after it leave it the answer it may reuse.
 
         No call is in turn either while a series the node loops over is still to come, since an earlier call may be
         inside it. With two pages, say, page 1's lines wait until page 0's lines are known.
@@ -1203,74 +1210,70 @@ class Scheduler:
     # -- 4. Stopping, the item limit and checkpoints --------------------------------------------------------------
 
     def _check_item_limit(self) -> None:
-        """At the start, ends the run as ``stopped`` if a series that a loop runs over already has too many items.
+        """At the start, ends the run as ``stopped`` if a series in it is already over the item limit.
 
-        Too many is more than ``max_items``. So a run that stopped at the limit, and is resumed with the same
-        limit, stops again here.
-
-        A series counts if a node this ``resume()`` may call returned it, or is called per item of it. Any other is
-        left alone, since nothing here will be called for its items.
+        So a run that stopped at the limit, and is resumed with the same limit, stops again here.
+        ``_stop_if_over_item_limit`` says which series count.
         """
         if self.max_items is None:
             return
-        may_be_called = [node for node in self.nodes if node not in self.not_called]
-        looped_over = {loop for node in may_be_called for loop in node.loops}
         for node in self.nodes:
-            if node in self.not_called and not any(
-                (node.node_path, output) in looped_over for output in node.looped_outputs
-            ):
+            if not node.looped_outputs:
                 continue
             for item_indexes, outcome in self.outcomes.of(node.node_path).items():
                 if self._stop_if_over_item_limit(node, item_indexes, outcome):
                     return
 
-    def _series_over_item_limit(
-        self, node: BlueprintFunctionNode, outcome: Outcome
-    ) -> tuple[Source, int] | None:
-        """Returns the first series in ``outcome`` that a loop runs over and that has more than ``max_items`` items.
-
-        Returns:
-            The series, named the way the graph that has the loop names it, and how many items it has. ``None`` when
-            no series has too many. ``node.looped_outputs[output]`` gives that name. It's usually the node and output
-            themselves. But if the loop is outside a subgraph the node is inside, it's the subgraph node and its
-            output.
-        """
-        if self.max_items is None or not node.looped_outputs or not outcome.has_outputs:
-            return None
-        for output, series in node.looped_outputs.items():
-            items = length(outcome.outputs[output])
-            if items > self.max_items:
-                return series, items
-        return None
-
     def _stop_if_over_item_limit(
         self, node: BlueprintFunctionNode, item_indexes: ItemIndexes, outcome: Outcome
     ) -> bool:
-        """Ends the run as ``stopped`` if a series in ``outcome`` that a loop runs over has too many items.
+        """Ends the run as ``stopped`` if a series in ``outcome`` has more than ``max_items`` items.
+
+        Only a series in ``limited_series`` counts. Nothing is called for the items of any other in this ``resume()``.
 
         The run ends with the problem ``item_limit``, unless the host asked it to stop by then (``_end_early``). If
-        ``end`` was called before, the first cause stays. The problem's loc is the call that returned the series, the
-        loc a failure of that call would have.
+        ``end`` was called before, the first cause stays.
+
+        The problem names the series the way the graph that has the loop names it. ``node.looped_outputs[output]``
+        gives that name. It's usually the node and output themselves. But if the loop is outside a subgraph the
+        node is inside, it's the subgraph node and its output. The problem's loc is the call that returned the
+        series, the loc a failure of that call would have.
 
         Returns:
-            Whether a series has too many items.
+            Whether a series that counts has too many items.
         """
-        if self.max_items is None or (over := self._series_over_item_limit(node, outcome)) is None:
+        if self.max_items is None or not outcome.has_outputs:
             return False
-        if self.going:
-            series, items = over
-            self._end_early(
-                EndedEarly(
-                    status="stopped",
-                    cause=run_problems.item_limit(
-                        *outcome_loc(node, item_indexes),
-                        series=place_text((series.node,), series.output),
-                        items=items,
-                        max_items=self.max_items,
-                    ),
-                )
-            )
-        return True
+        for output, series in node.looped_outputs.items():
+            items = length(outcome.outputs[output])
+            if items > self.max_items and (node.node_path, output) in self.limited_series:
+                if self.going:
+                    self._end_early(
+                        EndedEarly(
+                            status="stopped",
+                            cause=run_problems.item_limit(
+                                *outcome_loc(node, item_indexes),
+                                series=place_text((series.node,), series.output),
+                                items=items,
+                                max_items=self.max_items,
+                            ),
+                        )
+                    )
+                return True
+        return False
+
+    def _in_series_over_item_limit(
+        self, node: BlueprintFunctionNode, item_indexes: ItemIndexes
+    ) -> bool:
+        """Returns whether the call of ``node`` at ``item_indexes`` is for an item of a series over the item limit.
+
+        Every loop around the call counts. With pages and their lines, say, a call for a line isn't tried when there
+        are too many pages, or when its own page has too many lines.
+        """
+        return self.max_items is not None and any(
+            length(self.outcomes.of(series)[item_indexes[:depth]].outputs[output]) > self.max_items  # type: ignore[union-attr]
+            for depth, (series, output) in enumerate(node.loops)
+        )
 
     def _checkpoint(self, checkpoints: _Checkpoints) -> None:
         """Hands the host a copy of the run now, and sets when the next is due. A copy not made, because the host

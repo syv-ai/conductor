@@ -198,8 +198,8 @@ def with_all_upstream(
 ) -> frozenset[BlueprintFunctionNode]:
     """Returns ``nodes`` and every function node upstream of one of them, at any distance.
 
-    That is every node that has to have an outcome before each of ``nodes`` can have one. It is one walk of the
-    graph, however many ``nodes`` there are.
+    That is every node whose outcomes a call of ``nodes`` reads, directly or through other nodes. It is one walk of
+    the graph, however many ``nodes`` there are.
     """
     seen = set(nodes)
     stack = list(seen)
