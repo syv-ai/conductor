@@ -268,10 +268,10 @@ class Run[C]:
           wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. One more comes when the
-          stream stops with calls still running. If the process dies, a host that saves each
-          checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
-          checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
-          suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
+          stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
+          the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every
+          outcome recorded, reused ones included. Each is a copy of the whole run, so ``0`` suits a few calls that cost
+          money. For many quick calls, pass a number above 0. While the run goes on, no checkpoint
           is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:

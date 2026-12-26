@@ -269,8 +269,8 @@ class _Checkpoints:
     """When the host is handed a copy of the run.
 
     A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since that copy
-    or since the scheduler was made. One more is made as the run stops with calls still running, however short a time has
-    passed.
+    or since the scheduler was made. One more is made as the run stops with calls on pool threads, however short a
+    time has passed.
 
     Attributes:
         save: Copies the run and hands the copy to the host. It is called with why the scheduler stopped, if it did.
@@ -889,13 +889,14 @@ class Scheduler:
         if attempt.scope is not None:
             attempt.scope.close()
 
-    def _count_out(self, attempt: _Attempt) -> None:
+    def _count_out(self, attempt: _Attempt, give_parked_runs_a_turn: bool = False) -> None:
         """Counts ``attempt`` out of its node's running calls, unless that was done already.
 
-        It is for an attempt that is over, or will never run.
+        It is for an attempt that is over, or will never run. ``RunningCalls.finish`` says what
+        ``give_parked_runs_a_turn`` does.
         """
         if (running_calls := self.counted.pop(attempt, None)) is not None:
-            running_calls.finish(give_parked_runs_a_turn=not attempt.node.threaded)
+            running_calls.finish(give_parked_runs_a_turn)
 
     def _stop_if_asked(self) -> bool:
         """Asks ``stop`` whether to stop starting calls, and if it says so, ends the run here.
@@ -962,11 +963,15 @@ class Scheduler:
         """
         try:
             return (attempt, *call(attempt.node, attempt.arguments, self.context, attempt.scope))
+        except BaseException:
+            # This ends the run, on a Ctrl-C say, so it doesn't wait for another run to take its turn.
+            self._count_out(attempt)
+            raise
         finally:
             attempt.returned_at = time.monotonic()
             if not attempt.node.threaded:
                 self.variables = contextvars.copy_context()
-            self._count_out(attempt)
+            self._count_out(attempt, give_parked_runs_a_turn=not attempt.node.threaded)
 
     def _on_thread(self, attempt: _Attempt) -> None:
         """Runs on a pool thread or on a stream's helper thread. Makes the call, and puts what came back on
