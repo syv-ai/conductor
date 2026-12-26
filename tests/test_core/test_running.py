@@ -40,6 +40,7 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeDefinition,
     NodeError,
     NodeRegistry,
     NoneInputCall,
@@ -1769,17 +1770,56 @@ def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread
     assert max(start - end for start, end in zip(starts[2:], ends)) < 0.1
 
 
-def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
-    """Another run holds ``gate`` until this run has tried every call of ``gate`` and ``work``, so the calls of ``gate``
-    are then made in a burst on the scheduler's own thread. The first two calls of ``work`` return during the burst,
-    and a ``gate`` call sees the third one start."""
-    held, all_tried, burst, third_started = (ThreadEvent() for _ in range(4))
+def _during_a_burst(
+    gate: Callable[[], bool], *others: NodeDefinition, edges: list[tuple[str, str]]
+) -> Run:
+    """Runs a graph in which eight waiting calls of a node with ``concurrency=1`` are made one after another on the
+    scheduler's own thread, each by calling ``gate``, and returns the run.
+
+    Another run holds the node's one place until this run has tried every call it can. ``others`` are the nodes beside
+    it, and ``edges`` wires them, from ``numbers.result`` with the eight items.
+    """
+    held, all_tried = ThreadEvent(), ThreadEvent()
 
     @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
-    def gate(x: int) -> bool:
+    def one_at_a_time(x: int) -> bool:
         if x < 0:
             held.set()
             return all_tried.wait(BOUND)
+        return gate()
+
+    @node("z-last", title="Last", description="For a test.")
+    def last(xs: Series[int]) -> int:
+        all_tried.set()  # nodes no edge puts in order are called in the order of their ids
+        return len(xs)
+
+    registry = registry_of(numbers, one_at_a_time, last, *others)
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            one_at_a_time,
+            ("z", last),
+            *others,
+            edges=[("numbers.result", "gate.x"), ("numbers.result", "z.xs"), *edges],
+            outputs={"gate": "gate.result", "z": "z.result"},
+        ),
+        registry,
+    )
+    holder = Graph.compile(make_graph(one_at_a_time), registry)
+    holding = Thread(target=holder.run, args=({"x": -1},))
+    holding.start()
+    assert held.wait(BOUND)
+    run = graph.run({"n": list(range(8))})
+    holding.join()
+    assert run.status == "complete", run.cause
+    return run
+
+
+def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
+    """The first two calls of ``work`` return during the burst, and a ``gate`` call sees the third one start."""
+    burst, third_started = ThreadEvent(), ThreadEvent()
+
+    def gate() -> bool:
         burst.set()
         return third_started.wait(0.25)
 
@@ -1791,34 +1831,100 @@ def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_schedu
             third_started.set()
         return x
 
-    @node("z-after-work", title="After work", description="For a test.")
-    def z_after_work(xs: Series[int]) -> int:
-        all_tried.set()  # nodes no edge puts in order are called in the order of their ids
+    run = _during_a_burst(gate, work, edges=[("numbers.result", "work.x")])
+
+    assert run.outputs["result"] == list(range(8)) and any(run.outputs["gate"])
+
+
+def test_a_ready_call_starts_before_the_last_of_another_nodes_waiting_calls():
+    """``after`` gets its first item during the burst, and has a free slot. A ``gate`` call sees it start."""
+    burst, after_started = ThreadEvent(), ThreadEvent()
+
+    def gate() -> bool:
+        burst.set()
+        return after_started.wait(0.25)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        burst.wait(BOUND)
+        return x
+
+    @node("after", title="After", description="For a test.", policy=Policy(concurrency=2))
+    def after(x: int) -> int:
+        after_started.set()
+        return x
+
+    run = _during_a_burst(
+        gate, work, after, edges=[("numbers.result", "work.x"), ("work.result", "after.x")]
+    )
+
+    assert any(run.outputs["gate"])
+
+
+def test_calls_on_the_scheduler_thread_take_turns_with_another_nodes_waiting_calls():
+    """``flaky`` is ready once during the burst, fails, and is due again at once. Both of its calls are made on the
+    scheduler's own thread, as the ``gate`` calls are, and neither waits for the last of them."""
+    burst, worked, made = ThreadEvent(), ThreadEvent(), []
+
+    def gate() -> bool:
+        burst.set()
+        worked.wait(BOUND)
+        time.sleep(0.02)  # ``work`` is back by now, or the retry is due
+        made.append("gate")
+        return True
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(xs: Series[int]) -> int:
+        burst.wait(BOUND)
+        worked.set()
         return len(xs)
 
-    registry = registry_of(gate, numbers, work, z_after_work)
-    graph = Graph.compile(
-        make_graph(
-            numbers,
-            gate,
-            work,
-            ("z", z_after_work),
-            edges=[
-                ("numbers.result", "gate.x"),
-                ("numbers.result", "work.x"),
-                ("numbers.result", "z.xs"),
-            ],
-            outputs={"gate": "gate.result", "work": "work.result"},
-        ),
-        registry,
+    @node(
+        "flaky",
+        title="Flaky",
+        description="For a test.",
+        policy=Policy(retries=1, retry_delay=0.001),
     )
-    blocking = Thread(target=Graph.compile(make_graph(gate), registry).run, args=({"x": -1},))
-    blocking.start()
-    assert held.wait(BOUND)
-    run = graph.run({"n": list(range(8))})
-    blocking.join()
+    def flaky(x: int) -> int:
+        made.append("flaky")
+        if made.count("flaky") == 1:
+            raise ExternalError("not yet")
+        return x
 
-    assert run.outputs["work"] == list(range(8)) and any(run.outputs["gate"])
+    _during_a_burst(
+        gate, work, flaky, edges=[("numbers.result", "work.xs"), ("work.result", "flaky.x")]
+    )
+
+    assert made.count("flaky") == 2 and made[-1] == "gate", made
+
+
+def test_retries_due_at_the_same_time_take_turns_with_the_calls_that_are_ready():
+    """Every item of ``flaky`` fails once, so its retries fall due together. ``after`` is ready once the first has
+    returned, and is called for it before the last retry is made."""
+    made = []
+
+    @node(
+        "flaky",
+        title="Flaky",
+        description="For a test.",
+        policy=Policy(retries=1, retry_delay=0.05),
+    )
+    def flaky(x: int) -> int:
+        made.append(("flaky", x))
+        if made.count(("flaky", x)) == 1:
+            raise ExternalError("not yet")
+        time.sleep(0.01)  # the other retries are due by the end of the first
+        return x
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append(("after", x))
+        return x
+
+    graph = Graph.compile(make_graph(numbers, flaky, after), registry_of(numbers, flaky, after))
+    assert graph.run({"n": list(range(8))}).status == "complete"
+
+    assert made.index(("after", 0)) < made.index(("flaky", 7), 8), made
 
 
 def _failed_beside_a_call_that_hangs() -> tuple[Run, float, bool]:
