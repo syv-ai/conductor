@@ -228,7 +228,7 @@ def set_has_no_order() -> PydanticCustomError:
     )
 
 
-def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
+def value_free_errors(faults: Iterable[ErrorDetails]) -> list[dict[str, Any]]:
     """Returns pydantic's errors with nothing of the refused value left in them.
 
     A problem's ``ctx.errors`` is made from this. Each error keeps its ``type``. Its ``loc`` is emptied, since
@@ -246,12 +246,12 @@ def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
         [{"type": "greater_than_equal", "loc": [], "msg": "Input should be greater than or equal to 3", "ctx": {"ge": 3}}]
 
     Args:
-        error: The error pydantic raised.
+        faults: The errors, as ``ValidationError.errors()`` gives them.
 
     Returns:
         One dict per error, with the keys ``type``, ``loc`` and ``msg``, and ``ctx`` when it is kept and not empty.
     """
-    return [_value_free(fault) for fault in error.errors()]
+    return [_value_free(fault) for fault in faults]
 
 
 def _value_free(fault: ErrorDetails) -> dict[str, Any]:

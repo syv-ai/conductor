@@ -74,7 +74,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `node_not_in_graph` | `node_not_in_graph`, reworded | no `nodes` |
   | `unknown_graph_input` | `unknown_graph_input`, reworded | no `inputs` |
   | `invalid_answer_to_question`, with `missing` in `ctx.errors` for the question itself: it was left out | `missing_answer` | `waiting_id` and `question` only: no `reason`, no `errors` |
-  | `invalid_answer_to_question`, with `extra_forbidden` in `ctx.errors` for the name itself: it is no question | `unknown_question` | `waiting_id` and `question` only: no `reason`, no `errors` |
+  | `invalid_answer_to_question`, with `extra_forbidden` in `ctx.errors` for the name itself, or `invalid_key` for a name that isn't text: it is no question | `unknown_question` | `waiting_id` and `question` only: no `reason`, no `errors` |
   | `invalid_answer_to_question`, of a question given a wrong answer | `invalid_answer_to_question` | the same |
   | `invalid_edge_value`, with `no_such_field` in `ctx.errors` | `invalid_edge_value_no_such_field` | `input` and `field` only: no `reason`, no `errors` |
   | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
@@ -84,8 +84,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `invalid_limit` | `invalid_limit`, reworded | `expected` in place of `must_be`, written as code: `int >= 1` for `max_items`, `0 < float < inf` for `timeout`, `0 <= float < inf` for `checkpoint_every`, and `asyncio.Event \| threading.Event` for `cancel` and `hand_back` |
   | `invalid_record`, `invalid_record_from_make_graph` and `invalid_record_from_upgrade`, of the record as a whole | the same | `where` is `record`, where it was `the record` |
   | `saved_run_unreadable`, of the saved run as a whole | the same | `where` is `saved_run`, where it was `the run` |
-  | `choices_invalid`, with `not_a_choice` first in `ctx.errors`: a check on the hint changes the choices | `choices_invalid_changed_by_a_check` | no `instead` |
-  | `choices_invalid`, with any other fault first | `choices_invalid`, reworded | no `instead` |
+  | `choices_invalid`, with `not_a_choice` first in `ctx.errors`, where a check on the hint changes that choice | `choices_invalid_changed_by_a_check` | no `instead` |
+  | `choices_invalid`, of any other choices, also with `not_a_choice` first where no check changes that choice | `choices_invalid`, reworded | no `instead` |
   | `named_value_invalid`, of a member of an enum that couldn't be a type itself | `named_value_invalid_enum`, or `named_value_invalid_alike` when two of its members have one JSON | the enum's: `enum` and `member`, or `values` |
   | `named_value_invalid`, of any other value | `named_value_invalid` | `type`, the name of the type to take, in place of `instead` |
   | `ask_not_declared_in_source`, from `@node` | `ask_not_declared`, reworded, the code a run stops on: a `NodeDeclarationError` still, and in `PROBLEMS`, not in `DECLARATION_PROBLEMS` | the same: empty |

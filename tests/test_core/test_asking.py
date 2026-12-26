@@ -18,7 +18,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import FrozenInstanceError, dataclass, fields
+from dataclasses import FrozenInstanceError, dataclass, fields, make_dataclass
 from enum import Enum, StrEnum
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, Literal, TypedDict
@@ -49,7 +49,7 @@ from conductor import (
     subgraph,
 )
 from conductor.widgets import Textarea
-from pydantic import MISSING, AfterValidator, BaseModel, ValidationError
+from pydantic import MISSING, AfterValidator, BaseModel, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
 from tests.test_core.nodes import place, registry_of
@@ -850,6 +850,72 @@ def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out()
         ("missing_answer", "label"),
         ("unknown_question", "5"),
     ]
+
+
+@host_type("address-with-a-zip", title="Address")
+class _Address(BaseModel, frozen=True):
+    street: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _has_a_zip(cls, given: Any) -> Any:
+        if isinstance(given, dict) and "zip" not in given:
+            raise PydanticCustomError("missing", "an address needs a zip")
+        return given
+
+
+@dataclass(frozen=True)
+class _Visit:
+    address: _Address
+    note: str
+
+
+def test_a_question_is_answered_when_the_answer_names_it_whatever_its_types_own_check_says():
+    """The type's own check says ``missing`` of the mapping it was given, which looks as pydantic's error for a name
+    left out does. So the names in the answer decide, not the error."""
+
+    @node("visit", title="Visit", description="For a test.", asks=True)
+    def visit(text: str) -> _Visit:
+        raise Ask("Where?")
+
+    _, run = _once(visit, text="a")
+    (waiting,) = run.waiting
+
+    refused = _refused(lambda: run.with_answers(waiting, {"address": {"street": "Main"}, "zip": 1}))
+
+    assert [(f.type, f.ctx["question"]) for f in refused] == [
+        ("invalid_answer_to_question", "address"),
+        ("missing_answer", "note"),
+        ("unknown_question", "zip"),
+    ]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "fault", ["unknown_question", "missing_answer", "invalid_answer_to_question"]
+)
+def test_refusing_an_answer_takes_time_by_its_faults_not_by_their_square(fault: str):
+    """An outside caller sends the answer, and a small body can hold thousands of names. 3,000 took minutes."""
+    many = make_dataclass("Many", [(f"q{index}", int) for index in range(3_000)], frozen=True)
+
+    def ask_many(text: str) -> many:  # type: ignore[valid-type]
+        raise Ask("Which?")
+
+    definition = node("many", title="Many", description="For a test.", asks=True)(ask_many)
+    _, run = _once(definition, text="a")
+    (waiting,) = run.waiting
+    answer = {
+        "unknown_question": {f"q{index}": 1 for index in range(3_000)}
+        | {f"z{index}": 1 for index in range(3_000)},
+        "missing_answer": {},
+        "invalid_answer_to_question": {f"q{index}": "x" for index in range(3_000)},
+    }[fault]
+
+    began = time.monotonic()
+    refused = _refused(lambda: run.with_answers(waiting, answer))
+
+    assert [f.type for f in refused] == [fault] * 3_000
+    assert time.monotonic() - began < 10
 
 
 def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_queued_or_not():

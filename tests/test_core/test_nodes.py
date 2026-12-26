@@ -94,7 +94,7 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.errors import PydanticInvalidForJsonSchema
-from pydantic_core import core_schema
+from pydantic_core import PydanticCustomError, core_schema
 
 from tests.test_core.nodes import input_entry, registry_of
 
@@ -3380,6 +3380,33 @@ def test_choices_another_check_on_the_hint_moves_off_are_refused_at_any_depth(
         "not_a_choice",
     )
     assert problem.ctx.keys() == {"type", "reason", "errors"}
+
+
+def _says_not_a_choice(text: str) -> str:
+    raise PydanticCustomError("not_a_choice", "no text will do")
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[list[Annotated[str, Param(choices=["a"])]], Param(choices=[["b"]])],
+        Annotated[dict[str, Annotated[int, Param(choices=[1])]], Param(choices=[{"a": 2}])],
+        Annotated[str, AfterValidator(_says_not_a_choice), Param(choices=["a"])],
+    ],
+    ids=["an-items-choices", "a-dict-values-choices", "a-hosts-own-not-a-choice"],
+)
+def test_choices_refused_where_no_check_changes_them_are_choices_invalid(hint: Any) -> None:
+    """A choice is refused as ``not_a_choice`` here too, but it isn't changed: the fix is another choice."""
+
+    def takes(x: Any) -> int:
+        return 1
+
+    takes.__annotations__["x"] = hint
+    with pytest.raises(NodeDeclarationError) as raised:
+        declared(takes)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == ("choices_invalid", "not_a_choice")
 
 
 def test_choices_inside_a_type_that_its_checks_keep_are_taken() -> None:
