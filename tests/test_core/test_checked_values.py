@@ -2037,6 +2037,24 @@ def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is
     )
 
 
+@pytest.mark.parametrize(
+    "returned",
+    [_lists_inside_one_another(230), _lists_inside_one_another(1_100), _holding_itself()],
+    ids=["not-read-back", "not-written", "holds-itself"],
+)
+@pytest.mark.parametrize("write", [Run.outputs_to_json, Run.results_to_json])
+def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
+    run = _returning(returned, Any)
+
+    with pytest.raises(InvalidCallError) as refused:
+        write(run)
+
+    assert (run.status, [problem.type for problem in refused.value.problems]) == (
+        "complete",
+        ["run_unwritable"],
+    )
+
+
 def test_a_frame_given_for_a_table_keeps_only_its_columns_so_one_a_saved_run_cant_keep_is_dropped():
     frame = pl.DataFrame(
         {

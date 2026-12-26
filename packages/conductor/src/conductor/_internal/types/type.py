@@ -810,9 +810,14 @@ class Type:
         A float that isn't finite, like ``inf``, becomes its text.
 
         Raises:
-            PydanticSerializationError: The value can't be written as JSON.
+            PydanticSerializationError: The value can't be written as JSON, one nested too deep among them.
         """
-        return plain_json(self.serializer.to_python(value, mode="json", **WRITE_BY_NAME))
+        try:
+            data = self.serializer.to_python(value, mode="json", **WRITE_BY_NAME)
+        # pydantic's to_python raises a plain ValueError for a value nested too deep, or one that holds itself
+        except ValueError as error:
+            raise PydanticSerializationError(str(error)) from None
+        return plain_json(data)
 
     def fits(self, source: Type) -> dict[TypeVar, Any] | None:
         """Says whether an edge may pass a value of ``source`` to this type, and what that binds its type variables
