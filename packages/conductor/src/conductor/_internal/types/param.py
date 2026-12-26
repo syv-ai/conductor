@@ -69,7 +69,7 @@ from conductor._internal.problem import (
 from conductor._internal.widget import Widget
 
 from .choice import check_one_of, declared_choices, pick_texts
-from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members
+from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of_types
 from .host_type import NotBlank
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
@@ -407,7 +407,7 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
         params.append(dataclasses.replace(param, **dict.fromkeys(LIMITS)))
         on_member = (*kept, *param.limits)
         options.append(annotated(option, *on_member))
-    return union_of(options), merged_param(*params), ()
+    return union_of_types(options), merged_param(*params), ()
 
 
 def _limits_as_params(metadata: Iterable[Any]) -> Iterator[Any]:

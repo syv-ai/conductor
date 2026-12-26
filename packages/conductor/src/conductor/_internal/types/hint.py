@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import typing
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
 from ipaddress import (
     IPv4Address,
@@ -161,6 +161,25 @@ def revalidates_instances(cls: Any) -> bool:
     return _own_config(cls).get("revalidate_instances", "never") != "never"
 
 
+def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:
+    """Returns the refusal of a type with a part written as text that can't be read.
+
+    Python reads such a text as code, so it may raise anything: a ``NameError`` for a name that isn't defined, or a
+    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type.
+
+    Args:
+        type_name: The type, as the refusal names it.
+        error: What reading the text raised. Its own text may quote anything, so only its class is said.
+    """
+    if isinstance(error, NameError) and error.name:
+        reason = f"it names '{error.name}', which isn't defined there"
+    else:
+        reason = f"a part of it is written as text, and reading that raised {type(error).__name__}"
+    return NodeDeclarationError(
+        declaration_problems.type_not_supported(type=type_name, reason=reason)
+    )
+
+
 def field_hints(hint: Any) -> dict[str, Any]:
     """Returns the type hint of each field ``hint`` declares, by name. It is empty for a hint that declares none.
 
@@ -185,8 +204,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
     are left out, and a dataclass's ``field(init=False)``, which every value has, is kept.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that names nothing Python can
-            find.
+        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
+            read, such as one that names nothing.
     """
     origin, arguments = get_origin(hint) or hint, get_args(hint)
     if not declares_fields(origin):
@@ -195,12 +214,11 @@ def field_hints(hint: Any) -> dict[str, Any]:
     forget_built_hints()
     if issubclass(origin, BaseModel):
         # pydantic finds a field written as text when the model is first used, so it is asked to do that now, in
-        # the namespaces of the model's own module and of where it was defined, never this function's; it
-        # returns False when a name can't be found
-        if origin.model_rebuild(raise_errors=False, _parent_namespace_depth=0) is False:
-            raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=origin.__qualname__)
-            )
+        # the namespaces of the model's own module and of where it was defined, never this function's
+        try:
+            origin.model_rebuild(_parent_namespace_depth=0)
+        except (NameError, TypeError, AttributeError) as error:
+            raise unreadable_type(origin.__qualname__, error) from None
         # pydantic keeps a field's Annotated metadata apart from its type, and its discriminator apart from both,
         # so they are put back together
         fields = {}
@@ -214,10 +232,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
         return fields
     try:
         written = typing.get_type_hints(origin, include_extras=True)
-    except NameError:
-        raise NodeDeclarationError(
-            declaration_problems.type_not_supported(type=origin.__qualname__)
-        ) from None
+    except Exception as error:  # noqa: BLE001  a text is read as code, which may raise anything
+        raise unreadable_type(origin.__qualname__, error) from None
     bound = dict(zip(getattr(origin, "__parameters__", ()), arguments, strict=False))
     # a TypedDict says which of its keys must be there, but not for a qualifier written as text, which only the
     # resolved hint shows
@@ -275,8 +291,8 @@ def type_fields(hint: object) -> dict[str, object]:
     every value has it.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that names nothing Python can
-            find.
+        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
+            read, such as one that names nothing.
     """
     return {name: field for name, (field, _) in types_and_left_out(field_hints(hint)).items()}
 
@@ -297,7 +313,10 @@ def alias_value(alias: TypeAliasType) -> Any:
     Python builds it the first time it is asked for, so ``typing``'s caches are emptied first.
     """
     forget_built_hints()
-    return alias.__value__
+    try:
+        return alias.__value__
+    except Exception as error:  # noqa: BLE001  the alias's own code, first run here
+        raise unreadable_type(alias.__name__, error) from None
 
 
 @functools.cache
@@ -310,7 +329,10 @@ def aliased(alias: Any) -> Any:
         "_", (), {"__annotations__": {"value": alias_value(alias)}, "__module__": alias.__module__}
     )
     forget_built_hints()
-    return typing.get_type_hints(holder, include_extras=True)["value"]
+    try:
+        return typing.get_type_hints(holder, include_extras=True)["value"]
+    except Exception as error:  # noqa: BLE001  a text is read as code, which may raise anything
+        raise unreadable_type(alias.__name__, error) from None
 
 
 def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
@@ -331,11 +353,30 @@ def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
     return _with_each_part(hint, lambda part: substituted(part, bound))
 
 
+def union_of_types(members: Iterable[Any]) -> Any:
+    """Returns the union of ``members``, as ``union_of`` does, where one of them may be no type.
+
+    ``typing.Optional`` takes any value, such as a node, and Python joins only types.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported`` for such a member.
+    """
+    members = tuple(members)
+    try:
+        return union_of(members)
+    except TypeError:
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(
+                type=" | ".join(map(repr, members)), reason="a member of it is no type"
+            )
+        ) from None
+
+
 def _with_each_part(hint: Any, changed: Callable[[Any], Any]) -> Any:
     """Returns ``hint`` with ``changed`` called on each member of a union, or on each argument of a generic."""
     members = union_members(hint)
     if len(members) > 1:
-        return union_of(changed(member) for member in members)
+        return union_of_types(changed(member) for member in members)
     arguments = () if get_origin(hint) is Literal else getattr(hint, "__args__", ())
     return with_arguments(hint, tuple(map(changed, arguments))) if arguments else hint
 

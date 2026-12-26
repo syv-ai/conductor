@@ -2273,6 +2273,22 @@ class _NamesANode(TypedDict):
     count: "a_node"  # type: ignore[valid-type]
 
 
+class _AddsToANode(TypedDict):
+    count: "a_node | None"  # type: ignore[valid-type]
+
+
+class _NothingInAModule(TypedDict):
+    count: "typing.Nope"  # type: ignore[name-defined]
+
+
+class _ArgumentsOfAnInt(TypedDict):
+    count: "int[str]"  # type: ignore[type-arg]
+
+
+class _OptionalNode(TypedDict):
+    count: "typing.Optional[a_node]"  # type: ignore[valid-type]
+
+
 @host_type("unfinished", title="Unfinished")
 class _Unfinished(BaseModel, frozen=True):
     count: "NoSuchType"  # type: ignore[name-defined]  # noqa: F821
@@ -2280,10 +2296,24 @@ class _Unfinished(BaseModel, frozen=True):
 
 @pytest.mark.parametrize(
     "names_no_type",
-    [_NamesANode, Series[_NamesANode], list[_NamesNothing], _Unfinished, Series["NoSuchType"]],  # type: ignore[name-defined]  # noqa: F821
+    [
+        _NamesANode,
+        Series[_NamesANode],
+        _AddsToANode,
+        _NothingInAModule,
+        _ArgumentsOfAnInt,
+        _OptionalNode,
+        list[_NamesNothing],
+        _Unfinished,
+        Series["NoSuchType"],  # type: ignore[name-defined]  # noqa: F821
+    ],
     ids=[
         "a-node",
         "a-node-in-a-series",
+        "a-node-or-none",
+        "nothing-in-a-module",
+        "arguments-of-an-int",
+        "an-optional-node",
         "nothing-in-a-list",
         "nothing-in-a-model",
         "nothing-in-a-series",
@@ -2296,6 +2326,31 @@ def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(n
         "compute_hook_returned_invalid",
         "type_not_supported",
     )
+
+
+def test_a_type_that_names_what_isnt_defined_is_refused_naming_it():
+    """The type is a pydantic model already, so the refusal says which name is missing, not to use another type."""
+
+    def count(given: _Unfinished) -> int:
+        return 1
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        node("count", title="Count", description="For a test.")(count)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "type_not_supported"
+    assert "it names 'NoSuchType', which isn't defined there" in problem.msg
+
+
+def test_a_host_types_field_that_names_no_type_is_refused_where_the_class_is_declared():
+    @dataclass(frozen=True)
+    class Counted:
+        count: "a_node"  # type: ignore[valid-type]
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        host_type("counted", title="Counted")(Counted)
+
+    assert refused.value.problems[0].type == "type_not_supported"
 
 
 @pytest.mark.parametrize(

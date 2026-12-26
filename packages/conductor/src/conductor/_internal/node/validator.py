@@ -540,7 +540,10 @@ class EventValidator(Validator[Any, Any]):
             create_model("EmittedEvent", __base__=ConductorModel, event=(event_type, ...))
         except PydanticUserError as refused:
             raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=repr(event_type))
+                declaration_problems.type_not_supported(
+                    type=repr(event_type),
+                    reason="pydantic can't check it, or can't write it as JSON",
+                )
             ) from refused
 
     def __call__(self, event: Any) -> Any:
