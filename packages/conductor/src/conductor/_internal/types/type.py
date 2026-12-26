@@ -753,18 +753,18 @@ class Type:
         return any(_is_table(part) for part in parts_of(self.schema))
 
     @functools.cached_property
-    def has_a_check_before_a_table(self) -> bool:
-        """Whether a function of the host's is given a table inside the type before the table is read.
+    def runs_code_outside_its_tables(self) -> bool:
+        """Whether reading a value of the type from JSON gives some part of it to a Python function, but for a table's.
 
-        ``list[Annotated[Table, pydantic.BeforeValidator(f)]]`` gives ``f`` what stands for the table in the value's
-        JSON. A check that runs after the table is read gets the table, and doesn't count.
+        A validator does, whether it runs before, after or beside a table, a host's or one of pydantic's, and so does
+        any other hook ``_reads_by_a_function`` names. With a ``Param(choices=...)`` inside, a function that writes a
+        value does too, since a value is written to find its choice.
         """
-        _, definitions = under_definitions(self.schema)
+        parts = [part for part in parts_of(self.schema, _read_from_json) if not _is_table(part)]
+        has_choices = any(CHOICES in part.get("metadata", {}) for part in parts)
         return any(
-            _is_table(inside)
-            for part in parts_of(self.schema, _read_from_json)
-            for later in _read_after_a_check(part)
-            for inside in parts_of(with_definitions(later, definitions), _read_from_json)
+            _reads_by_a_function(part) or (has_choices and _writes_by_a_function(part))
+            for part in parts
         )
 
     @functools.cached_property
@@ -1295,21 +1295,41 @@ def _read_from_json(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     return (one for one, _ in schemas_in(part))
 
 
-def _read_after_a_check(part: Mapping[str, Any]) -> Iterable[Any]:
-    """Returns the schemas directly inside one part of a core schema that read a value only once a function of the
-    host's has been given it: a before or wrap validator, a model's own ``__init__``, a function that picks a union's
-    member, or an earlier step of a pipeline."""
+def _reads_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it reads, or a value inside it, to a Python function.
+
+    It is a validator of any kind, a class's own ``__init__``, ``__new__``, ``__post_init__`` or ``_missing_``, a
+    function that picks a union's member, or one that makes a default from the fields before it. The check of a
+    ``Param``'s choices is conductor's own, which hands the value on as it is, and doesn't count.
+    """
     match part:
-        case {"type": "function-before" | "function-wrap", "schema": schema}:
-            return (schema,)
-        case {"type": "model", "custom_init": True, "schema": schema}:
-            return (schema,)
-        case {"type": "tagged-union", "discriminator": pick, "choices": choices} if callable(pick):
-            return tuple(choices.values())
-        case {"type": "chain", "steps": [_, *later]}:
-            return tuple(later)
+        case (
+            {"custom_init": True}
+            | {"post_init": str() | True}
+            | {"default_factory_takes_data": True}
+        ):
+            return True
+        case {"function": _}:
+            return CHOICES not in part.get("metadata", {})
+        case {"type": "tagged-union", "discriminator": discriminator}:
+            return callable(discriminator)
+        case {"type": "enum", "cls": cls}:
+            # pydantic calls it for a value that is no member's
+            return any("_missing_" in vars(base) for base in cls.__mro__ if base is not Enum)
+        case {"type": "named-tuple", "cls": cls}:
+            # a NamedTuple can't have a __new__ of its own, and a class made from one can
+            return tuple not in cls.__bases__
         case _:
-            return ()
+            return False
+
+
+def _writes_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it writes to a Python function."""
+    return (
+        "function" in part.get("serialization", {})
+        or "serialization_exclude_if" in part
+        or bool(part.get("computed_fields"))
+    )
 
 
 def _walked_by_takes_any(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:

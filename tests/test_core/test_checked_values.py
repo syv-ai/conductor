@@ -15,9 +15,11 @@ import asyncio
 import datetime
 import json
 import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from threading import Event
-from typing import Annotated, Any, Literal, TypeAliasType, TypedDict, TypeVar
+from typing import Annotated, Any, Literal, NamedTuple, TypeAliasType, TypedDict, TypeVar
 
 import polars as pl
 import pytest
@@ -50,12 +52,17 @@ from pydantic import (
     Discriminator,
     Field,
     JsonValue,
+    OnErrorOmit,
+    PlainSerializer,
+    PlainValidator,
+    RootModel,
     Tag,
     ValidationError,
     WrapValidator,
     field_validator,
     model_validator,
 )
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.experimental.pipeline import validate_as
 from pydantic_core import PydanticCustomError, core_schema
 
@@ -2725,95 +2732,244 @@ class TableField(TypedDict):
     table: Table
 
 
-#: What the checks below were given.
+@host_type("items_box", title="Items box")
+class ItemsBox(RootModel[list[Table]], frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+
+    def __iter__(self) -> Any:
+        return iter(self.root)
+
+
+@host_type("finished_box", title="Finished box")
+@dataclass(frozen=True)
+class FinishedBox:
+    table: Table
+    other: Any = None
+
+    def __post_init__(self) -> None:
+        _CHECKED.append(self.other)
+
+
+@host_type("pydantic_finished_box", title="Finished box")
+@pydantic_dataclass(frozen=True, config=ConfigDict(**JSON_CONFIG))
+class PydanticFinishedBox:
+    table: Table
+
+    def __post_init__(self) -> None:
+        _CHECKED.append(self.table)
+
+
+@host_type("derived_box", title="Derived box")
+class DerivedBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    other: Any = None
+    seen: str = Field(default_factory=lambda fields: _check(fields, str))
+    table: Table
+
+
+@host_type("grade_or_low", title="Grade")
+class Grade(Enum):
+    LOW = "low"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "Grade":
+        return _check(value, lambda _: cls.LOW)
+
+
+class PairFields(NamedTuple):
+    table: Table
+    other: Any
+
+
+@host_type("own_new", title="Own new")
+class OwnNew(PairFields):
+    def __new__(cls, table: Any, other: Any) -> "OwnNew":
+        _CHECKED.append(other)
+        return super().__new__(cls, table, other)
+
+
+class Sized(TypedDict):
+    size: int
+
+
+#: What the functions below were given.
 _CHECKED: list[Any] = []
 
 
-def _check_first(value: Any, read: Any = None) -> Any:
+def _check(value: Any, read: Callable[[Any], Any] = lambda value: value) -> Any:
     _CHECKED.append(value)
-    return value if read is None else read(value)
-
-
-def _pick(value: Any) -> str:
-    _CHECKED.append(value)
-    return "table"
+    return read(value)
 
 
 _ROWS = [{"a": 1}]
-_CHECKED_BEFORE = {
-    "before": (list[Annotated[Table, BeforeValidator(_check_first)]], lambda t: [t]),
+_FRAME = pl.DataFrame(_ROWS)
+_AS_TEXT = lambda value: _check(value, str)  # noqa: E731
+
+#: Types that run a function outside their tables, each with a value that has a frame in it.
+_WITH_A_FUNCTION = {
+    "before": (list[Annotated[Table, BeforeValidator(_check)]], [_FRAME]),
     "wrap": (
-        list[Annotated[Table, WrapValidator(lambda v, h: _check_first(v, h))]],
-        lambda t: [t],
+        list[Annotated[Table, WrapValidator(lambda value, read: _check(value, read))]],
+        [_FRAME],
     ),
-    "series": (Series[Annotated[Table, BeforeValidator(_check_first)]], lambda t: [t]),
-    "around-a-list": (
-        Annotated[list[Table], BeforeValidator(_check_first)],
-        lambda t: [t],
-    ),
+    "after": (Annotated[list[Table], AfterValidator(_check)], [_FRAME]),
+    "series": (Series[Annotated[Table, BeforeValidator(_check)]], [_FRAME]),
     "around-a-tree": (
-        Annotated[BranchBox, BeforeValidator(_check_first)],
-        lambda t: {"inside": [{"table": t}]},
+        Annotated[BranchBox, BeforeValidator(_check)],
+        {"inside": [{"table": _FRAME}]},
     ),
-    "model": (CheckedBox, lambda t: {"table": t}),
-    "own-init": (BuiltBox, lambda t: {"table": t}),
+    "model": (CheckedBox, {"table": _FRAME}),
+    "own-init": (BuiltBox, {"table": _FRAME}),
+    "post-init": (FinishedBox, {"table": _FRAME, "other": _FRAME}),
+    "default-from-fields": (DerivedBox, {"table": _FRAME, "other": _FRAME}),
+    "own-new": (OwnNew, (_FRAME, _FRAME)),
+    "missing-enum-member": (tuple[Grade, Table], (_FRAME, _FRAME)),
     "picks-a-member": (
         Annotated[
             Annotated[TableField, Tag("table")] | Annotated[int, Tag("int")],
-            Discriminator(_pick),
+            Discriminator(lambda value: _check(value, lambda _: "table")),
         ],
-        lambda t: {"table": t},
+        {"table": _FRAME},
     ),
     "pipeline": (
-        list[Annotated[Table, validate_as(Any).transform(_check_first).validate_as(Table)]],
-        lambda t: [t],
+        list[Annotated[Table, validate_as(Any).transform(_check).validate_as(Table)]],
+        [_FRAME],
     ),
+    "other-member": (list[Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]], [_FRAME]),
+    "other-member-plain": (list[Table[Sized] | Annotated[str, PlainValidator(_AS_TEXT)]], [_FRAME]),
+    "other-member-of-series": (
+        Series[Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]],
+        [_FRAME],
+    ),
+    "other-member-of-dict": (
+        dict[str, Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]],
+        {"x": _FRAME},
+    ),
+    "beside-the-list": (
+        list[Table[Sized]] | Annotated[str, BeforeValidator(_AS_TEXT)],
+        [_FRAME],
+    ),
+    "beside-before": (tuple[Annotated[Any, BeforeValidator(_check)], Table], (_FRAME, _FRAME)),
+    "written-for-its-choices": (
+        tuple[Annotated[str, PlainSerializer(_check), Param(choices=["a"])], Table],
+        ("a", _FRAME),
+    ),
+    "beside-after": (tuple[Annotated[Any, AfterValidator(_check)], Table], (_FRAME, _FRAME)),
 }
 
 
 @pytest.mark.parametrize(
-    ("input_type", "around"), _CHECKED_BEFORE.values(), ids=_CHECKED_BEFORE.keys()
+    ("input_type", "given"), _WITH_A_FUNCTION.values(), ids=_WITH_A_FUNCTION.keys()
 )
-def test_a_frame_inside_a_value_is_refused_where_a_check_runs_before_its_table(
-    input_type: Any, around: Any
+def test_a_type_that_runs_a_function_outside_its_tables_takes_no_frame_inside_a_value(
+    input_type: Any, given: Any
 ):
-    """The check would be given what stands for the frame in JSON, and could pass a frame it refuses."""
+    """The function would be given what stands for the frame in the value's JSON."""
+    graph = _asking(input_type)
+    waiting = (run := graph.run({"text": "x"})).waiting[0]
     _CHECKED.clear()
-    with pytest.raises(InvalidCallError) as refused:
-        _given(around(pl.DataFrame(_ROWS)), input_type)
-    assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == ["no_json_form"]
-    # a check is only ever given a frame itself, as one the refusal's advice is worked out with
-    assert all(isinstance(value, pl.DataFrame) for value in _CHECKED)
+    for refuse in (
+        lambda: _given(given, input_type),
+        lambda: run.with_answers(waiting, given),
+        lambda: graph.answers_as_json({waiting.id: given}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        errors = refused.value.problems[0].ctx["errors"]
+        assert [error["type"] for error in errors] == ["no_json_form"]
+    # a refusal's advice may be worked out by checking a frame alone, which is given as it is
+    assert all(isinstance(value, pl.DataFrame | str) for value in _CHECKED)
 
-    _CHECKED.clear()
-    _given(around(_ROWS), input_type)
-    assert _CHECKED
+
+def _asking(output_type: Any) -> Graph[None]:
+    """A graph of one node that asks for its output, of ``output_type``."""
+
+    def ask(text: str) -> output_type:  # type: ignore[valid-type]
+        raise Ask("Which?")
+
+    definition = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    return Graph.compile(make_graph(definition), registry_of(definition))
+
+
+@pytest.mark.parametrize(
+    ("input_type", "given"),
+    [
+        (list[Table[Sized] | Any], [_FRAME]),
+        (list[OnErrorOmit[Table[Sized]]], [_FRAME]),
+        (list[OnErrorOmit[Table[Sized]]], [pl.DataFrame({"size": [1]}), _FRAME]),
+        (TableField, {"table": _FRAME, "left_out": _FRAME}),
+    ],
+    ids=["any-takes-it", "left-out", "one-left-out", "extra-key"],
+)
+def test_a_frame_that_is_not_in_the_value_as_a_table_refuses_the_value(input_type: Any, given: Any):
+    graph = _asking(input_type)
+    waiting = graph.run({"text": "x"}).waiting[0]
+    for refuse in (
+        lambda: _given(given, input_type),
+        lambda: graph.answers_as_json({waiting.id: given}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        errors = refused.value.problems[0].ctx["errors"]
+        assert [error["type"] for error in errors] == ["no_json_form"]
+
+
+class _OrAnyObject:
+    """Reads an object with the type it is on and a ``size``, or else any object, with none of its fields."""
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+        exact = core_schema.typed_dict_schema(
+            {
+                "table": core_schema.typed_dict_field(handler(source)),
+                "size": core_schema.typed_dict_field(core_schema.int_schema(), required=True),
+            }
+        )
+        loose = core_schema.typed_dict_schema({}, extra_behavior="ignore")
+        return core_schema.union_schema([exact, loose], mode="left_to_right")
+
+
+def test_a_frame_a_table_read_in_a_member_of_a_union_that_lost_refuses_the_value():
+    with pytest.raises(InvalidCallError) as refused:
+        _given([{"table": _FRAME}], list[Annotated[Table, _OrAnyObject()]])
+    assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
 
 
 @pytest.mark.parametrize(
     ("input_type", "around"),
     [
-        (Annotated[list[Table], AfterValidator(_check_first)], lambda t: [t]),
-        (list[Annotated[Table, AfterValidator(_check_first)]], lambda t: [t]),
-        (
-            tuple[Annotated[int, BeforeValidator(_check_first)], Table],
-            lambda t: (1, t),
-        ),
+        (Sequence[Table], lambda t: [t]),
+        (Mapping[str, Table], lambda t: {"x": t}),
+        (tuple[Annotated[int, Param(choices=[1])], Table | None], lambda t: (1, t)),
         (BranchBox, lambda t: {"inside": [{"table": t}]}),
+        (ItemsBox, lambda t: [t]),
     ],
-    ids=["after-a-list", "after-a-table", "before-another-value", "tree"],
+    ids=["sequence", "mapping", "tuple", "tree", "root-model-of-items"],
 )
-def test_a_frame_inside_a_value_is_taken_where_no_check_runs_before_its_table(
+def test_a_frame_inside_a_value_is_taken_where_the_type_runs_no_function_outside_its_tables(
     input_type: Any, around: Any
 ):
-    _given(around(pl.DataFrame(_ROWS)), input_type)
+    assert "i64" in repr(_given(around(_FRAME), input_type))
 
 
-def test_a_run_given_rows_under_a_check_before_their_table_runs_again_only_with_the_rows_given_anew():
-    """The run holds the table as a frame, which such a check can't be given inside a value."""
+@pytest.mark.parametrize("input_type", [CheckedBox, BuiltBox, PydanticFinishedBox])
+def test_a_run_given_a_pydantic_model_or_dataclass_with_a_function_of_its_own_runs_again(
+    input_type: Any,
+):
+    """The run holds the object itself, and conductor writes it, its table too, by its own class."""
+
+    @node("height", title="Height", description="For a test.")
+    def height(box: input_type) -> int:  # type: ignore[valid-type]
+        return box.table.height
+
+    run = Graph.compile(make_graph(height), registry_of(height)).run({"box": {"table": _ROWS}})
+    assert run.again(forget=["height"]).outputs == {"result": 1}
+
+
+def test_a_run_given_rows_under_a_function_outside_their_table_runs_again_only_with_the_rows_given_anew():
+    """The run holds the table as a frame, which the type takes no more inside a value."""
 
     @node("heights", title="Heights", description="For a test.")
-    def heights(tables: list[Annotated[Table, BeforeValidator(_check_first)]]) -> int:
+    def heights(tables: list[Annotated[Table, BeforeValidator(_check)]]) -> int:
         return sum(each.height for each in tables)
 
     run = Graph.compile(make_graph(heights), registry_of(heights)).run({"tables": [_ROWS]})
@@ -2824,33 +2980,21 @@ def test_a_run_given_rows_under_a_check_before_their_table_runs_again_only_with_
     assert run.again({"tables": [_ROWS]}).outputs == {"result": 1}
 
 
-def _raises_its_own(value: Any) -> Any:
-    raise TypeError("Not this one.")
-
-
 @pytest.mark.parametrize(
     ("input_type", "around", "code"),
     [
         (Annotated[list[Table], Param(max_length=1)], lambda t: [t, t, t], "too_long"),
         (list[Table], lambda t: {"table": t}, "list_type"),
-        (
-            tuple[Annotated[int, AfterValidator(_raises_its_own)], Table],
-            lambda t: (1, t),
-            "value_error",
-        ),
-        (
-            tuple[Annotated[list[Any], AfterValidator(lambda v: [int(str(v))])], Table],
-            lambda t: ([t], t),
-            "no_json_form",
-        ),
+        (tuple[int, Table], lambda t: ("x", t), "int_type"),
+        (tuple[int, Table], lambda t: (t, t), "no_json_form"),
     ],
-    ids=["too-long", "no-list", "check-raised", "a-frame-it-has-no-table-for"],
+    ids=["too-long", "no-list", "beside-it", "in-place-of-a-number"],
 )
 def test_a_value_refused_before_its_table_is_read_says_what_was_wrong(
     input_type: Any, around: Any, code: str
 ):
     with pytest.raises(InvalidCallError) as refused:
-        _given(around(pl.DataFrame(_ROWS)), input_type)
+        _given(around(_FRAME), input_type)
 
     assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == [code]
 

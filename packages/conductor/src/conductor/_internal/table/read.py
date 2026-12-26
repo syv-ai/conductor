@@ -968,8 +968,7 @@ def _table_schemas(
         # a frame given alone is held to it by its reader, which sees no frame inside a value
         if (refused := not_finite(read[0])) is not None:
             raise refused
-        frames.read_by(value, Type(source))
-        return read
+        return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum

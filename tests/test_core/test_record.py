@@ -2355,7 +2355,7 @@ def test_a_table_as_a_constant_is_refused_at_the_call_and_the_reason_says_to_wri
     assert (problem.type, problem.loc) == ("invalid_value", ("count", "rows"))
     assert problem.ctx["reason"] == (
         "a frame is read as it is only where a run is given it for a table, or a union with one, and inside another"
-        " value only if no validator runs before the table is read; anywhere else, such as a constant or a choice,"
+        " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
         " give its rows as a list with one object per row"
     )
     assert [error["type"] for error in problem.ctx["errors"]] == ["no_json_form"]
