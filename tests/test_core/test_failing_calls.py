@@ -9,14 +9,15 @@ import time
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from contextlib import suppress
+from threading import TIMEOUT_MAX, Lock, Thread, Timer
 from threading import Event as ThreadEvent
-from threading import Lock, Thread, Timer
 from typing import Any
 
 import pytest
 from conductor import (
     ExternalError,
     Graph,
+    NodeError,
     NodeRegistry,
     Policy,
     ProblemCatalogue,
@@ -128,6 +129,34 @@ def test_what_a_given_up_attempt_returns_is_used_if_its_retry_has_not_begun():
     assert (run.status, run.outputs, len(attempts)) == ("complete", {"result": "late"}, 1)
 
 
+def test_a_retry_that_a_late_return_made_needless_is_never_made():
+    """The retry would fall due while another node still runs, so it would be made if it were only forgotten."""
+    attempts: list[str] = []
+    registry = _registry()
+
+    @registry.node(
+        "slow",
+        title="Slow",
+        description="For a test.",
+        policy=Policy(attempt_timeout=0.1, retries=1, retry_delay=0.3),
+    )
+    def slow(text: str) -> str:
+        attempts.append(text)
+        time.sleep(0.2)
+        return "late"
+
+    @registry.node("other", title="Other", description="For a test.", policy=Policy(concurrency=2))
+    def other(word: str) -> str:
+        time.sleep(0.8)
+        return word
+
+    outputs = {"text": "slow.result", "word": "other.result"}
+    graph = Graph.compile(make_graph(slow, other, edges=[], outputs=outputs), registry)
+    run = graph.run({"text": "a", "word": "b"})
+
+    assert (run.outputs, attempts) == ({"text": "late", "word": "b"}, ["a"])
+
+
 def test_a_given_up_attempt_that_raises_changes_nothing_and_its_retry_is_made():
     attempts: list[str] = []
 
@@ -184,10 +213,12 @@ def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_
 
 def test_with_concurrency_one_no_two_attempts_run_at_once_and_a_late_return_is_used():
     running, most, lock = 0, 0, Lock()
+    calls: list[str] = []
 
     def a_little_late(text: str) -> str:
         nonlocal running, most
         with lock:
+            calls.append(text)
             running += 1
             most = max(most, running)
         time.sleep(0.3)
@@ -199,6 +230,7 @@ def test_with_concurrency_one_no_two_attempts_run_at_once_and_a_late_return_is_u
     run = _graph(a_little_late, policy, per_item=True).run({"letters": "abc"})
 
     assert (run.status, run.outputs, most) == ("complete", {"result": ["A", "B", "C"]}, 1)
+    assert calls == ["a", "b", "c"]
 
 
 @pytest.mark.parametrize("retries", [0, 3])
@@ -291,6 +323,27 @@ def test_a_run_ends_though_the_run_whose_attempt_holds_the_place_died_or_is_busy
 
     assert (run.status, run.cause and run.cause.type) == ("failed", "timeout")
     assert waited < BOUND / 2
+
+
+def test_a_call_waits_its_own_attempt_timeout_however_long_the_places_have_been_held(
+    release: ThreadEvent,
+):
+    """The place has been held for four times ``attempt_timeout`` when the second run asks for it."""
+    calls: list[str] = []
+
+    def hangs(text: str) -> str:
+        calls.append(text)
+        release.wait(BOUND)
+        return text
+
+    graph = _graph(hangs, Policy(concurrency=1, attempt_timeout=0.3))
+    assert graph.run({"text": "a"}).status == "failed"
+    time.sleep(0.9)
+    asked = time.monotonic()
+    run = graph.run({"text": "b"})
+
+    assert (run.status, calls) == ("failed", ["a"])
+    assert 0.3 <= time.monotonic() - asked < BOUND / 2
 
 
 def test_a_wait_goes_on_once_a_given_up_attempt_returns(release: ThreadEvent):
@@ -402,14 +455,26 @@ def test_a_retry_after_that_is_no_number_of_seconds_is_refused_where_the_error_i
 
 
 def test_a_retry_after_too_long_for_a_thread_to_wait_is_cut_to_what_it_can():
-    cancel = ThreadEvent()
+    """The run waits for the retry with nothing that could stop it, until another node fails and ends it."""
+    registry = _registry()
 
+    @registry.node("busy", title="Busy", description="For a test.", policy=Policy(retries=1))
     def busy(text: str) -> str:
-        cancel.set()
         raise ExternalError("Too many requests.", retry_after=1e300)
 
-    run = _graph(busy, Policy(retries=1)).run({"text": "a"}, cancel=cancel, timeout=BOUND)
-    assert run.status == "cancelled"
+    @registry.node("ends", title="Ends", description="For a test.", policy=Policy(concurrency=2))
+    def ends(word: str) -> str:
+        time.sleep(0.3)
+        raise NodeError("Over.", code="over")
+
+    outputs = {"text": "busy.result", "word": "ends.result"}
+    graph = Graph.compile(make_graph(busy, ends, edges=[], outputs=outputs), registry)
+    inputs = {"text": "a", "word": "b"}
+
+    ended = graph.run(inputs)
+    assert (ended.status, ended.cause and ended.cause.type) == ("failed", "over")
+    (retry,) = [event for event in _stream(graph.with_inputs(inputs)) if event.type == "node_retry"]
+    assert retry.delay == TIMEOUT_MAX
 
 
 def test_a_problem_a_package_declares_can_say_how_long_to_wait():
