@@ -29,14 +29,14 @@ import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Generic, Protocol
 
 from pydantic import MISSING, JsonValue
 
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
-from conductor._internal.context import ContextValidator
-from conductor._internal.node import EventValidator, NodeDefinition
+from conductor._internal.context import C, ContextValidator
+from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
 from conductor._internal.record import PORT_LABELS, ConstantEntry, GraphRecord, RecordValidator
@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Run, RunBlueprint, SavedRun
+    from conductor._internal.run import Run, RunBlueprint, RunCodec
 
 
 class Definitions[C](Protocol):
@@ -87,7 +87,7 @@ class Definitions[C](Protocol):
 
 
 @dataclass(frozen=True, eq=False)
-class Graph[C]:
+class Graph(Generic[C]):
     """A graph record that has been checked against a registry's nodes and can start runs.
 
     Make one with ``Graph.compile(record, registry)``. Compiling never fails on a wrong graph. Whatever is wrong
@@ -490,7 +490,7 @@ class Graph[C]:
         including those inside subgraphs.
         """
         contexts = {
-            path: node.compiled_node.definition.context
+            path: context_parameter(node.compiled_node.definition)
             for path, node in self._blueprint.function_nodes.items()
         }
         return ContextValidator(
@@ -515,8 +515,8 @@ class Graph[C]:
         return RunBlueprint.of(self)
 
     @functools.cached_property
-    def _codec(self) -> type[SavedRun]:
-        """The model that converts this graph's runs to and from JSON.
+    def _codec(self) -> RunCodec:
+        """What converts this graph's runs to and from JSON.
 
         Built the first time a run is saved or loaded, and kept.
         """

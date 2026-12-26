@@ -1030,7 +1030,8 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
 
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():
-    assert text.split.title == "Split text" and text.split.inputs["separator"].default == "\n"
+    assert text.split.title == "Split text"
+    assert {port.name: port.default for port in text.split.describe().inputs}["separator"] == "\n"
     assert (
         text.split("a\nb") == ["a", "b"]
         and text.split("a,b", separator=",") == ["a", "b"]

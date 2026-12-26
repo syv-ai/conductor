@@ -161,11 +161,9 @@ class FunctionDefinition[**P, R](_Version):
 
     Attributes:
         function: The function each call runs.
-        inputs: Each input by name, as the signature declares it. The ``Context`` parameter isn't an input, it is
-            ``context``. An input a hook adds isn't here either. It exists only on the node in a compiled graph.
-            Each value is conductor's own and not public: a host reads ``describe().inputs`` and ``registry.types``.
         outputs: Each output by name: ``result`` for one value, or one per field of a returned dataclass
-            with no ``@host_type``. Each value is conductor's own, as in ``inputs``.
+            with no ``@host_type``. Each value is conductor's own and not public: a host reads ``describe().outputs``
+            and ``registry.types``.
         return_shape: How the function returns its outputs: the dataclass of outputs it declares, ``"mapping"`` when
             its ``compute_outputs`` hook gives them, ``"nothing"`` for ``-> None``, and ``"value"`` for one value,
             the output ``result`` (a dataclass declared with ``@host_type`` is one value).
@@ -179,15 +177,14 @@ class FunctionDefinition[**P, R](_Version):
             when a graph is compiled, or ``None``. Like ``compute_added_inputs``, it holds the hook as conductor read
             it, and the function given to ``@node`` is its ``.function``. The node's function returns the outputs
             as a mapping.
-        context: The first parameter, when it is ``Context[X]``. Each call gets the run's context there, first by
-            position. ``None`` for a node that takes no context.
         asks: Whether the function may raise ``Ask`` to wait for a person, as ``@node(asks=True)`` says. The answer
             then becomes its outputs. Without it, ``@node`` or the run refuses the ``Ask``
             (``python -m conductor.about asking-a-person``).
     """
 
     function: NodeFunction[P, R]
-    inputs: Mapping[str, Port]
+    #: Each input by name, as the signature declares it (``input_ports``).
+    _inputs: Mapping[str, Port]
     outputs: Mapping[str, Port]
     return_shape: ReturnShape
     #: The function's code as text (``code_text``).
@@ -195,7 +192,8 @@ class FunctionDefinition[**P, R](_Version):
     policy: Policy = Policy()
     compute_added_inputs: Hook | None = None
     compute_outputs: Hook | None = None
-    context: ContextParameter | None = None
+    #: The first parameter, when it is ``Context[X]`` (``context_parameter``).
+    _context: ContextParameter | None = None
     asks: bool = False
     #: How many calls of the node are running (``shared_running_calls``). ``@node`` makes it, and every copy a
     #: registry makes of the definition shares it.
@@ -209,7 +207,7 @@ class FunctionDefinition[**P, R](_Version):
         """Describes the node for an editor's palette."""
         return description_of(
             self,
-            inputs=[port.description for port in self.inputs.values()],
+            inputs=[port.description for port in self._inputs.values()],
             outputs=[port.description for port in self.outputs.values()],
             takes_added_inputs=self.compute_added_inputs is not None,
             computes_outputs=self.compute_outputs is not None,
@@ -260,7 +258,7 @@ def input_names(definition: NodeDefinition) -> tuple[str, ...]:
     """
     match definition:
         case FunctionDefinition():
-            return tuple(definition.inputs)
+            return tuple(definition._inputs)
         case SubgraphDefinition():
             return tuple(sorted(definition.graph.inputs_offered))
 
@@ -274,7 +272,7 @@ def required_inputs(definition: NodeDefinition) -> tuple[str, ...]:
         case FunctionDefinition():
             return tuple(
                 name
-                for name, port in definition.inputs.items()
+                for name, port in definition._inputs.items()
                 if port.default is REQUIRED and not port.param.constant_only
             )
         case SubgraphDefinition():
@@ -290,7 +288,7 @@ def required_constants(definition: NodeDefinition) -> tuple[str, ...]:
     """
     match definition:
         case FunctionDefinition():
-            return tuple(name for name, port in definition.inputs.items() if port.needs_a_constant)
+            return tuple(name for name, port in definition._inputs.items() if port.needs_a_constant)
         case SubgraphDefinition():
             return ()
 
@@ -302,7 +300,7 @@ def input_default(definition: NodeDefinition, name: str) -> JsonValue | MISSING:
     """
     match definition:
         case FunctionDefinition():
-            port = definition.inputs.get(name)
+            port = definition._inputs.get(name)
             return MISSING if port is None else port.default_json
         case SubgraphDefinition():
             declared = definition.graph.inputs.get(name)
@@ -320,6 +318,23 @@ def output_names(definition: NodeDefinition) -> tuple[str, ...]:
             return tuple(definition.outputs)
         case SubgraphDefinition():
             return tuple(sorted(definition.graph.outputs_offered))
+
+
+def input_ports(definition: FunctionDefinition[..., object]) -> Mapping[str, Port]:
+    """Returns the inputs of a node's function by name, in the order its signature declares them.
+
+    The ``Context`` parameter isn't an input, it is the ``context_parameter``. An input a hook adds isn't here either:
+    it exists only on the node in a compiled graph.
+    """
+    return definition._inputs
+
+
+def context_parameter(definition: FunctionDefinition[..., object]) -> ContextParameter | None:
+    """Returns the first parameter of a node's function, when it is ``Context[X]``, or ``None``.
+
+    Each call gets the run's context there, first by position.
+    """
+    return definition._context
 
 
 def code_text(definition: FunctionDefinition[..., object]) -> str:
@@ -450,7 +465,7 @@ def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
                 definition,
                 title=title,
                 description=description,
-                inputs=_retitled_ports(definition.inputs, titles.get("inputs", {})),
+                _inputs=_retitled_ports(definition._inputs, titles.get("inputs", {})),
                 outputs=_retitled_ports(definition.outputs, titles.get("outputs", {})),
                 replaces=replaces,
             )
