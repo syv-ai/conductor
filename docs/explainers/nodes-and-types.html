@@ -1078,7 +1078,7 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>
-      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on threads. Any other is called on the scheduler's own thread, retries included.</p>
+      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume()</code>, and a helper thread in <code>stream()</code>.</p>
       <pre data-lang="py">p = Policy(concurrency=4, retries=2)
 print(p.concurrency, p.retries, p.attempt_timeout)
 for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2}):

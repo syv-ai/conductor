@@ -1,7 +1,7 @@
 """The events ``run.stream()`` sends about each node, and the order they come in.
 
-Each test streams a small graph and checks the events about its nodes. Nodes called on the stream's own thread
-are called in a fixed order, so their events come in a fixed order too.
+Each test streams a small graph and checks the events about its nodes. Nodes called one item at a time are called in
+a fixed order, so the events of quick ones come in a fixed order too.
 
 Some tests need one call to keep running while the others finish. That call runs on a thread of its own, and it
 waits until the test lets it return.
@@ -358,4 +358,36 @@ def test_a_retry_and_a_failure_name_the_node_and_their_cause_names_the_call():
         "node_retry fetch attempt=1 retries=2 delay=0.01 cause=external_failed@fetch/1",
         "node_retry fetch attempt=2 retries=2 delay=0.02 cause=external_failed@fetch/1",
         "node_failed fetch cause=external_failed@fetch/1",
+    ]
+
+
+def test_a_node_completes_while_the_calls_after_it_run_though_more_are_ready():
+    """Each call of ``slow`` waits until the host has the ``node_complete`` of ``lines``, for the first of three items."""
+    told = ThreadEvent()
+
+    @node("slow", title="Slow", description="For a test.")
+    def slow(line: str) -> bool:
+        return told.wait(5)
+
+    graph = Graph.compile(make_graph(lines, slow), registry_of(lines, slow))
+
+    async def go() -> list[Event]:
+        events: list[Event] = []
+        async for event in graph.with_inputs({"text": "a\nb\nc"}).stream():
+            if event.type == "node_complete" and event.loc == ("lines",):
+                told.set()
+            events.append(event)
+        return events
+
+    events = asyncio.run(go())
+    assert events[-1].run.outputs == {"result": [True, True, True]}
+    assert [
+        (event.type, event.loc)
+        for event in events
+        if event.type == "node_start" or event.type == "node_complete"
+    ] == [
+        ("node_start", ("lines",)),
+        ("node_start", ("slow",)),
+        ("node_complete", ("lines",)),
+        ("node_complete", ("slow",)),
     ]
