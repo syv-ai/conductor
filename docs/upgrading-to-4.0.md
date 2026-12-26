@@ -214,6 +214,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `run_not_resumable`, of a resume with a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
 | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
 | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
+| `input_given_two_ways` | the same | new `node_id`, and `input` is the input's name alone, `text`, where it was `upper.text` |
 | `table_cell_not_kept`, from `@node` | the same | new `errors`, which says why by a code |
 | `param_limit_value_invalid`, from `@node` | the same | new `errors`, with `limit_value_invalid` |
 | any code with `table_cell_not_kept` in `ctx.errors` | the same | that error's `type` says why a table doesn't keep the column, such as `cell_changed`, `cell_keys_differ` or `cell_nested_too_deep`, and its `ctx` has no `reason`. `python -m conductor.about types` lists the codes |
