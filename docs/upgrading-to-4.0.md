@@ -27,9 +27,10 @@ The most likely change comes first. The last column is a pattern to search your 
 | `GraphRecord(outputs={"result": Source("join", "result")})` | `GraphRecord(outputs={"result": GraphOutputRecord(node="join", output="result")})` | `Source(` |
 | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: reason}`: a reason is text, or `None`, and `run.with_decline` checks it when you give it | `declines_as_json` |
 | `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
-| `definition.input_names`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
+| `NodeRegistry(context_type=Session[str])`, a generic class given its arguments | `NodeRegistry(context_type=Session)` | `context_type=` |
+| `definition.inputs`, `definition.context`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
-A type checker finds each of these but the check for `None`. The old call raises, and the check for `None` only does nothing now.
+A type checker finds each of these but the check for `None` and the `context_type`. The old call raises, and the check for `None` only does nothing now.
 
 ### Calling some nodes again, and stopping at one
 
@@ -177,11 +178,13 @@ If you generate a client, generate it again from the new OpenAPI document. The t
 
 ### Members that are gone
 
-Some public classes had members that only conductor itself used and the reference never named. They are gone. Where a member told you something, this tells you the same:
+Some public classes had members that only conductor itself used, or that handed out objects of its own. They are gone. Where a member told you something, this tells you the same:
 
 | 3.0 | 4.0 |
 |---|---|
-| `definition.input_names`, `definition.output_names` | `list(definition.inputs)` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
+| `definition.inputs` | `definition.describe().inputs`, a list of each input's `PortDescription`: its `name`, `type`, `required`, `default` and the rest. If the `type` names one class, such as `str` or a `money` of your own, `registry.types[type]` is that class. `int | str`, `list[int]` and `Table` aren't in it: for those, `json_schema` says what the type holds |
+| `definition.context` | [`check_registry(registry)`](#a-nodes-context), to find each node whose `Context` your runs don't give |
+| `definition.input_names`, `definition.output_names` | `[port.name for port in definition.describe().inputs]` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
 | `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |
 | `definition.described_as(...)` | `definition.describe()` |
 | `definition.where_declared` | `__module__` and `__qualname__` of `definition.function` |
@@ -193,6 +196,10 @@ Some public classes had members that only conductor itself used and the referenc
 | `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
 | `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
 | `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
+
+`definition.compute_added_inputs` and `definition.compute_outputs` stay, with the function you gave at `.function`.
+
+<a id="a-nodes-context"></a>**To find a node whose `Context` your runs don't give**, call `check_registry(registry)` from `conductor.testing`. It gives a `context_does_not_fit` or `context_does_not_fit_missing_member` for each version of a node that asks for something the registry's `context_type` isn't. If your registry may take nodes from elsewhere while it runs, call it before you use the registry.
 
 <a id="a-nodes-code"></a>**To see which nodes' code changed**, you need no `code_text`. Conductor compares each node's code itself when a run reuses another's work, and calls a node again when its code changed. `up_to=` keeps it from calling the nodes you don't ask for. If one of those has changed, it has no result, and the run ends `ready`: read what the nodes gave from `run.results`, since `run.outputs` is only for a complete run. To know which nodes still hold before anything is called, go up to no node: `graph.with_inputs(inputs, previous=earlier).resume(up_to=[]).progress` counts a node's reused calls as `finished`, so a node still holds when `progress.nodes[id]` has as many `finished` as `total`. A node after a changed one doesn't. It calls nothing, but it needs a `context=` if a node takes one, as every run does. Some code conductor doesn't see, such as another package's or a data file a node opens. For that, hash your own files, and give the nodes that use a changed one as `forget=`. If you stored a hash with `code_text` in it, that hash no longer matches, so each node you kept with one is called again once after the upgrade.
 

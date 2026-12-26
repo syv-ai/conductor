@@ -83,7 +83,7 @@ def _waiting_outcomes(definition: Any, *more: Any, text: str = "a,b") -> Any:
                 "q": {
                     "node": definition.id,
                     "inputs": {
-                        next(iter(definition.inputs)): {
+                        definition.describe().inputs[0].name: {
                             "sources": [{"node": "s", "output": "result"}]
                         }
                     },

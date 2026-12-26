@@ -1021,7 +1021,7 @@ with emitted(reading) as events:
 print(len(events))  # 3
 ```
 
-A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`.
+A value counts only while the call is going, in a stream: each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. Emit from the call's own thread, or from one that copies its context (`contextvars.copy_context().run`, `asyncio.to_thread`): a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value that isn't of the registry's `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: each value is one event, and in a served run one stored row. The rules are in `python -m conductor.about events`. If the registry names no `event_type`, a stream drops every value, and says so in one `INFO` line on the `conductor` logger. To get the events, name one.
 
 ## A second version
 
@@ -1056,7 +1056,7 @@ A new version is also how a run made from a previous one stops reusing a node's 
 
 ## Test the whole registry
 
-Calling a node tests its body. `check_registry` tests what a call can't show: an upgrade that breaks a saved graph, a hook that fails, a body that changes the value it was given, an example that fails. It returns every problem at once:
+Calling a node tests its body. `check_registry` tests what a call can't show: an upgrade that breaks a saved graph, a hook that fails, a body that changes the value it was given, an example that fails, a `Context` your runs don't give. It returns every problem at once:
 
 ```python
 from conductor.testing import check_registry

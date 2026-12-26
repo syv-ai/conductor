@@ -36,6 +36,8 @@ from conductor._internal.node import (
     Hook,
     NodeDefinition,
     SubgraphDefinition,
+    context_parameter,
+    input_ports,
 )
 from conductor._internal.port import Port, PortTitles
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
@@ -353,13 +355,11 @@ class Compiler:
         If a hook fails, the node is left out and the graph gets the problem. Every other node is added, even when
         some of its inputs have problems.
         """
-        if (
-            definition.context is not None
-            and (unfit := definition.context.fit(node_id, self.definitions.context_type))
-            is not None
-        ):
+        if (context := context_parameter(definition)) is not None and (
+            unfit := context.fit(node_id, self.definitions.context_type)
+        ) is not None:
             self.problems.append(unfit)
-        ports = dict(definition.inputs)
+        ports = dict(input_ports(definition))
         constants = self._constant_inputs(node_id, node_record, ports)
         added: dict[str, Port] = {}
         if definition.compute_added_inputs is not None:

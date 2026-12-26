@@ -481,6 +481,8 @@ def test_a_run_without_a_skipped_failure_is_saved_with_no_key_for_one():
         {"0": {"type": "x", "msg": "On a call that is done."}},
         {"9": {"type": "x", "msg": "On a call that does not exist."}},
         {"1": {"type": "x"}},
+        {"1": {"type": "x", "msg": 5}},
+        {"1": {"type": "x", "msg": "With a key no problem has.", "why": "x"}},
         {"1": "x"},
     ],
 )

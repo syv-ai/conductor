@@ -573,7 +573,7 @@ from conductor import (
 )
 from conductor.widgets import Dropdown, Textarea, TextInput
 </script>
-      <p class="label">The node above, declared and called. <code class="int" title="Internal">repeat.inputs</code> and <code class="int" title="Internal">.outputs</code> are internal <span class="lvl int">Internal</span></p>
+      <p class="label">The node above, declared and called</p>
 <pre data-lang="py">@node("repeat", title="Repeat", description="Repeats a text.")
 def repeat(
     text: str,
@@ -584,7 +584,8 @@ def repeat(
 
 
 print(type(repeat).__name__, repr(repeat("ab", 3)))
-print(list(repeat.inputs), list(repeat.outputs))
+described = repeat.describe()
+print([port.name for port in described.inputs], [port.name for port in described.outputs])
 registry = NodeRegistry()
 print("repeat" in registry)
 registry.add(repeat)
@@ -1049,14 +1050,14 @@ def lookup(ctx: Context[HasDatabase], key: str) -&gt; str: ...
 
 
 print(sign(HostContext("Ida"), "Done"))
-print(list(sign.inputs), sign.context.name)
+print([port.name for port in sign.describe().inputs])
 for problem in Graph.compile(make_graph(lookup), registry).problems:
     print(problem.type, problem.loc, problem.msg)</pre>
     </div>
     <div class="s3-out">
-      <p class="label">printed &middot; the second line, <code class="int" title="Internal">sign.inputs</code> and <code class="int" title="Internal">sign.context.name</code> <span class="lvl int">Internal</span></p>
+      <p class="label">printed</p>
       <pre class="out">Done, Ida
-['text'] ctx
+['text']
 context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
     </div>
   </div>

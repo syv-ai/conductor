@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal, TypedDict
 import pytest
 from conductor import (
     Deprecation,
+    FunctionDefinition,
     Graph,
     GraphRecord,
     NodeDeclarationError,
@@ -534,8 +535,9 @@ def test_extra_is_json_kept_and_described_but_never_read():
 
 def test_a_nodes_inputs_are_its_parameters_with_their_titles():
     older = echo.replaces
-    assert older is not None and list(older.inputs) == ["text"]
-    assert older.inputs["text"].description.title == "Input"
+    assert isinstance(older, FunctionDefinition)
+    (text,) = older.describe().inputs
+    assert (text.name, text.title) == ("text", "Input")
 
 
 def test_a_return_type_that_is_not_a_record_is_the_one_output_result():
@@ -544,15 +546,13 @@ def test_a_return_type_that_is_not_a_record_is_the_one_output_result():
 
 
 def test_the_inputs_keep_the_order_of_the_parameters():
-    assert list(echo.inputs) == ["text", "prefix"]
+    assert [port.name for port in echo.describe().inputs] == ["text", "prefix"]
 
 
 def test_a_parameter_without_a_default_is_required_and_one_with_a_default_keeps_it():
-    text, prefix = echo.inputs.values()
-    assert text.description.required and "default" not in json.loads(
-        text.description.model_dump_json()
-    )
-    assert not prefix.description.required and prefix.description.default == ""
+    text, prefix = echo.describe().inputs
+    assert text.required and "default" not in json.loads(text.model_dump_json())
+    assert not prefix.required and prefix.default == ""
 
 
 def test_var_keyword_is_where_added_inputs_arrive_and_needs_the_hook():
@@ -570,7 +570,7 @@ def test_var_keyword_is_where_added_inputs_arrive_and_needs_the_hook():
     def var_kw(text: Annotated[Txt, Param(title="Text", widget=Textarea())], **values: Any) -> Out:
         return text
 
-    assert list(var_kw.inputs) == ["text"]
+    assert [port.name for port in var_kw.describe().inputs] == ["text"]
     with pytest.raises(NodeDeclarationError) as raised:
 
         @node("varkw", title="No hook", description="For a test.")

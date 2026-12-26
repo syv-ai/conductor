@@ -741,9 +741,8 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
         "Er større end",
         "Equals",
     )
-    assert (
-        conductor_nodes.registry["logic-compare"].inputs["relation"].description.title == "Relation"
-    )
+    untitled = next(n for n in conductor_nodes.registry.describe().nodes if n.id == "logic-compare")
+    assert next(port for port in untitled.inputs if port.name == "relation").title == "Relation"
 
 
 @pytest.mark.parametrize("node_id", ["logic-all", "logic-any"])

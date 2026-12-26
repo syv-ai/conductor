@@ -206,11 +206,11 @@ def node(
                 )
             definition = FunctionDefinition(
                 function=target,
-                inputs=inputs,
+                _inputs=inputs,
                 outputs=outputs,
                 return_shape=return_shape,
                 _code_text=code_text,
-                context=context,
+                _context=context,
                 policy=policy,
                 compute_added_inputs=added_inputs_hook,
                 compute_outputs=outputs_hook,
