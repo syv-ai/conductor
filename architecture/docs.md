@@ -2,7 +2,7 @@
 
 - `README.md` is the first page, and `docs/index.md` includes it whole.
 - `docs/writing-nodes.md` is for node authors; `docs/OVERVIEW.md`, `docs/subgraphs.md` and `docs/serving-runs.md` each teach one part.
-- `docs/upgrading-to-3.0.md` takes a host from 2.12 to 3.0. It is the one page that says what 2.x did. The reasons stay in `CHANGELOG.md`.
+- `docs/upgrading-to-4.0.md` takes a host from 3.0 to 4.0, and `docs/upgrading-to-3.0.md` one from 2.12 to 3.0. They are the pages that say what the version before did. The reasons stay in `CHANGELOG.md`, and each table a host follows is in the guide alone.
 - `docs/explainers/` has the illustrated HTML pages, one per part of the engine, listed by `docs/explainers.md`. `docs/hooks/explainers.py` writes in the data two of them show when the docs are built.
 - The reference, `packages/conductor/src/conductor/about/` (`python -m conductor.about`), is the one complete statement of the rules, with the problems page beside it. Its `__init__.py` says how both pages are filled in from the code.
 

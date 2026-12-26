@@ -391,7 +391,9 @@ While a worker resumes `max_runs` runs, neither its sweep nor any of its methods
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
-**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
+**The upgrade from 3.0.** Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
+
+**The upgrade from 2.x.** No 2.x process may share a table with a later one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
