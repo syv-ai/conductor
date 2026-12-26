@@ -2128,8 +2128,14 @@ async def test_an_answer_or_a_reason_json_cant_write_is_refused_alike_whether_or
     assert while_running == stopped
     assert [[problem.type for problem in each] for each in stopped] == [
         ["invalid_answer"],
-        ["invalid_decline_reason"],
+        ["invalid_argument"],
     ]
+    (reason,) = stopped[1]
+    assert (reason.loc, reason.ctx["function"], reason.ctx["waiting_id"]) == (
+        ("reason",),
+        "decline",
+        waiting_id,
+    )
 
 
 async def test_an_answer_pydantic_cant_write_itself_is_queued_as_its_json_and_taken_when_the_run_stops() -> (

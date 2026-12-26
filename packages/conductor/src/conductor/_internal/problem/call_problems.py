@@ -362,29 +362,6 @@ def invalid_answer_to_question(
 
 
 @CALL_PROBLEMS.problem
-def invalid_decline_reason(*loc: str | int, waiting_id: str, errors: list[dict[str, Any]]) -> str:
-    """The reason given to ``run.with_decline`` isn't text that JSON can write.
-
-    The reason goes in the ``ctx`` of the run's ``answer_declined`` problem, for a host to show, and a saved run
-    writes it as JSON. So it is a ``str`` JSON can write, or ``None`` for no reason. ``ctx.errors`` says why, without
-    the reason: ``string_type`` for a value that isn't text, and ``no_json_form`` for a ``str`` with a lone surrogate
-    or an object JSON can't write.
-
-    To fix it, give the reason as a ``str``, or leave it out.
-
-    Args:
-        loc: The node and the item indexes of the call that was declined.
-        waiting_id: The waiting id given to ``run.with_decline``.
-        errors: What was refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the reason.
-
-    Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
-        refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
-    """
-    return "The reason for declining must be text that can be written as JSON. Give a str, or leave the reason out."
-
-
-@CALL_PROBLEMS.problem
 def invalid_context(*loc: str | int, expected: str, got: str) -> str:
     """A call gives ``context`` an object that isn't an instance of the class the registry names.
 
@@ -850,9 +827,15 @@ def graph_outputs_share_a_name(*loc: str | int, name: str, outputs: list[str]) -
 
 @CALL_PROBLEMS.problem
 def invalid_argument(
-    argument: str, /, *, function: str, reason: str, errors: list[dict[str, Any]]
+    argument: str,
+    /,
+    *,
+    function: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+    waiting_id: str | None = None,
 ) -> str:
-    """A function of conductor's is given an argument that isn't of the type its signature says, such as
+    """A function of conductor's is given an argument it can't take, mostly one of another type than its signature says, such as
     ``make_graph(outputs=None)`` or ``run.with_decline(5)``.
 
     For ``make_graph``: the nodes are definitions, or tuples of an id and a definition such as ``("a", upper)``.
@@ -860,13 +843,15 @@ def invalid_argument(
     are mappings keyed by text, and ``outputs`` maps to text. ``inputs`` maps text to one place, or to a sequence of
     them. A sequence is any but text or bytes. A set is never taken, since it has no order.
 
-    A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline``,
-    ``graph.answers_as_json`` and ``Run.declines_as_json``. A reason given alone, to ``Run.reason_as_json`` or a
-    cancel of the server that runs the graph, is text JSON can write, or ``None``. ``forget`` and ``up_to``
+    A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline`` and
+    ``graph.answers_as_json``. A reason, given to ``run.with_decline``, to ``Run.reason_as_json`` or with a decline or
+    a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
+    a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
+    ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
     ``False``. A type checker finds most of these faults too.
 
-    To fix it, give the argument the type the function's signature says. ``ctx.errors`` has every fault in it, each
+    To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
     with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
     mapping. A key that isn't text is not quoted: the ``loc`` stops before it, at ``"[key]"``, and a fault in the value
     under it is left out.
@@ -874,18 +859,21 @@ def invalid_argument(
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, a ``reason`` given alone, ``forget``, ``up_to`` or ``only_costs_nothing``.
+            waiting ids, a ``reason``, ``forget``, ``up_to`` or ``only_costs_nothing``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
             ``Run.reason_as_json``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
             ``only_costs_nothing`` ``run.resume`` or ``run.stream``, also when they were given to ``run.with_inputs``,
             ``run.again`` or ``graph.run``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+        waiting_id: For the ``reason`` of a decline, the id the decline was given for.
 
     Example:
+        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
         refused(lambda: make_graph(upper, inputs={"text": {"upper.text"}}))  # type: ignore[dict-item]
     """
-    return f"{function}'s {argument} isn't of the type it takes: {reason.rstrip('.')}. Give it the type {function}'s signature says."
+    return f"{function} can't take its {argument}: {reason.rstrip('.')}. Give it a value {function}'s signature and docstring allow."
 
 
 @CALL_PROBLEMS.problem

@@ -214,9 +214,9 @@ class HostWrites(Generic[M]):
         row = RunRow.of(stored, self._metadata)
         if row.state.cancel_asked or row.state.status == "cancelled":
             _CANCELLED_RUN.with_decline(waiting_id, reason=reason)  # it refuses every one
+        reason = _checked_reason("decline", reason, waiting_id)
         if row.queues:
-            reasons = Run.declines_as_json({waiting_id: reason})
-            return run_write(stored.rev, state=row.state.with_queued(declines=reasons))
+            return run_write(stored.rev, state=row.state.with_queued(declines={waiting_id: reason}))
         declined = self._settings.loaded(stored, row.metadata).with_decline(
             waiting_id, reason=reason
         )
@@ -246,7 +246,7 @@ class HostWrites(Generic[M]):
                 ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
                 ``Run.reason_as_json``.
         """
-        reason = _cancel_reason(reason)
+        reason = _checked_reason("cancel", reason)
         row = RunRow.of(stored, self._metadata)
         if row.state.status not in RUN_GOING_ON:
             return None
@@ -285,11 +285,17 @@ class HostWrites(Generic[M]):
         )
 
 
-def _cancel_reason(reason: object) -> str | None:
-    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of ``cancel``, the method the host called.
+def _checked_reason(function: str, reason: object, waiting_id: str | None = None) -> str | None:
+    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of the method the host called.
+
+    Args:
+        function: The method, ``decline`` or ``cancel``.
+        reason: The reason it was given.
+        waiting_id: The id a decline was given for.
 
     Raises:
-        InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel``.
+        InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` the method, and a decline's
+            ``ctx.waiting_id``.
     """
     try:
         return Run.reason_as_json(reason)
@@ -299,9 +305,10 @@ def _cancel_reason(reason: object) -> str | None:
             [
                 _INVALID_ARGUMENT(
                     "reason",
-                    function="cancel",
+                    function=function,
                     reason=problem.ctx["reason"],
                     errors=problem.ctx["errors"],
+                    waiting_id=waiting_id,
                 )
             ]
         ) from None

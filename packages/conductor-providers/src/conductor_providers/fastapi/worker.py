@@ -444,8 +444,8 @@ class Worker(Generic[M, X]):
             sweep took the run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), ``reason`` can't be written as JSON
-                (``invalid_decline_reason``), a run that isn't running refuses the decline (``not_waiting``,
+            InvalidCallError: No run has the id (``no_such_run``), ``reason`` isn't ``None`` or text JSON
+                can write (``invalid_argument`` at ``("reason",)``, naming ``decline`` and the waiting id), a run that isn't running refuses the decline (``not_waiting``,
                 ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
                 to a running run is queued without its graph, so it is refused only for its reason, or
                 as ``not_waiting`` while a cancel is pending, since the cancel came first.

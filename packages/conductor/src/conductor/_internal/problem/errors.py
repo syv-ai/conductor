@@ -506,7 +506,8 @@ class NodeDeclarationError(ConductorError, TypeError):
 
     Attributes:
         problems: One problem, whose ``type`` is the code, like ``async_run`` above. The codes are in
-            ``DECLARATION_PROBLEMS``, and ``python -m conductor.about problems`` has each with an example.
+            ``DECLARATION_PROBLEMS``, but for ``ask_not_declared``, which a run can stop on too, so it is in
+            ``PROBLEMS``. ``python -m conductor.about problems`` has each with an example.
     """
 
     def __init__(self, problem: Problem, *place: str, version: int | None = None) -> None:

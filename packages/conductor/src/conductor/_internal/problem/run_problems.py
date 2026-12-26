@@ -23,24 +23,23 @@ RUN_PROBLEMS = ProblemCatalogue(
 )
 
 
-#: How to fix a node that asks a person without saying so. ``@node`` refuses a function that raises ``Ask`` with the
-#: same fix (``ask_not_declared_in_source``).
-ADD_ASKS = "Add asks=True to its @node."
-
-
 @RUN_PROBLEMS.problem
 def ask_not_declared(*loc: str | int) -> str:
     """A node raised ``Ask``, and its ``@node`` doesn't say ``asks=True``.
 
     A node that may wait for a person says so where it is declared. That way a host knows, before a run, which graphs
-    can pause for a person. ``@node`` already refuses a function whose own body has a ``raise Ask(...)``
-    (``ask_not_declared_in_source``). The run refuses every other ``Ask``, such as one raised by a function the node
-    calls or defines inside it.
+    can pause for a person.
+
+    It is found in two places. ``@node`` raises it, as a ``NodeDeclarationError``, for a function whose own body has a
+    ``raise Ask(...)``, where its source can be read: a file or a notebook cell, not ``python -c``. A ``raise`` counts
+    even if it never runs, so a function that catches its own ``Ask`` still says ``asks=True``. The run fails with it
+    for every other ``Ask``, such as one raised by a function the node calls or defines inside it. The reference has
+    every case (``python -m conductor.about asking-a-person``).
 
     To fix it, add ``asks=True`` to the ``@node``.
 
     Args:
-        loc: The call that raised it.
+        loc: The call that raised it, or the node when ``@node`` raises it.
 
     Example:
         def ask_if_sure() -> bool:
@@ -54,7 +53,7 @@ def ask_not_declared(*loc: str | int) -> str:
 
         why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))
     """
-    return f"The node asked a person, but its @node doesn't say it may. {ADD_ASKS}"
+    return "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
 
 
 @RUN_PROBLEMS.problem

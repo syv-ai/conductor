@@ -81,9 +81,18 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `choices_invalid`, with any other fault first | `choices_invalid`, reworded | no `instead` |
   | `named_value_invalid`, of a member of an enum that couldn't be a type itself | `named_value_invalid_enum`, or `named_value_invalid_alike` when two of its members have one JSON | the enum's: `enum` and `member`, or `values` |
   | `named_value_invalid`, of any other value | `named_value_invalid` | `type`, the name of the type to take, in place of `instead` |
+  | `ask_not_declared_in_source`, from `@node` | `ask_not_declared`, reworded, the code a run stops on: a `NodeDeclarationError` still, and in `PROBLEMS`, not in `DECLARATION_PROBLEMS` | the same: empty |
+  | `ask_not_declared`, as a run's cause | `ask_not_declared`, reworded | the same: empty |
+  | `invalid_decline_reason`, from `run.with_decline`, at the call that waits | `invalid_argument`, at `("reason",)` | `argument` is `reason`, `function` is `run.with_decline`, `decline` from a worker or `worker.writes`, and `reason` is the first error's message. `waiting_id` and `errors` are the same |
+  | `invalid_argument`, of any other argument | `invalid_argument`, reworded, since text JSON can't write is of the right type | the same: no `waiting_id` |
 
   A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
 - **`unknown_input` no longer lists the node's inputs (breaking).** The list came once per wrong name, so a graph's problems grew by names times inputs: 1,000 wrong names on a node of 1,000 inputs were 15 MB of JSON. `graph.describe()` has the inputs of a node with a wrong name, as it does of any.
+- **`Run.declines_as_json` is gone (breaking).** `Run.reason_as_json` checks one reason and returns it as text, which is all the other did for each. A reason is refused at `("reason",)`, and an id that isn't text is refused when the run is given the decline. A worker, and `worker.writes`, check a decline's reason before its waiting id, as they do an answer's JSON.
+
+  | Before | After |
+  |---|---|
+  | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: Run.reason_as_json(reason)}` |
 
 ## [3.0.1]
 

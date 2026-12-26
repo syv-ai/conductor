@@ -12,9 +12,8 @@ one could ever pick ``1`` or ``2``. The ``Ask`` is refused with ``invalid_ask``.
 ``AnswerAsJsonValidator`` turns an answer into the JSON data it is read from. A host that keeps an answer to give a
 run later keeps that data.
 
-``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. The one
-``decline_reason_validator`` builds runs when a person declines with ``run.with_decline``, so ``reason=123`` is
-refused with ``invalid_decline_reason``.
+``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. So
+``run.with_decline(waiting, reason=123)`` is refused with ``invalid_argument``.
 
 The answer and the ``Ask``'s choices and default are each checked by one pydantic schema, built from conductor's
 own readers, so every fault is found in one pass. An answer is read strictly, the way its JSON text would be read.
@@ -25,7 +24,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -589,21 +588,20 @@ class ReasonValidator(Validator[Any, str | None]):
     ``bytes`` are taken as their URL-safe base64 text, and a ``str`` enum member as its text. ``123`` is refused, and
     so is a ``str`` JSON can't write, such as one with a lone surrogate.
 
-    Each caller says how a refused reason is reported, as ``WaitingIdValidator`` takes the names it reports: a
-    decline at the call it declines, ``Run.reason_as_json`` as its own argument.
-
     Raises (when called):
-        InvalidCallError: The one problem ``refused`` makes from pydantic's errors, which don't quote the reason.
+        InvalidCallError: One ``invalid_argument`` at ``("reason",)``, naming the function the reason was given to,
+            with pydantic's errors, which don't quote the reason.
     """
 
-    def __init__(self, *, refused: Callable[[list[dict[str, Any]]], Problem]) -> None:
+    def __init__(self, *, function: str, waiting_id: str | None = None) -> None:
         """Builds the validator for the reasons one function is given.
 
         Args:
-            refused: Makes the problem of a refused reason from its errors, each with its ``type``, ``loc`` and
-                ``msg``.
+            function: The function, such as ``run.with_decline``, for the refusal's message.
+            waiting_id: The id a decline was given for, or ``None`` for a reason given for no waiting call.
         """
-        self._refused = refused
+        self._function = function
+        self._waiting_id = waiting_id
 
     def __call__(self, reason: Any) -> str | None:
         """Checks ``reason`` and returns it.
@@ -614,20 +612,15 @@ class ReasonValidator(Validator[Any, str | None]):
         try:
             return cast(str | None, read_as_argument(_REASON, reason))
         except ValidationError as error:
-            raise InvalidCallError([self._refused(_REASON.refusal(error)["errors"])]) from None
-
-
-def decline_reason_validator(*, loc: Loc, waiting_id: str) -> ReasonValidator:
-    """The validator for the reason a person gives when they decline to answer one waiting call.
-
-    It refuses a reason as ``invalid_decline_reason``, at the call, naming the id the decline was given for.
-
-    Args:
-        loc: Where the waiting call is in the run.
-        waiting_id: The id the decline was given for.
-    """
-    return ReasonValidator(
-        refused=lambda errors: call_problems.invalid_decline_reason(
-            *loc, waiting_id=waiting_id, errors=errors
+            errors = _REASON.refusal(error)["errors"]
+        raise InvalidCallError(
+            [
+                call_problems.invalid_argument(
+                    "reason",
+                    function=self._function,
+                    reason=errors[0]["msg"],
+                    errors=errors,
+                    waiting_id=self._waiting_id,
+                )
+            ]
         )
-    )

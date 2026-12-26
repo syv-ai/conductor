@@ -257,12 +257,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.declines_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons by ``Run.reason_as_json``. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, as ``Run.declines_as_json`` returns them.
+            declines: Reasons by waiting id, each as ``Run.reason_as_json`` returns it.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),

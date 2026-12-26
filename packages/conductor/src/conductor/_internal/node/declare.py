@@ -43,7 +43,7 @@ from conductor._internal.port import (
     Port,
     ReturnShape,
 )
-from conductor._internal.problem import NodeDeclarationError, declaration_problems
+from conductor._internal.problem import NodeDeclarationError, declaration_problems, run_problems
 from conductor._internal.record import GraphRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
 
@@ -118,8 +118,8 @@ def node(
         replaces: The older version this one replaces, a ``@node`` with the same id.
         upgrade: How a graph that uses the older version moves to this one.
         asks: Whether the function may raise ``Ask`` to ask a person. Without it, a ``raise Ask(...)`` in the
-            function's own body is refused here (``ask_not_declared_in_source``), and any other ``Ask`` fails its
-            call (``ask_not_declared``).
+            function's own body is refused here, and any other ``Ask`` fails its call, both with
+            ``ask_not_declared``.
 
     An input a hook reads takes only a constant, as if its ``Param`` said ``constant_only=True``. The hook reads it
     when the graph is compiled, before any run.
@@ -159,7 +159,7 @@ def node(
             )
             code_text, raises_ask = read_code(target)
             if not asks and raises_ask:
-                raise NodeDeclarationError(declaration_problems.ask_not_declared_in_source())
+                raise NodeDeclarationError(run_problems.ask_not_declared())
             takes_kwargs = any(
                 p.kind is p.VAR_KEYWORD for p in inspect.signature(target).parameters.values()
             )

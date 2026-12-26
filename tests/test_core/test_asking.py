@@ -1970,12 +1970,6 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
             "answers",
             ["[key]"],
         ),
-        (
-            lambda: Run.declines_as_json({not_text: None}),
-            "Run.declines_as_json",
-            "declines",
-            ["[key]"],
-        ),
     ]:
         (problem,) = _refused(call)
         assert (problem.type, problem.loc, problem.ctx["function"], problem.ctx["argument"]) == (
@@ -1990,7 +1984,6 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
     for call in (
         lambda: run.with_answers({not_text: "B", 6.5: "B", "nope": "B"}),
         lambda: run.graph.answers_as_json({not_text: "B", 6.5: "B", "nope": "B"}),
-        lambda: Run.declines_as_json({not_text: None, 6.5: None, "nope": None}),
     ):
         (problem,) = _refused(call)
         assert problem.type == "invalid_argument"
@@ -2913,11 +2906,11 @@ def test_a_node_whose_own_body_raises_ask_without_declaring_asks_is_refused_wher
         with pytest.raises(NodeDeclarationError) as raised:
             node("reason", title="Reason", description="For a test.")(function)
         assert (raised.value.problems[0].type, raised.value.problems[0].loc) == (
-            "ask_not_declared_in_source",
+            "ask_not_declared",
             ("reason",),
         ), function.__name__
         assert str(raised.value) == (
-            "reason (version 1): the function raises Ask, but its @node doesn't say it may. "
+            "reason (version 1): The node raises Ask, but its @node doesn't say it may. "
             "Add asks=True to its @node."
         )
         assert node("reason", title="Reason", description="For a test.", asks=True)(function).asks
@@ -2995,7 +2988,9 @@ def test_an_ask_raised_by_a_function_the_node_calls_fails_the_run_naming_the_nod
     run = Graph.compile(make_graph(reason), registry_of(reason)).run({"ticket": "T-1"})
     assert run.status == "failed"
     assert (run.cause.type, run.cause.loc) == ("ask_not_declared", ("reason",))
-    assert run.cause.msg.endswith("Add asks=True to its @node.")
+    assert run.cause.msg == (
+        "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
+    )
 
 
 def test_an_undeclared_ask_on_a_thread_fails_the_same_way():
@@ -3281,9 +3276,10 @@ def test_a_decline_whose_reason_isnt_text_is_refused_and_the_run_is_left_as_it_w
         ("\ud800", "no_json_form"),
     ):
         (problem,) = _refused(lambda reason=reason: run.with_decline(waiting, reason=reason))
-        assert (problem.type, problem.loc, problem.ctx["waiting_id"]) == (
-            "invalid_decline_reason",
-            ("approval", 0),
+        assert (problem.type, problem.loc, problem.ctx["function"], problem.ctx["waiting_id"]) == (
+            "invalid_argument",
+            ("reason",),
+            "run.with_decline",
             waiting.id,
         )
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])]
@@ -3328,6 +3324,7 @@ def test_a_reason_checked_alone_is_text_as_json_reads_it_and_a_refusal_names_its
             "reason",
             "Run.reason_as_json",
         ), reason
+        assert "waiting_id" not in problem.ctx
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])], reason
 
 
@@ -3345,7 +3342,7 @@ def _ask_for_a_pair(x: int) -> _Pair:
     raise Ask("Which pair?")
 
 
-def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_them():
+def test_an_answer_and_a_reason_queued_for_later_are_refused_when_json_cant_write_them():
     """A queued answer is kept as JSON before its question is read, so only what JSON can't write is refused then.
 
     The run refuses the same answer at its question, naming the question on a node of several.
@@ -3372,8 +3369,9 @@ def test_answers_and_declines_queued_for_later_are_refused_when_json_cant_write_
     for answer in ({"name": "\ud800", "count": 1}, _Pair(name="\ud800", count=1)):
         (named,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
         assert (named.ctx["question"], named.ctx["errors"][0]["type"]) == ("name", "no_json_form")
-    queued = _refused(lambda: Run.declines_as_json({waiting.id: "\ud800"}))
-    assert queued == _refused(lambda: run.with_decline(waiting, reason="\ud800"))
+    (alone,) = _refused(lambda: Run.reason_as_json("\ud800"))
+    (given,) = _refused(lambda: run.with_decline(waiting, reason="\ud800"))
+    assert (alone.type, alone.ctx["errors"]) == (given.type, given.ctx["errors"])
     # An id that names no call is refused at the call it names, as not_waiting would name it.
     (problem,) = _refused(lambda: run.graph.answers_as_json({"approval@x/pay": object()}))
     assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))
@@ -3427,13 +3425,11 @@ def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
     answers = run.graph.answers_as_json(
         {waiting.id: {"name": "bolt", "count": 3}, "pair~0": datetime.date(2026, 11, 15)}
     )
-    reasons = Run.declines_as_json({waiting.id: "Over budget"})
     assert (
         json.loads(json.dumps(answers))
         == answers
         == {waiting.id: {"name": "bolt", "count": 3}, "pair~0": "2026-11-15"}
     )
-    assert reasons == {waiting.id: "Over budget"}
 
 
 def _outcome(answer: Any) -> Any:

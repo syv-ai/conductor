@@ -1064,9 +1064,9 @@ A person declined to answer, so the run ended here. The calls made before keep t
 ['approve@1~23c82614']</pre>
       <pre data-lang="py">refused(lambda: run.with_decline(run.waiting[0], reason=123))
 print(run.status)</pre>
-      <pre class="out">invalid_decline_reason ('approve', 1)
-  The reason for declining must be text that can be written as JSON. Give a str, or leave the reason out.
-  ctx: {'waiting_id': 'approve@1~23c82614', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}
+      <pre class="out">invalid_argument ('reason',)
+  run.with_decline can't take its reason: Input should be a valid string. Give it a value run.with_decline's signature and docstring allow.
+  ctx: {'argument': 'reason', 'function': 'run.with_decline', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}], 'waiting_id': 'approve@1~23c82614'}
 waiting</pre>
     </div>
     <div class="dense">
@@ -1247,7 +1247,7 @@ print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
   </div>
   <div>
   <h3 id="ask-problems">The problems</h3>
-  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_answer_to_question</code>, <code>missing_answer</code>, <code>unknown_question</code>, <code>invalid_ask</code>, <code>invalid_decline_reason</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
+  <p class="muted">A node that asks wrongly ends its run with a problem as the <code>cause</code>, and an answer or a decline the run can't take is refused with one. Every kind, with its <code>ctx</code> and an example, is on the <a href="../problems/">problems page</a> (<code>python -m conductor.about problems</code>). The samples above show <code>invalid_answer</code>, <code>invalid_answer_to_question</code>, <code>missing_answer</code>, <code>unknown_question</code>, <code>invalid_ask</code>, <code>invalid_argument</code>, <code>not_waiting</code>, <code>answer_stale</code> and <code>answer_given_twice</code> as they print.</p>
   </div>
   </div>
   <div class="rules dense">
