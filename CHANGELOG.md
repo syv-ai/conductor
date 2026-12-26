@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.0.0]
+
 [Upgrading from 3.0 to 4.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
 
 - **Workers of 3.0 and 4.0 can serve runs on one table at the same time, and 3.0 reads the rows and the saved runs 4.0 wrote.** So a host deploys one replica at a time, and can go back. Some runs are the exception. 4.0 can't load a run of a graph it refuses for two edges into one input, a run with a number written as text for a date in its record, with a table's cell over 20 deep, or with a table whose row type declares a column named `""`, or a field named `""` in a cell, which 3.0 can't load back either. 3.0 can't load a run of a graph that it refuses as `series_from_different_branches` and 4.0 takes, a run 4.0 saved with a row type that declares a column named `""`, or one with a table that has an unnamed column and one with the name 3.0 gives it, `column_0` for the first column. And a 3.0 server that gets the new body of `/answers` for a running run loses the answer, so clients send it only once no 3.0 process runs.
@@ -1114,7 +1116,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/syv-ai/conductor/compare/v3.0.1...v4.0.0
 [3.0.1]: https://github.com/syv-ai/conductor/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/syv-ai/conductor/compare/v2.12.0...v3.0.0
 [2.12.0]: https://github.com/syv-ai/conductor/compare/v2.11.0...v2.12.0
