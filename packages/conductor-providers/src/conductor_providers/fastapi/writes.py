@@ -32,7 +32,7 @@ from conductor import (
 from pydantic import TypeAdapter
 
 from conductor_providers.fastapi.held_run import ResumeSettings
-from conductor_providers.fastapi.state import RunOutcome, RunState
+from conductor_providers.fastapi.state import RunState, outcome_of
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
     HELD,
@@ -71,7 +71,8 @@ class HostWrites(Generic[M]):
       ``None`` when the action changes nothing.
 
     A call the row refuses raises conductor's ``InvalidCallError``, as the worker's method of the same name does, and
-    nothing is to be written. A ``RunWrite`` that no row takes, because another writer moved the row on first, is
+    nothing is to be written. No method takes a run filter, so check the metadata of the row before you call one, as
+    ``allows=`` does on the worker's. A ``RunWrite`` that no row takes, because another writer moved the row on first, is
     worked out again: read the row again and call the method again. ``create`` and ``again`` compile the run's graph,
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
 
@@ -190,7 +191,7 @@ class HostWrites(Generic[M]):
             stored.rev,
             state=running,
             run=answered.to_json(),
-            outcome=RunOutcome.of(answered, running.status),
+            outcome=outcome_of(answered, running.status),
             # a run that takes its answer at once has no owner, so one that is running keeps the lease it has
             lease=None if row.state.is_running else self._started_lease,
         )
@@ -276,7 +277,7 @@ class HostWrites(Generic[M]):
             0,
             state=state,
             run=run.to_json(),
-            outcome=RunOutcome.of(run, state.status),
+            outcome=outcome_of(run, state.status),
             lease=self._started_lease,
         )
         return StoredRun(

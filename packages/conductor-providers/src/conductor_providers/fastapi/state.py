@@ -71,27 +71,27 @@ class RunOutcome(BaseModel):
     waiting: list[Waiting]
     outputs: dict[str, object] | None
 
-    @classmethod
-    def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
-        """The outcome of a run: what waits in it and, once its row says it is complete, its outputs.
 
-        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
-        ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
-        resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
-        sees outputs beside another status.
+def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
+    """Returns the outcome of a run: what waits in it and, once its row says it is complete, its outputs.
 
-        Args:
-            run: The run.
-            status: The status of the row the outcome is written with.
+    A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+    ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
+    resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
+    sees outputs beside another status.
 
-        Returns:
-            Its outcome, each output written by its type as the run writes it.
+    Args:
+        run: The run.
+        status: The status of the row the outcome is written with.
 
-        Raises:
-            InvalidCallError: An output can't be written as JSON (``run_unwritable``).
-        """
-        outputs = from_json(run.outputs_to_json()) if status == "complete" else None
-        return cls(waiting=run.waiting, outputs=outputs)
+    Returns:
+        Its outcome, each output written by its type as the run writes it.
+
+    Raises:
+        InvalidCallError: An output can't be written as JSON (``run_unwritable``).
+    """
+    outputs = from_json(run.outputs_to_json()) if status == "complete" else None
+    return RunOutcome(waiting=run.waiting, outputs=outputs)
 
 
 #: The outcome of a run that ends with nothing waiting and isn't loaded: one a cancel ends at once, and one whose saved
@@ -451,7 +451,7 @@ class RunState(BaseModel):
             outcome, progress = _NOTHING_WAITING, _with_nothing_waiting(self.progress)
         else:
             shown = given.with_cancel() if status == "cancelled" else given
-            outcome, progress = RunOutcome.of(shown, status), shown.progress
+            outcome, progress = outcome_of(shown, status), shown.progress
             saved = given.to_json() if taken else saved
         state = self.model_copy(
             update={

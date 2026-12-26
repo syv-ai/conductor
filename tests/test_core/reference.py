@@ -9,15 +9,21 @@ from conductor.about import get_content
 from conductor.widgets import Widget
 
 _CODE = re.compile(r"```.*?```|`[^`\n]+`", re.DOTALL)
+#: A text in the code. A word in one names nothing.
+_TEXT = re.compile(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""")
+#: A name written as a member is: ``run.waiting``, ``Policy(retries=3)``, or first in a piece of code of its own.
+_MEMBER = re.compile(r"(?<=\.)\w+|\w+(?==)|(?<=^`)\w+")
 
 
 def members_not_in_the_reference(modules: Iterable[ModuleType]) -> set[str]:
-    """Returns each public member of a class ``modules`` export whose name is in no code of the reference.
+    """Returns each public member of a class ``modules`` export that no code of the reference writes as a member.
 
-    A member is written ``Class.member``. One that a class from outside conductor has too, such as a hook of
+    The reference doesn't always say whose member it is, so a name counts for every class. A member is returned as
+    ``Class.member``. One that a class from outside conductor has too, such as a hook of
     pydantic's, is that class's to document. A widget's settings are described in its docstring.
     """
-    named = set(re.findall(r"\w+", " ".join(_CODE.findall(get_content()))))
+    code = [_TEXT.sub('""', piece) for piece in _CODE.findall(get_content())]
+    named = {name for piece in code for name in _MEMBER.findall(piece)}
     exported = [getattr(module, name) for module in modules for name in module.__all__]
     left_out = set()
     for cls in filter(inspect.isclass, exported):

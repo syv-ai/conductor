@@ -47,9 +47,9 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
 from conductor_providers.fastapi.state import (
-    RunOutcome,
     RunState,
     RunView,
+    outcome_of,
 )
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
@@ -145,7 +145,7 @@ def _new_run(
         0,
         state=state,
         run=run.to_json(),
-        outcome=RunOutcome.of(run, state.status),
+        outcome=outcome_of(run, state.status),
         lease=(owner, lease_until),
     )
     return StoredRun(
