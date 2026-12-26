@@ -216,11 +216,11 @@ app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs
 Start it with `uvicorn app:app`, and drive a run with `curl`:
 
 ```bash
-curl -X POST localhost:8000/runs -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
+curl -X POST localhost:8000/runs -H 'content-type: application/json' -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
 # {"id": "8f1c...", "status": "running", "waiting": [], ...}
 curl localhost:8000/runs/8f1c...
 # {"status": "waiting", "waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~3fa2c0d1"}], ...}
-curl -X POST localhost:8000/runs/8f1c.../answers -d '{"answers": {"approve~3fa2c0d1": true}}'
+curl -X POST localhost:8000/runs/8f1c.../answers -H 'content-type: application/json' -d '{"answers": {"approve~3fa2c0d1": true}}'
 # {"status": "running", ...}; a moment later GET says "complete", with the run's outputs
 ```
 
@@ -449,7 +449,7 @@ async def start_saved_graph(
 app.include_router(own_routes)
 ```
 
-Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already.
+Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and the next sweep takes it.
 
 To write a run in a database transaction of your own, use [`worker.writes`](#one-table-the-hosts-writes-in-its-own-transaction), which only works the write out: apply it, commit, and then go on with the run. A process that never serves, such as a script that only queues runs, stores them the same way: `await store.create(worker.writes.create(...))`. The next sweep of any serving worker starts a run stored so, within a third of the `lease` (10 seconds by default).
 
@@ -626,7 +626,7 @@ Call it only after the commit. Then a transaction that is rolled back, or tried 
 
 Two cases to know:
 
-- **A write that ended the run wants no `resume`.** It is a cancel or a decline whose `RunWrite` has an `event`, the run's `run_end`. A `cancelled` or `declined` run refuses a resume, with `run_not_resumable`.
+- **A write that ended the run wants no `resume`.** It is a cancel or a decline whose `RunWrite` has an `event`, the run's `run_end`. After one with no `event`, which is queued, a `resume` only tells the worker that holds the run at once, and `run_not_resumable` means that it was heard already.
 - **A run the sweep took and that failed is tried again.** `resume` goes on with any run that ended early, so a node call that failed in between is made once more, with all its retries. If a failed call must not be made again on its own, leave the run to the sweep and call no `resume`.
 
 ### Starting runs when you choose

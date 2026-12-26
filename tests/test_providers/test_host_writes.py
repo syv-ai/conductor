@@ -31,13 +31,14 @@ from conductor_providers.fastapi import (
     RunView,
     RunWrite,
     StoredRun,
+    StoreFailedError,
     Worker,
     run_router,
 )
 from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
-from pytest import MonkeyPatch
+from pytest import LogCaptureFixture, MonkeyPatch
 
 from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, applied, asking, handed_back
 
@@ -536,6 +537,101 @@ async def test_the_routes_that_start_a_run_answer_with_it_when_another_worker_fi
         (202, "complete"),
         (202, "complete"),
     ]
+
+
+class _FailsATake(MemoryStore):
+    """A store that raises on the first write that takes a run, once ``down`` is set, or on every write."""
+
+    down = False
+    every_write = False
+
+    async def update(
+        self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+    ) -> bool:
+        if self.down and (self.every_write or changes.get("owner")):
+            self.down = False
+            raise ConnectionError("the database is down")
+        return await super().update(run_id, rev, changes, event)
+
+
+@pytest.mark.parametrize("over_http", [False, True])
+async def test_a_call_whose_write_landed_gives_the_run_when_the_store_fails_as_it_is_taken(
+    over_http: bool, caplog: LogCaptureFixture
+) -> None:
+    """The run is stored, or answered, and only this worker's take of it failed. An error would hide the run's id, and
+    a client that tried again would start a second run. So the call gives the run, due for the next sweep."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = _FailsATake()
+    worker = _worker(store, registry, lease=0.3)
+
+    async with _client(worker) as client:
+        await store.swept.wait()
+        store.down = True
+        if over_http:
+            sent = {"graph": graph.model_dump(mode="json"), "inputs": inputs}
+            response = await client.post("/runs", json=sent)
+            assert response.status_code == 202
+            created = RunView.model_validate(response.json())
+        else:
+            created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
+        assert (created.status, list(store.rows), store.down) == ("running", [created.id], False)
+        assert (await store.ended(created.id)).status == "waiting"  # a sweep took it
+
+        store.down = True
+        if over_http:
+            path = f"/runs/{created.id}/answers"
+            response = await client.post(path, json={"answers": {waiting_id: True}})
+            assert response.status_code == 202
+            answered = RunView.model_validate(response.json())
+        else:
+            answered = await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN)
+        assert (answered.status, answered.waiting, store.down) == ("running", [], False)
+        assert (await store.ended(created.id)).status == "complete"
+
+    logged = [record for record in caplog.records if "was not taken here" in record.getMessage()]
+    assert [getattr(record, "run_id") for record in logged] == [created.id] * 2
+
+
+async def test_a_call_whose_own_write_the_store_fails_raises_and_so_does_a_resume() -> None:
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    store = _FailsATake()
+    run_id = await _waiting(store, registry, graph, inputs)
+    worker = _worker(store, registry)
+
+    async with worker.serving():
+        await store.swept.wait()
+        store.down = store.every_write = True
+        with pytest.raises(StoreFailedError):
+            await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
+        assert store.rows[run_id].status == "waiting"
+        await store.commit(run_id, partial(worker.writes.answer, answers={waiting_id: True}))
+        store.down = True
+        with pytest.raises(StoreFailedError):
+            await worker.resume(run_id, allows=EVERY_RUN)
+
+
+async def test_a_resume_after_a_cancel_or_a_decline_that_was_queued_is_refused_once_the_run_has_ended() -> (
+    None
+):
+    """A queued cancel has no ``event``, so the host resumes the run to tell its holder at once. When the holder heard
+    it before that and ended the run, the ``resume`` is refused, which says that the cancel was heard."""
+    registry, graph, gate, inputs, waiting_id = asking()
+    store = MemoryStore()
+    holder, worker = _worker(store, registry, lease=0.3), _worker(store, registry)
+
+    async with holder.serving(), worker.serving():
+        run_id = (await holder.create(graph, inputs, ANNA, allows=EVERY_RUN)).id
+        write = worker.writes.cancel(store.rows[run_id])
+        assert write is not None and write.event is None
+        await store.commit(run_id, worker.writes.cancel)
+        gate.set()
+        assert (await store.ended(run_id)).status == "cancelled"
+        with pytest.raises(InvalidCallError) as refused:
+            await worker.resume(run_id, allows=EVERY_RUN)
+
+    assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
 
 
 async def test_a_resume_after_the_hosts_commit_gives_the_run_a_sweep_brought_to_waiting_or_complete() -> (

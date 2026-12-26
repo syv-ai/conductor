@@ -55,6 +55,7 @@ from conductor_providers.fastapi.store import (
     RunStore,
     RunWrite,
     StoredRun,
+    StoreFailedError,
     new_run_id,
 )
 from conductor_providers.fastapi.writes import HostWrites, new_run
@@ -81,7 +82,8 @@ class Worker(Generic[M, X]):
 
     Each method that changes a run writes the change, and then goes on with the run: this worker takes it, if no other
     has, and resumes it in the background. When another worker's sweep takes the run between the two, the call returns
-    the run as that worker left it, stopped or still running.
+    the run as that worker left it, stopped or still running. When the store fails between the two, the call returns
+    the run as written, and the next sweep takes it.
 
     ``writes`` only works a change out, for a host that writes a run in a database transaction of its own. The host
     applies the write, commits, and then calls ``resume`` with the run's id, or leaves the run to the next sweep of
@@ -280,8 +282,7 @@ class Worker(Generic[M, X]):
                 can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
                 ``saved_run_unreadable``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
-            StoreFailedError: A method of the host's store raised. When it raised after the run was stored, a sweep
-                starts the run, so a host that tries again gives a ``run_id`` of its own to tell.
+            StoreFailedError: The store failed to read ``previous`` or to store the run.
         """
         lends = await self._previous(previous, allows)
         stored = await asyncio.to_thread(
@@ -438,7 +439,8 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            The run as written: ``declined`` when it took the decline, else ``running``.
+            The run: ``declined`` when it took the decline, else ``running``, or as another worker left it, when its
+            sweep took the run first.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), ``reason`` can't be written as JSON
@@ -472,7 +474,8 @@ class Worker(Generic[M, X]):
 
         A ``waiting`` or ``complete`` run needs no resume, and is given as it is. So it doesn't matter if a sweep of
         another worker took the run right after the host's commit, and brought it there before this call read it. A
-        ``cancelled`` or ``declined`` run has ended for good, and is refused.
+        ``cancelled`` or ``declined`` run has ended for good, and is refused, also when it was the host's own queued
+        cancel or decline that ended it.
 
         When that sweep's resume call ended the run early instead, this call can't tell it from a run that ended early
         before, and resumes it again. A node call that failed there is then made once more, with all its retries. A
@@ -565,8 +568,8 @@ class Worker(Generic[M, X]):
                 (provisional).
 
         Returns:
-            The run as written: ``cancelled`` for a run the cancel ended at once, ``running`` when the cancel was
-            asked, else the run as it is.
+            The run: ``cancelled`` when the cancel ended it at once, ``running`` when the cancel was asked, or as
+            another worker left it, when its sweep took the run first. A run that had already ended, as it is.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
@@ -847,8 +850,21 @@ class Worker(Generic[M, X]):
 
         Another worker's sweep may take the run after the write, and may have finished it by now. The run is then
         returned as that worker left it: the call did what it was asked to, so nothing is refused.
+
+        Nor is it an error when the store fails as this worker takes the run. The write has landed, and an error would
+        hide the id of a run that was stored. The run is returned as written, as by a worker that is full. It is due,
+        so the next sweep takes it. A take the store made before it raised leaves this take's lease on the row, and a
+        sweep takes the run once that runs out.
         """
-        return RunView.of_row((await self._store.change(row, self._taken)).stored)
+        try:
+            row = await self._store.change(row, self._taken)
+        except StoreFailedError:
+            log.exception(
+                "run %s was written, but was not taken here, since the store failed; a sweep takes it",
+                row.stored.id,
+                extra={"run_id": row.stored.id},
+            )
+        return RunView.of_row(row.stored)
 
     async def _taken(self, row: RunRow[M]) -> RunRow[M] | None:
         """One try at going on with a run, whatever its status: take it and resume it here when it is free (no worker
