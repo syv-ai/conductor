@@ -54,8 +54,8 @@ def with_keys(written: JsonSchemaValue, added: Mapping[str, Any]) -> JsonSchemaV
 def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False) -> Any:
     """Returns a copy of ``part``, a JSON schema or a part of one, with ``change`` called on each ``$ref`` in it.
 
-    A discriminator's ``mapping`` names schemas as a ``$ref`` does, so ``change`` is called on each of its values too.
-    Any other text is left as it is, whatever it says.
+    A discriminator's ``mapping`` names schemas as a ``$ref`` does, so ``change`` is called on each text in it too.
+    Anything else is left as it is, whatever it says, a ``mapping`` that isn't one included.
 
     Args:
         part: The schema, or a value inside one.
@@ -72,9 +72,15 @@ def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False
             changed[key] = _with_refs(value, change)
         elif key == "$ref" and isinstance(value, str):
             changed[key] = change(value)
-        elif key == "discriminator" and isinstance(value, dict) and "mapping" in value:
-            mapping = {tag: change(ref) for tag, ref in value["mapping"].items()}
-            changed[key] = {**value, "mapping": mapping}
+        elif (
+            key == "discriminator"
+            and isinstance(value, dict)
+            and isinstance(mapping := value.get("mapping"), dict)
+        ):
+            refs = {
+                tag: change(ref) if isinstance(ref, str) else ref for tag, ref in mapping.items()
+            }
+            changed[key] = {**value, "mapping": refs}
         elif key in _DATA:
             changed[key] = value
         else:

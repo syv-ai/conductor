@@ -304,6 +304,13 @@ def test_only_a_ref_is_changed_where_two_definitions_share_a_name():
         assert mapping == {"p": part["properties"]["const"]["$ref"]}
 
 
+@pytest.mark.parametrize("mapping", [None, ["#/$defs/A"], {"a": 1}], ids=["none", "list", "number"])
+def test_a_discriminators_mapping_that_names_no_schema_is_kept_as_it_is_written(mapping: Any):
+    written = {"type": "object", "discriminator": {"propertyName": "kind", "mapping": mapping}}
+
+    assert schema_of(of(**written)) == written
+
+
 def test_an_event_type_may_hold_a_type_with_definitions_of_its_own():
     """A registry checks that its events can be written as JSON, with the same generator."""
 
