@@ -1171,6 +1171,20 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=), o
 - `run_end` writes `status` and `cause`. `cause` is the run's `Problem` when it failed, stopped, was cancelled or timed out, and `null` otherwise. So a client sees why the run stopped. An `item_limit` cause carries `items` and `max_items`.
 - `event.run` is for the host to save, and has every value. No event carries a node's outputs. A waiting call does carry its `prompt` and its `inputs`, in `node_waiting` and `run_start`. A `node_emitted` carries what the node emitted: the host chooses those values, and owns how large they are and who may see them.
 
+**When it happened.** `event.at` is when the event was made, in UTC, a `datetime` with its time zone. It is set where the event is made, so a host that reads the event late or stores it first gets the same time.
+
+- A `run_start` and a `node_start` are made as the stream and the node start, and a `node_retry`, a `node_failed` and a `node_waiting` as soon as conductor has the call back. A `node_complete` may come later than its last call ended: conductor looks for complete nodes when no call is ready to be made, and about four times a second while it waits for one. So use `node_complete.seconds` for how long a node took, not the time between its events.
+- `at` is read from the computer's clock, which can be set back, and a run may go on on another computer. Calls on threads may emit in the same moment. So the order of the events is the order of the stream, not of `at`.
+
+**How long the calls took.** `node_complete.seconds` is the time the node's function ran in this stream, all its calls added up, with the checks of what went in and came out.
+
+- Every attempt at a call counts, a failed one too. A wait doesn't: neither the delay before a retry nor the wait for a place among the node's running calls.
+- Calls that run at once each count in full. So with `concurrency` above 1, the sum may be more than the time that passed.
+- A subgraph's node has the sum of the nodes inside it, by the same rule. It isn't how long the subgraph took from start to end.
+- A reused outcome counts 0. So does a call made before this stream, as when a node asked a person in an earlier one, or the run was read back from a checkpoint: no saved run keeps the time.
+- An attempt given up at its `attempt_timeout` counts until it was given up, though its function runs on. If what it returns is used after all, it counts until it returned.
+- `run.resume()` has no events, and measures nothing.
+
 **A node's own events.** A node hands the host a value while it runs with `emit(value)`, such as a page it has read. The host names the value's type once: `NodeRegistry(event_type=X)`, a model or a union of models. The stream gives each value as a `node_emitted`.
 
 ```python
@@ -1242,14 +1256,17 @@ print(Run.from_json(rows["r1"], graph).status)  # complete
 
 - The run of a `run_end` or `run_checkpoint` is not part of the event. It is not in the JSON, equality leaves it out, and only an event a stream yields has it.
 - An event read back from JSON, or made by hand as `RunEnd(status="failed", cause=problem)`, has no `run`. Reading it raises `AttributeError`.
+- `at` is written as text, `"2026-12-26T09:30:00.250000Z"`, and `seconds` as a number.
+- `at` and `node_complete.seconds` are `None` in an event that conductor 3.0 stored, which reads as before, and in one made by hand without them. No event of a stream has `None` there. A made-up time or a 0 would look like a real one.
+- Equality compares `at` and `seconds` too. A test that compares a whole event with one made by hand sets them to `None` first: `event.model_copy(update={"at": None})`, and `{"at": None, "seconds": None}` for a `node_complete`.
 - `Event` is a `type` alias, so a JSON schema that uses it names it. A pydantic model with a field `event: Event` has `{"$ref": "#/$defs/Event"}`, and a FastAPI route that streams `AsyncIterable[Event]` lists the component `Event`.
 
-| Event | Carries |
+| Event | Carries, beside `at` |
 |---|---|
 | `node_start` | `loc`: the node's id, behind the id of each subgraph's node it is inside, `("emb", "upper")`; every event about a node has it, and names the node, never one call |
 | `node_emitted` | `loc`, `call` (the call, as a `Problem`'s `loc` names it: `("emb", 1, "upper")`), `event`: the value the node emitted, of the registry's `event_type` |
 | `node_progress` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it; at most four a second per node |
-| `node_complete` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it, with every call finished; `reused` (how many calls this stream reused); the values are in the run (`run.results`). A node skipped by a skipped branch was never called, so it has no `node_start`. Nor has a node with no calls at all, such as one looped over an empty series |
+| `node_complete` | `loc`, `count`: the node's `CallCount`, as `run.progress.nodes` has it, with every call finished; `reused` (how many calls this stream reused); `seconds` (how long the calls this stream made took, added up); the values are in the run (`run.results`). A node skipped by a skipped branch was never called, so it has no `node_start`. Nor has a node with no calls at all, such as one looped over an empty series |
 | `node_retry` | `loc`, `attempt`, `retries`, `delay`, `cause` (a `Problem`, whose `loc` names the call: the node's id, then its item indexes; inside a subgraph the subgraph node and its index first, `("emb", 1, "upper")`) |
 | `node_failed` | `loc`, `cause` (a `Problem`, whose `loc` names the call); the call isn't retried. The run ends, unless the node's `Policy` says `on_failure="skip"`: then one comes for each failed call, and the run goes on |
 | `node_waiting` | `loc`, `waiting` (a `Waiting`, whose `loc` names the call) |
@@ -1723,7 +1740,7 @@ The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, 
 **One table.** A host may keep runs in a table of its own: conductor owns the ten columns of a `conductor_providers.StoredRun`, not the table, and a store reads and writes them by name beside the host's own. The host's writes (create, answer, decline, cancel, admit) go in its own transaction; the worker's writes (claim, checkpoint, lease, the end of a resume call, events) stay on its `conductor_providers.RunStore`.
 
 - A `conductor_providers.StoredRun` is a dataclass, so a host names its columns with `dataclasses.fields` and fills them with `dataclasses.asdict(row)`, never listing them itself: `{**dataclasses.asdict(row), "requested_by": user}` inserts a row with a column of the host's beside them, and the row is read back from any object of the host's own, such as an ORM row, by building it from `getattr(ticket, field.name)` for each field. `docs/serving-runs.md` shows both.
-- `worker.writes` is a `conductor_providers.HostWrites`, on the worker's `nodes_for`, `metadata_type`, `max_items` and `hold_runs`. It never resumes a run, and takes no `allows=`: the host checks the metadata of each row it reads before it writes. Its methods are plain, sync functions with no I/O of conductor's own, each giving the same write for the same arguments.
+- `worker.writes` is a `conductor_providers.HostWrites`, on the worker's `nodes_for`, `metadata_type`, `max_items` and `hold_runs`. It never resumes a run, and takes no `allows=`: the host checks the metadata of each row it reads before it writes. Its methods are plain, sync functions with no I/O of conductor's own, each giving the same write for the same arguments, but for the `at` in its `event`.
 - `writes.create(graph, inputs, metadata, *, run_id, previous=None)` and `writes.again(row, inputs, metadata, *, run_id, forget=())` return the row to insert, at `rev` 0. `run_id` is required; `previous` is the previous run's row, which the host read and checked. Both compile the graph on `nodes_for`.
 - An answer that a run takes at once, on the worker or in `writes.answer`, also writes the row's `outcome` from the answered run, so a reader, or a host's own query over `outcome`, never sees an answered question as waiting. A run that takes queued answers as its resume call ends shows the run that took them too.
 - `writes.answer(row, answers)`, `writes.decline(row, waiting_id, *, reason=None)`, `writes.cancel(row, *, reason=None)` and `writes.admit(row)` take the row the host read and return a `conductor_providers.RunWrite`, with `rev`, `changes` and `event`, or `None` when the action changes nothing: no answers, a cancel of a run that has ended for good, an admit of a run that isn't held.

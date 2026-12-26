@@ -49,7 +49,12 @@ def test_an_ending_says_its_status_and_cause_and_leaves_the_run_out():
         if isinstance(e, RunEnd)
     ]
 
-    assert _payload(ending) == {"type": "run_end", "status": "complete", "cause": None}
+    assert _payload(ending.model_copy(update={"at": None})) == {
+        "at": None,
+        "type": "run_end",
+        "status": "complete",
+        "cause": None,
+    }
     assert ending.run.outputs == {"result": ["a", "b"]}
 
 
@@ -87,7 +92,9 @@ def test_a_waiting_calls_question_and_a_failures_cause_are_written_as_records():
 
 def test_a_completion_is_counts_and_a_float_that_isnt_finite_in_a_question_is_text():
     count = CallCount(finished=3, waiting=0, skipped=0, none_input=1, known=3, total=3)
-    assert _payload(NodeComplete(loc=("n",), count=count)) == {
+    assert _payload(NodeComplete(loc=("n",), count=count, seconds=1.5)) == {
+        "at": None,
+        "seconds": 1.5,
         "type": "node_complete",
         "loc": ["n"],
         "count": {

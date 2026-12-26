@@ -502,8 +502,8 @@ class Stopped(NamedTuple):
         state: The row's new state.
         run: The row's new ``run``, as JSON; ``None`` to keep the row's.
         outcome: The row's new outcome; ``None`` to keep the row's, as for a run handed back.
-        call_end: The ``run_end`` of the resume call that ended, which the write appends when the run goes on; a
-            run that stops gets its state's own. ``None`` for no call, a call that failed, and one the worker
+        call_end: The ``run_end`` of the resume call that ended, which the write appends when the run goes on, or
+            stops as the call ended; a run that stops otherwise gets its state's own. ``None`` for no call, a call that failed, and one the worker
             stopped.
     """
 

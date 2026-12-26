@@ -22,7 +22,8 @@ Take the first graph in conductor's README. It has three nodes::
     NodeComplete(loc=("join",), count=CallCount(finished=1, known=1, total=1, ...))
     RunEnd(status="complete")
 
-The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here.
+The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here. Left out as well are
+``at``, when the event happened, which every event has, and the ``seconds`` a node's calls took.
 
 ``RunStart`` always comes first and ``RunEnd`` last. The one exception is a stream stopped with ``hand_back``,
 which ends with ``RunCheckpoint`` instead. A node's ``NodeStart``, if it has one, comes before every other event
@@ -45,7 +46,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import ConfigDict, Field, PrivateAttr, SerializeAsAny
+from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr, SerializeAsAny
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -64,9 +65,17 @@ class EventBase(ConductorModel):
     The JSON schema of an event marks every field as required, even ``type`` and the fields that have a default.
     That's true to what it writes, since ``model_dump`` always writes every field. So a client generated from the
     schema can count on each field being there.
+
+    Attributes:
+        at: When the event was made, in UTC, by the computer's clock. A host that reads its events late, or stores
+            them first, still gets the time it happened. That clock can be set back, so two times never say which
+            event came first: the order of the stream does. It is ``None`` only for an event that conductor 3.0
+            wrote, or one made by hand without it.
     """
 
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+    at: AwareDatetime | None = None
 
 
 class _NodeEvent(EventBase):
@@ -192,11 +201,19 @@ class NodeComplete(_NodeEvent):
             finished, so ``finished``, ``known`` and ``total`` are equal, and ``waiting`` is 0.
         reused: How many of the finished calls this stream reused from the previous run instead of making the
             call. For a subgraph node, it's the sum of the nodes inside it.
+        seconds: How long the calls this stream made took, added up. Every attempt at a call counts, and a wait
+            doesn't: neither the delay before a retry nor the wait for a place among the node's running calls. Calls
+            that run at once each count in full, so the sum can be more than the time that passed. An attempt given
+            up at its ``attempt_timeout`` counts until then, and until its function returned if what it returned was
+            used. A reused outcome counts 0, and so does a call an earlier stream made. For a subgraph node, it's
+            the sum of the nodes inside it. It is ``None`` only for an event that conductor 3.0 wrote, or one made by
+            hand without it.
     """
 
     type: Literal["node_complete"] = "node_complete"
     count: CallCount
     reused: int = 0
+    seconds: float | None = None
 
 
 class NodeFailed(_NodeEvent):
