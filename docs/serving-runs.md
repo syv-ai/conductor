@@ -152,7 +152,7 @@ def team_runs(member: Annotated[Member, Depends(current_member)]) -> Callable[[M
 
 Make the worker with `metadata_type=Member`, so it reads the metadata back as a `Member`, and pass `metadata=current_member, run_filter=team_runs` to the router. `nodes_for` and `context` then get a `Member` too, which is how you give each team its own nodes.
 
-**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes something is a `POST`. Here a member with no `may_steer` still reads the team's runs:
+**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes a run is a `POST`, and so are `/compile` and `/estimate`. Here a member with no `may_steer` still reads the team's runs:
 
 ```python
 from fastapi import HTTPException, Request
