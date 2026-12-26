@@ -11,6 +11,7 @@ The rules are the ones a run follows (``RunOutcomes`` in ``run/outcomes.py``), a
   type doesn't take ``None`` may get it.
 - A branch of a node left out that way is skipped, not ``None``. A branch may be skipped on any call too, since the
   node may take another, and every output of a node switched off is. So is what reads one of them.
+- A call of a node whose ``Policy`` says ``on_failure="skip"`` may fail, and then every output of it is skipped.
 - An input that joins branches is skipped only when none of them is taken. So one that joins two of three may be
   skipped, and one that joins every branch of a node counts as always given a value (``_joined``). A call may give none
   of its branches a value, but no type says so. A node with one branch is the exception: it is there to be left out.
@@ -162,14 +163,19 @@ class NoValues:
         returned = (
             _INSIDE if around == len(node.loops) and port.whole.gives_none else frozenset[Reason]()
         )
+        failed = (
+            _INSIDE
+            if around == len(node.loops) and node.definition.policy.on_failure == "skip"
+            else frozenset[Reason]()
+        )
         if not port.is_branch:
-            return WhyNoValue(call.none | returned, call.skipped)
+            return WhyNoValue(call.none | returned, call.skipped | failed)
         not_taken = (
             frozenset([RequiredBranch(path, output, around)])
             if around == len(node.loops)
             else frozenset[Reason]()
         )
-        return WhyNoValue(returned, call.skipped | call.none | not_taken)
+        return WhyNoValue(returned, call.skipped | call.none | not_taken | failed)
 
     def _input(self, node_input: Input, depth: int) -> WhyNoValue:
         """Returns why an input may get no value for one call, when the item is known in ``depth`` loops."""

@@ -35,6 +35,7 @@ from conductor import (
     NodeRecord,
     NoneInputCall,
     Param,
+    Policy,
     Run,
     Series,
     Table,
@@ -1497,14 +1498,30 @@ def _asks_with_half_an_emoji(text: str) -> str:
     raise Ask(f"Which {text}\ud83d?")
 
 
+@pytest.mark.parametrize("on_failure", ["fail", "skip"])
 @pytest.mark.parametrize(
-    "definition",
-    [_fails_with_half_an_emoji, _fails_with_half_an_emoji_in_its_ctx, _asks_with_half_an_emoji],
-    ids=lambda definition: definition.id,
+    "raises", [_fails_with_half_an_emoji, _fails_with_half_an_emoji_in_its_ctx]
 )
-def test_saving_a_run_whose_node_error_or_ask_has_no_json_form_blames_no_output(definition: Any):
-    """Every input and output can be written, so the fix is in what a node says, not in what one returns."""
-    run = Graph.compile(make_graph(definition), registry_of(definition)).run({"text": "x"})
+def test_a_run_whose_node_error_has_half_an_emoji_is_saved_with_its_escape(
+    raises: Any, on_failure: Any
+):
+    fails = node(
+        "fails", title="Fails", description="For a test.", policy=Policy(on_failure=on_failure)
+    )(raises.function)
+    graph = Graph.compile(make_graph(fails), registry_of(fails))
+    run = graph.run({"text": "x"})
+    back = Run.from_json(run.to_json(), graph)
+
+    problems = [run.cause] if on_failure == "fail" else run.failed_calls
+    assert ([back.cause] if on_failure == "fail" else back.failed_calls) == problems
+    (problem,) = problems
+    assert "x\\ud83d" in f"{problem.msg} {problem.ctx.get('text')}"
+
+
+def test_saving_a_run_whose_ask_has_no_json_form_blames_no_output():
+    """Every input and output can be written, so the fix is in what the node says, not in what it returns."""
+    asks = _asks_with_half_an_emoji
+    run = Graph.compile(make_graph(asks), registry_of(asks)).run({"text": "x"})
 
     with pytest.raises(InvalidCallError) as refused:
         run.to_json()
