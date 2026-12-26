@@ -26,6 +26,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any, ClassVar
 
+from conductor._internal.base import forget_built_hints
 from conductor._internal.context import ContextParameter
 from conductor._internal.port import Port
 from conductor._internal.problem import (
@@ -35,7 +36,6 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
-from conductor._internal.types import ordered_parts
 
 from .type import HookName
 from .validator import HookValidator
@@ -172,6 +172,8 @@ class Hook:
         kwargs |= {name: arriving.get(name, Any) for name in self._types_of}
         if self._types_of_added:
             kwargs |= {name: arriving.get(name, Any) for name in added}
+        # else typing may give the hook a type another graph made, with its members in that one's order
+        forget_built_hints()
         try:
             returned = self.function(**kwargs)
         except Exception as error:  # noqa: BLE001  the hook is the node author's code, and may raise anything
@@ -187,11 +189,4 @@ class Hook:
                     )
                 ]
             ) from None
-        # in the order of the node's inputs, which arriving is in
-        given = [
-            part
-            for name, hint in arriving.items()
-            if name in kwargs
-            for part in ordered_parts(hint)
-        ]
-        return HookValidator(node_id, self.name, self._taken, given)(returned)
+        return HookValidator(node_id, self.name, self._taken)(returned)

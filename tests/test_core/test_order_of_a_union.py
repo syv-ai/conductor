@@ -12,7 +12,7 @@ Most tests here compile a graph and its mirror, with the two types swapped, in o
 import json
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict, get_args
 
 import pytest
 from conductor import (
@@ -160,15 +160,15 @@ def hooked(both: Any) -> dict[str, Any]:
     return {"same": both, "maybe": [both]}
 
 
-def _hooked(first: NodeDefinition, *outputs: str) -> Graph[Any]:
-    """Compiles ``hooked`` with its one input wired from each of ``outputs`` of ``first``."""
+def _hooked(first: NodeDefinition, *outputs: str, by: NodeDefinition = hooked) -> Graph[Any]:
+    """Compiles ``by`` with its one input wired from each of ``outputs`` of ``first``."""
     record = make_graph(
         first,
-        hooked,
-        edges=[(f"{first.id}.{output}", "hooked.both") for output in outputs],
-        outputs={"same": "hooked.same", "maybe": "hooked.maybe"},
+        by,
+        edges=[(f"{first.id}.{output}", f"{by.id}.both") for output in outputs],
+        outputs={"same": f"{by.id}.same", "maybe": f"{by.id}.maybe"},
     )
-    graph = Graph.compile(record, registry_of(first, hooked))
+    graph = Graph.compile(record, registry_of(first, by))
     assert graph.problems == []
     return graph
 
@@ -190,6 +190,50 @@ def test_a_type_a_hook_builds_from_an_arriving_literal_keeps_the_order_of_its_va
         ["a", "b"],
         ["b", "a"],
     ]
+
+
+def _turned_round(both: type) -> dict[str, Any]:
+    first, second = get_args(both)
+    return {"same": Series[second | first], "maybe": Annotated[list[second | first], Param()]}
+
+
+@node("turning", title="Turning", description="For a test.", compute_outputs=_turned_round)
+def turning(both: Any) -> dict[str, Any]:
+    return {"same": [both], "maybe": [both]}
+
+
+def test_the_order_a_hook_gives_itself_stands() -> None:
+    graphs = [_hooked(first, "a", "b", by=turning) for first in (number_or_text, text_or_number)]
+
+    assert [[port.type for port in graph.outputs.values()] for graph in graphs] == [
+        ["str | int", "list[str | int]"],
+        ["int | str", "list[int | str]"],
+    ]
+
+
+def _one_input(number_first: bool) -> dict[str, Any]:
+    both: Any = int | str if number_first else str | int
+    return {"value": Annotated[both, Param(title="Value")]}
+
+
+@node("adding", title="Adding", description="For a test.", compute_added_inputs=_one_input)
+def adding(number_first: bool, **value: Any) -> str:
+    return ""
+
+
+def test_an_input_a_hook_adds_has_the_order_the_hook_gives_it() -> None:
+    types = []
+    for number_first in (True, False):
+        record = make_graph(
+            number,
+            adding,
+            edges=[("number.result", "adding.value")],
+            constants={"adding.number_first": number_first},
+        )
+        described = Graph.compile(record, registry_of(number, adding)).describe()
+        types.append(described.nodes["adding"].inputs[1].port.type)
+
+    assert types == ["int | str", "str | int"]
 
 
 def test_a_refused_column_is_named_by_the_type_its_own_table_declares() -> None:

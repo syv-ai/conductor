@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import typing
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import date, datetime
 from ipaddress import (
     IPv4Address,
@@ -317,34 +317,6 @@ def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
     if isinstance(hint, type) or not getattr(hint, "__parameters__", ()):
         return hint
     return _with_each_part(hint, lambda part: substituted(part, bound))
-
-
-def in_the_order_of(hint: Any, known: Iterable[Any]) -> Any:
-    """Returns ``hint`` with each union and ``Literal`` in it in the order it has in ``known``.
-
-    Python counts ``int | str`` and ``str | int`` as equal, and ``typing`` may give one back where a node author writes
-    the other. So for ``known`` ``[str | int]``, ``Annotated[int | str, Param()]`` becomes
-    ``Annotated[str | int, Param()]``, and ``list[int | str | None]`` becomes ``list[str | int | None]``. A union that
-    lacks a member of the known one stays as it is.
-    """
-    if get_origin(hint) is None:
-        return hint
-    members = list(union_members(_with_each_part(hint, lambda part: in_the_order_of(part, known))))
-    for one in known:
-        ordered = union_members(one)
-        if all(member in members for member in ordered):
-            following = iter(ordered)
-            members = [next(following) if member in ordered else member for member in members]
-    return union_of(members)
-
-
-def ordered_parts(hint: Any) -> Iterator[Any]:
-    """Yields each union and ``Literal`` in ``hint``, itself included: the hints Python counts equal in any order."""
-    is_literal = get_origin(hint) is Literal
-    if is_literal or len(union_members(hint)) > 1:
-        yield hint
-    for part in () if is_literal else get_args(hint):
-        yield from ordered_parts(part)
 
 
 def _with_each_part(hint: Any, changed: Callable[[Any], Any]) -> Any:

@@ -4,25 +4,30 @@
 counts ``int | str`` and ``str | int`` as equal. So ``Series[str | int]`` may come back as the ``Series[int | str]`` some
 other graph was compiled with, and a graph's types would depend on what the process did before.
 
-Conductor builds a hint of its own from others only with the functions here. They make each one anew, so its members
-are in the order its caller gave.
+Conductor builds a hint of its own from others only with ``annotated``, ``union_of`` and ``with_arguments``. They make
+each one anew, so its members are in the order its caller gave. A node's hook is its author's code, and builds its types
+with ``typing`` itself. So ``forget_built_hints`` empties ``typing``'s caches just before each hook is called.
 
-For that they call two methods ``typing`` doesn't document: an alias's ``copy_with``, and the constructor of the class
-an ``Annotated`` and a ``Union`` are made of. ``tests/test_core/test_typing_private.py`` checks each against the running
-Python, and fails naming the one that changed. Importing conductor on a Python without them raises an ``ImportError``
-that says so.
+For that this module uses three things ``typing`` doesn't document: an alias's ``copy_with``, the constructor of the
+class an ``Annotated`` and a ``Union`` are made of, and ``_cleanups``, the list of what empties each cache.
+``tests/test_core/test_typing_private.py`` checks each against the running Python, and fails naming the one that
+changed. Importing conductor on a Python without them raises an ``ImportError`` that says so.
 """
 
 from __future__ import annotations
 
 import functools
 import operator
+import typing
 from collections.abc import Iterable
 from types import GenericAlias, UnionType
 from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
 
 #: The class of every ``Annotated[...]`` hint.
 _AnnotatedAlias: Any = type(Annotated[int, None])
+
+#: ``typing``, whose private names a type checker doesn't know.
+_typing: Any = typing
 
 
 def annotated(hint: Any, *metadata: Any) -> Any:
@@ -65,8 +70,24 @@ def with_arguments(generic: Any, arguments: tuple[Any, ...]) -> Any:
     return alias.copy_with(arguments)
 
 
+def forget_built_hints() -> None:
+    """Empties the caches ``typing`` keeps the hints it has built in, so the next one is built as it is written.
+
+    A hint something else keeps stays as it is. One built again is a new object, equal to the old one and with the same
+    hash, so what is looked up by it is still found.
+
+    The caches are the whole process's. So another thread can fill them again between this call and the moment the hook
+    builds its type. The hook then still gets the other order, if that thread builds a type of the same members in that
+    order just then. No lock guards against it: a lock around a hook would hold every other compile back behind a slow
+    hook, and could deadlock with a lock of the host's own.
+    """
+    for empty in _typing._cleanups:
+        empty()
+
+
 try:
     annotated(int, None)
+    forget_built_hints()
     union_of((with_arguments(NotRequired[int], (str,)), None))
 except (AttributeError, TypeError) as error:
     raise ImportError(

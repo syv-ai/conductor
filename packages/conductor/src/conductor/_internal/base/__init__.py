@@ -71,7 +71,7 @@ from .pydantic_private import (
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
-from .typing_private import annotated, union_of, with_arguments
+from .typing_private import annotated, forget_built_hints, union_of, with_arguments
 from .validator import Validator
 
 __all__ = [
@@ -96,6 +96,7 @@ __all__ = [
     "canonical_json",
     "fields_of",
     "finite_json_text",
+    "forget_built_hints",
     "guessed_limit",
     "holds_a_set",
     "is_json_data",

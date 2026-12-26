@@ -1,6 +1,6 @@
 """``typing`` still builds a hint as conductor relies on where Python doesn't document it.
 
-Conductor builds its own hints with two undocumented methods of ``typing``, all in ``base/typing_private.py``. A new
+Conductor uses a few undocumented parts of ``typing``, all in ``base/typing_private.py``. A new
 Python may change either without notice. These tests call each helper there on the running Python, so the one that
 fails names what changed.
 """
@@ -16,6 +16,7 @@ from annotated_types import Ge
 # a test that reaches inside: it calls the helpers it guards, so a change in Python fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
     annotated,
+    forget_built_hints,
     union_of,
     with_arguments,
 )
@@ -84,6 +85,22 @@ def test_a_union_takes_a_member_that_has_no_hash_once() -> None:
     noted = [Annotated[int, Note("a")], Annotated[int, Note("a")]]
 
     assert get_args(union_of((noted[0], str, noted[1]))) == (noted[0], str)
+
+
+def test_after_the_caches_are_emptied_a_hint_is_built_as_it_is_written() -> None:
+    """Every form ``typing`` builds comes in the order written, and a hint kept from before is still equal to it."""
+
+    def built(both: Any) -> list[Any]:
+        return [Box[both], Annotated[both, Ge(0)], Optional[Box[both]], NotRequired[both]]  # noqa: UP045
+
+    before = built(int | str)
+    kept = {hint: index for index, hint in enumerate(before)}
+    forget_built_hints()
+    after = built(str | int)
+
+    assert ["str | int" in repr(hint) for hint in after] == [True] * 4
+    assert ["int | str" in repr(hint) for hint in before] == [True] * 4
+    assert [kept[hint] for hint in after] == [0, 1, 2, 3]
 
 
 def test_importing_conductor_on_a_python_without_copy_with_names_the_cause() -> None:
