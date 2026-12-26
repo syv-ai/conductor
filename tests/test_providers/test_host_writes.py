@@ -75,11 +75,11 @@ def _copy(store: MemoryStore) -> MemoryStore:
 
 
 def _without_time(event: str | None) -> dict[str, Any] | None:
-    """Reads a stored event, and leaves out when it was made, which is each write's own."""
+    """Reads a stored event, which must say when it was made, and leaves that out, since it is each write's own."""
     if event is None:
         return None
     body: dict[str, Any] = json.loads(event)
-    del body["at"]
+    assert body.pop("at") is not None
     return body
 
 

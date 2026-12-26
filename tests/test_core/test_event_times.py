@@ -260,16 +260,81 @@ def test_an_attempt_given_up_counts_until_then_though_its_function_goes_on():
         release.set()
 
 
-def test_an_attempt_given_up_whose_return_is_used_counts_until_it_returned():
+def test_an_attempt_given_up_whose_return_is_used_counts_once_until_it_returned():
+    """The call returns once the host has heard that it was given up. If the time before that were counted twice, the
+    sum would be more than the whole stream took."""
+    given_up, took = ThreadEvent(), list[float]()
+
     def late(line: str) -> str:
-        time.sleep(0.3)
+        start = time.monotonic()
+        assert given_up.wait(30)
+        took.append(time.monotonic() - start)
         return line
 
-    policy = Policy(attempt_timeout=0.05, retries=1, retry_delay=30)
-    events = _streamed(_calling(late, policy))
+    run = _calling(late, Policy(attempt_timeout=0.5, retries=1, retry_delay=30))
 
-    assert events[-1].status == "complete"
-    assert 0.3 <= _seconds(events)["slow"] < 30
+    async def release_once_given_up() -> list[Any]:
+        events = []
+        async for event in run.stream():
+            events.append(event)
+            if event.type == "node_retry":
+                given_up.set()
+        return events
+
+    start = time.monotonic()
+    events = asyncio.run(release_once_given_up())
+    elapsed = time.monotonic() - start
+
+    assert events[-1].status == "complete" and len(took) == 1
+    assert took[0] <= _seconds(events)["slow"] <= elapsed
+
+
+def test_an_attempt_given_up_that_returns_while_the_run_is_ending_counts_until_it_returned():
+    """The run is handed back once ``late`` is given up, while ``other`` runs. The first checkpoint says that the run
+    has stopped, and lets ``late`` return. The second has its outcome, and lets ``other`` return."""
+    hand_back, stopped, late_is_back = ThreadEvent(), ThreadEvent(), ThreadEvent()
+    took: list[float] = []
+
+    @node(
+        "late",
+        title="Late",
+        description="For a test.",
+        policy=Policy(attempt_timeout=0.1, retries=1, retry_delay=30),
+    )
+    def late(a: str) -> str:
+        start = time.monotonic()
+        assert stopped.wait(30)
+        time.sleep(0.1)
+        took.append(time.monotonic() - start)
+        return a
+
+    @node("other", title="Other", description="For a test.", policy=Policy(concurrency=2))
+    def other(b: str) -> str:
+        assert late_is_back.wait(30)
+        return b
+
+    record = make_graph(
+        late, other, edges=[], outputs={"late": "late.result", "other": "other.result"}
+    )
+    run = Graph.compile(record, registry_of(late, other)).with_inputs({"a": "x", "b": "y"})
+
+    async def hand_it_back() -> list[Any]:
+        events, checkpoints = [], 0
+        async for event in run.stream(hand_back=hand_back, checkpoint_every=0):
+            events.append(event)
+            if event.type == "node_retry":
+                hand_back.set()
+            elif event.type == "run_checkpoint":
+                checkpoints += 1
+                (stopped if checkpoints == 1 else late_is_back).set()
+        return events
+
+    start = time.monotonic()
+    events = asyncio.run(hand_it_back())
+    elapsed = time.monotonic() - start
+
+    assert events[-1].type == "run_checkpoint" and len(took) == 1
+    assert took[0] <= _seconds(events)["late"] <= elapsed
 
 
 # -- as JSON ------------------------------------------------------------------------------------------
