@@ -567,6 +567,64 @@ def test_graph_inputs_come_in_the_order_of_the_nodes_by_id_and_never_by_name():
     assert list(graph.inputs) == ["zed", "mode", "alpha"]
 
 
+def _in_every_order() -> Graph[None]:
+    """A graph whose outputs come in another order by name, by the record and by the ids of their nodes.
+
+    ``a`` reads from ``z``, so ``z`` runs first. ``z`` declares its outputs as its hook gives them.
+    """
+    return Graph.compile(
+        {
+            "inputs": {"text": {}},
+            "nodes": {
+                "a": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "z", "output": "vat"}]}},
+                },
+                "z": {
+                    "node": "columns",
+                    "inputs": {
+                        "names": {"constant": ["vat", "net"]},
+                        "text": {"graph_input": "text"},
+                    },
+                },
+            },
+            "outputs": {
+                "after": {"node": "a", "output": "result"},
+                "again": {"node": "z", "output": "net"},
+                "net": {"node": "z", "output": "net"},
+                "vat": {"node": "z", "output": "vat"},
+            },
+        },
+        REGISTRY,
+    )
+
+
+def test_graph_outputs_come_in_the_order_of_the_nodes_and_of_each_nodes_own_outputs():
+    """Two that read the same output go by name, since nothing else tells them apart."""
+    graph = _in_every_order()
+    run = graph.run({"text": "x"})
+
+    order = ["vat", "again", "net", "after"]
+    assert list(graph.outputs) == order
+    assert list(graph.describe().outputs) == order
+    assert list(run.outputs) == order
+    assert list(json.loads(run.outputs_to_json())) == order
+
+
+def test_a_subgraph_nodes_outputs_come_in_the_order_of_its_graphs_outputs():
+    inner = subgraph("box", title="Box", description="For a test.")(_in_every_order().record)
+    registry = NodeRegistry()
+    registry.add_subregistry(REGISTRY)
+    registry.add(inner)
+    graph = Graph.compile(make_graph(inner), registry)
+    (listed,) = (each for each in registry.describe().nodes if each.id == "box")
+
+    order = ["vat", "again", "net", "after"]
+    assert [output.name for output in graph.describe().nodes["box"].outputs] == order
+    assert [output.name for output in listed.outputs] == order
+    assert list(graph.outputs) == order
+
+
 def test_the_graph_outputs_are_the_outputs_the_record_declares_and_no_other():
     graph = Graph.compile(
         {
@@ -714,7 +772,7 @@ def _refused_run(graph: Any) -> list[Problem]:
     return refused.value.problems
 
 
-def test_an_unknown_node_is_one_problem_naming_the_nodes_there_are_and_adds_no_inputs_or_outputs():
+def test_an_unknown_node_is_one_problem_and_adds_no_inputs_or_outputs():
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -728,7 +786,7 @@ def test_an_unknown_node_is_one_problem_naming_the_nodes_there_are_and_adds_no_i
     )
     [problem] = graph.problems
     assert (problem.type, problem.loc) == ("unknown_node", ("x",))
-    assert problem.ctx == {"node": "uper", "choices": ["tail", "upper"]}
+    assert problem.ctx == {"node": "uper"}
     assert list(graph.inputs) == ["text"] and list(graph.outputs) == ["result"]
 
 
@@ -1009,28 +1067,23 @@ def test_an_edge_from_another_nodes_input_is_not_a_source():
     ]
 
 
-def test_an_edge_naming_a_field_a_record_lacks_lists_every_field_whatever_its_name():
-    Hidden = TypedDict("Hidden", {".hidden": str, "b": str})
-
-    @node("give_hidden", title="Give", description="For a test.")
-    def give_hidden() -> Hidden:
-        return {".hidden": "x", "b": "y"}
-
+def test_an_edge_naming_a_field_of_an_output_that_has_none_is_told_to_wire_the_whole_output():
+    """The node has the output, so the message mustn't say that it has none."""
     record = {
         "nodes": {
-            "g": {"node": "give_hidden"},
+            "a": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
             "u": {
                 "node": "upper",
-                "inputs": {"text": {"sources": [{"node": "g", "output": "result", "field": "zz"}]}},
+                "inputs": {"text": {"sources": [{"node": "a", "output": "result", "field": "zz"}]}},
             },
-        },
-        "outputs": {"result": {"node": "u", "output": "result"}},
+        }
     }
-    (found,) = Graph.compile(record, registry_of(give_hidden, upper)).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
-        ("u", "text"),
-        ["g.result..hidden", "g.result.b"],
+    (found,) = Graph.compile(record, REGISTRY).problems
+    assert (found.type, found.ctx, found.msg) == (
+        "unknown_output_field",
+        {"source": "a.result.zz", "field": "zz"},
+        "'a.result.zz' reads the field 'zz', which that output's value doesn't have. "
+        "Read a field its type declares, or wire the whole output.",
     )
 
 
@@ -1062,14 +1115,14 @@ def give_crate() -> Crate:
 @pytest.mark.parametrize(
     ("source", "field", "fields"),
     [
-        ("give_vault", "_key", ["g.result.code"]),
-        ("give_crate", "scale", ["g.result.size", "g.result.label"]),
+        ("give_vault", "_key", ["code"]),
+        ("give_crate", "scale", ["size", "label"]),
     ],
     ids=["private attribute", "InitVar"],
 )
 def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
     """A model's private attribute and a dataclass's ``InitVar`` aren't fields of a value, so an edge to one is
-    ``unknown_output``. A dataclass's ``field(init=False)`` is one, since every value has it."""
+    ``unknown_output_field``. A dataclass's ``field(init=False)`` is one, since every value has it."""
     registry = registry_of(give_vault, give_crate, upper)
 
     def edge_to(name: str) -> GraphRecord:
@@ -1089,13 +1142,10 @@ def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
         )
 
     (found,) = Graph.compile(edge_to(field), registry).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
-        ("u", "text"),
-        fields,
-    )
-    kept = Graph.compile(edge_to(fields[-1].rsplit(".", 1)[1]), registry)
-    assert kept.problems == []
+    assert (found.type, found.loc) == ("unknown_output_field", ("u", "text"))
+    assert [Graph.compile(edge_to(name), registry).problems for name in fields] == [
+        [] for _ in fields
+    ]
 
 
 def test_a_broken_edge_is_one_problem_not_repeated_on_the_nodes_downstream():
@@ -1350,7 +1400,7 @@ def test_two_inputs_of_one_graph_input_with_other_labels_agree_and_it_shows_only
     assert (graph.inputs["x"].title, graph.inputs["x"].description) == shown
 
 
-def test_with_inputs_refuses_every_problem_at_once_listing_what_it_offers():
+def test_with_inputs_refuses_every_problem_at_once():
     graph = Graph.compile(
         {
             "inputs": {"mode": {}},
@@ -1374,9 +1424,9 @@ def test_with_inputs_refuses_every_problem_at_once_listing_what_it_offers():
         ("unknown_graph_input", ("inputs", "text")),
         ("unknown_graph_input", ("inputs", "typo")),
     ]
-    assert [p.ctx["inputs"] for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        ["mode"],
-        ["mode"],
+    assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
+        f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
+        for name in ("text", "typo")
     ]
 
 
@@ -2237,11 +2287,7 @@ def test_an_inner_input_a_hook_reads_is_not_offered_so_a_constant_for_it_on_the_
         },
         OUTSIDE,
     ).problems
-    assert (problem.type, problem.loc, problem.ctx["inputs"]) == (
-        "unknown_input",
-        ("p", "mode"),
-        [],
-    )
+    assert (problem.type, problem.loc) == ("unknown_input", ("p", "mode"))
 
 
 def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_names():

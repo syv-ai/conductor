@@ -226,6 +226,7 @@ def declared_choices(
     write: Callable[[Any], JsonValue],
     *,
     where: str,
+    changed: Callable[[Choice], bool] = lambda _choice: False,
 ) -> tuple[Choice, ...]:
     """Reads the choices a type declares, as ``read_choices`` does, and refuses them as a fault in the declaration.
 
@@ -239,6 +240,8 @@ def declared_choices(
         reader: The validator of the type the choices are values of.
         write: Converts a value ``reader`` gave back to JSON.
         where: Where the choices are, which the problem names: a field of a class, as ``Order.size``, or a type.
+        changed: Whether a check on the hint reads a choice as another value. ``Param`` reads its choices by no such
+            check, so there none does.
 
     A choice is read from its JSON form, as an answer is (``read_entering_value``). So ``inf`` and ``nan`` are
     refused, a dict's key included: no one could pick them. A choice with a set in it is refused too
@@ -247,7 +250,8 @@ def declared_choices(
 
     Raises:
         NodeDeclarationError: ``choices_invalid``, with the fault of each choice that doesn't read in
-            ``ctx.errors``, or the fault of the whole list once every choice reads.
+            ``ctx.errors``, or the fault of the whole list once every choice reads. When the first choice refused is
+            one a check on the hint changes, it is ``choices_invalid_changed_by_a_check``.
     """
 
     # Type is built on choices, so the reader is imported here
@@ -262,19 +266,15 @@ def declared_choices(
         # an error of one choice has its index first in its loc; one of the whole list has none
         errors = [
             {**free, "loc": list(raw["loc"][:1])}
-            for raw, free in zip(refused.errors(), value_free_errors(refused), strict=True)
+            for raw, free in zip(refused.errors(), value_free_errors(refused.errors()), strict=True)
         ]
     # a check on the hint that changes a value moves a choice off itself, so the fix is the check, not the choice
-    instead = (
-        "Give choices that every check on the value keeps as they are, or change the value in the node instead."
-        if errors[0]["type"] == "not_a_choice"
-        else f"Give each choice once, as a value of {where} that can be written as JSON."
+    kind = (
+        declaration_problems.choices_invalid_changed_by_a_check
+        if errors[0]["type"] == "not_a_choice" and changed(given[errors[0]["loc"][0]])
+        else declaration_problems.choices_invalid
     )
-    raise NodeDeclarationError(
-        declaration_problems.choices_invalid(
-            type=where, reason=errors[0]["msg"], errors=errors, instead=instead
-        )
-    ) from None
+    raise NodeDeclarationError(kind(type=where, reason=errors[0]["msg"], errors=errors)) from None
 
 
 def choice_texts(choices: Iterable[Choice]) -> frozenset[str]:

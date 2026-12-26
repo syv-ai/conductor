@@ -8,6 +8,8 @@ uv add syv-conductor-providers
 
 The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
 
+**When to run your own instead.** The worker calls nodes on threads of its own process, so it can't stop a node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
+
 ## Writing a store
 
 You need three things: a store, a worker and the router. The store comes first. It is a small class you write over your database.
@@ -214,11 +216,11 @@ app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs
 Start it with `uvicorn app:app`, and drive a run with `curl`:
 
 ```bash
-curl -X POST localhost:8000/runs -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
+curl -X POST localhost:8000/runs -H 'content-type: application/json' -d '{"graph": {...}, "inputs": {"invoice": "A-17"}}'
 # {"id": "8f1c...", "status": "running", "waiting": [], ...}
 curl localhost:8000/runs/8f1c...
 # {"status": "waiting", "waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~3fa2c0d1"}], ...}
-curl -X POST localhost:8000/runs/8f1c.../answers -d '{"approve~3fa2c0d1": true}'
+curl -X POST localhost:8000/runs/8f1c.../answers -H 'content-type: application/json' -d '{"answers": {"approve~3fa2c0d1": true}}'
 # {"status": "running", ...}; a moment later GET says "complete", with the run's outputs
 ```
 
@@ -275,14 +277,16 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `GET /nodes` | The nodes this request may use, as an editor's palette shows them. |
 | `POST /compile` | Compiles a graph record and describes it, with every problem. Nothing runs. |
 | `POST /runs` | Starts a run of `{"graph", "inputs"}`. With `"previous": run_id`, the run reuses that run's work. |
-| `POST /estimate` | Says how many calls that run would make, calling only the nodes that cost nothing. Nothing is stored. |
+| `POST /estimate` | Says how many calls that run would make, calling only the nodes that cost nothing. A call that reuses the work of a `previous` run is counted as `finished`, and its question still waiting as `waiting`. Nothing is stored. |
 | `GET /runs/{id}` | The run, as of when it last stopped, or as of its last checkpoint while it runs. Its outputs show once it is `complete`. |
 | `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. |
-| `POST /runs/{id}/answers` | Answers what waits, as `{waiting_id: value}`, and goes on with the run. |
+| `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer, decline or resume is refused. |
-| `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is. `{"max_items": n}` raises the item limit of a run that ended early. |
-| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed. What didn't change isn't called again. |
-| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer, decline or resume is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, a held one, and a running one no worker has taken yet, such as after `answer(..., resume=False)`. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422, as on `/resume`. While a cancel is pending, a second one keeps the first one's reason. |
+| `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](#starting-runs-when-you-choose). So is one that waits or is complete. `{"max_items": n}` raises the item limit of a run that ended early, and any other run refuses it. |
+| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names. |
+| `POST /runs/{id}/cancel` | Asks the run to stop before its next node call. It ends `cancelled`, for good: nothing waits in it, and a later answer, decline or resume is refused, as for a declined run. A run no worker holds, with nothing queued, ends `cancelled` here and now: a waiting run, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel. A run that answers `running` here ends `cancelled`, however its last calls go. A pending cancel wins: answers queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then. A run that completes before then still ends `cancelled`. Every call's outcome is kept, so `again` starts a new run that reuses them. `{"reason": ...}` says why: the run's `run_cancelled` keeps it in `ctx.reason`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason. |
+
+Each body with keys is read strictly: a key it doesn't have, or a value of another type, is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
 
 The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
 
@@ -292,7 +296,7 @@ A decline sent while a worker resumes the run is taken when the resume call stop
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that didn't end early, or one that was cancelled or declined, is a 409, and so is giving a running run a new item limit. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
+Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Resuming a run that was cancelled or declined is a 409, and so is giving a new item limit to a run that didn't end early. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
 
 The worker's own codes are in `SERVING_PROBLEMS`:
 
@@ -377,17 +381,19 @@ logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to ta
 
 Run as many workers on one store as you like. Each of them serves every run.
 
-**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load (provisional).
+**One worker per web replica.** By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load.
 
-While a worker resumes `max_runs` runs, its sweep takes no more, and neither does its `resume`, nor an `answer`, `cancel` or `admit` that would resume a run. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
+While a worker resumes `max_runs` runs, neither its sweep nor any of its methods takes another. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `create` or `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
 
-**A kill.** A running run is saved every few seconds (`checkpoint_every`). Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again, and the calls that were going on. If your calls cost money, pass `checkpoint_every=0`: a save follows every outcome recorded. Each save writes the whole run. While one is being written no other is made; once it lands, the next comes with the run as it is then, at the next outcome or within a moment while the run waits for a call. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less.
+**A kill.** A running run is saved every few seconds (`checkpoint_every`) as its calls finish, so a call that finished is saved within that time, also while the next one runs. For that, give a node that is slow an `attempt_timeout` or a `concurrency` above 1 in its `Policy`: any other call is made on the run's own thread, and nothing is saved until it returns. Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint. Only the calls made since that checkpoint are made again, and the calls that were going on. If your calls cost money, pass `checkpoint_every=0`: a save follows every outcome recorded. Each save writes the whole run. While one is being written no other is made; once it lands, the next comes with the run as it is then. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less.
 
 **What a follower sees.** A run's stored events are a sequence of streams, each opened by `run_start`, one per resume call. So after a takeover a node whose call was going on gets a second `node_start`, and the values that call emitted may come again. A reader that shows the calls going on starts afresh at each `run_start`. A write of yours can add a `run_end` with no `run_start` before it: a decline of a run that isn't running, or a cancel of a run no worker holds, with nothing queued.
 
 **A deploy.** When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
-**The upgrade from 2.x.** No 2.x process may share a table with a 3.0 one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
+**The upgrade from 3.0.** Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
+
+**The upgrade from 2.x.** No 2.x process may share a table with a later one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
 
 **A graph change.** A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
 
@@ -405,7 +411,6 @@ async def move_run(
     allows: Callable[[dict[str, str]], bool],
 ) -> str:
     moved = await worker.create(edited, inputs, metadata, previous=old_id, allows=allows)
-    await worker.resume(moved.id, allows=allows)
     await worker.cancel(old_id, allows=allows, reason="Moved to the edited graph")
     return moved.id  # yours: point the old run's links here
 ```
@@ -440,26 +445,15 @@ async def start_saved_graph(
 ) -> RunView:
     if name not in saved_graphs:
         raise HTTPException(404, "There is no saved graph by that name.")
-    created = await worker.create(saved_graphs[name], inputs, metadata, allows=allows)
-    return await worker.resume(created.id, allows=allows)
+    return await worker.create(saved_graphs[name], inputs, metadata, allows=allows)
 
 
 app.include_router(own_routes)
 ```
 
-Starting a run takes two calls. `worker.create` only stores the run, and `worker.resume` starts it. `POST /runs` makes both. The split is there for a route that stores the run inside a database transaction of its own, with other rows of yours: call `create` inside the transaction and `resume` after it commits. That works only when your store's `create` writes through that same transaction, for example with the session your request keeps in a context variable; a store that opens its own connection commits the row at once. If the transaction is rolled back and tried again, the first try leaves nothing behind and starts nothing. A run you store and never resume still starts: the next sweep of any serving worker picks it up, within a third of the `lease` (10 seconds by default). `worker.again` stores a run the same way, for `resume` to start. Both routes resume with your run filter, so if your filter turns away the run the request has just stored, the request answers 404 `no_such_run`, and the run is stored and started by the sweep all the same.
+Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and a sweep takes it.
 
-Answers work the same way. `worker.answer(..., resume=False)` and `worker.admit(..., resume=False)` only write to the run's row: call `resume` after your transaction commits, or leave the run to the sweep. An answer then `resume` does what `answer` alone does, and so does an admit. So a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. `worker.decline` and `worker.cancel(..., resume=False)` fit in a transaction too, but want no `resume` after them: a resume after one that ended the run is refused. `python -m conductor.about serving-runs` has the rule, under "The worker's methods":
-
-```python
-async def approve_in_a_transaction(run_id: str, waiting_id: str) -> RunView:
-    # yours: begin a transaction, write your own rows, and call the worker through the same session
-    stored = await worker.answer(run_id, {waiting_id: True}, allows=lambda metadata: True, resume=False)
-    # yours: commit
-    return await worker.resume(stored.id, allows=lambda metadata: True)
-```
-
-The router's own routes answer and cancel with `resume` left at `True`.
+To write a run in a database transaction of your own, use [`worker.writes`](#one-table-the-hosts-writes-in-its-own-transaction), which only works the write out: apply it, commit, and then go on with the run. A process that never serves, such as a script that only queues runs, stores them the same way: `await store.create(worker.writes.create(...))`. The next sweep of any serving worker starts a run stored so, within a third of the `lease` (10 seconds by default).
 
 The worker refuses a call with conductor's `InvalidCallError`. `RefusalRoute`, the route class of the router's own routes, answers it on your routes the same way, as [When a call is refused](#when-a-call-is-refused) says, so the route above has no `try`. An `HTTPException` of your own, such as the 404 for a name with no saved graph, passes through as you wrote it: its `detail` is your text, not a list of problems. An `InvalidCallError` is also pydantic's `ValidationError`, so a route that catches pydantic's errors itself catches `InvalidCallError` first. The run this route starts is read, answered and followed through the router's routes.
 
@@ -471,19 +465,22 @@ async def print_events(run_id: str) -> None:
         print(number, body)
 ```
 
-Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
+Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to start or resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
 
-A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Call the store-only methods, then `resume_here(worker, run_id)` from `conductor_providers.fastapi.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
+A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Write the run with `worker.writes` and your store, then call `resume_here(worker, run_id)` from `conductor_providers.fastapi.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
 
 ```python
 from conductor_providers.fastapi.testing import resume_here
 
 
-async def approve_in_a_test(graph: GraphRecord, inputs: dict[str, object]) -> RunView:
-    stored = await worker.create(graph, inputs, {"user": "anna"}, allows=lambda metadata: True)
-    waiting = await resume_here(worker, stored.id)  # the run asks; nothing is committed
-    await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
-    return await resume_here(worker, stored.id)  # complete
+async def approve_in_a_test(store: SqliteRunStore, graph: GraphRecord, inputs: dict[str, object]) -> RunView:
+    await store.create(worker.writes.create(graph, inputs, {"user": "anna"}, run_id="r1"))
+    waiting = await resume_here(worker, "r1")  # the run asks; nothing is committed
+    row = await store.get("r1")
+    assert row is not None
+    write = worker.writes.answer(row, {waiting.waiting[0].id: True})
+    assert write is not None and await store.update("r1", write.rev, write.changes, write.event)
+    return await resume_here(worker, "r1")  # complete
 ```
 
 ## One table: the host's writes in its own transaction
@@ -514,10 +511,12 @@ The store names the ten columns in every statement, so it reads and writes them 
 
 Each method of `worker.writes` takes the action's arguments and, all but `create`, the row you read, as a `StoredRun`:
 
-- `create(graph, inputs, metadata, run_id=..., previous=None, start=True)` and `again(row, inputs, metadata, run_id=..., start=True)` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
-- `answer(row, answers, start=True)`, `decline(row, waiting_id, reason=None)`, `cancel(row, reason=None)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
+- `create(graph, inputs, metadata, run_id=..., previous=None)` and `again(row, inputs, metadata, run_id=..., forget=())` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
+- `answer(row, answers)`, `decline(row, waiting_id, reason=None)`, `cancel(row, reason=None)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
 
-A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, then write through your store. Its `answer`, `cancel` and `admit` then resume the run, unless you pass `resume=False`.
+**Check access yourself.** `worker.writes` takes no `allows`: it works on the row you give it. So test the metadata of each row you read, as your `run_filter` does, before you write, and that of a `previous` run too.
+
+A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
 
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
 
@@ -553,7 +552,7 @@ from conductor import GraphRecord
 
 
 def open_ticket(path: str, graph: GraphRecord, inputs: dict[str, object], user: str, priority: int) -> str:
-    stored = worker.writes.create(graph, inputs, {"user": user}, run_id=uuid.uuid4().hex, start=False)
+    stored = worker.writes.create(graph, inputs, {"user": user}, run_id=uuid.uuid4().hex)
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         connection.execute("BEGIN IMMEDIATE")
         # conductor's ten columns by name, from the dataclass, beside yours
@@ -579,12 +578,12 @@ def stored_run(ticket: object) -> StoredRun:
 A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
 
 ```python
-def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
+def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]) -> None:
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         while True:
             connection.execute("BEGIN IMMEDIATE")
             row = read_run(connection, run_id)
-            if row is None:
+            if row is None or not allows(json.loads(row.metadata)):  # no such run, or not one this request may see
                 connection.execute("ROLLBACK")
                 raise LookupError(run_id)  # yours: your 404
             write = worker.writes.answer(row, answers)
@@ -593,6 +592,8 @@ def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
                 return
             connection.execute("ROLLBACK")  # the row moved on: read it again
 ```
+
+This loop is the one way to write a run in a transaction of yours, in an async host too: read the row, work the write out, apply it, and start again when it misses. An async host does the same with its own session, and calls `worker.writes` on a thread (`asyncio.to_thread`), since `create`, `again`, `answer` and `decline` may compile the graph.
 
 Under `SERIALIZABLE` isolation, as on Postgres, a row that changed after your transaction began makes the `UPDATE` fail with a serialization error rather than miss. Retry the whole transaction then, as you retry any. A `SELECT ... FOR UPDATE` on the row first keeps the worker from writing it until you commit, which you may do, but nothing needs it. Keep the worker's own store out of a `SERIALIZABLE` transaction: its compare-and-set already settles a race, and a serialization error there reads as an outage.
 
@@ -615,11 +616,32 @@ async def test_run_writes(tmp_path: Path) -> None:
     assert await check_run_writes(store, apply) == []
 ```
 
+### After the commit
+
+Nothing goes on with a run you wrote until a worker takes it. Leave it to the sweep of a serving worker, or call `worker.resume` with the run's id once the transaction has committed, and the run goes on at once:
+
+```python
+async def answer_and_go_on(
+    path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]
+) -> RunView:
+    await asyncio.to_thread(answer_ticket, path, run_id, answers, allows)  # your transaction, committed
+    return await worker.resume(run_id, allows=allows)
+```
+
+Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. A sweep of another worker may take the run between your commit and the `resume`. That is no error: a run that is running, waits or is complete by then is returned as it is.
+
+Two cases to know:
+
+- **A write that ended the run wants no `resume`.** It is a cancel or a decline whose `RunWrite` has an `event`, the run's `run_end`. After one with no `event`, which is queued, a `resume` only tells the worker that holds the run at once, and `run_not_resumable` means that it was heard already.
+- **A run the sweep took and that failed is tried again.** `resume` goes on with any run that ended early, so a node call that failed in between is made once more, with all its retries. If a failed call must not be made again on its own, leave the run to the sweep and call no `resume`.
+
 ### Starting runs when you choose
 
-`create`, `again`, `answer` and `resume` take `start`, and so does `run_router`, which passes it to every route that starts a run. With `start=False`, a run that would start is stored held: `running`, with no lease at all (`lease_until` `None`). No sweep takes a held run, and a `resume` returns it as it is. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`, as it ends a waiting run. A `resume` of a run that ended early, such as one that failed, starts it with `start=True`, and stores it held again with `start=False`. So a host that gates serves `run_router(worker, ..., start=False)`, and no route starts a run it hasn't admitted.
+Make the worker with `hold_runs=True`, and you decide when each run starts: `Worker(store, nodes_for=..., hold_runs=True)`. Every run that would start is then stored held, whichever way it came: by a route of `run_router`, by the worker's own methods, or by a write of `worker.writes`, as `open_ticket` makes one. That covers a new run, a waiting run that takes an answer, and a run that ended early and is resumed. Give every worker on one store the same setting, since each holds only the runs that are started through it.
 
-`admit` lets a held run go: it writes the run's lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
+A held run is `running`, with no lease at all (`lease_until` `None`). No sweep takes it, and a `resume` returns it as it is, on any worker. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`, as it ends a waiting run. A run you have admitted stays admitted until it stops: an answer it takes while it runs doesn't hold it again.
+
+`admit` lets a held run go. `worker.admit` starts the run here, and `writes.admit` writes its lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
 
 ```python
 def admit_tickets(path: str, per_user: int) -> list[str]:
@@ -639,7 +661,7 @@ def admit_tickets(path: str, per_user: int) -> list[str]:
             if write is not None and apply_run_write(connection, run_id, write):
                 admitted.append(run_id)
         connection.execute("COMMIT")
-    return admitted  # yours: `await worker.resume(run_id, ...)` each after the commit, or leave them to the sweep
+    return admitted  # yours: `await worker.resume(run_id, ...)` for each after the commit, or leave them to the sweep
 ```
 
 An admit writes the same to every held run: `changes` of `{"owner": None, "lease_until": 0.0}`, the lease of a run any worker may take, and no `event`, and it moves `rev` on. That write, and what makes a run held, a `status` of `running` with a `lease_until` of null, are part of the store's contract. So one `UPDATE` can admit many runs at once:
@@ -671,6 +693,33 @@ def test_admit_every_held(path: str, run_ids: list[str]) -> None:
 ```
 
 A held run is `running`, so a cleanup of old runs must leave it alone, as it leaves every running run.
+
+### Starting a run at once
+
+Under `hold_runs`, a run your own code starts or answers is held like any other. To start it at once, let it go in the write itself:
+
+```python
+def let_go(stored: StoredRun) -> StoredRun:
+    """The row of a new run, to insert so that a worker may take it."""
+    admit = worker.writes.admit(stored)
+    return stored if admit is None else dataclasses.replace(stored, **admit.changes)
+
+
+def answer_and_let_go(row: StoredRun, answers: dict[str, object]) -> RunWrite | None:
+    """An answer that lets the run go too, as one write. A run that was held before stays held."""
+    write = worker.writes.answer(row, answers)
+    was_held = worker.writes.admit(row) is not None
+    if write is None or was_held:
+        return write
+    admit = worker.writes.admit(dataclasses.replace(row, **write.changes))
+    return write if admit is None else dataclasses.replace(write, changes={**write.changes, **admit.changes})
+```
+
+Insert the row `let_go` gives, or apply the write `answer_and_let_go` gives, then commit, then call `worker.resume`. If your process dies after the commit, the next sweep of any worker starts the run.
+
+Don't call `worker.create` or `worker.answer` and then `worker.admit` for this. They are two writes, and a process that dies between them leaves the run held, where no sweep takes it: it waits until you admit it. A run that was held before your answer waits for its turn under your limit, so leave it to `admit_tickets`, or it passes the limit.
+
+A run that ended early has no such write. `worker.resume` holds it, and `worker.admit` then starts it. If the process dies between the two, the run shows `admitted: false` until you admit it.
 
 ### Reading a run from your table
 

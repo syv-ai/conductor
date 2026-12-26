@@ -44,7 +44,7 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 
 `run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
 
-A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run (provisional). How each status is worked out, and when it changes, is in `python -m conductor.about running`.
+A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. A copy comes once a call has finished since the last one and those seconds have passed. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
 ## One or many
 
@@ -79,7 +79,9 @@ A node raises `Ask` when a person has to answer. That call waits, and so does ev
 
 `run.again(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
 
-A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`.
+A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`.
+
+`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream` and `graph.run` take `up_to=` too.
 
 This works after you edit the graph too. `edited_graph.with_inputs(..., previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node.
 

@@ -16,7 +16,7 @@ from typing import Annotated, Any, get_args, get_origin
 from pydantic import MISSING, JsonValue, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from conductor._internal.base import REQUIRED, SKIPPED
+from conductor._internal.base import REQUIRED, SKIPPED, annotated, union_of, with_arguments
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 from conductor._internal.types import (
     Choice,
@@ -26,7 +26,6 @@ from conductor._internal.types import (
     retitled_choices,
     split_hint,
     union_members,
-    union_of,
 )
 from conductor._internal.widget import Widget
 
@@ -97,7 +96,7 @@ class Port:
             keep("whole", whole)
             keep("type", one)
         except NodeDeclarationError as error:
-            raise error.within(self.name) from None
+            raise NodeDeclarationError(error.problems[0], self.name) from None
 
     @property
     def is_branch(self) -> bool:
@@ -306,11 +305,13 @@ def _port_parts(hint: Any) -> tuple[Param, Type, Type]:
             ) from None
     choices = [] if param.choices is None else [Param(choices=param.choices)]
     metadata = (*others, *param.limits, *choices)
-    one = Type(Annotated[(bare, *metadata)] if metadata else bare)
+    one = Type(annotated(bare, *metadata))
     if items is None:
         return param, one, one
     whole = union_of(
-        (get_origin(option) or option)[one.hint] if option is not type(None) else option
+        with_arguments(get_origin(option) or option, (one.hint,))
+        if option is not type(None)
+        else option
         for option in union_members(written.bare)
     )
     return param, Type(whole), one

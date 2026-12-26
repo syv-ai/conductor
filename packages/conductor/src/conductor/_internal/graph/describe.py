@@ -114,7 +114,7 @@ class GraphDescription(ConductorModel):
         nodes: Every node of the graph record, by id.
         inputs: The graph inputs, by name. Each is the port a caller gives a value for. Its ``default`` is the
             record's default, as JSON, and it's ``required`` when the record gives none.
-        outputs: The graph outputs, by name, sorted. Each is the port a complete run gives (see ``graph.outputs``).
+        outputs: The graph outputs, by name, in the order of ``graph.outputs``. Each is the port a complete run gives.
         problems: Every problem of the graph, including those on nodes.
     """
 

@@ -29,12 +29,13 @@ from conductor._internal.base import (
     place_text,
     schemas_in,
     under_definitions,
+    union_of,
     with_definitions,
     with_schemas_in,
 )
 from conductor._internal.graph import Graph
 from conductor._internal.port import Port
-from conductor._internal.types import Type, union_of
+from conductor._internal.types import Type
 
 from .type import SavedOutcomes, SavedReusable, SavedRun
 
@@ -324,7 +325,7 @@ def where_in(codec: type[SavedRun], loc: Sequence[str | int]) -> str:
     value, since a step inside it may be a key of the value's own dict. So
     ``("outcomes", "g", "outputs", "result", 0, "counts", "ida")`` gives ``"outcomes.g.outputs.result.0"``, where
     the value of ``g.result`` on call 0 is ``{"counts": {"ida": ...}}``. ``("inputs", "text")`` and
-    ``("outcomes", "g", "states", 0)`` are kept whole. An empty ``loc`` gives ``"the run"``.
+    ``("outcomes", "g", "states", 0)`` are kept whole. An empty ``loc`` gives ``"saved_run"``.
 
     The steps are followed through the fields of ``codec``, the graph's codec. A value starts wherever a field
     declares a value's hint, such as ``_SavedValue``, ``Any`` or ``str``.
@@ -336,7 +337,7 @@ def where_in(codec: type[SavedRun], loc: Sequence[str | int]) -> str:
         if hint is None:
             break
         kept.append(str(step))
-    return ".".join(kept) or "the run"
+    return ".".join(kept) or "saved_run"
 
 
 def _inside(hint: Any, step: str | int) -> Any:

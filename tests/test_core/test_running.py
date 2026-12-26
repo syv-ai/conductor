@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import contextvars
 import gc
+import logging
 import math
 import threading
 import time
@@ -24,9 +25,12 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from decimal import Decimal
-from threading import Barrier, Condition, Thread, Timer
+from itertools import count
+from logging import Handler, LogRecord
+from threading import Barrier, Condition, Semaphore, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict, get_args
+from weakref import finalize
 
 import polars as pl
 import pytest
@@ -40,6 +44,7 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeDefinition,
     NodeError,
     NodeRegistry,
     NoneInputCall,
@@ -1718,55 +1723,422 @@ def test_a_cancel_set_before_the_runs_own_timeout_passes_ends_the_run_cancelled(
     assert (ended.status, ended.resume().status) == ("cancelled", "cancelled")
 
 
-@pytest.mark.slow
-def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread():
-    """Another run holds ``gate`` (``concurrency=1``, so counted in the whole process) for 0.3 s, so this run's eight
-    ``gate`` calls wait, and then run one after another on the scheduler's own thread, 0.06 s each. A ``work`` slot
-    (``concurrency=2``, on threads) that frees meanwhile is filled after the ``gate`` call that is running, not after
-    all of them (0.48 s)."""
-    log, lock = [], threading.Lock()
+def _during_a_burst(
+    gate: Callable[[], bool],
+    *others: NodeDefinition,
+    edges: list[tuple[str, str]],
+    up_to: list[str] | None = None,
+) -> Run:
+    """Runs a graph in which eight waiting calls of a node with ``concurrency=1`` are made one after another on the
+    scheduler's own thread, each by calling ``gate``, and returns the run.
+
+    Another run holds the node's one place until this run has tried every call it can. ``others`` are the nodes beside
+    it, and ``edges`` wires them, from ``numbers.result`` with the eight items. The run goes ``up_to`` the nodes named.
+    """
+    held, all_tried = ThreadEvent(), ThreadEvent()
 
     @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
-    def gate(x: int) -> int:
-        time.sleep(0.3 if x < 0 else 0.06)
-        return x
+    def one_at_a_time(x: int) -> bool:
+        if x < 0:
+            held.set()
+            return all_tried.wait(BOUND)
+        return gate()
 
-    @node("items", title="Items", description="For a test.")
-    def items(n: int) -> Series[int]:
-        return list(range(n))
+    @node("z-last", title="Last", description="For a test.")
+    def last(xs: Series[int]) -> int:
+        all_tried.set()  # nodes no edge puts in order are called in the order of their ids
+        return len(xs)
 
-    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
-    def work(x: int) -> int:
-        with lock:
-            log.append(("start", time.monotonic()))
-        time.sleep(0.1)
-        with lock:
-            log.append(("end", time.monotonic()))
-        return x
-
-    registry = registry_of(gate, items, work)
-    blocker = Graph.compile(make_graph(gate), registry)
+    registry = registry_of(numbers, one_at_a_time, last, *others)
     graph = Graph.compile(
         make_graph(
-            ("items", items),
-            ("g", gate),
-            ("w", work),
-            edges=[("items.result", "g.x"), ("items.result", "w.x")],
-            outputs={"g": "g.result", "w": "w.result"},
+            numbers,
+            one_at_a_time,
+            ("z", last),
+            *others,
+            edges=[("numbers.result", "gate.x"), ("numbers.result", "z.xs"), *edges],
+            outputs={"gate": "gate.result", "z": "z.result"},
         ),
         registry,
     )
-    blocking = Thread(target=lambda: blocker.run({"x": -1}))
-    blocking.start()
-    time.sleep(0.02)
-    run = graph.run({"n": 8})
-    blocking.join()
+    holder = Graph.compile(make_graph(one_at_a_time), registry)
+    holding = Thread(target=holder.run, args=({"x": -1},))
+    holding.start()
+    assert held.wait(BOUND)
+    run = graph.run({"n": list(range(8))}, up_to=up_to)
+    holding.join()
+    assert run.status == ("complete" if up_to is None else "ready"), run.cause
+    return run
 
-    assert run.status == "complete"
-    starts = sorted(at for kind, at in log if kind == "start")
-    ends = sorted(at for kind, at in log if kind == "end")
-    # each start after the first two follows the end that freed its slot
-    assert max(start - end for start, end in zip(starts[2:], ends)) < 0.1
+
+def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread():
+    """Each ``gate`` call lets one call of ``work`` end, and ends once that call is back. The slot it frees is filled
+    before the next ``gate`` call, which waits for the start of the call that fills it."""
+    started, may_end, back = [ThreadEvent() for _ in range(8)], Semaphore(0), Semaphore(0)
+    calls, in_context = count(1), ContextVar[object]("in_context")
+
+    class Held:
+        """An object only the context of a ``work`` call holds, so it is gone once the call's thread is done with it."""
+
+    def gate() -> bool:
+        # the first ``gate`` call finds two calls of ``work`` started, and each later one finds one more
+        assert started[min(next(calls), 7)].wait(BOUND)
+        may_end.release()
+        return back.acquire(timeout=BOUND)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        started[x].set()
+        may_end.acquire(timeout=BOUND)
+        held = Held()
+        finalize(held, back.release)  # the result is on the run's queue by then
+        in_context.set(held)
+        return x
+
+    run = _during_a_burst(gate, work, edges=[("numbers.result", "work.x")])
+
+    assert run.outputs["gate"] == [True] * 8
+
+
+def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
+    """The first two calls of ``work`` return during the burst, and a ``gate`` call sees the third one start."""
+    burst, third_started = ThreadEvent(), ThreadEvent()
+
+    def gate() -> bool:
+        burst.set()
+        return third_started.wait(0.25)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        if x < 2:
+            burst.wait(BOUND)
+        else:
+            third_started.set()
+        return x
+
+    run = _during_a_burst(gate, work, edges=[("numbers.result", "work.x")])
+
+    assert run.outputs["result"] == list(range(8)) and any(run.outputs["gate"])
+
+
+def test_a_ready_call_starts_before_the_last_of_another_nodes_waiting_calls():
+    """``after`` gets its first item during the burst, and has a free slot. A ``gate`` call sees it start."""
+    burst, after_started = ThreadEvent(), ThreadEvent()
+
+    def gate() -> bool:
+        burst.set()
+        return after_started.wait(0.25)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        burst.wait(BOUND)
+        return x
+
+    @node("after", title="After", description="For a test.", policy=Policy(concurrency=2))
+    def after(x: int) -> int:
+        after_started.set()
+        return x
+
+    run = _during_a_burst(
+        gate, work, after, edges=[("numbers.result", "work.x"), ("work.result", "after.x")]
+    )
+
+    assert any(run.outputs["gate"])
+
+
+def test_a_burst_of_waiting_calls_makes_no_call_of_a_node_outside_up_to():
+    """``after`` has an item ready after each ``gate`` call, and is on the scheduler's own thread as ``gate`` is."""
+    called = []
+
+    @node("after", title="After", description="For a test.", policy=Policy(concurrency=1))
+    def after(x: bool) -> bool:
+        called.append(x)
+        return x
+
+    run = _during_a_burst(
+        lambda: True, after, edges=[("gate.result", "after.x")], up_to=["gate", "z"]
+    )
+
+    assert (run.results["gate"]["result"], called) == ([True] * 8, [])
+
+
+def test_calls_on_the_scheduler_thread_take_turns_with_another_nodes_waiting_calls():
+    """``flaky`` is ready once during the burst, fails, and is due again at once. Both of its calls are made on the
+    scheduler's own thread, as the ``gate`` calls are, and neither waits for the last of them."""
+    burst, worked, made = ThreadEvent(), ThreadEvent(), []
+
+    def gate() -> bool:
+        burst.set()
+        worked.wait(BOUND)
+        time.sleep(0.02)  # ``work`` is back by now, or the retry is due
+        made.append("gate")
+        return True
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(xs: Series[int]) -> int:
+        burst.wait(BOUND)
+        worked.set()
+        return len(xs)
+
+    @node(
+        "flaky",
+        title="Flaky",
+        description="For a test.",
+        policy=Policy(retries=1, retry_delay=0.001),
+    )
+    def flaky(x: int) -> int:
+        made.append("flaky")
+        if made.count("flaky") == 1:
+            raise ExternalError("not yet")
+        return x
+
+    _during_a_burst(
+        gate, work, flaky, edges=[("numbers.result", "work.xs"), ("work.result", "flaky.x")]
+    )
+
+    assert made.count("flaky") == 2 and made[-1] == "gate", made
+
+
+def test_retries_due_at_the_same_time_take_turns_with_the_calls_that_are_ready():
+    """Every item of ``flaky`` fails once, so its retries fall due together. ``after`` is ready once the first has
+    returned, and is called for it before the last retry is made."""
+    made = []
+
+    @node(
+        "flaky",
+        title="Flaky",
+        description="For a test.",
+        policy=Policy(retries=1, retry_delay=0.05),
+    )
+    def flaky(x: int) -> int:
+        made.append(("flaky", x))
+        if made.count(("flaky", x)) == 1:
+            raise ExternalError("not yet")
+        time.sleep(0.01)  # the other retries are due by the end of the first
+        return x
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append(("after", x))
+        return x
+
+    graph = Graph.compile(make_graph(numbers, flaky, after), registry_of(numbers, flaky, after))
+    assert graph.run({"n": list(range(8))}).status == "complete"
+
+    assert made.index(("after", 0)) < made.index(("flaky", 7), 8), made
+
+
+def test_a_retry_that_is_due_is_made_before_the_last_ready_call_of_another_node():
+    """``flaky`` fails before the calls of ``plain``, which are all ready, and is due again at once."""
+    made = []
+
+    @node(
+        "flaky", title="Flaky", description="For a test.", policy=Policy(retries=1, retry_delay=0)
+    )
+    def flaky(xs: Series[int]) -> int:
+        made.append("flaky")
+        if made.count("flaky") == 1:
+            raise ExternalError("not yet")
+        return len(xs)
+
+    @node("plain", title="Plain", description="For a test.")
+    def plain(x: int) -> int:
+        made.append("plain")
+        return x
+
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            flaky,
+            plain,
+            edges=[("numbers.result", "flaky.xs"), ("numbers.result", "plain.x")],
+            outputs={"flaky": "flaky.result"},
+        ),
+        registry_of(numbers, flaky, plain),
+    )
+    assert graph.run({"n": list(range(20))}).status == "complete"
+
+    assert made.count("flaky") == 2 and made[-1] == "plain", made
+
+
+def test_calls_that_keep_coming_back_from_threads_dont_hold_back_a_ready_call():
+    """Each call of ``work`` fails, one at a time on a thread, and the run writes that to the log. The log waits for
+    the next call, so whenever the run has taken in one call, the next is back. ``other`` returns while the third is
+    logged, which makes ``after`` ready. It is called before the last of ``work``."""
+    made, third, back = [], ThreadEvent(), Semaphore(0)
+
+    class WaitsForTheNext(Handler):
+        def emit(self, record: LogRecord) -> None:
+            back.acquire(timeout=0.1)
+            time.sleep(0.005)  # the call has set ``back``, and is put on the run's queue
+
+    @node(
+        "work",
+        title="Work",
+        description="For a test.",
+        policy=Policy(attempt_timeout=BOUND, retries=1, retry_delay=0, retry_on=(ConnectionError,)),
+    )
+    def work(x: int) -> int:
+        made.append(x)
+        if x == 3:
+            third.set()
+        if x:
+            back.release()
+        if made.count(x) == 1:
+            raise ConnectionError("not yet")
+        return x
+
+    @node("other", title="Other", description="For a test.", policy=Policy(concurrency=2))
+    def other(xs: Series[int]) -> int:
+        third.wait(BOUND)
+        return len(xs)
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append("after")
+        return x
+
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            work,
+            other,
+            after,
+            edges=[
+                ("numbers.result", "work.x"),
+                ("numbers.result", "other.xs"),
+                ("other.result", "after.x"),
+            ],
+            outputs={"work": "work.result", "after": "after.result"},
+        ),
+        registry_of(numbers, work, other, after),
+    )
+    waits, logger = WaitsForTheNext(), logging.getLogger("conductor")
+    logger.addHandler(waits)
+    try:
+        assert graph.run({"n": list(range(20))}).status == "complete"
+    finally:
+        logger.removeHandler(waits)
+
+    assert made.index("after") < made.index(19), made
+
+
+def test_calls_that_end_in_another_run_dont_start_a_burst_of_waiting_calls():
+    """While this run is in ``long``, another run makes eight calls of ``gate``, and each tells this run that one
+    ended. This run's own eight calls of ``gate`` wait, and ``after`` is ready once ``long`` returns."""
+    held, in_long, other_done, made = ThreadEvent(), ThreadEvent(), ThreadEvent(), []
+
+    @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
+    def gate(x: int) -> int:
+        if x < 0:
+            held.set()
+            in_long.wait(BOUND)
+        else:
+            made.append("gate")
+        return x
+
+    @node("long", title="Long", description="For a test.")
+    def long(xs: Series[int]) -> int:
+        in_long.set()
+        other_done.wait(BOUND)
+        return len(xs)
+
+    @node("after", title="After", description="For a test.")
+    def after(x: int) -> int:
+        made.append("after")
+        return x
+
+    registry = registry_of(numbers, gate, long, after)
+    other = Graph.compile(make_graph(numbers, gate), registry)
+    graph = Graph.compile(
+        make_graph(
+            numbers,
+            gate,
+            long,
+            after,
+            edges=[
+                ("numbers.result", "gate.x"),
+                ("numbers.result", "long.xs"),
+                ("long.result", "after.x"),
+            ],
+            outputs={"gate": "gate.result", "after": "after.result"},
+        ),
+        registry,
+    )
+
+    def run_the_other() -> None:
+        other.run({"n": [-1] * 8})
+        other_done.set()
+
+    running = Thread(target=run_the_other)
+    running.start()
+    assert held.wait(BOUND)
+    assert graph.run({"n": list(range(8))}).status == "complete"
+    running.join()
+
+    assert made.count("gate") == 8 and made.index("after") <= 1, made
+
+
+class _SetAtTheNthAsk(ThreadEvent):
+    """An event that is set from the ``nth`` time it is asked, or, with ``passing``, lets that many seconds go by then
+    and is never set."""
+
+    def __init__(self, nth: int, passing: float = 0) -> None:
+        super().__init__()
+        self.nth, self.passing, self.asked = nth, passing, 0
+
+    def is_set(self) -> bool:
+        self.asked += 1
+        if self.passing:
+            if self.asked == self.nth:
+                time.sleep(self.passing)
+            return False
+        return self.asked >= self.nth
+
+
+@pytest.mark.parametrize("how", ["cancelled", "running", "timed_out"])
+def test_a_run_ends_whenever_it_is_stopped(how: str):
+    """A run asks whether to stop before each call and between them. Whichever ask is the first to say so, by a cancel,
+    a hand back or the run's ``timeout``, the run ends, with calls ready, waiting and due again."""
+
+    def ended(nth: int) -> str:
+        failed = set()
+
+        @node(
+            "flaky",
+            title="Flaky",
+            description="For a test.",
+            policy=Policy(retries=1, retry_delay=0),
+        )
+        def flaky(x: int) -> int:
+            if x not in failed:
+                failed.add(x)
+                raise ExternalError("not yet")
+            return x
+
+        prepared = Graph.compile(
+            make_graph(numbers, flaky), registry_of(numbers, flaky)
+        ).with_inputs({"n": [0, 1, 2, 3]})
+        statuses: list[str] = []
+
+        def run() -> None:
+            if how == "cancelled":
+                statuses.append(prepared.resume(cancel=_SetAtTheNthAsk(nth)).status)
+            elif how == "running":
+                statuses.append(_events(prepared, hand_back=_SetAtTheNthAsk(nth))[-1].run.status)
+            else:
+                cancel = _SetAtTheNthAsk(nth, passing=0.11)
+                statuses.append(prepared.resume(cancel=cancel, timeout=0.1).status)
+
+        running = Thread(target=run, daemon=True)  # so one that hangs doesn't hold the tests
+        running.start()
+        running.join(BOUND)
+        assert statuses, f"the run never ended, stopped at ask {nth}"
+        return statuses[0]
+
+    stopped = [ended(nth) for nth in range(1, 31)]
+
+    assert stopped[0] == how and set(stopped) == {how, "complete"}, stopped
 
 
 def _failed_beside_a_call_that_hangs() -> tuple[Run, float, bool]:
@@ -2222,7 +2594,7 @@ def test_a_series_reused_over_the_item_limit_starts_its_node_before_it_completes
         return line.upper()
 
     graph = Graph.compile(make_graph(lines, shout), registry_of(lines, shout))
-    again = graph.run({"text": "a\nb\nc"}).with_inputs(max_items=2)
+    again = graph.run({"text": "a\nb\nc"}).with_max_items(2).with_inputs()
 
     async def events() -> list[Any]:
         return [event async for event in again.stream()]
@@ -2582,6 +2954,118 @@ def test_a_checkpoint_owed_while_the_host_saved_comes_while_a_long_call_runs_not
     assert any(kept == 2 and at < 0.5 for at, kept in seen), seen
 
 
+def _one_long(long_call: ThreadEvent) -> Graph:
+    """Returns a graph whose node ``paid`` returns at once for 0, and for 1 only once ``long_call`` is set.
+
+    The call for 1 returns whether the event was set in time.
+    """
+
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=2))
+    def paid(n: int) -> bool:
+        return n == 0 or long_call.wait(BOUND / 2)
+
+    return Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+
+def test_an_outcome_recorded_inside_the_interval_is_in_a_checkpoint_before_a_long_call_is_back():
+    """The long call returns only once the host has the quick call's outcome, so it says whether that came first."""
+    saved = ThreadEvent()
+
+    async def end() -> Run[Any]:
+        async for event in _one_long(saved).with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.3):
+            if event.type == "run_checkpoint" and event.run.results["paid"]["result"][0]:
+                saved.set()
+        return event.run
+
+    assert _bounded(end()).outputs == {"result": [True, True]}
+
+
+def test_an_outcome_is_in_a_checkpoint_while_calls_on_the_runs_own_thread_are_retried():
+    """``paid`` succeeds only once the host has the outcome of ``numbers``. Until then each call is retried at once,
+    and the first call runs out of retries while others are still to be tried, so the run never just waits."""
+    saved = ThreadEvent()
+
+    @node(
+        "paid",
+        title="Paid",
+        description="For a test.",
+        policy=Policy(retries=9, retry_delay=0),
+    )
+    def paid(n: int) -> int:
+        if not saved.wait(0.05):
+            raise ExternalError("not saved yet")
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def end() -> Run[Any]:
+        async for event in graph.with_inputs({"n": list(range(20))}).stream(checkpoint_every=0.3):
+            if event.type == "run_checkpoint":
+                saved.set()
+        return event.run
+
+    assert _bounded(end()).status == "complete"
+
+
+def test_a_stopped_run_waiting_for_a_long_call_hands_over_an_outcome_recorded_after_its_stop_checkpoint():
+    """Both calls are on threads when the run is cancelled. The quick one returns after the checkpoint made as the run
+    stopped, and the long one only once the host has the quick one's outcome. The third call is never made, so the run ends
+    cancelled."""
+    both_started, cancel, stopped, saved = Barrier(2), ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=2))
+    def paid(n: int) -> bool:
+        both_started.wait(BOUND)
+        cancel.set()
+        return (stopped if n == 0 else saved).wait(BOUND / 2)
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def end() -> Run[Any]:
+        async for event in graph.with_inputs({"n": [0, 1, 2]}).stream(
+            cancel=cancel, checkpoint_every=0.3
+        ):
+            if event.type == "run_checkpoint" and event.run.status == "cancelled":
+                stopped.set()
+                if event.run.results["paid"]["result"][0]:
+                    saved.set()
+        return event.run
+
+    ended = _bounded(end())
+    assert ended.status == "cancelled" and ended.results["paid"]["result"] == [True, True, None]
+
+
+def test_no_second_checkpoint_comes_while_a_run_waits_and_records_nothing():
+    long_call = ThreadEvent()
+
+    async def with_the_quick_outcome_alone() -> int:
+        seen = 0
+        graph = _one_long(long_call)
+        async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=0.01):
+            if event.type == "run_checkpoint":
+                if event.run.results["paid"]["result"] == [True, None]:
+                    seen += 1
+                    Timer(0.3, long_call.set).start()  # many intervals later
+        return seen
+
+    assert _bounded(with_the_quick_outcome_alone()) == 1
+
+
+def test_no_checkpoint_comes_before_the_interval_has_passed():
+    long_call = ThreadEvent()
+
+    async def kinds() -> list[str]:
+        seen = []
+        graph = _one_long(long_call)
+        async for event in graph.with_inputs({"n": [0, 1]}).stream(checkpoint_every=60):
+            seen.append(event.type)
+            if event.type == "node_start":
+                Timer(0.3, long_call.set).start()  # the scheduler wakes several times meanwhile
+        return seen
+
+    assert "run_checkpoint" not in _bounded(kinds())
+
+
 def test_a_run_that_fails_while_a_checkpoint_is_owed_yields_one_failed_checkpoint_before_the_long_call_is_back():
     """The host saves the first checkpoint until call 2 has failed, so the outcomes of calls 0 and 1 owe one meanwhile.
     Call 3 returns only once the host has saved the failed checkpoint."""
@@ -2873,9 +3357,9 @@ def test_a_cancel_or_hand_back_that_is_not_an_event_is_refused_at_the_call(event
     for limit, call in calls:
         with pytest.raises(InvalidCallError) as refused:
             call()
-        assert [(p.type, p.loc, p.ctx["limit"]) for p in refused.value.problems] == [
-            ("invalid_limit", (limit,), limit)
-        ]
+        assert [
+            (p.type, p.loc, p.ctx["limit"], p.ctx["expected"]) for p in refused.value.problems
+        ] == [("invalid_limit", (limit,), limit, "asyncio.Event | threading.Event")]
         assert "value" not in refused.value.problems[0].ctx
 
 
@@ -2888,7 +3372,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "timeout",
-                "must_be": "a finite number of seconds above 0",
+                "expected": "0 < float < inf",
                 "errors": [
                     {
                         "type": "greater_than",
@@ -2903,7 +3387,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "checkpoint_every",
-                "must_be": "a finite number of seconds, 0 or more",
+                "expected": "0 <= float < inf",
                 "errors": [
                     {
                         "type": "bool_is_not_a_number",

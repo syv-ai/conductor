@@ -645,6 +645,7 @@ complete {'result': 'A!+B!+C!'}
       <p class="muted">Before any call, <code>shout</code>'s total is <code>None</code>. How many lines there are isn't known until <code>lines</code> returns.</p>
       <p class="muted"><code>resume(only_costs_nothing=True)</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. Afterwards the run is still <code>ready</code>, and the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
       <p class="muted">The next <code>resume()</code> doesn't call <code>lines</code> again, since its call has an outcome. It calls the rest.</p>
+      <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way.</p>
     </div>
   </div>
 </section>
@@ -826,7 +827,7 @@ declined []</pre>
     <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called on the scheduler's own thread, one call at a time. Any other node is called on a pool of threads.</p>
   </div>
 
-    <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">Policy.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
+    <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">BlueprintFunctionNode.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
     <p class="small">Every box is internal, so all are dashed. Two arrows name the <a href="nodes-and-types.html#policy"><code>Policy</code></a> fields you set, <code>retry_delay</code> and <code>attempt_timeout</code>.</p>
   <p class="muted" id="retried">Which failures are retried, how long each retry waits, and who counts the running calls are rules of the reference: <code>python -m conductor.about retries-and-timeouts</code> and <code>python -m conductor.about versions-and-policies</code>. The samples below show them at work. In each, <code>chain(...)</code> stands for <code>Graph.compile(make_graph(...), registry)</code> with a registry of those nodes.</p>
 
@@ -892,7 +893,7 @@ declined []</pre>
         <p class="eyebrow">The policy at work</p>
         <h2 id="policy-at-work-h">Threads, retries and a timeout</h2>
       </div>
-      <p class="label">A sample and what it prints &middot; the second value printed, <code class="int" title="Internal">policy.threaded</code> <span class="lvl int">Internal</span></p>
+      <p class="label">A sample and what it prints</p>
 <script type="text/x-python">
 def chain(*definitions):
     nodes = NodeRegistry()
@@ -910,11 +911,11 @@ def chain(*definitions):
         return line
 
     run = chain(lines, slow).run({"text": "\n".join("abcdefgh")})
-    print(policy.concurrency, policy.threaded, run.status,
+    print(policy.concurrency, run.status,
           "one thread" if len(seen) == 1 else "several threads",
           "main" if seen == {threading.main_thread().name} else "pool")</pre>
-<pre class="out">None False complete one thread main
-4 True complete several threads pool</pre>
+<pre class="out">None complete one thread main
+4 complete several threads pool</pre>
     </div>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
@@ -1171,7 +1172,7 @@ complete</pre>
     </div>
     <div class="stack">
       <h3 id="checkpoint">What a checkpoint is</h3>
-      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run after an outcome is recorded, once at least that many seconds have passed since the stream started or since the last copy; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
+      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run once an outcome was recorded since the last copy and at least that many seconds have passed since it, or since the stream started, also while it waits for a call on a thread; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
       <p class="muted">Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):
@@ -1216,7 +1217,7 @@ complete</pre>
     </article>
     <article class="choice">
       <h3>A run you hold doesn't change.<span class="lvl pub">Public</span></h3>
-      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_forgotten</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
+      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
       <p class="cost"><b>Cost:</b> each <code>resume()</code> copies the run's outcome dicts, one per node.</p>
     </article>
   </div>

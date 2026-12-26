@@ -21,12 +21,18 @@ from __future__ import annotations
 
 import functools
 import typing
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from conductor._internal.ask import AskValidator
 from conductor._internal.base import SKIPPED, NodePath, Source, place_text, short_hash
-from conductor._internal.node import FunctionDefinition, ReturnValidator, SubgraphDefinition
+from conductor._internal.node import (
+    FunctionDefinition,
+    ReturnValidator,
+    SubgraphDefinition,
+    code_text,
+)
 from conductor._internal.port import Port, PortDescription
 
 from .input import Edge, Input, path_in_outer_graph
@@ -43,9 +49,10 @@ class RequiredBranch(NamedTuple):
     Then ``shout`` is called only where ``route`` gave ``long`` a value, so it needs
     ``RequiredBranch(("route",), "long", depth=0)``.
 
-    The compiler uses these in two checks. Two edges may share an input when they need different branches of one
-    node drawn in the same graph, since those never both have a value. And two lists collected on different
+    Compiling asks for these, to tell whether two edges may share an input: they may when they need different branches
+    of one node drawn in the same graph, since those never both have a value. Two lists collected on different
     branches of one node are refused (``series_from_different_branches``), wherever that node is, a subgraph included.
+    Describing a graph's outputs names a branch this way too, as a reason an output may be skipped (``no_value.py``).
 
     Attributes:
         node: The path of the function node the branch belongs to, from the graph being compiled. That's
@@ -77,39 +84,24 @@ class RequiredBranch(NamedTuple):
         )
 
 
-class Switch(NamedTuple):
-    """A node switched off (``NodeRecord.off``), which must be switched on for a node to be called.
+class RequiredGraphInput(NamedTuple):
+    """A graph input that must have a value for a node of a subgraph to be called.
 
-    A run never calls a node switched off, so a node that needs one is never called either. The compiler puts it
-    among a node's needs beside its ``RequiredBranch``es. So every output of a node switched off, and every output
-    that reads only from one, is described as an output that may be skipped, as one that needs a branch is.
-
-    A switch is no branch of its node, so it never makes two edges exclusive: switching a node off changes neither
-    of the compiler's checks on edges.
+    A subgraph is compiled once, for every node that uses it, so what its graph inputs get isn't known yet. A node
+    inside names the ones it needs, and each subgraph node puts what its own input needs in their place
+    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so no
+    node there needs one.
 
     Attributes:
-        node: The path of the node switched off, from the graph being compiled, a subgraph node included.
+        name: The graph input.
     """
 
-    node: NodePath
+    name: str
 
     @property
     def depth(self) -> int:
-        """Always 0: a node is switched off once for the whole run, outside every loop.
-
-        So a list collected from a node switched off inside a loop needs the switch too, since every item is
-        skipped.
-        """
+        """Always 0: a graph input has one value for the whole graph, outside every loop."""
         return 0
-
-    def in_outer_graph(
-        self, subgraph_path: NodePath, subgraph_loops: tuple[tuple[NodePath, str], ...]
-    ) -> Switch:
-        """Returns this switch of a subgraph's graph, named from the graph the subgraph node is in.
-
-        Its node is named as ``path_in_outer_graph`` names it. The loops around the subgraph node don't change it.
-        """
-        return Switch(path_in_outer_graph(subgraph_path, self.node))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,8 +117,6 @@ class _CompiledNodeBase:
             edges carry.
         outputs: Each output, by name, as compiled: as the definition declares it, or as a ``compute_outputs``
             hook returned it.
-        required_branches: What the node needs to be called: the branches that must be taken upstream, and a
-            ``Switch`` for each node switched off it needs, itself or one it reads only from.
         off: Whether the record switches the node off (``NodeRecord.off``). A run then never calls it, or any node
             inside it, and skips each of its calls.
     """
@@ -135,7 +125,6 @@ class _CompiledNodeBase:
     loops: tuple[tuple[NodePath, str], ...]
     inputs: dict[str, Input]
     outputs: dict[str, Port]
-    required_branches: frozenset[RequiredBranch | Switch]
     off: bool
 
     def edge_reading(self, output: str) -> Edge:
@@ -159,18 +148,6 @@ class _CompiledNodeBase:
             per_item=port.is_series,
         )
 
-    def branches_required_for(self, output: str) -> frozenset[RequiredBranch | Switch]:
-        """Returns the branches that must be taken for ``output`` to have a value.
-
-        These are the branches the node needs to be called at all. If ``output`` is a branch, it's added too, since
-        it has a value only where the node gave it one.
-        """
-        return (
-            self.required_branches | {RequiredBranch((self.id,), output, len(self.loops))}
-            if self.outputs[output].is_branch
-            else self.required_branches
-        )
-
     def described_outputs(self) -> list[PortDescription]:
         """Returns each output as an editor shows it.
 
@@ -186,9 +163,12 @@ class CompiledFunctionNode(_CompiledNodeBase):
 
     Attributes:
         definition: The node definition, as its author declared it with ``@node``.
+        required: What must be taken or have a value upstream for the node to be called. It is called with all its
+            inputs, so it needs what each of them needs (``branches.py``).
     """
 
     definition: FunctionDefinition[..., Any]
+    required: frozenset[RequiredBranch | RequiredGraphInput]
 
     @property
     def asks(self) -> bool:
@@ -238,7 +218,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
             )
         ]
         branches = [name for name, output in self.outputs.items() if output.is_branch]
-        code = definition.code_text
+        code = code_text(definition)
         # Each loop is written with place_text, like "e/split.result", not with repr. Waiting-call ids and saved
         # runs contain the hash, so it should change only when that text does.
         own = tuple([place_text(node, output) for node, output in self.loops])
@@ -317,10 +297,16 @@ class CompiledSubgraphNode(_CompiledNodeBase):
     Attributes:
         definition: The node definition, as its author declared it with ``subgraph(...)``.
         inner: The subgraph's graph record, compiled on its own. It's never run on its own.
+        required_by_input: What each input needs to have a value, by name. An output needs only what the inputs it
+            reads inside need, since the nodes inside are called one by one.
+        required_by_loops: What the lists the node loops over need. Every output needs that, since nothing inside is
+            called without an item.
     """
 
     definition: SubgraphDefinition
     inner: Graph[Any]
+    required_by_input: Mapping[str, frozenset[RequiredBranch | RequiredGraphInput]]
+    required_by_loops: frozenset[RequiredBranch | RequiredGraphInput]
 
     @property
     def asks(self) -> bool:
@@ -345,23 +331,6 @@ class CompiledSubgraphNode(_CompiledNodeBase):
         """
         edge = self.inner._edge_reading(output).in_outer_graph((self.id,), self.loops)
         return replace(edge, wired_to=Source(self.id, output), type=self.outputs[output].type)
-
-    def branches_required_for(self, output: str) -> frozenset[RequiredBranch | Switch]:
-        """Returns the branches that must be taken for ``output`` to have a value.
-
-        These are the branches this node needs to be called, and those the output needs inside the subgraph, named
-        by the path of their node from this graph. The output is never a branch itself.
-
-        Say the subgraph ``e`` is ``route -> shout`` and ``route -> whisper``, one on each output of ``route``. Its
-        record declares the graph outputs ``loud`` (``shout.result``) and ``quiet`` (``whisper.result``). Then
-        ``branches_required_for("loud")`` is ``RequiredBranch(("e", "route"), "long", 0)``, and the one for
-        ``quiet`` names ``short``.
-        """
-        source, output_inside = self.inner._node_returning(output)
-        inside = source.branches_required_for(output_inside)
-        return self.required_branches | {
-            branch.in_outer_graph((self.id,), self.loops) for branch in inside
-        }
 
     def described_outputs(self) -> list[PortDescription]:
         """Returns each output as an editor shows it: as its subgraph's graph describes its outputs (``inner.outputs``).

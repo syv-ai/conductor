@@ -26,6 +26,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any, ClassVar
 
+from conductor._internal.base import forget_built_hints
 from conductor._internal.context import ContextParameter
 from conductor._internal.port import Port
 from conductor._internal.problem import (
@@ -171,6 +172,8 @@ class Hook:
         kwargs |= {name: arriving.get(name, Any) for name in self._types_of}
         if self._types_of_added:
             kwargs |= {name: arriving.get(name, Any) for name in added}
+        # else typing may give the hook a type another graph made, with its members in that one's order
+        forget_built_hints()
         try:
             returned = self.function(**kwargs)
         except Exception as error:  # noqa: BLE001  the hook is the node author's code, and may raise anything

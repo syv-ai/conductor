@@ -50,19 +50,19 @@ def run_to_json(run: Run) -> str:
 
     Raises:
         InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
+            ``run_unwritable_message`` if they all can, so what a node said in a ``NodeError`` or an ``Ask`` can't.
     """
     saved = saved_run(run)
     try:
         return saved.model_dump_json(exclude_defaults=True)
     except PydanticSerializationError:
         where = first_unwritable_value(saved, run.graph._blueprint.function_nodes)
-        raise InvalidCallError(
-            [
-                call_problems.run_unwritable(
-                    "saved_run", where, where=where, reason="a value has no JSON form"
-                )
-            ]
-        ) from None
+        problem = (
+            call_problems.run_unwritable_message("saved_run")
+            if where is None
+            else call_problems.run_unwritable("saved_run", where, where=where)
+        )
+        raise InvalidCallError([problem]) from None
 
 
 def outputs_to_json(run: Run) -> str:
@@ -135,9 +135,7 @@ def _shown_as_json(run: Run, edge: Edge, value: Any, loc: tuple[str, ...], where
     try:
         return Type(hint).to_json(value)
     except PydanticSerializationError:
-        raise InvalidCallError(
-            [call_problems.run_unwritable(*loc, where=where, reason="a value has no JSON form")]
-        ) from None
+        raise InvalidCallError([call_problems.run_unwritable(*loc, where=where)]) from None
 
 
 def saved_run(run: Run) -> SavedRun:
@@ -309,7 +307,7 @@ def saved_reusable(
     )
 
 
-def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) -> str:
+def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) -> str | None:
     """Returns where a run that couldn't be written has a value that can't be written as JSON.
 
     The result looks like ``"text"`` for a graph input, or ``"loud/shout.result"`` for an output. It writes each
@@ -322,8 +320,8 @@ def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) 
         function_nodes: The path of every function node of the run's graph, in the order they are saved.
 
     Returns:
-        The name of the graph input, or the output as ``place_text`` writes it. ``"the run"`` when each value
-        writes fine on its own.
+        The name of the graph input, or the output as ``place_text`` writes it. ``None`` when each value writes fine
+        on its own, so the fault is in what a node said: the ``NodeError`` that ended the run, or an ``Ask``.
     """
     alone: list[tuple[str, Any]] = [(name, {"inputs": {name}}) for name in saved.inputs]
     for path in function_nodes:
@@ -346,4 +344,4 @@ def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) 
             saved.model_dump_json(include=include)
         except PydanticSerializationError:
             return where
-    return "the run"
+    return None

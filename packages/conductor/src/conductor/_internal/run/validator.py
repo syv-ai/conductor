@@ -1,10 +1,11 @@
-"""The validators of what a run is given: the values an edge brings, the id of a waiting call, and the node ids to
-forget.
+"""The validators of what a run is given: the values an edge brings, the id of a waiting call, and which nodes to
+forget or go up to.
 
 ``EdgeValidator`` checks a value an edge brings to an input when the graph's types can't vouch for it.
-``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline``,
-``graph.answers_as_json`` and ``Run.declines_as_json``.
-``ForgetValidator`` checks the node ids a host gives ``run.with_forgotten``.
+``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline`` and
+``graph.answers_as_json``.
+``NodeIdsValidator`` checks the node ids a host gives as ``forget=`` or ``up_to=``.
+``YesOrNoValidator`` checks ``only_costs_nothing=``.
 
 When a graph is compiled, each edge is checked: the output's type must fit the input's type. Often that's enough
 to know every value will be fine. Sometimes it isn't, and then the value is checked at run time, before the call.
@@ -33,7 +34,7 @@ import functools
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, assert_never
 
-from pydantic import StrictStr, TypeAdapter, ValidationError
+from pydantic import StrictBool, StrictStr, TypeAdapter, ValidationError
 
 from conductor._internal.base import (
     READ_BY_NAME,
@@ -152,6 +153,30 @@ class EdgeValidator(Validator[dict[str, Any], dict[str, Any]]):
         return read
 
 
+def _read_argument[T](
+    adapter: TypeAdapter[dict[str, T]], function: str, argument: str, given: Any
+) -> T:
+    """Returns ``given``, the argument ``argument`` of ``function``, as ``adapter`` reads it.
+
+    ``adapter`` reads a mapping of the argument by its name, so that every fault's place starts with the argument.
+
+    Raises:
+        InvalidCallError: One ``invalid_argument``, with every fault in the argument in ``ctx.errors``.
+    """
+    arguments = {argument: given}
+    try:
+        return adapter.validate_python(arguments)[argument]
+    except ValidationError as error:
+        errors = argument_errors(error, arguments)[argument]
+    raise InvalidCallError(
+        [
+            call_problems.invalid_argument(
+                argument, function=function, reason=errors[0]["msg"], errors=errors
+            )
+        ]
+    )
+
+
 #: The argument that holds the waiting ids, by its name: one id given alone, or a mapping keyed by them. An id is
 #: text, a ``str`` or a subclass of it, never a number.
 _ONE_ID = TypeAdapter(dict[str, StrictStr])
@@ -159,8 +184,8 @@ _KEYED_BY_IDS = TypeAdapter(dict[str, dict[StrictStr, Any]])
 
 
 class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndexes, str | None]]]):
-    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``,
-    ``graph.answers_as_json`` and ``Run.declines_as_json``.
+    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``
+    and ``graph.answers_as_json``.
 
     It is called with the argument that holds them: one id given alone, or a mapping keyed by ids. Each id must be
     text. Then it is split as ``write_waiting_id`` wrote it: ``"review@0/approve@1~3fa2c0d1"`` gives the loc
@@ -183,8 +208,7 @@ class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndex
             argument: The argument the ids are given in, as the function's signature names it.
             keyed: Whether the argument is a mapping keyed by ids, rather than one id.
         """
-        self._function, self._argument = function, argument
-        self._adapter = _KEYED_BY_IDS if keyed else _ONE_ID
+        self._function, self._argument, self._keyed = function, argument, keyed
 
     def __call__(self, given: Any) -> dict[str, tuple[Loc, NodePath, ItemIndexes, str | None]]:
         """Returns each id given, split into its parts.
@@ -192,53 +216,80 @@ class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndex
         Raises:
             InvalidCallError: See the class.
         """
-        keyed = self._adapter is _KEYED_BY_IDS
-        arguments = {self._argument: dict(given) if keyed else given}
-        try:
-            read = self._adapter.validate_python(arguments)[self._argument]
-        except ValidationError as error:
-            errors = argument_errors(error, arguments)[self._argument]
-            raise InvalidCallError(
-                [
-                    call_problems.invalid_argument(
-                        self._argument,
-                        function=self._function,
-                        reason=errors[0]["msg"],
-                        errors=errors,
-                    )
-                ]
-            ) from None
-        # the mapping's keys, or the one id
-        waiting_ids: Iterable[str] = read.keys() if isinstance(read, dict) else [read]
+        waiting_ids: Iterable[str]
+        if self._keyed:
+            waiting_ids = _read_argument(_KEYED_BY_IDS, self._function, self._argument, dict(given))
+        else:
+            waiting_ids = [_read_argument(_ONE_ID, self._function, self._argument, given)]
         return {waiting_id: parse_waiting_id(waiting_id) for waiting_id in waiting_ids}
 
 
-class ForgetValidator(Validator[tuple[str, ...], tuple[str, ...]]):
-    """A validator for the node ids a host gives ``run.with_forgotten``.
+#: The argument that holds the node ids, by its name. Text is no list of ids, though each character of it is text.
+_NODE_IDS = TypeAdapter(dict[str, list[StrictStr]])
 
-    Each must be the id of a node of the graph itself. A node inside a subgraph is forgotten with its subgraph node,
-    so ``"loud"`` is taken and ``"loud/shout"`` is refused.
+
+class NodeIdsValidator(Validator[Any, frozenset[str]]):
+    """A validator for the node ids a host gives as ``forget=`` or ``up_to=``: the nodes to call again, or the nodes
+    to go up to.
+
+    They are given as a list, a tuple or a set. One text is refused, since ``forget="ab"`` would read as the nodes
+    ``a`` and ``b``. Each must be the id of a node of the graph itself. A node inside a subgraph is named with its
+    subgraph node, so ``"loud"`` is taken and ``"loud/shout"`` is refused.
 
     Raises (when called):
-        InvalidCallError: ``node_not_in_graph`` for each id the graph has no node for, in the order given.
+        InvalidCallError: One ``invalid_argument`` when they aren't given that way. Else ``node_not_in_graph`` for
+            each id the graph has no node for, in the order given, with the argument first in its ``loc``.
     """
 
-    def __init__(self, nodes: Collection[str]) -> None:
-        """Builds the validator for a graph whose nodes have the ids ``nodes``, in the graph's order."""
-        self._nodes = nodes
+    def __init__(self, nodes: Collection[str], *, function: str, argument: str) -> None:
+        """Builds the validator for a graph whose nodes have the ids ``nodes``, in the graph's order.
 
-    def __call__(self, node_ids: tuple[str, ...]) -> tuple[str, ...]:
-        """Returns ``node_ids``, each the id of a node of the graph.
+        Args:
+            nodes: The ids of the graph's nodes.
+            function: The function the ids are given to, such as ``run.resume``, for the refusal's message.
+            argument: The argument they are given in, as the function's signature names it.
+        """
+        self._nodes, self._function, self._argument = nodes, function, argument
+
+    def __call__(self, given: Any) -> frozenset[str]:
+        """Returns the ids, each the id of a node of the graph.
 
         Raises:
             InvalidCallError: See the class.
         """
+        node_ids = dict.fromkeys(_read_argument(_NODE_IDS, self._function, self._argument, given))
         unknown = [node_id for node_id in node_ids if node_id not in self._nodes]
         if unknown:
             raise InvalidCallError(
                 [
-                    call_problems.node_not_in_graph(node_id, nodes=list(self._nodes))
+                    call_problems.node_not_in_graph(self._argument, node_id, node_id=node_id)
                     for node_id in unknown
                 ]
             )
-        return node_ids
+        return frozenset(node_ids)
+
+
+#: The argument that is a yes or no, by its name.
+_YES_OR_NO = TypeAdapter(dict[str, StrictBool])
+
+
+class YesOrNoValidator(Validator[Any, bool]):
+    """A validator for an argument that is ``True`` or ``False``: ``only_costs_nothing=``.
+
+    Anything else is refused, ``"no"``, ``1`` and ``None`` included.
+
+    Raises (when called):
+        InvalidCallError: One ``invalid_argument``.
+    """
+
+    def __init__(self, *, function: str, argument: str) -> None:
+        """Builds the validator for the argument ``argument`` of ``function``, for the refusal's message."""
+        self._function, self._argument = function, argument
+
+    def __call__(self, given: Any) -> bool:
+        """Returns ``given``, a ``bool``.
+
+        Raises:
+            InvalidCallError: See the class.
+        """
+        return _read_argument(_YES_OR_NO, self._function, self._argument, given)

@@ -67,6 +67,7 @@ from pydantic.dataclasses import dataclass
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import MultiHostUrl, PydanticCustomError, Url, core_schema
 
+from conductor._internal.base import forget_built_hints
 from conductor._internal.problem import (
     NodeDeclarationError,
     arguments_reason,
@@ -297,6 +298,7 @@ def host_type[C: type](
                     declared_with="@host_type", reason=arguments_reason([refused]), errors=[refused]
                 )
             )
+        forget_built_hints()  # pydantic builds a field of the class written as text
         try:
             TypeAdapter(cls)
         except PydanticSchemaGenerationError:

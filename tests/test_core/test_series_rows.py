@@ -16,6 +16,7 @@ import pytest
 from conductor import (
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -113,7 +114,9 @@ def _graph(source: Any = contacts) -> Any:
                 ),
                 **readers,
             },
-            outputs={node_id: Source(node_id, "result") for node_id in reads},
+            outputs={
+                node_id: GraphOutputRecord(node=node_id, output="result") for node_id in reads
+            },
         ),
         registry_of(source, greet, one, every, names, mails),
     )
@@ -162,7 +165,7 @@ def test_a_series_returned_as_a_table_is_kept_and_saved_as_that_table_with_only_
     read_back = Run.from_json(run.to_json(), graph)
     assert read_back.to_json() == run.to_json() and read_back.results == run.results
     RECEIVED.clear()
-    assert read_back.with_forgotten("one").resume().outputs == run.outputs and RECEIVED == [
+    assert read_back.with_inputs(forget=["one"]).resume().outputs == run.outputs and RECEIVED == [
         {"name": "ida", "email": "ida@x.dk"},
         {"name": "bo", "email": None},
     ]
@@ -444,20 +447,12 @@ def test_one_row_of_five_without_the_field_an_edge_reads_fails_only_the_call_for
     run = graph.run({"text": "x"})
 
     cause = run.cause
-    assert (run.status, cause.type, cause.loc, cause.ctx["field"]) == (
+    assert (run.status, cause.type, cause.loc, cause.ctx) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         ("greet", 2),
-        "name",
+        {"input": "name", "field": "name"},
     )
-    assert cause.ctx["errors"] == [
-        {
-            "type": "no_such_field",
-            "loc": [],
-            "msg": "it has no field 'name'",
-            "ctx": {"field": "name"},
-        }
-    ]
     assert run.results["greet"]["result"][:3] == [
         "hi a",
         "hi b",
@@ -581,7 +576,9 @@ def test_a_table_returned_as_the_rows_of_another_output_is_written_under_both_an
     assert again.equals(table) and again.schema == table.schema
     assert read_back.results["rows"]["result"] == run.results["rows"]["result"]
     assert read_back.to_json() == run.to_json() and read_back.outputs == run.outputs
-    assert read_back.with_forgotten("greet").resume().outputs == {"result": ["hi ida", "hi bo"]}
+    assert read_back.with_inputs(forget=["greet"]).resume().outputs == {
+        "result": ["hi ida", "hi bo"]
+    }
 
 
 def test_a_saved_run_with_null_for_a_done_call_whose_output_takes_no_none_is_refused() -> None:

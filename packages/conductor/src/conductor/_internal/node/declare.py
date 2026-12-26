@@ -31,11 +31,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import Field as DataclassField
 from inspect import Parameter
 from types import MappingProxyType
-from typing import Annotated, Any, Protocol
+from typing import Any, Protocol
 
 from pydantic import JsonValue
 
-from conductor._internal.base import REQUIRED
+from conductor._internal.base import REQUIRED, annotated, forget_built_hints
 from conductor._internal.context import ContextParameter, is_context
 from conductor._internal.port import (
     DeclaredInputValidator,
@@ -43,7 +43,7 @@ from conductor._internal.port import (
     Port,
     ReturnShape,
 )
-from conductor._internal.problem import NodeDeclarationError, declaration_problems
+from conductor._internal.problem import NodeDeclarationError, declaration_problems, run_problems
 from conductor._internal.record import GraphRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
 
@@ -58,6 +58,8 @@ from .type import (
     Upgrade,
     gone_inputs,
     gone_outputs,
+    input_names,
+    output_names,
     version_number,
 )
 from .validator import DeclarationValidator
@@ -118,8 +120,8 @@ def node(
         replaces: The older version this one replaces, a ``@node`` with the same id.
         upgrade: How a graph that uses the older version moves to this one.
         asks: Whether the function may raise ``Ask`` to ask a person. Without it, a ``raise Ask(...)`` in the
-            function's own body is refused here (``ask_not_declared_in_source``), and any other ``Ask`` fails its
-            call (``ask_not_declared``).
+            function's own body is refused here, and any other ``Ask`` fails its call, both with
+            ``ask_not_declared``.
 
     An input a hook reads takes only a constant, as if its ``Param`` said ``constant_only=True``. The hook reads it
     when the graph is compiled, before any run.
@@ -159,7 +161,7 @@ def node(
             )
             code_text, raises_ask = read_code(target)
             if not asks and raises_ask:
-                raise NodeDeclarationError(declaration_problems.ask_not_declared_in_source())
+                raise NodeDeclarationError(run_problems.ask_not_declared())
             takes_kwargs = any(
                 p.kind is p.VAR_KEYWORD for p in inspect.signature(target).parameters.values()
             )
@@ -198,7 +200,7 @@ def node(
                 port = inputs[name]
                 inputs[name] = Port(
                     name,
-                    Annotated[port.hint, Param(constant_only=True)],
+                    annotated(port.hint, Param(constant_only=True)),
                     port.default,
                     is_output=False,
                 )
@@ -207,7 +209,7 @@ def node(
                 inputs=inputs,
                 outputs=outputs,
                 return_shape=return_shape,
-                code_text=code_text,
+                _code_text=code_text,
                 context=context,
                 policy=policy,
                 compute_added_inputs=added_inputs_hook,
@@ -217,7 +219,7 @@ def node(
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
-            raise error.within(id, shared["version"]) from None
+            raise NodeDeclarationError(error.problems[0], id, version=shared["version"]) from None
         _raise_if_upgrade_does_not_fit(definition)
         return definition
 
@@ -363,6 +365,8 @@ def _read_signature(
     Raises:
         NodeDeclarationError: A parameter or the return type is one a node can't have.
     """
+    # a hint written as text is built here, and from Python 3.14 every hint is
+    forget_built_hints()
     parameters = (
         inspect.signature(function).parameters
     )  # done first, so something that isn't a function gets Python's own "is not a callable object"
@@ -510,24 +514,24 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
         *(
             name
             for name in (*upgrade.renamed_inputs, *upgrade.dropped_inputs)
-            if older.compute_added_inputs is None and name not in older.input_names
+            if older.compute_added_inputs is None and name not in input_names(older)
         ),
         *(
             name
             for name in (*upgrade.renamed_outputs, *upgrade.dropped_outputs)
-            if older.compute_outputs is None and name not in older.output_names
+            if older.compute_outputs is None and name not in output_names(older)
         ),
     ]
     unknown_new = [
         *(
             name
             for name in upgrade.renamed_inputs.values()
-            if newer.compute_added_inputs is None and name not in newer.input_names
+            if newer.compute_added_inputs is None and name not in input_names(newer)
         ),
         *(
             name
             for name in upgrade.renamed_outputs.values()
-            if newer.compute_outputs is None and name not in newer.output_names
+            if newer.compute_outputs is None and name not in output_names(newer)
         ),
     ]
     if unknown_old or unknown_new:
@@ -537,8 +541,8 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
             version=newer.version,
         )
     kept = [
-        *_kept(upgrade.dropped_inputs, newer.input_names, upgrade.renamed_inputs),
-        *_kept(upgrade.dropped_outputs, newer.output_names, upgrade.renamed_outputs),
+        *_kept(upgrade.dropped_inputs, input_names(newer), upgrade.renamed_inputs),
+        *_kept(upgrade.dropped_outputs, output_names(newer), upgrade.renamed_outputs),
     ]
     if kept:
         raise NodeDeclarationError(
@@ -547,7 +551,7 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
     dropped_inputs = set(upgrade.dropped_inputs)
     sources: dict[str, list[str]] = {
         name: [name]
-        for name in older.input_names
+        for name in input_names(older)
         if name not in upgrade.renamed_inputs and name not in dropped_inputs
     }
     for old, new in upgrade.renamed_inputs.items():

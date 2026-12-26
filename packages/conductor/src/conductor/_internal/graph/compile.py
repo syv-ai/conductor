@@ -26,11 +26,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, NamedTuple, TypeVar, assert_never
+from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
-from conductor._internal.base import REQUIRED, NodePath, Source, place_text
+from conductor._internal.base import REQUIRED, NodePath, Source, annotated, place_text, union_of
 from conductor._internal.node import (
     FunctionDefinition,
     Hook,
@@ -48,10 +48,11 @@ from conductor._internal.record import (
     GraphRecord,
     NodeRecord,
     SourcesEntry,
+    graph_inputs_taken,
 )
 from conductor._internal.types import Param, choice_key
 
-from .branches import conflicting_edges, required_branches
+from .branches import conflicting_edges, required_by_input, required_for
 from .edge_types import (
     alike_unions,
     bind_ports,
@@ -60,7 +61,6 @@ from .edge_types import (
     field_type,
     first_mismatch,
     taken_apart,
-    union,
 )
 from .input import (
     CollectingInput,
@@ -77,7 +77,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
     RequiredBranch,
-    Switch,
+    RequiredGraphInput,
 )
 from .order import node_order
 from .type import Definitions, Graph
@@ -97,15 +97,14 @@ class _InputPlans:
         inputs: The compiled input of each input, by name.
         loops: The loops the node is in, outermost first. In the example, ``shout`` is in the loop over
             ``lines.result``.
-        required_branches: What the node needs to be called: the branches that must be taken upstream, and a
-            ``Switch`` for each node switched off it reads only from, and its own if it is switched off.
+        required: What each input needs to have a value, by name: branches taken upstream, and graph inputs.
         bound: The type each type variable (like ``T``) of the node's inputs gets from the edges into the node.
             ``None`` for a node with no type variables, which is nearly every node.
     """
 
     inputs: dict[str, Input]
     loops: tuple[tuple[NodePath, str], ...]
-    required_branches: frozenset[RequiredBranch | Switch]
+    required: Mapping[str, frozenset[RequiredBranch | RequiredGraphInput]]
     bound: Mapping[TypeVar, Any] | None
 
 
@@ -135,6 +134,7 @@ class Compiler:
         compiled_subgraphs: The graph of each subgraph compiled so far that has no problems, by its id and version.
             Every compiler in one ``Graph.compile`` call shares it. A subgraph this record names that isn't here has
             problems, or contains itself.
+        in_subgraph: Whether the record is a subgraph's, whose graph inputs may get no value from the node that uses it.
         problems: The problems found so far, with a ``ProblemsInside`` for each node whose subgraph can't be used.
         resolved: The definition each node of the record names, at its version, by node id. A node whose definition
             is found is here even if it then fails to compile.
@@ -154,9 +154,12 @@ class Compiler:
         record: GraphRecord,
         definitions: Definitions[Any],
         compiled_subgraphs: Mapping[tuple[str, int], Graph[Any]],
+        *,
+        in_subgraph: bool,
     ) -> None:
         self.record, self.definitions = record, definitions
         self.compiled_subgraphs = compiled_subgraphs
+        self.in_subgraph = in_subgraph
         self.problems: list[Problem | ProblemsInside] = []
         self.resolved: dict[str, NodeDefinition] = {}
         self.not_resolved: dict[str, Problem] = {}
@@ -251,11 +254,16 @@ class Compiler:
         Its type is that of the inputs it feeds, so a graph input that feeds none has no type a caller could give a
         value of. An entry of a node that didn't compile still names its graph input.
         """
-        for name in sorted(self.record.inputs.keys() - self.record.graph_inputs_taken):
+        for name in sorted(
+            self.record.inputs.keys() - graph_inputs_taken(self.record.nodes.values())
+        ):
             self.problems.append(compile_problems.graph_input_not_used(graph_input=name))
 
     def _graph_outputs(self) -> dict[str, Port]:
-        """Returns each graph output whose node compiled, by name, sorted, as the port of the node output behind it.
+        """Returns each graph output whose node compiled, by name, as the port of the node output behind it.
+
+        They come in the order the graph inputs do: by node, in the order the nodes run in, and then as the node
+        declares its outputs. Two that read the same output go by name.
 
         The port is the node output's, under the graph output's name, with no default. So a graph output read from
         a branch is never a branch of a subgraph node that uses this graph: a branch is a function node's output.
@@ -268,7 +276,18 @@ class Compiler:
         """
         ports: dict[str, Port] = {}
         offered = self.record.outputs_offered
-        for name, source in sorted(self.record.outputs.items()):
+        in_order = [
+            (node_id, output) for node_id, node in self.nodes.items() for output in node.outputs
+        ]
+        places = {place: index for index, place in enumerate(in_order)}
+
+        def place_of(name: str) -> tuple[int, str]:
+            source = self.record.outputs[name]
+            # one that names no output of a compiled node comes last
+            return places.get((source.node, source.output), len(places)), name
+
+        for name in sorted(self.record.outputs, key=place_of):
+            source = self.record.outputs[name]
             node = self.nodes.get(source.node)
             if node is not None and source.output in node.outputs:
                 if name in offered:
@@ -288,7 +307,6 @@ class Compiler:
                 compile_problems.graph_output_not_found(
                     output=name,
                     source=named,
-                    outputs=[place_text((source.node,), output) for output in node.outputs],
                 )
             )
         return ports
@@ -305,7 +323,6 @@ class Compiler:
             return compile_problems.unknown_node(
                 node_id,
                 node=node_record.node,
-                choices=sorted(definition.id for definition in self.definitions),
             )
         if node_record.version not in newest.versions:
             return compile_problems.unknown_version(
@@ -359,7 +376,7 @@ class Compiler:
         if definition.compute_outputs is not None:
             # an input with edges from several branches gets any one of their types
             arriving = {
-                name: union(source.type.bare for source in node_input.sources)
+                name: union_of(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
             }
@@ -373,7 +390,9 @@ class Compiler:
                 loops=planned.loops,
                 inputs=planned.inputs,
                 outputs=outputs,
-                required_branches=planned.required_branches,
+                required=frozenset[RequiredBranch | RequiredGraphInput]().union(
+                    *planned.required.values()
+                ),
                 off=node_record.off,
                 definition=definition,
             )
@@ -393,8 +412,8 @@ class Compiler:
         declares.
 
         The compiled node works out the loops each output depends on itself (``edge_reading``), as it would if the
-        subgraph's nodes were drawn in this graph. Its outputs are never branches, so ``branches_required_for`` gives
-        only the branches the node itself needs.
+        subgraph's nodes were drawn in this graph. Its outputs are never branches, and each needs only
+        what the inputs it reads inside need (``required_for``).
 
         A subgraph whose own graph has problems, or that contains itself, isn't in ``compiled_subgraphs``. Then the
         node is left out, since the inputs and outputs of a graph with problems aren't known, and a
@@ -422,7 +441,10 @@ class Compiler:
             loops=planned.loops,
             inputs=planned.inputs,
             outputs=inner._outputs,
-            required_branches=planned.required_branches,
+            required_by_input=planned.required,
+            required_by_loops=frozenset[RequiredBranch | RequiredGraphInput]().union(
+                *(required_for(node, output, self.nodes) for node, output in planned.loops)
+            ),
             off=node_record.off,
             definition=definition,
             inner=inner,
@@ -450,7 +472,7 @@ class Compiler:
         2. Inputs whose edges can't be used together are refused (``conflicting_edges``).
         3. The node's loops are worked out from the inputs, and inputs the loops can't give a value are refused
            (``node_loops``).
-        4. The branches the node needs are worked out from the inputs left (``required_branches``).
+        4. What each input left needs is worked out (``required_by_input``).
 
         A refused input gets ``MissingInput``, and the graph gets a problem saying why. The node is still kept, so
         an editor can draw it, but the graph won't run.
@@ -465,7 +487,7 @@ class Compiler:
             edges: For each input that edges lead to, by name, the outputs they come from (``_edges_into``).
         """
         for name in sorted(node_record.inputs.keys() - ports.keys()):
-            self.problems.append(compile_problems.unknown_input(node_id, name, inputs=list(ports)))
+            self.problems.append(compile_problems.unknown_input(node_id, name))
         # an input that takes only a constant is in constants, refused where edges lead to it, so it binds no type
         sources = {
             name: self._sources(node_id, name, edges[name])
@@ -522,7 +544,10 @@ class Compiler:
             inputs[name] = MissingInput(inputs[name].port)
         loops, inputs, problems = node_loops(node_id, inputs)
         self.problems += problems
-        needs = required_branches(node_id, node_record.off, inputs, self.nodes)
+        needs = {
+            name: required_by_input(each, self.nodes, in_subgraph=self.in_subgraph)
+            for name, each in inputs.items()
+        }
         return _InputPlans(inputs, loops, needs, bound)
 
     def _edge_input(self, node_id: str, port: Port, sources: list[Edge] | None) -> Input:
@@ -750,35 +775,33 @@ class Compiler:
         node = self.nodes.get(source.node)
         if node is None:  # not compiled, or on a cycle; a problem of its own says why
             return None
-        path, written = (source.node,), place_text((source.node,), source.output, source.field)
+        written = place_text((source.node,), source.output, source.field)
         if source.output not in node.outputs:
-            outputs = [place_text(path, output) for output in node.outputs]
-            self.problems.append(
-                compile_problems.unknown_output(node_id, name, source=written, outputs=outputs)
-            )
+            self.problems.append(compile_problems.unknown_output(node_id, name, source=written))
             return None
         port = node.outputs[source.output]
         if source.field is not None and (
-            parts := taken_apart(port.type)
+            kind := taken_apart(port.type)
         ):  # only a value with fields has fields to wire; a table or list must be taken apart first
             self.problems.append(
                 compile_problems.unknown_output_field_of_whole_table_or_list(
                     node_id,
                     name,
                     source=written,
-                    outputs=[place_text(path, output) for output in node.outputs],
                     field=source.field,
-                    kind=parts[0],
-                    fields=parts[1],
+                    kind=kind,
                 )
             )
             return None
         read_type = port.type if source.field is None else field_type(port.type, source.field)
         if read_type is None:
-            fields = [place_text(path, source.output, f) for f in port.type.fields]
+            assert source.field is not None, "only a field an edge names can be one the type lacks"
             self.problems.append(
-                compile_problems.unknown_output(
-                    node_id, name, source=written, outputs=fields, field=source.field
+                compile_problems.unknown_output_field(
+                    node_id,
+                    name,
+                    source=written,
+                    field=source.field,
                 )
             )
             return None
@@ -850,7 +873,7 @@ def _graph_port(
     )
     return Port(
         name,
-        Annotated[first.whole.hint, shown],
+        annotated(first.whole.hint, shown),
         default,
         is_output=first.is_output,
         display=declared.display,

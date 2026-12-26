@@ -51,6 +51,9 @@ class PortDescription(ConductorModel):
     - It has no ``default`` key and ``"required": false``. It is a branch, an output whose default is ``SKIPPED``.
       Left out, it is skipped.
 
+    A graph's output says the same of what a run gives (``graph.outputs``): one that may be ``None`` has the
+    ``default`` ``null``, and one that may be skipped has no ``default`` and isn't ``required``.
+
     In Python, a ``default`` that isn't there is pydantic's ``MISSING``. A description whose parts contradict each
     other is refused: ``loops`` on a port that isn't ``is_series``.
 
@@ -86,7 +89,6 @@ class PortDescription(ConductorModel):
             ``Any``, or the extra fields of a model that allows them. In a compiled graph's ``describe()`` it says what
             the edges made of the type, so ``value: T`` is ``false`` where an edge binds ``T``. ``graph.values_of`` may
             not find a host's class in such a constant.
-            It is provisional.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
             each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes
             last. Empty for every other port.

@@ -6,6 +6,8 @@ You don't need to know conductor yet. We start with one node you can run in a mi
 
 The page teaches by example. The full rules are in the reference that ships with the package. `python -m conductor.about` prints all of it, and `python -m conductor.about <section>` prints one part. Each section below says which part to read.
 
+If a coding agent writes nodes with you, `uvx library-skills` (with `--claude` for Claude Code) offers to link the `conductor-add-node` skill from the installed package into your project.
+
 ## Your first node
 
 A node is a plain Python function with `@node` on top. Its type hints are its interface. This one takes a text and returns a text:
@@ -200,7 +202,7 @@ The widget is sent to the editor as JSON, so each of its fields needs a type pyd
 
 ## Types
 
-An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. JSON has no bytes, so `bytes` cross JSON as URL-safe base64 text: a caller sends a file's contents as `"__4="`, and a saved run keeps them that way. Decode it with `base64.urlsafe_b64decode` in Python or `Buffer.from(text, "base64url")` in Node, since `base64.b64decode` silently drops `-` and `_` and `atob` throws on them. Conductor reads standard and URL-safe base64, with or without padding. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`. A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
+An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. A date is given as its ISO text, `"2026-01-02"`, and never as a number: `"20260102"` is refused. JSON has no bytes, so `bytes` cross JSON as URL-safe base64 text: a caller sends a file's contents as `"__4="`, and a saved run keeps them that way. Decode it with `base64.urlsafe_b64decode` in Python or `Buffer.from(text, "base64url")` in Node, since `base64.b64decode` silently drops `-` and `_` and `atob` throws on them. Conductor reads standard and URL-safe base64, with or without padding. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`. A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
 
 ```python
 from pydantic import BaseModel, ConfigDict
@@ -226,7 +228,7 @@ print(city.describe().inputs[0].type)                       # address
 
 Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails where it is declared, with `type_not_named`, and the message gives a line to paste, such as `@host_type("invoice-line", title="Invoice line")` for `InvoiceLine`. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is declared frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, since a node never changes a value it is given (the rule is in `python -m conductor.about types`); one that isn't is refused ([`invalid_declaration_argument`](problems.md#invalid_declaration_argument), with `type_not_frozen`). A node that needs a changed value makes one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
 
-A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place: a constant on a node's input at `(node, input)`, a graph input's default at `("inputs", name)`, and the same inside each subgraph with the subgraph node's id in front. A constant's place is the one a problem with it names, as is a caller's value's; a default its type refuses is named at the input that takes it. Every value found is yielded, so collect them into a set to have each once. One inside a list, a dict's values or a field of a model or a dataclass is found too, and `inputs=` checks a caller's inputs as a run would and finds them in place of the defaults. A place of length 2 is the graph's own; one inside a subgraph is longer, since the subgraph node's id comes first. Values are found as compiling typed them, so a constant on an input whose compiled type takes any value stays, at least in part, the plain JSON the record holds: a generic input, typed `T`, that no edge binds, one of `Any` or `dict[str, Any]`, or a model that allows extra fields. So `values_of` is not a complete access check while such an input can hold your value: its port in `graph.describe()` has `takes_any` true, and you check or refuse its constant, or a graph input's default there (provisional):
+A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place: a constant on a node's input at `(node, input)`, a graph input's default at `("inputs", name)`, and the same inside each subgraph with the subgraph node's id in front. A constant's place is the one a problem with it names, as is a caller's value's; a default its type refuses is named at the input that takes it. Every value found is yielded, so collect them into a set to have each once. One inside a list, a dict's values or a field of a model or a dataclass is found too, and `inputs=` checks a caller's inputs as a run would and finds them in place of the defaults. A place of length 2 is the graph's own; one inside a subgraph is longer, since the subgraph node's id comes first. Values are found as compiling typed them, so a constant on an input whose compiled type takes any value stays, at least in part, the plain JSON the record holds: a generic input, typed `T`, that no edge binds, one of `Any` or `dict[str, Any]`, or a model that allows extra fields. So `values_of` is not a complete access check while such an input can hold your value: its port in `graph.describe()` has `takes_any` true, and you check or refuse its constant, or a graph input's default there:
 
 ```python
 from conductor import Graph
@@ -245,7 +247,7 @@ Conductor's own types already have titles: `str` is "Text" and `int` is "Whole n
 
 A few types mean something special:
 
-- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call.
+- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call. `graph.outputs` describes a graph output that may be `None` for that reason as an `X | None` one, so a host needn't look upstream.
 - `Series[X]` is many values of `X`. To your function it is a plain list. [One or many](#one-or-many) shows what it does.
 - `Table[R]` is a whole table, as one value. The next example shows one.
 - `list[X]` is one value that happens to be a list.
@@ -286,7 +288,7 @@ print(reached.to_dicts())  # [{'name': 'Ida', 'email': 'ida@a.dk'}]
 
 The CSV had a `phone` column, which `Contact` doesn't name, so it was dropped. A `Table[Contact]` always has exactly the columns `Contact` names. A missing column is refused, and a column may hold `None` only if its type says `| None`, as `email` does.
 
-A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. A column has one type, so a cell may change its type only when its value stays equal: `1` beside `2.5` becomes `1.0`, and `1` beside `"x"` is refused. The rest is in `python -m conductor.about types`.
+A node that passes on columns it doesn't know declares a bare `Table`. A node may also return a table as a list of rows, such as `[{"name": "Ida", "email": None}]`. A column has one type, so a cell may change its type only when its value stays equal: `1` beside `2.5` becomes `1.0`, and `1` beside `"x"` is refused. A cell may have at most 20 lists and objects inside one another. The rest is in `python -m conductor.about types`.
 
 ### A text or a number of your own
 
@@ -460,9 +462,9 @@ For 5, `route` gave `small` the value, so `notify` was skipped. A skipped node's
 
 `graph.outputs` is `notify`'s `result` alone. `make_graph` makes graph outputs only of the nodes no edge leaves, and an edge leaves `route`, so `route.small` is no output of the graph, though nothing reads it. To return it, name it: `outputs={"small": "route.small"}`.
 
-Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it.
+Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it. Joining only some of a node's branches leaves a way open: when a call takes another, the joined node is skipped, and `graph.outputs` says so with `"required": false` and no `default`. With every branch joined, the output is required. The exception is a call that gives none of its branches a value: nothing in the types says it may, so `graph.outputs` can't, and the joined node is skipped on that run. A node with a single branch is there to be left out, so what joins it isn't required.
 
-`SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like the phone number an extractor didn't find next to the email it did, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken, though: beside another branch with a value, it counts as a second one. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` on an output that isn't a branch. A person's answer to the node is held to the same rules. A node has one set of branches: two independent ways to go are two nodes.
+`SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like the phone number an extractor didn't find next to the email it did, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken, though: beside another branch with a value, it counts as a second one. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` given for one output that isn't a branch. A person's answer to the node is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. A node has one set of branches: two independent ways to go are two nodes.
 
 Only a dataclass with no `@host_type` lists a node's outputs. A dataclass you declare with `@host_type` is a type, like `Address` above, so a node that returns one has one output, `result`, and passes the whole value on. An edge can still read one field of it:
 
@@ -489,7 +491,7 @@ graph = Graph.compile(make_graph(locate, hemisphere, edges=[("locate.result.lat"
 print(graph.run({"city": "Aarhus"}).outputs)  # {'result': 'north'}
 ```
 
-A declared class is one value, so its fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value`).
+A declared class is one value, so its fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
 
 ## A node for any type
 
@@ -539,7 +541,7 @@ def check[T](value: T, ok: bool) -> Checked[T]:
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'failed': 'late', 'passed': None}
+print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'passed': None, 'failed': 'late'}
 ```
 
 Only an edge decides what `T` is. Here no edge reaches `value`, so the caller's value is taken as it is. The rules are in `python -m conductor.about a-node-for-any-type`.
@@ -562,8 +564,8 @@ graph = Graph.compile(
     make_graph(cells, constants={"cells.names": ["name", "city"]}, outputs={"name": "cells.name", "city": "cells.city"}),
     registry,
 )
-print(list(graph.outputs))                   # ['city', 'name']
-print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'city': 'Aarhus', 'name': 'Ida'}
+print(list(graph.outputs))                   # ['name', 'city']
+print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
 ```
 
 The hook is called when the graph is compiled, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
@@ -574,7 +576,7 @@ Whether a port needs a hook or a type variable is in `python -m conductor.about 
 
 ## Asking a person
 
-Some nodes need a person to decide. `raise Ask(prompt)` stops that call of the node and asks. `asks=True` on the `@node` says the node may ask, so a host knows before any run which graphs can pause for a person. Without it, `@node` refuses a function whose own body raises `Ask` ([`ask_not_declared_in_source`](problems.md#ask_not_declared_in_source)), and an `Ask` raised from a function the node calls fails the call ([`ask_not_declared`](problems.md#ask_not_declared)).
+Some nodes need a person to decide. `raise Ask(prompt)` stops that call of the node and asks. `asks=True` on the `@node` says the node may ask, so a host knows before any run which graphs can pause for a person. Without it, `@node` refuses a function whose own body raises `Ask`, and an `Ask` raised from a function the node calls fails the call, both with [`ask_not_declared`](problems.md#ask_not_declared).
 
 Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members (an enum declared with `@host_type`, as any class of your own), and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
 
@@ -631,10 +633,10 @@ run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
-print(run.outputs)  # {'approved': True, 'note': None, 'owner': 'ida'}
+print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
-The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong question, whose `ctx.errors` has pydantic's codes (`bool_type`, `not_a_choice`, `extra_forbidden`):
+The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong answer, whose `ctx.errors` has pydantic's codes or conductor's (`bool_type`, `not_a_choice`), one [`missing_answer`](problems.md#missing_answer) per question left out, and one [`unknown_question`](problems.md#unknown_question) per name that is no question:
 
 ```python
 from conductor import InvalidCallError
@@ -647,7 +649,7 @@ except InvalidCallError as refused:
         print(problem.msg)
     # That isn't a valid answer to 'approved': Input should be a valid boolean.
     # That isn't a valid answer to 'owner': the value is not "ida" or "bo".
-    # That isn't a valid answer to 'colour': Extra inputs are not permitted.
+    # The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or remove 'colour' from the answer.
 ```
 
 An `Ask` whose prompt isn't text, or whose choices or default don't fit, fails the node the same way, with one [`invalid_ask`](problems.md#invalid_ask) that lists every fault.
@@ -742,7 +744,7 @@ print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
 print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
 ```
 
-`NodeError.from_problem` (provisional) makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then tests that it has words for each of `PARSE_PROBLEMS.codes`, and reads each kind's `sentence` and `ctx_type`. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
 
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 

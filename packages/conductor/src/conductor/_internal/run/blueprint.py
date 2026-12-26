@@ -39,7 +39,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import typing
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
@@ -62,7 +62,7 @@ from conductor._internal.graph import (
     loops_in_outer_graph,
     path_in_outer_graph,
 )
-from conductor._internal.node import EventValidator, Policy
+from conductor._internal.node import EventValidator, Policy, shared_running_calls
 
 from .validator import EdgeValidator
 
@@ -158,6 +158,19 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
         """The node's policy, as its definition declares it."""
         return self.compiled_node.definition.policy
 
+    @property
+    def most_at_once(self) -> int:
+        """How many calls may run at once: the policy's ``concurrency``, or 1 when it is ``None``.
+
+        With ``None``, the 1 counts within one run and one place in a graph, not across the process.
+        """
+        return 1 if self.policy.concurrency is None else self.policy.concurrency
+
+    @property
+    def threaded(self) -> bool:
+        """Whether calls are made on threads: when several may run at once, or each attempt has a time limit."""
+        return self.most_at_once > 1 or self.policy.attempt_timeout is not None
+
 
 @typing.final
 @dataclass(eq=False, slots=True, kw_only=True)
@@ -189,15 +202,26 @@ def all_upstream(node: BlueprintFunctionNode) -> frozenset[BlueprintFunctionNode
     It is worked out on the first call and stored on the node, since most nodes are never asked.
     """
     if node.all_upstream is None:
-        seen: set[BlueprintFunctionNode] = set()
-        stack = [node]
-        while stack:
-            for upstream_node in stack.pop().upstream:
-                if upstream_node not in seen:
-                    seen.add(upstream_node)
-                    stack.append(upstream_node)
-        node.all_upstream = frozenset(seen)
+        node.all_upstream = with_all_upstream([node]) - {node}
     return node.all_upstream
+
+
+def with_all_upstream(
+    nodes: Iterable[BlueprintFunctionNode],
+) -> frozenset[BlueprintFunctionNode]:
+    """Returns ``nodes`` and every function node upstream of one of them, at any distance.
+
+    That is every node whose outcomes a call of ``nodes`` reads, directly or through other nodes. It is one walk of
+    the graph, however many ``nodes`` there are.
+    """
+    seen = set(nodes)
+    stack = list(seen)
+    while stack:
+        for upstream_node in stack.pop().upstream:
+            if upstream_node not in seen:
+                seen.add(upstream_node)
+                stack.append(upstream_node)
+    return frozenset(seen)
 
 
 def outcome_loc(node: BlueprintNode, item_indexes: ItemIndexes) -> Loc:
@@ -243,19 +267,25 @@ class RunBlueprint:
     nodes: dict[NodePath, BlueprintNode]
     event_validator: EventValidator | None
 
+    def function_nodes_of(self, node_ids: Collection[str]) -> list[BlueprintFunctionNode]:
+        """Returns the function nodes that the graph's own nodes ``node_ids`` stand for.
+
+        The id of a function node stands for that node, and a subgraph node's for every function node inside it, at
+        any depth. In the example, ``{"loud"}`` gives ``loud/strip`` and ``loud/shout``.
+        """
+        return [node for path, node in self.function_nodes.items() if path[0] in node_ids]
+
     @functools.cached_property
     def threads(self) -> int:
         """How many calls may run on threads at once during one ``resume()``.
 
-        It is the sum of ``policy.most_at_once`` over the nodes called on a thread. A node definition that sets
+        It is the sum of ``most_at_once`` over the nodes called on a thread. A node definition that sets
         ``concurrency`` is counted once, however many places use it, since its limit is shared.
         """
         counted = {
-            node.compiled_node.definition.running_calls
-            if node.policy.concurrency is not None
-            else node: node.policy.most_at_once
+            shared_running_calls(node.compiled_node.definition) or node: node.most_at_once
             for node in self.function_nodes.values()
-            if node.policy.threaded
+            if node.threaded
         }
         return sum(counted.values())
 

@@ -25,6 +25,7 @@ from conductor import (
     SKIPPED,
     Ask,
     Graph,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeRecord,
@@ -46,6 +47,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    JsonValue,
     ValidationError,
     field_validator,
 )
@@ -63,7 +65,7 @@ def _returning(returned: Any, return_type: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    outputs = {name: Source("g", name) for name in definition.outputs}
+    outputs = {name: GraphOutputRecord(node="g", output=name) for name in definition.outputs}
     return Graph.compile(
         GraphRecord(nodes={"g": NodeRecord(node="give")}, outputs=outputs), registry_of(definition)
     ).run()
@@ -85,7 +87,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
                     node=sink.id, inputs={name: input_entry({"sources": [Source("a", "result")]})}
                 ),
             },
-            outputs={output: Source("b", output) for output in sink.outputs},
+            outputs={output: GraphOutputRecord(node="b", output=output) for output in sink.outputs},
         ),
         registry_of(definition, sink),
     ).run()
@@ -1204,8 +1206,8 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
 ):
     """An edge may read a field of a record whose type declares no fields. The field is only checked at run time.
 
-    When the field is missing, the node the edge goes into fails with ``invalid_edge_value``: at the item that lacks
-    it, or, for a node that collects the items, the call as a whole.
+    When the field is missing, the node the edge goes into fails with ``invalid_edge_value_no_such_field``: at the
+    item that lacks it, or, for a node that collects the items, the call as a whole.
     """
     give = _giving(returned, declared)
     graph = Graph.compile(
@@ -1213,7 +1215,14 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
         registry_of(give, reader),
     )
     assert graph.is_runnable
-    assert _fails_with(graph) == ("failed", "invalid_edge_value", loc, input_name, "name")
+    assert _fails_with(graph) == (
+        "failed",
+        "invalid_edge_value_no_such_field",
+        loc,
+        input_name,
+        "name",
+    )
+    assert graph.run().cause.ctx.keys() == {"input", "field"}
     assert SECRET not in graph.run().cause.msg and "no field 'name'" in graph.run().cause.msg
 
 
@@ -1251,13 +1260,12 @@ def test_a_field_an_edge_reads_that_is_skipped_fails_the_reader_instead_of_skipp
     ).run()
 
     cause = run.cause
-    assert (run.status, cause.type, cause.loc, cause.ctx["field"]) == (
+    assert (run.status, cause.type, cause.loc, cause.ctx) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_field_skipped",
         loc,
-        edge.rsplit(".", 1)[1],
+        {"input": into.rsplit(".", 1)[1], "field": edge.rsplit(".", 1)[1]},
     )
-    assert [error["type"] for error in cause.ctx["errors"]] == ["skipped_inside"]
 
 
 @dataclass(frozen=True)
@@ -1317,7 +1325,7 @@ def test_the_first_fault_in_the_signature_fails_a_call_that_no_skip_settles():
     run = graph.run()
     assert (run.status, run.cause.type, run.cause.ctx["input"], run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "first",
         "email",
     )
@@ -1369,7 +1377,7 @@ def test_a_run_failed_on_a_field_a_record_lacks_shows_none_for_each_item_never_c
     run = graph.run({"text": "a b"})
     assert (run.status, run.cause.type, run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "name",
     )
     for read in (run, Run.from_json(run.to_json(), graph)):
@@ -2010,6 +2018,50 @@ def test_a_frame_where_the_type_is_no_table_or_a_value_that_holds_itself_is_refu
     )
 
 
+def _lists_inside_one_another(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("door", _DOORS)
+@pytest.mark.parametrize("input_type", [Any, JsonValue], ids=["any", "json-value"])
+@pytest.mark.parametrize(
+    "depth", [230, 1_100, 50_000], ids=["not-read-back", "past-pythons-limit", "far-past-it"]
+)
+def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is_given(
+    depth: int, input_type: Any, door: str
+):
+    """Pydantic writes 230 lists inside one another as JSON, and reads only 200 of them back."""
+    with pytest.raises(InvalidCallError) as refused:
+        _given(_lists_inside_one_another(depth), input_type, door)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
+        _DOORS[door],
+        ["no_json_form"],
+    )
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [_lists_inside_one_another(230), _lists_inside_one_another(1_100), _holding_itself()],
+    ids=["not-read-back", "not-written", "holds-itself"],
+)
+@pytest.mark.parametrize("write", [Run.outputs_to_json, Run.results_to_json])
+def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
+    run = _returning(returned, Any)
+
+    with pytest.raises(InvalidCallError) as refused:
+        write(run)
+
+    assert (run.status, [problem.type for problem in refused.value.problems]) == (
+        "complete",
+        ["run_unwritable"],
+    )
+
+
 def test_a_frame_given_for_a_table_keeps_only_its_columns_so_one_a_saved_run_cant_keep_is_dropped():
     frame = pl.DataFrame(
         {
@@ -2372,3 +2424,178 @@ def test_an_enum_of_numbers_is_a_type_and_refuses_true_alone_and_in_a_list():
     )
     for hint, value in ((Level, True), (list[Level], [True])):
         assert _refused_reasons(hint, value) == ["bool_is_not_a_number"], hint
+
+
+# -- a number written as text is never taken as a date -----------------------------------------------------------
+
+
+class Dated(TypedDict):
+    day: datetime.date
+
+
+Day = TypeAliasType("Day", datetime.date)
+
+#: Texts pydantic takes as a count of seconds or milliseconds since 1970, for a date or a datetime.
+NUMBERS_AS_TEXT = [
+    *("0", "20260102", "1767312000000", "-86400", "+5", "1.5", ".5", "5.", " 5", "5 ", "    -5"),
+    *("5e3", "1E+5", "-1.e3", "1e-3", "12e-5"),
+    # a dash after four characters, as a date's year has
+    *("1.5e-3", "1.0E-5", "+.9e-9", "-12e-5", "123e-3"),
+]
+
+
+def _through_an_any_output(hint: Any, value: Any) -> Run[None]:
+    """Gives ``value`` to an input of the type ``hint`` by an edge from an output that says nothing of it."""
+
+    def take(value: Any) -> str:
+        return repr(value)
+
+    take.__annotations__["value"] = hint
+    return _feeding(value, Any, node("take", title="Take", description="For a test.")(take))
+
+
+def _answering(hint: Any, value: Any) -> Run[None]:
+    def ask() -> Any:
+        raise Ask("When?")
+
+    ask.__annotations__["return"] = hint
+    asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run()
+    return run.with_answers(run.waiting[0].id, value)
+
+
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+@pytest.mark.parametrize("hint", [datetime.date, datetime.datetime], ids=["date", "datetime"])
+def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str):
+    """Pydantic would read ``"20260102"`` for a ``datetime`` as 1970-08-23."""
+    _, local_registry = _taking(hint)
+    entry = {"take": {"node": "take", "inputs": {"value": {"constant": text}}}}
+    declared = {"take": {"node": "take", "inputs": {"value": {"graph_input": "value"}}}}
+    problems = [
+        *Graph.compile({"nodes": entry}, local_registry).problems,
+        *Graph.compile(
+            {"inputs": {"value": {"default": text}}, "nodes": declared}, local_registry
+        ).problems,
+        _through_an_any_output(hint, text).cause,
+    ]
+    for given_by in (_taken, _answering):
+        with pytest.raises(InvalidCallError) as refused:
+            given_by(hint, text)
+        problems += refused.value.problems
+
+    assert [problem.type for problem in problems if problem is not None] == [
+        "invalid_value",
+        "invalid_value",
+        "invalid_edge_value",
+        "invalid_input",
+        "invalid_answer",
+    ]
+    for problem in problems:
+        assert problem is not None and problem.ctx["errors"] == [
+            {
+                "type": "number_is_not_a_date",
+                "loc": [],
+                "msg": "a number written as text is not a date",
+            }
+        ]
+
+
+@pytest.mark.parametrize(
+    ("hint", "value", "loc"),
+    [
+        (datetime.date | None, "0", []),
+        (Day, "0", []),
+        (list[Day], ["2026-01-02", "0"], [1]),
+        (Series[datetime.date], ["0"], [0]),
+        (tuple[datetime.date, ...], ["0"], [0]),
+        (dict[str, datetime.date], {"a": "0"}, []),
+        (dict[datetime.date, int], {"0": 1}, []),
+        (dict[Day, int], {"0": 1}, []),
+        (dict[datetime.datetime, int], {"1.5e-3": 1}, []),
+        (Dated, {"day": "0"}, ["day"]),
+        (Table[Dated], [{"day": "2026-01-02"}, {"day": "0"}], [1, "day"]),
+        (Table[Dated], [{"day": "1.0e-5"}], [0, "day"]),
+        (
+            Table[Dated],
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+        (
+            Table,
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+    ],
+    ids=str,
+)
+def test_a_number_written_as_text_is_not_a_date_at_any_depth(hint: Any, value: Any, loc: Any):
+    graph, _ = _taking(hint)
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({"value": value})
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "number_is_not_a_date"
+    assert error["loc"] == loc
+
+
+@pytest.mark.parametrize(
+    ("hint", "text", "read"),
+    [
+        (datetime.date, "2026-01-02", datetime.date(2026, 1, 2)),
+        (datetime.date, "0001-01-01", datetime.date(1, 1, 1)),
+        (datetime.datetime, "2026-01-02T03:04", datetime.datetime(2026, 1, 2, 3, 4)),
+        (datetime.datetime, "2026-01-02 03:04:05", datetime.datetime(2026, 1, 2, 3, 4, 5)),
+        (
+            datetime.datetime,
+            "2026-01-02T03:04:05Z",
+            datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+        ),
+        (dict[datetime.date, int], {"2026-01-02": 1}, {datetime.date(2026, 1, 2): 1}),
+    ],
+    ids=str,
+)
+def test_a_dates_own_text_is_taken_and_a_saved_run_of_it_reads_back(
+    hint: Any, text: Any, read: Any
+):
+    graph, _ = _taking(hint)
+    run = graph.run({"value": text})
+
+    assert run.outputs == {"result": read}
+    saved = run.to_json()
+    assert Run.from_json(saved, graph).outputs == run.outputs
+    assert Run.from_json(saved, graph).to_json() == saved
+
+
+def test_a_number_written_as_text_is_read_as_the_number_of_a_union_with_one():
+    assert _through_an_any_output(datetime.date | int, "0").outputs == {"result": "0"}
+    with pytest.raises(InvalidCallError):
+        _taken(datetime.date | int, "0")
+
+
+def test_a_saved_run_with_a_number_as_the_text_of_a_date_is_refused():
+    graph, _ = _taking(datetime.date)
+    saved = graph.run({"value": "2026-01-02"}).to_json().replace("2026-01-02", "0")
+
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(saved, graph)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "saved_run_unreadable"
+    assert problem.ctx["errors"][0]["type"] == "number_is_not_a_date"
+
+
+@pytest.mark.parametrize("hint", [datetime.time, datetime.timedelta], ids=["time", "timedelta"])
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+def test_a_number_written_as_text_is_no_time_and_no_duration(hint: Any, text: str):
+    with pytest.raises(InvalidCallError):
+        _taken(hint, text)
+    assert _through_an_any_output(hint, text).status == "failed"
+
+
+def test_a_field_of_a_hosts_own_model_reads_a_number_as_a_date_by_its_own_rule():
+    @host_type("stamped", title="Stamped")
+    class Stamped(BaseModel, frozen=True):
+        at: datetime.date
+
+    assert _taken(Stamped, {"at": "0"}).at == datetime.date(1970, 1, 1)

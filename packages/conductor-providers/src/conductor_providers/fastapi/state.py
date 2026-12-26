@@ -71,27 +71,27 @@ class RunOutcome(BaseModel):
     waiting: list[Waiting]
     outputs: dict[str, object] | None
 
-    @classmethod
-    def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
-        """The outcome of a run: what waits in it and, once its row says it is complete, its outputs.
 
-        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
-        ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
-        resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
-        sees outputs beside another status.
+def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
+    """Returns the outcome of a run: what waits in it and, once its row says it is complete, its outputs.
 
-        Args:
-            run: The run.
-            status: The status of the row the outcome is written with.
+    A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+    ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
+    resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
+    sees outputs beside another status.
 
-        Returns:
-            Its outcome, each output written by its type as the run writes it.
+    Args:
+        run: The run.
+        status: The status of the row the outcome is written with.
 
-        Raises:
-            InvalidCallError: An output can't be written as JSON (``run_unwritable``).
-        """
-        outputs = from_json(run.outputs_to_json()) if status == "complete" else None
-        return cls(waiting=run.waiting, outputs=outputs)
+    Returns:
+        Its outcome, each output written by its type as the run writes it.
+
+    Raises:
+        InvalidCallError: An output can't be written as JSON (``run_unwritable``).
+    """
+    outputs = from_json(run.outputs_to_json()) if status == "complete" else None
+    return RunOutcome(waiting=run.waiting, outputs=outputs)
 
 
 #: The outcome of a run that ends with nothing waiting and isn't loaded: one a cancel ends at once, and one whose saved
@@ -257,12 +257,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.declines_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons by ``Run.reason_as_json``. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, as ``Run.declines_as_json`` returns them.
+            declines: Reasons by waiting id, each as ``Run.reason_as_json`` returns it.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),
@@ -398,7 +398,7 @@ class RunState(BaseModel):
         """This state once the run has stopped, given what was queued meanwhile, in the order it came.
 
         ``python -m conductor.about answers-and-declines`` has the queue's rules. A reply whose check raises
-        something other than a refusal (a fault in a host's type) is logged and refused as ``raised_outside_a_node``.
+        something other than a refusal is logged and refused as ``raised_outside_a_node``.
         So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is
@@ -451,7 +451,7 @@ class RunState(BaseModel):
             outcome, progress = _NOTHING_WAITING, _with_nothing_waiting(self.progress)
         else:
             shown = given.with_cancel() if status == "cancelled" else given
-            outcome, progress = RunOutcome.of(shown, status), shown.progress
+            outcome, progress = outcome_of(shown, status), shown.progress
             saved = given.to_json() if taken else saved
         state = self.model_copy(
             update={
@@ -545,8 +545,8 @@ class RunView(RunOutcome):
             columns); ``None`` until then.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
-        admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
-            the host admits it. ``True`` for every other run (provisional).
+        admitted: ``False`` for a held run: one stored under the worker's ``hold_runs``, which no worker takes
+            until the host admits it. ``True`` for every other run.
     """
 
     progress: RunProgress | None
@@ -559,7 +559,7 @@ class RunView(RunOutcome):
 
     @classmethod
     def of_row(cls, stored: StoredRun) -> RunView:
-        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata (provisional).
+        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata.
 
         It is plain, sync Python and does no I/O. ``Worker.read`` and every action of the worker answer with it, so a
         host that reads a row from its own table, such as in a sync route, gets the same view, with the run's

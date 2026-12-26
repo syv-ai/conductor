@@ -6,7 +6,6 @@ again. ``Deprecation`` is a notice, shown in an editor, that a version of the no
 
 from __future__ import annotations
 
-import functools
 import threading
 from typing import Final
 
@@ -38,10 +37,12 @@ class Policy:
     ``retry_on=(Exception,)``.
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
-    from a previous one (``run.again``, ``run.with_inputs``, ``graph.with_inputs(previous=)`` or ``run.with_forgotten``)
-    then calls it again for every item. ``costs_nothing=True`` is for a cheap node that touches nothing outside the
-    run, like one that splits a table. ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can
-    see how many calls the costly nodes will make before any of them runs.
+    from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
+    every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
+
+    ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
+    ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can see how many calls the costly nodes
+    will make before any of them runs.
 
     Only a function node has a policy. A subgraph is never called itself, and each node inside it has its own. The
     values are checked strictly when the policy is made, so ``1`` isn't a yes or no, and a keyword it
@@ -77,19 +78,6 @@ class Policy:
     retry_on: tuple[type[BaseException], ...] = ()
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
-
-    @functools.cached_property
-    def most_at_once(self) -> int:
-        """How many calls may run at once: ``concurrency``, or 1 when it is ``None``.
-
-        With ``None``, the 1 counts within one run and one place in a graph, not across the process.
-        """
-        return 1 if self.concurrency is None else self.concurrency
-
-    @functools.cached_property
-    def threaded(self) -> bool:
-        """Whether calls are made on threads: when several may run at once, or each attempt has a time limit."""
-        return self.most_at_once > 1 or self.attempt_timeout is not None
 
 
 class Deprecation(ConductorModel):

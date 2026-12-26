@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, Field, JsonValue, model_validator
 
-from conductor._internal.base import ConductorModel, Name, Source
+from conductor._internal.base import ConductorModel, Name
 from conductor._internal.problem import conductor_error
 from conductor._internal.types import NotBlank
 
@@ -66,8 +66,7 @@ class GraphOutputRecord(_GraphPortRecord):
 
     A graph output is a whole output of one node. Unlike an edge's source, it can't name one field of the value. It
     may also carry a ``title``, a ``description`` and the host's ``display``, as in
-    ``{"node": "join", "output": "result", "title": "Joined text"}``. In Python, a ``Source`` of a whole output is
-    read as one too: ``GraphRecord(outputs={"result": Source("join", "result")})``.
+    ``{"node": "join", "output": "result", "title": "Joined text"}``.
 
     Attributes:
         node: The node's id.
@@ -80,15 +79,13 @@ class GraphOutputRecord(_GraphPortRecord):
     @model_validator(mode="before")
     @classmethod
     def _whole_output(cls, data: Any) -> Any:
-        """Reads a ``Source`` as its parts, and refuses a graph output that names one field of the output's value.
+        """Refuses a graph output that names one field of the output's value.
 
         A ``"field"`` of ``null`` names no field, so it is dropped.
 
         Raises:
             PydanticCustomError: ``output_has_field`` if ``data`` names a field.
         """
-        if isinstance(data, Source):
-            data = {"node": data.node, "output": data.output, "field": data.field}
         if not isinstance(data, Mapping) or "field" not in data:
             return data
         if data["field"] is not None:
@@ -127,26 +124,6 @@ class GraphRecord(ConductorModel):
     nodes: Mapping[Name, NodeRecord] = {}
     outputs: Mapping[Name, GraphOutputRecord] = {}
 
-    def shape(self) -> dict[str, Any]:
-        """Returns the record as JSON, without what only a person reads or only the host keeps.
-
-        That leaves out each node's ``display``, and the ``title``, ``description`` and ``display`` of each graph
-        input and output. A graph's fingerprint hashes this, so relabelling a port or moving a node keeps it.
-        """
-        every = {"__all__": set(PORT_LABELS)}
-        return self.model_dump(
-            mode="json",
-            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
-        )
-
-    @property
-    def graph_inputs_taken(self) -> frozenset[str]:
-        """The names of the graph inputs that some node's input takes, as in ``GraphInputEntry(graph_input="text")``.
-
-        A graph input the record declares and no input takes isn't in it. A node switched off counts.
-        """
-        return _graph_inputs_taken_by(self.nodes.values())
-
     @property
     def inputs_offered(self) -> dict[str, GraphInputRecord]:
         """The graph inputs a caller gives values for: each one the record declares that a node switched on takes.
@@ -154,7 +131,7 @@ class GraphRecord(ConductorModel):
         A graph input that only nodes switched off take isn't offered, since no call reads it. Used as a subgraph,
         these are the subgraph node's inputs.
         """
-        taken = _graph_inputs_taken_by(
+        taken = graph_inputs_taken(
             node_record for node_record in self.nodes.values() if not node_record.off
         )
         return {name: declared for name, declared in self.inputs.items() if name in taken}
@@ -173,8 +150,11 @@ class GraphRecord(ConductorModel):
         }
 
 
-def _graph_inputs_taken_by(node_records: Iterable[NodeRecord]) -> frozenset[str]:
-    """Returns the names of the graph inputs that an input of one of these nodes takes."""
+def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:
+    """Returns the names of the graph inputs that an input of one of these nodes takes.
+
+    An input takes one by naming it, as in ``GraphInputEntry(graph_input="text")``. A node switched off counts too.
+    """
     return frozenset(
         entry.graph_input
         for node_record in node_records

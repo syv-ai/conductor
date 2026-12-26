@@ -206,6 +206,15 @@ def bool_is_not_a_number() -> PydanticCustomError:
     return conductor_error("bool_is_not_a_number", "a yes or no is not a number")
 
 
+def number_is_not_a_date() -> PydanticCustomError:
+    """The refusal of a number written as text, such as ``"20260102"``, where a ``date`` or a ``datetime`` is due.
+
+    Pydantic takes such a text as a count of seconds or milliseconds since 1970, so ``"20260102"`` would be
+    1970-08-23. The rules a type's check is built with refuse it (``with_rules``).
+    """
+    return conductor_error("number_is_not_a_date", "a number written as text is not a date")
+
+
 def set_has_no_order() -> PydanticCustomError:
     """The refusal of a set where a value is read from its JSON form, written into a graph record, or given for a
     ``Series``.
@@ -219,7 +228,7 @@ def set_has_no_order() -> PydanticCustomError:
     )
 
 
-def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
+def value_free_errors(faults: Iterable[ErrorDetails]) -> list[dict[str, Any]]:
     """Returns pydantic's errors with nothing of the refused value left in them.
 
     A problem's ``ctx.errors`` is made from this. Each error keeps its ``type``. Its ``loc`` is emptied, since
@@ -237,12 +246,12 @@ def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
         [{"type": "greater_than_equal", "loc": [], "msg": "Input should be greater than or equal to 3", "ctx": {"ge": 3}}]
 
     Args:
-        error: The error pydantic raised.
+        faults: The errors, as ``ValidationError.errors()`` gives them.
 
     Returns:
         One dict per error, with the keys ``type``, ``loc`` and ``msg``, and ``ctx`` when it is kept and not empty.
     """
-    return [_value_free(fault) for fault in error.errors()]
+    return [_value_free(fault) for fault in faults]
 
 
 def _value_free(fault: ErrorDetails) -> dict[str, Any]:
@@ -497,11 +506,16 @@ class NodeDeclarationError(ConductorError, TypeError):
 
     Attributes:
         problems: One problem, whose ``type`` is the code, like ``async_run`` above. The codes are in
-            ``DECLARATION_PROBLEMS``, and ``python -m conductor.about problems`` has each with an example.
+            ``DECLARATION_PROBLEMS``, but for ``ask_not_declared``, which a run can stop on too, so it is in
+            ``PROBLEMS``. ``python -m conductor.about problems`` has each with an example.
     """
 
     def __init__(self, problem: Problem, *place: str, version: int | None = None) -> None:
         """Makes the error from its problem, with ``place`` in front of the problem's ``loc``.
+
+        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
+        whole node then raises it again from the same problem, with the node's id in front and its version:
+        ``("fetch", "url")``, written ``fetch (version 1).url``.
 
         Args:
             problem: The fault, as its kind makes it.
@@ -517,15 +531,6 @@ class NodeDeclarationError(ConductorError, TypeError):
             named = str(node) if version is None else f"{node} (version {version})"
             text = f"{place_text((named,), *map(str, inside))}: {located.msg}"
         super().__init__([located], text)
-
-    def within(self, place: str, version: int | None = None) -> NodeDeclarationError:
-        """Returns this error with ``place`` in front of its problem's ``loc``.
-
-        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
-        whole node then puts the node's id in front, with its version: ``("fetch", "url")``, written
-        ``fetch (version 1).url``.
-        """
-        return NodeDeclarationError(self.problems[0], place, version=version)
 
 
 class InvalidCallError(ValidationError, ConductorError):
@@ -544,9 +549,8 @@ class InvalidCallError(ValidationError, ConductorError):
     ``ValidationError``: one is a developer's fault and the other a node's failure, not a refused value.
 
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.with_forgotten``, ``run.outputs``,
-    ``Run.from_json``, ``Graph.compile`` (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade``
-    and ``make_graph``.
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
     from a caller, isn't raised. Compiling puts its problems in ``graph.problems``, and a run keeps the problem as

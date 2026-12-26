@@ -195,7 +195,7 @@ for waiting in run.waiting:
     assert isinstance(shown, str)
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
-Run.declines_as_json({run.waiting[0].id: "Not today"})
+Run.reason_as_json("Not today")
 run.with_answers(queued).resume()
 run.with_decline(run.waiting[0], reason="No").resume()
 answered = Run.from_json(run.with_answers(run.waiting[0], True).resume().to_json(), graph)
@@ -208,7 +208,7 @@ assert isinstance(summed, str)
 assert summed.startswith("2 of 2")
 assert answered.results["approve"]["result"] == [True, True]
 answered.again({"csv": "name,amount\\n"})
-answered.with_inputs({"csv": "name,amount\\n"}, max_items=10)
+answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
 
 for port in registry.describe().nodes[0].inputs:
     assert port.json_schema and port.widget is None

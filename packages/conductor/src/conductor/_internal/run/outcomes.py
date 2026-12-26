@@ -23,8 +23,8 @@ of its calls is ``Skipped``, and none of its inputs is read. For any other node,
    ``Skipped``, whatever the other inputs get.
 2. A value an input needs doesn't exist yet. The call is ``NOT_READY``, and the run tries it again later.
 3. An edge reads a field of a value (``lines.result.name``) that the value doesn't have, or that is ``SKIPPED``.
-   The call fails with ``invalid_edge_value``. A field that is ``SKIPPED`` is never a skipped branch: only an
-   output's whole value is.
+   The call fails with ``invalid_edge_value_no_such_field`` or ``invalid_edge_value_field_skipped``. A field that is
+   ``SKIPPED`` is never a skipped branch: only an output's whole value is.
 4. An input gets ``None``, and its parameter doesn't take ``None``. The call is a ``NoneInput``, and the
    function isn't called.
 
@@ -51,7 +51,7 @@ from typing_extensions import sentinel
 
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath
 from conductor._internal.graph import CollectingInput, Edge, EdgeInput
-from conductor._internal.problem import InvalidCallError, run_problems, shape_error
+from conductor._internal.problem import InvalidCallError, run_problems
 from conductor._internal.table import own_copy
 from conductor._internal.types import UnreadableFieldError, field_of
 
@@ -274,8 +274,9 @@ class RunOutcomes:
             doesn't take it.
 
         Raises:
-            InvalidCallError: ``invalid_edge_value`` if an edge reads a field of a value (``lines.result.name``) and
-                the value has no such field, or the field is ``SKIPPED``.
+            InvalidCallError: ``invalid_edge_value_no_such_field`` if an edge reads a field of a value
+                (``lines.result.name``) that the value doesn't have, and ``invalid_edge_value_field_skipped`` if the
+                field is ``SKIPPED``.
         """
         if node.off:
             return Skipped(node.compiled_node.outputs_when_skipped)
@@ -292,17 +293,12 @@ class RunOutcomes:
             # Keep going: a later input may get SKIPPED, which skips the call.
             except UnreadableFieldError as unreadable:
                 if fault is None:
-                    error = shape_error(unreadable.error)
-                    fault = InvalidCallError(
-                        [
-                            run_problems.invalid_edge_value(
-                                input=name,
-                                reason=error["msg"],
-                                field=unreadable.field,
-                                errors=[error],
-                            )
-                        ]
+                    kind = (
+                        run_problems.invalid_edge_value_field_skipped
+                        if unreadable.skipped
+                        else run_problems.invalid_edge_value_no_such_field
                     )
+                    fault = InvalidCallError([kind(input=name, field=unreadable.field)])
                 continue
             if value is SKIPPED:
                 return Skipped(node.compiled_node.outputs_when_skipped)
