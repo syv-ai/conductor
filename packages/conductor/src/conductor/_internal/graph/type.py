@@ -116,8 +116,8 @@ class Graph[C]:
     #: Each graph input, by name, as a port: its type, and the value used when the caller gives none
     #: (``REQUIRED`` when the caller must give one).
     _inputs: dict[str, Port]
-    #: Each graph output whose node compiled, by name, sorted: the port of the node output behind it, under the
-    #: graph output's name, with no default.
+    #: Each graph output whose node compiled, by name, in the order ``outputs`` gives: the port of the node output
+    #: behind it, under the graph output's name, with no default.
     _outputs: dict[str, Port]
     #: The ``context_type`` the registry names, or ``None``. Every node's ``Context[X]`` was checked against it,
     #: and a run's ``context=`` is an instance of it.
@@ -176,7 +176,11 @@ class Graph[C]:
 
     @functools.cached_property
     def outputs(self) -> Mapping[str, PortDescription]:
-        """The graph outputs, by name, sorted: what a complete run gives (``run.outputs``).
+        """The graph outputs, by name: what a complete run gives (``run.outputs``).
+
+        They come in the order ``inputs`` do: by the node behind each, in the order the nodes run in, and a node's own
+        in the order it declares them. Two that read the same output go by name. ``run.outputs`` and its JSON have
+        the same order.
 
         Each is described as the output of the node behind it, under the graph output's name. In the example,
         ``result`` is ``join``'s ``result``, a ``str``.
