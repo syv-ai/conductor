@@ -473,10 +473,15 @@ def _made_up(port: Port) -> Any:
 def _candidates(hint: Any, param: Param) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
-    The port's own type checks each one, and the first it accepts is used.
+    The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
+    allow, and at least one, since a hook that reads an empty list may have nothing to do.
     """
-    if typing.get_origin(hint) is Literal:
+    origin = typing.get_origin(hint)
+    if origin is Literal:
         return [typing.get_args(hint)[0]]
+    if origin is list:
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
     if not isinstance(hint, type):
         return []
     if issubclass(hint, bool):

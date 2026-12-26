@@ -266,6 +266,30 @@ def test_a_hook_reading_a_number_between_two_limits_is_checked_on_a_value_betwee
     assert found(registry_of(cut)) == []
 
 
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (list[str], []),
+        (Annotated[list[Annotated[str, Param(min_length=3)]], Param(min_length=2)], []),
+        (list[Annotated[str, Param(pattern=r"^\d{4}$")]], [("needs_example", ("columns", 1))]),
+    ],
+    ids=["a-list", "a-list-with-limits", "a-list-of-what-cant-be-made-up"],
+)
+def test_a_hook_reading_a_list_is_checked_on_a_list_of_made_up_items(names, expected):
+    def _columns(names: list[str]) -> dict[str, Any]:
+        return {names[0]: str}
+
+    def columns(names) -> dict[str, Any]:
+        return dict.fromkeys(names, "")
+
+    columns.__annotations__["names"] = names
+    definition = node(
+        "columns", title="Columns", description="For a test.", compute_outputs=_columns
+    )(columns)
+
+    assert found(registry_of(definition)) == expected
+
+
 # -- upgrades --------------------------------------------------------------------------------------
 
 
