@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -30,6 +30,7 @@ from typing import (
     TypedDict,
     TypeVar,
     Union,
+    cast,
     get_args,
     get_origin,
 )
@@ -53,6 +54,7 @@ from pydantic.json_schema import GenerateJsonSchema
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
+    ErrorDetails,
     PydanticSerializationError,
     SchemaError,
     SchemaSerializer,
@@ -79,7 +81,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.utils import qualified_name
 
-from .choice import Choice, declared_choices
+from .choice import Choice, canonical_json, declared_choices
 from .fit import fit
 from .hint import (
     READ_AS,
@@ -870,12 +872,27 @@ class Type:
                 by ``UNTYPED``.
         """
         start = len(under)
-        pairs = [
-            (value_free_error, raw)
-            for value_free_error, raw in zip(value_free_errors(error), error.errors(), strict=True)
-            if (raw["loc"] if exactly else raw["loc"][:start]) == under
-        ]
-        value_free = [value_free_error for value_free_error, _ in pairs]
+        return self.refusal_of(
+            [
+                fault
+                for fault in error.errors()
+                if (fault["loc"] if exactly else fault["loc"][:start]) == under
+            ],
+            start,
+        )
+
+    def refusal_of(self, faults: Sequence[ErrorDetails], start: int) -> TypeRefusal:
+        """Explains the faults of one value of the type, as ``refusal`` does, once they are picked out.
+
+        A caller that explains the faults of many values from one ``ValidationError`` groups them itself and calls
+        this for each, since ``refusal`` reads every fault of the error.
+
+        Args:
+            faults: The faults of the value, at least one, as ``ValidationError.errors()`` gives them.
+            start: How many steps of each ``loc`` lead down to the value.
+        """
+        value_free = value_free_errors(faults)
+        pairs = list(zip(value_free, faults, strict=True))
         columns: list[str] = []
         for value_free_error, raw in pairs:
             at, kept, column, owner = self, list[int | str](), None, self
@@ -1524,14 +1541,33 @@ def _check_choices(
             and the choices as it read them.
         definitions: The schemas pydantic declared beside the type, which ``checked`` may refer to.
     """
+    # reading a value is built on Type, so the reader is imported here
+    from .read import read_entering_value
+
     on, read = choices
     whole = with_definitions(checked, definitions)
     serializer = SchemaSerializer(whole, config=JSON_CORE_CONFIG)
+
+    def write(value: Any) -> JsonValue:
+        return plain_json(serializer.to_python(value, mode="json", **WRITE_BY_NAME))
+
+    def changed(choice: Choice) -> bool:
+        """Whether the hint's other checks, without the look at the choices, read ``choice`` as another value."""
+        others = with_definitions(cast("Any", checked)["schema"], definitions)
+        try:
+            value = read_entering_value(
+                SchemaValidator(others, config=JSON_CORE_CONFIG), choice.id, title="choice"
+            )
+        except ValidationError:  # one of them refuses it, such as choices written inside the type
+            return False
+        return canonical_json(write(value)) != canonical_json(choice.id)
+
     declared_choices(
         read,
         SchemaValidator(whole, config=JSON_CORE_CONFIG),
-        lambda value: plain_json(serializer.to_python(value, mode="json", **WRITE_BY_NAME)),
+        write,
         where=as_written(on.bare),
+        changed=changed,
     )
 
 

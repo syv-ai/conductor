@@ -257,12 +257,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.declines_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons by ``Run.reason_as_json``. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, as ``Run.declines_as_json`` returns them.
+            declines: Reasons by waiting id, each as ``Run.reason_as_json`` returns it.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),
@@ -398,7 +398,7 @@ class RunState(BaseModel):
         """This state once the run has stopped, given what was queued meanwhile, in the order it came.
 
         ``python -m conductor.about answers-and-declines`` has the queue's rules. A reply whose check raises
-        something other than a refusal (a fault in a host's type) is logged and refused as ``raised_outside_a_node``.
+        something other than a refusal is logged and refused as ``raised_outside_a_node``.
         So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is
