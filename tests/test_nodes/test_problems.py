@@ -17,7 +17,7 @@ import polars as pl
 import pytest
 from conductor import Graph, GraphRecord, NodeError, Problem, ProblemKind, make_graph
 from conductor.about import fill_placeholders
-from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
+from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables
 from pytest import MonkeyPatch
 
 from tests.test_core.sentences import wrong_fills
@@ -55,6 +55,10 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
     "a group name the pattern doesn't have": lambda: regex_ops.replace_all("a", "(a)", r"\g<x>"),
     "a pattern that takes too long": lambda: regex_ops.match("a" * 50_000 + "b", r"(a|aa)+$"),
     "a column taken": lambda: tables.collect(ONE_ROW, constant_columns=["a"], a=1),
+    "tables of other columns": lambda: series.stack([ONE_ROW, pl.DataFrame({"b": [1], "c": [2]})]),
+    "tables with their columns in another order": lambda: series.stack(
+        [pl.DataFrame({"a": [1], "b": [2]}), pl.DataFrame({"b": [1], "a": [2]})]
+    ),
     "a column not aligned": lambda: tables.collect(ONE_ROW, columns=["g"], g=[1, 2]),
 }
 

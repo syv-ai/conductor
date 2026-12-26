@@ -103,7 +103,7 @@ A few things to notice:
 
 If you wire a whole table or list into an input that takes one value, compiling reports a `type_mismatch`. It asks for a node in between that splits the table or list up, and `series-split` is that node.
 
-`series-collect` is the simple way back: it returns the value of every item as one list. `series-stack` is for a loop that gives a table per item, say the lines of each invoice. It stacks them into one table. The tables have the same columns, and each cell keeps its value: `[1]` over `[2.5]` is `[1.0, 2.5]`, and `[1]` over `["x"]` fails the call with `invalid_output`.
+`series-collect` is the simple way back: it returns the value of every item as one list. `series-stack` is for a loop that gives a table per item, say the lines of each invoice. It stacks them into one table. The tables have the same columns in the same order, or the call fails with `columns_differ`, which names what the first other one lacks and adds. Each cell keeps its value: `[1]` over `[2.5]` is `[1.0, 2.5]`, and `[1]` over `["x"]` fails the call with `invalid_output`.
 
 How loops work in full: `python -m conductor.about one-or-many`.
 

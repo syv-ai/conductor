@@ -10,10 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic_core import PydanticCustomError
-
 from conductor._internal.base import SKIPPED
-from conductor._internal.problem import conductor_error
 
 
 def field_of(value: Any, name: str) -> Any:
@@ -37,9 +34,9 @@ def field_of(value: Any, name: str) -> Any:
             else getattr(value, name)
         )
     except (KeyError, AttributeError):
-        raise UnreadableFieldError.missing(name) from None
+        raise UnreadableFieldError(name) from None
     if field is SKIPPED:
-        raise UnreadableFieldError.skipped(name)
+        raise UnreadableFieldError(name, skipped=True)
     return field
 
 
@@ -48,29 +45,10 @@ class UnreadableFieldError(Exception):
 
     Attributes:
         field: The name of the field.
-        error: Why, as the one error of the problem the call fails with: ``no_such_field`` or ``skipped_inside``.
+        skipped: Whether the value has the field, and it is ``SKIPPED``.
     """
 
-    def __init__(self, field: str, error: PydanticCustomError) -> None:
+    def __init__(self, field: str, *, skipped: bool = False) -> None:
         super().__init__(field)
         self.field = field
-        self.error = error
-
-    @classmethod
-    def missing(cls, field: str) -> UnreadableFieldError:
-        """The error for a value with no field ``field``: ``no_such_field``."""
-        return cls(
-            field, conductor_error("no_such_field", "it has no field '{field}'", {"field": field})
-        )
-
-    @classmethod
-    def skipped(cls, field: str) -> UnreadableFieldError:
-        """The error for a field ``field`` that is ``SKIPPED``: ``skipped_inside``."""
-        return cls(
-            field,
-            conductor_error(
-                "skipped_inside",
-                "its field '{field}' is SKIPPED, which has no JSON form inside a value",
-                {"field": field},
-            ),
-        )
+        self.skipped = skipped

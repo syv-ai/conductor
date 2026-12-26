@@ -523,16 +523,18 @@ def test_an_output_of_any_type_wired_to_a_table_input_is_one_value_or_collected_
     assert items.is_runnable and input_sources(items, "h") == {"table": ("collected", "u.result")}
 
 
-def test_an_edge_may_name_one_field_of_a_record_and_an_unknown_field_lists_the_ones_there_are():
+def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fields_there_are():
     graph = compile_graph(
         {"c": "contacts", "r": "rows", "s": "send"},
         [("c.result", "r.table"), ("r.result.phone", "s.email")],
     )
-    assert problems(graph) == [("unknown_output", ("s", "email"))]
-    assert (
-        graph.problems[0].ctx["outputs"] == ["r.result.name", "r.result.email"]
-        and graph.problems[0].ctx["field"] == "phone"
-    )
+    assert problems(graph) == [("unknown_output_field", ("s", "email"))]
+    assert graph.problems[0].ctx == {
+        "source": "r.result.phone",
+        "field": "phone",
+    }
+    (described,) = graph.describe().nodes["r"].outputs
+    assert list(described.json_schema["properties"]) == ["name", "email"]
 
 
 # -- several edges into one input ------------------------------------------------------------------
