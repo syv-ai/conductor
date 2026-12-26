@@ -62,7 +62,9 @@ app.dependency_overrides[current_user] = header_user
 def _app_source() -> str:
     blocks = re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S)
     source = "\n".join(blocks)
-    settings = 'lease=0.6, checkpoint_every=0.05, resume_timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    settings = (
+        'lease=0.6, checkpoint_every=0.05, timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    )
     worker = '\nworker = Worker(\n    SqliteRunStore("runs.db"),\n'
     assert source.count(worker) == 1
     return "import os\n" + source.replace(worker, f"{worker}    {settings}\n", 1) + _TEST_SETTINGS
@@ -257,6 +259,29 @@ _APPROVE = _graph(
 @pytest.fixture
 def served(tmp_path: Path) -> Served:
     return Served(tmp_path)
+
+
+def test_the_pages_curl_steps_take_its_node_to_a_complete_run(served: Served) -> None:
+    """Each body is the one the page shows, the waiting id in it included, so a reader can paste every step."""
+    steps = PAGE.read_text().partition("RUN=")
+    (start,) = re.findall(r"localhost:8000/runs -H .* -d '(.*)'", steps[0])
+    (answer,) = re.findall(r"/runs/\$RUN/answers -H .* -d '(.*)'", steps[2])
+
+    async def scenario() -> None:
+        async with _workers(served, count=1) as (a,):
+            as_json = {"content-type": "application/json"}
+            started = await a.client.post("/runs", content=start, headers=as_json)
+            assert (started.status_code, started.json()["status"]) == (202, "running")
+            run_id = started.json()["id"]
+            waiting = await a.until_status(run_id, "waiting")
+            assert waiting["waiting"][0]["prompt"] == "Approve A-17?"
+            answered = await a.client.post(
+                f"/runs/{run_id}/answers", content=answer, headers=as_json
+            )
+            assert answered.status_code == 202, answered.text
+            assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": True}
+
+    _run(scenario)
 
 
 def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(

@@ -13,6 +13,7 @@ from typing import Annotated, Any
 from conductor import GraphRecord, read_json
 from fastapi.exceptions import RequestValidationError
 from pydantic import (
+    MISSING,
     BaseModel,
     ConfigDict,
     Field,
@@ -161,7 +162,8 @@ class Resume(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_items: StrictInt | None = Field(
-        default=None,
-        description="A higher item limit for a run that stopped at its limit. It holds for the run from then on.",
+    max_items: StrictInt | None | MISSING = Field(
+        default=MISSING,
+        description="A new item limit for a run that stopped at its limit; null for no limit. It holds for the run from "
+        "then on. Left out, the run keeps the one it has.",
     )
