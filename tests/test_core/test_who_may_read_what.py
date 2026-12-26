@@ -13,7 +13,18 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from conductor import Graph, GraphRecord, NodeRegistry, Series, Table, host_type, make_graph
+from conductor import (
+    Ask,
+    Context,
+    Graph,
+    GraphRecord,
+    NodeRegistry,
+    Policy,
+    Series,
+    Table,
+    host_type,
+    make_graph,
+)
 from pydantic import BaseModel, ConfigDict
 from pytest import MonkeyPatch
 
@@ -49,6 +60,7 @@ class Plain:
 class Other(BaseModel):
     model_config = ConfigDict(frozen=True)
     id: str
+    note: str = ""
 
 
 @host_type("page-accepting", title="Document", accepts=[Other])
@@ -69,6 +81,25 @@ class Renamed:
 
 @host_type("page-reading", title="Document", accepts=[Renamed])
 class Reading(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+    id: str
+
+
+@host_type("page-forbidding", title="Document", accepts=[Other])
+class Forbidding(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True, extra="forbid")
+    id: str
+
+
+@host_type("page-with-table", title="With a table")
+@dataclass(frozen=True)
+class WithTable:
+    id: str
+    rows: Table
+
+
+@host_type("page-from-table", title="Document", accepts=[WithTable])
+class FromTable(BaseModel):
     model_config = ConfigDict(frozen=True, from_attributes=True)
     id: str
 
@@ -111,7 +142,7 @@ def _registry(document: type) -> tuple[NodeRegistry[Any], list[object]]:
 
     use.__annotations__["document"] = document
     registry.node("use", title="Use", description="For a test.")(use)
-    for id, other in (("other", Other), ("renamed", Renamed)):
+    for id, other in (("other", Other), ("renamed", Renamed), ("with-table", WithTable)):
         give.__annotations__.update(value=other, **{"return": other})
         registry.node(id, title="Give", description="For a test.")(give)
     return registry, given
@@ -157,8 +188,10 @@ def test_the_walk_finds_a_document_kept_as_plain_json_whatever_its_class(
         (Plain, "make", f"<{ID}>"),
         (Text, "keys", {ID: 1}),
         (Reading, "renamed", {"key": ID}),
+        (Forbidding, "other", {"id": ID}),
+        (FromTable, "with-table", {"id": ID, "rows": [{"a": 1}]}),
     ],
-    ids=["in a table", "made by a node", "a key", "a class with other names"],
+    ids=["in a table", "made by a node", "a key", "other names", "forbids extra", "holds a table"],
 )
 def test_the_walk_misses_what_the_page_says_it_misses(
     document: type, node: str, value: object, page: ModuleType
@@ -198,3 +231,61 @@ def test_the_node_refuses_a_document_that_comes_through_a_table(page: ModuleType
     assert graph.run(context=page.ida).status == "complete"
     refused = graph.run(context=page.bo).cause
     assert refused is not None and refused.type == "may_not_read"
+
+
+def test_the_walk_misses_a_nodes_own_default_and_a_persons_answer(page: ModuleType) -> None:
+    registry = NodeRegistry()
+
+    def defaulted(document: Any = page.Document("pay")) -> str:
+        return "used"
+
+    def choose() -> Any:
+        raise Ask("Which?")
+
+    defaulted.__annotations__["document"] = page.Document
+    choose.__annotations__["return"] = page.Document
+    nodes = [
+        registry.node("defaulted", title="Defaulted", description="For a test.")(defaulted),
+        registry.node("choose", title="Choose", description="For a test.", asks=True)(choose),
+    ]
+
+    for node in nodes:
+        graph = Graph.compile(make_graph(node), registry)
+        assert graph.is_runnable and list(page.documents_found(graph)) == []
+
+
+@pytest.mark.parametrize("how", ["calls the node", "runs a graph with it"])
+@pytest.mark.parametrize(
+    ("policy", "status"),
+    [(Policy(), "complete"), (Policy(reuse_when_inputs_match=False), "failed")],
+    ids=["reused", "checked again"],
+)
+def test_a_node_that_opens_a_document_inside_its_function_needs_the_same_policy(
+    how: str, policy: Policy, status: str, page: ModuleType
+) -> None:
+    """With the default policy, a run for Bo reuses what the node opened for Ida."""
+
+    def around(ctx: Any, id: str) -> str:
+        if how == "calls the node":
+            text: str = page.open_document(ctx, page.Document(id))
+            return text
+        run = page.opening.run(context=ctx)
+        if run.cause is not None:
+            raise RuntimeError(run.cause.type)
+        return str(run.outputs["result"])
+
+    around.__annotations__["ctx"] = Context[page.Reader]
+    node = page.reading.node("around", title="Around", description="For a test.", policy=policy)(
+        around
+    )
+    run = Graph.compile(make_graph(node), page.reading).run({"id": "pay"}, context=page.ida)
+
+    assert run.status == "complete"
+    assert run.again(context=page.bo).status == status
+
+
+def test_a_run_made_from_anothers_has_its_results_in_the_json_alone(page: ModuleType) -> None:
+    refused = page.opening.run(context=page.ida).again(context=page.bo)
+
+    assert page.TEXTS["pay"] not in str(refused.results)
+    assert page.TEXTS["pay"] in refused.to_json()

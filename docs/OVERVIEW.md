@@ -167,7 +167,7 @@ def test_every_problem_has_danish_words() -> None:
 
 ## Who may read what
 
-Say your nodes open documents, and not everyone may read each one. **The node that opens a document checks who asks.** A document can reach it in many ways, but none goes around it, and the run's [context](writing-nodes.md#what-the-host-gives-the-run) says who the run is for:
+Say your nodes open documents, and not everyone may read each one. **The node that opens a document checks who asks.** However a document reaches it, each call checks, and the run's [context](writing-nodes.md#what-the-host-gives-the-run) says who the run is for:
 
 ```python
 from dataclasses import dataclass
@@ -207,7 +207,11 @@ refused = run.again(context=bo)
 print(refused.status, refused.cause)  # failed type='may_not_read' loc=('open',) msg='You may not read this document.'
 ```
 
-Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened for Ida, since reuse doesn't look at the context.
+Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened for Ida, since reuse doesn't look at the context. Give the same policy to every node whose own function calls `open_document`, or runs a graph with it.
+
+**The check is for the person the context names, when the call is made.** Whoever may see the run sees what it opened, and a finished call isn't checked again when someone else goes on with the run. In a [served run](serving-runs.md#who-sees-which-run), the context is made from the metadata of the one who started it. So whoever may answer its questions can choose what it opens, with that person's rights. Your `run_filter` decides who may see and answer it.
+
+**Keep a run's JSON to the host.** A run made from another person's run keeps that run's results to reuse. `run.results` doesn't show them, but `run.to_json()` has them.
 
 ### Finding your values in a graph
 
@@ -226,6 +230,7 @@ from collections.abc import Iterator, Mapping
 
 import polars as pl
 from pydantic import TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 
 from conductor import JSON_CONFIG
 
@@ -236,19 +241,20 @@ def documents_found(graph: Graph, inputs: Mapping[str, object] | None = None) ->
         if isinstance(value, Document):
             yield value
         elif not isinstance(value, pl.DataFrame):
-            written = TypeAdapter(object, config=JSON_CONFIG).dump_json(value)
             try:
+                written = TypeAdapter(object, config=JSON_CONFIG).dump_json(value)
                 found = TypeAdapter(Document).validate_json(written)
-            except ValidationError:
-                continue  # it can't be read as a document
+            except (PydanticSerializationError, ValidationError):
+                continue  # it holds a table, or can't be read as a document
             yield found
 ```
 
 **It is an early answer, and never the check that guards.** It misses:
 
-- a document inside a table, or in a dict's keys;
-- one a node makes while the graph runs, such as by reading it from a text;
+- a document inside a table, or in a dict's keys, and a value of another class that holds a table;
+- one a node makes while the graph runs, such as by reading it from a text, and one a person answers with;
+- a default that a node's own function declares;
 - one on a node that didn't compile;
-- a value of another class that yours [`accepts`](writing-nodes.md#a-type-that-takes-another), if their fields have different names.
+- a value of another class that yours [`accepts`](writing-nodes.md#a-type-that-takes-another), if yours can't be read from the other's JSON, such as with other field names or `extra="forbid"`.
 
 It may also find a value that only looks like a document.
