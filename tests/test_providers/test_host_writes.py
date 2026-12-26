@@ -46,6 +46,7 @@ from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, applied, aski
 ANNA = {"user": "anna"}
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
+UPGRADE_GUIDE = PAGE.with_name("upgrading-to-4.0.md")
 
 
 def _worker(store: MemoryStore, registry: NodeRegistry[Any], **settings: Any) -> Worker[Any, Any]:
@@ -1222,6 +1223,62 @@ async def test_the_page_starts_a_run_at_once_in_the_write_itself_under_hold_runs
     write = page.answer_and_let_go(await store.get("r1"), {waiting_id: True})
     assert await store.update("r1", write.rev, write.changes, write.event)
     assert (await resume_here(worker, "r1")).status == "complete"
+
+
+def _upgrade_guides_answer() -> Callable[..., Awaitable[RunView]]:
+    """The function ``answer`` of the guide to upgrade to 4.0."""
+    blocks = re.findall(r"```python\n(.*?)```", UPGRADE_GUIDE.read_text(), re.S)
+    (block,) = (block for block in blocks if "async def answer(" in block)
+    names: dict[str, Any] = {}
+    exec(compile(block, "upgrading to 4.0: answer", "exec"), names)  # noqa: S102
+    return names["answer"]
+
+
+@pytest.mark.parametrize("taught_by", ["serving runs", "the upgrade guide"])
+async def test_the_answer_loop_a_page_teaches_goes_on_after_a_write_and_never_when_there_was_none(
+    taught_by: str, monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """An answer goes on with the run, whose next node then fails. No answers at all write nothing, so the loop gives
+    the failed run as it is: a ``resume`` would make the failed call again."""
+    registry, calls = NodeRegistry(), []
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(text: str) -> str:
+        raise Ask("Pay?")
+
+    @registry.node("pay", title="Pay", description="For a test.")
+    def pay(text: str) -> str:
+        calls.append(text)
+        raise RuntimeError("the bank is down")
+
+    page = _one_table_section(monkeypatch)
+    path = str(tmp_path / "tickets.db")
+    store = page.TicketStore(path)
+    page.worker = worker = _worker(store, registry)
+    if taught_by == "serving runs":
+        answer = partial(page.answer_and_go_on, path)
+    else:
+        answer = partial(_upgrade_guides_answer(), worker, store)
+
+    async def stopped() -> RunView:
+        async with asyncio.timeout(5):
+            while (view := await worker.read("r1", allows=EVERY_RUN)).status == "running":
+                await asyncio.sleep(0.01)
+        return view
+
+    graph = make_graph(approve, pay, edges=[("approve.result", "pay.text")])
+    async with worker.serving():
+        await worker.create(graph, {"text": "x"}, ANNA, run_id="r1", allows=EVERY_RUN)
+        (waiting,) = (await stopped()).waiting
+        assert (await answer("r1", {waiting.id: "yes"}, EVERY_RUN)).status == "running"
+        failed = await stopped()
+        assert (failed.status, calls) == ("failed", ["yes"])
+        row = await store.get("r1")
+
+        assert await answer("r1", {}, EVERY_RUN) == failed
+        assert await stopped() == failed
+
+    assert (await store.get("r1"), calls) == (row, ["yes"])
 
 
 async def test_the_page_leaves_a_run_held_that_was_held_before_its_answer(

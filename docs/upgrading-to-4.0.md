@@ -116,12 +116,14 @@ async def answer(
         if row is None or not allows(json.loads(row.metadata)):  # with a metadata_type: Member.model_validate_json(row.metadata)
             raise LookupError(run_id)  # yours: your 404
         write = await asyncio.to_thread(worker.writes.answer, row, answers)
+        if write is None:  # nothing to write, so nothing to go on with
+            return await worker.read(run_id, allows=allows)
         # yours: apply the write in your transaction, then commit. False when another writer moved the row on: read it again
-        if write is None or await store.update(run_id, write.rev, write.changes, write.event):
+        if await store.update(run_id, write.rev, write.changes, write.event):
             return await worker.resume(run_id, allows=allows)
 ```
 
-A cancel and a decline go the same way. But when `writes.cancel` returns `None`, the run had ended already, so don't call `resume`: it would go on with a run that failed. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
+A cancel and a decline go the same way. Whichever method returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](serving-runs.md#after-the-commit): it would try a failed run again. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
 
 **`resume` gives a run that waits, or is complete, cancelled or declined, as it is.** So the `resume` after your commit has nothing to catch, whether another worker took the run in between or your own write ended it. A cancelled or declined run is still final: `resume` calls nothing and writes nothing. With `max_items`, any run that didn't end early refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running` and `run_not_resumable`.
 

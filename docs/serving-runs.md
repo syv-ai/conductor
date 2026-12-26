@@ -578,7 +578,8 @@ def stored_run(ticket: object) -> StoredRun:
 A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
 
 ```python
-def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]) -> None:
+def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]) -> bool:
+    """Answer the run in a transaction of its own; False when there was nothing to write."""
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         while True:
             connection.execute("BEGIN IMMEDIATE")
@@ -589,7 +590,7 @@ def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Ca
             write = worker.writes.answer(row, answers)
             if write is None or apply_run_write(connection, run_id, write):
                 connection.execute("COMMIT")
-                return
+                return write is not None
             connection.execute("ROLLBACK")  # the row moved on: read it again
 ```
 
@@ -624,15 +625,19 @@ Nothing goes on with a run you wrote until a worker takes it. Leave it to the sw
 async def answer_and_go_on(
     path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]
 ) -> RunView:
-    await asyncio.to_thread(answer_ticket, path, run_id, answers, allows)  # your transaction, committed
+    written = await asyncio.to_thread(answer_ticket, path, run_id, answers, allows)  # your transaction, committed
+    if not written:
+        return await worker.read(run_id, allows=allows)
     return await worker.resume(run_id, allows=allows)
 ```
 
 Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. A sweep of another worker may take the run between your commit and the `resume`. That is no error: `resume` returns a run that is running, waits, or has ended for good as it is.
 
-A cancel and a decline go the same way. One whose `RunWrite` has an `event`, the run's `run_end`, has ended the run, and `resume` returns it so. One with no `event` is queued, and `resume` tells the worker that holds the run at once. When `writes.cancel` returns `None`, the run had ended already. Don't call `resume` then, since it would go on with a run that failed.
+A cancel and a decline go the same way. One whose `RunWrite` has an `event`, the run's `run_end`, has ended the run, and `resume` returns it so. One with no `event` is queued, and `resume` tells the worker that holds the run at once.
 
-**A run the sweep took and that failed is tried again.** `resume` goes on with any run that ended early, so a node call that failed in between is made once more, with all its retries. If a failed call must not be made again on its own, leave the run to the sweep and call no `resume`.
+**When a method of `worker.writes` returns `None`, call `worker.read`, not `resume`.** Nothing was written, so there is nothing to go on with. That is so for no answers, for a cancel of a run that has ended, and for an `admit` of a run that isn't held. If that run failed, a `resume` would make its failed call again.
+
+**A run that failed before your `resume` is tried again.** `resume` goes on with any run that ended early, whether a sweep took it after your commit, or another worker held it while your write was queued. So the node call that failed is made once more, with all its retries. If a failed call must not be made again on its own, leave the run to the sweep and call no `resume`.
 
 ### Starting runs when you choose
 

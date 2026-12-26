@@ -472,14 +472,13 @@ class Worker(Generic[M, X]):
 
         A run that is ``waiting``, ``complete``, ``cancelled`` or ``declined`` needs no resume, and is given as it is:
         nothing is called or written. So a host calls this after the commit of any write, and it doesn't matter if a
-        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When
-        ``writes`` gave ``None``, there was nothing to write, and nothing to resume: a run that a cancel found
-        ``failed`` would be tried again.
+        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When a
+        method of ``writes`` gave ``None``, nothing was written, so the host calls ``read`` instead.
 
-        When that sweep's resume call ended the run early instead, this call can't tell it from a run that ended early
-        before, and resumes it again. A node call that failed there is then made once more, with all its retries. A
-        host whose failed calls must not be made again on their own leaves the run to the sweep, and calls no
-        ``resume`` after its commit.
+        A run that ended early before this call is resumed again, also when that was after the host's commit: in a
+        sweep's resume call, or in that of a worker that held the run while the host's write was queued. A node call
+        that failed there is then made once more, with all its retries. A host whose failed calls must not be made
+        again on their own leaves the run to the sweep, and calls no ``resume`` after its commit.
 
         A worker that already resumes ``max_runs`` runs takes none. A running run is then left as it is, and a run
         that ended early is written running and held by no worker, as ``writes.answer`` writes one. Either
