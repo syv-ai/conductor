@@ -257,6 +257,8 @@ def _faults(
         ({"extra": {1: "a"}}, [("string_type", ["extra", "[key]"])]),
         ({"extra": {"cap": math.inf}}, [("finite_number", ["extra"])]),
         ({"extra": {"cap": [1, {"x": math.nan}]}}, [("finite_number", ["extra"])]),
+        # pydantic writes 230 lists inside one another as JSON, and reads only 200 of them back
+        ({"extra": {"deep": json.loads("[" * 230 + "]" * 230)}}, [("no_json_form", ["extra"])]),
         ({"version": 0}, [("greater_than_equal", ["version"])]),
         ({"version": -3}, [("greater_than_equal", ["version"])]),
         ({"version": True}, [("bool_is_not_a_number", ["version"])]),
