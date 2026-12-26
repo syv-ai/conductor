@@ -21,7 +21,7 @@ from types import MappingProxyType, NoneType, UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, TypeAdapter
-from pydantic_core import CoreSchema, SchemaSerializer, SchemaValidator, core_schema
+from pydantic_core import CoreConfig, CoreSchema, SchemaSerializer, SchemaValidator, core_schema
 
 from conductor._internal.base import (
     HOSTS_OWN_CLASSES,
@@ -32,10 +32,8 @@ from conductor._internal.base import (
     parts_of,
     place_text,
     schemas_in,
-    serializer_of_a_copy,
     under_definitions,
     union_of,
-    validator_of_a_copy,
     with_definitions,
     with_schemas_in,
 )
@@ -216,6 +214,11 @@ def _declared(saved_class: type[BaseModel]) -> tuple[dict[str, Any], dict[str, d
     return under_definitions(TypeAdapter(saved_class).core_schema)
 
 
+#: The config of the codec's schema. A type that a value's type refers to, such as a recursive alias or a named alias
+#: used twice, is defined beside the classes, not inside one, so it is read by this config and not by theirs
+#: (``_SAVED`` in ``type.py``). Strict here too, so ``"no"`` in one is no ``bool``.
+_CODEC_CONFIG: CoreConfig = {**JSON_CORE_CONFIG, "strict": True}
+
 #: A call number, or the index of an item: a whole number from 0.
 _NUMBER = core_schema.int_schema(ge=0)
 
@@ -363,11 +366,11 @@ class RunCodec:
 
     @functools.cached_property
     def _validator(self) -> SchemaValidator:
-        return validator_of_a_copy(self._schema, JSON_CORE_CONFIG)
+        return SchemaValidator(self._schema, _CODEC_CONFIG)
 
     @functools.cached_property
     def _serializer(self) -> SchemaSerializer:
-        return serializer_of_a_copy(self._schema, JSON_CORE_CONFIG)
+        return SchemaSerializer(self._schema, _CODEC_CONFIG)
 
     def read(self, saved: str | bytes) -> SavedRun:
         """Checks the JSON text of a saved run, and returns what it holds.

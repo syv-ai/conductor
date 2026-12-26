@@ -139,17 +139,18 @@ class NodeRegistry(Generic[C]):
             extra: ``extra`` keys every node gets, unless it sets the same key itself.
             types: Host types to offer, whether or not a node uses them.
             context_type: The class of the object the host passes as ``context=`` to every run of a graph compiled
-                here. Each node's ``Context[X]`` is checked against it when a graph is compiled.
+                here. Each node's ``Context[X]`` is checked against it when a graph is compiled. A generic class is
+                given without its arguments, ``Session`` for ``Session[str]``, since no object is checked by them.
             event_type: The type of the values its nodes hand to ``emit``, such as a model or a union of models. A
                 stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags`` or ``extra`` isn't of the
-                type the signature says, as ``@node`` holds its own. ``type_not_supported`` if pydantic can't check
-                ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
+                ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
+                ``type_not_supported`` if pydantic can't check ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
         """
         read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra}
+            {"category": category, "tags": tags, "extra": extra, "context_type": context_type}
         )
         self._context_type = context_type
         #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is

@@ -17,8 +17,9 @@ inside its own call sets its own scope, and the outer stream never gets the inne
 One rule decides whether a value counts: its call is open, in a stream. The scope opens when the scheduler starts
 the call. It closes when the function returns or raises, or when the scheduler gives up on the call because its
 ``attempt_timeout`` ran out. A value emitted anywhere else is dropped: in ``run.resume()``, in a direct call of
-the node, after its call is over, or with a registry that names no ``event_type``. The last is most often forgotten,
-and the host then waits for events that never come, so ``DroppedEvents`` logs it.
+the node, after its call is over, or with a registry that names no ``event_type``. The last may be meant,
+as by a host that uses a package's nodes and doesn't want their events, or forgotten, so ``DroppedEvents`` logs it at
+``INFO``.
 
 A context variable is seen only by the call's own thread, and by a thread that runs in a copy of its context:
 ``contextvars.copy_context().run`` or ``asyncio.to_thread``. A plain ``threading.Thread`` or a
@@ -101,11 +102,11 @@ class DroppedEvents:
     refused: ClassVar[None] = None
 
     def take(self, event: object) -> None:
-        """Drops a value a call emitted, and logs a warning for the first."""
+        """Drops a value a call emitted, and logs a line for the first."""
         if self.logged.acquire(blocking=False):
-            LOGGER.warning(
-                "a node emitted a %s, but the registry names no event_type, so the stream drops everything this run's "
-                "nodes emit. Name one with NodeRegistry(event_type=...)",
+            LOGGER.info(
+                "a node emitted a %s, and the stream drops everything this run's nodes emit, since the registry names "
+                "no event_type. To get the events, name one: NodeRegistry(event_type=...)",
                 type(event).__name__,
             )
 

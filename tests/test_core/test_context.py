@@ -198,6 +198,24 @@ def test_a_subregistry_naming_another_class_or_one_a_registry_with_none_lacks_is
     assert raised.value.problems[0].type == "context_type_on_subregistry_only"
 
 
+def test_a_registrys_context_type_is_a_class():
+    """A generic class given its arguments is no class: nothing is an instance of ``Session[str]``."""
+
+    class Session[T]:
+        user: T
+
+    not_a_class: Any
+    for not_a_class in (Session[str], AppContext | None, "AppContext"):
+        with pytest.raises(NodeDeclarationError) as raised:
+            NodeRegistry(context_type=not_a_class)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.loc) == ("invalid_declaration_argument", ())
+        assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [
+            ("is_type", ["context_type"])
+        ]
+    assert NodeRegistry(context_type=Session).context_type is Session
+
+
 # -- compiling checks that the class has what each node asks for ---------------------------------
 
 

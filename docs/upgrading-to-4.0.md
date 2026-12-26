@@ -27,9 +27,10 @@ The most likely change comes first. The last column is a pattern to search your 
 | `GraphRecord(outputs={"result": Source("join", "result")})` | `GraphRecord(outputs={"result": GraphOutputRecord(node="join", output="result")})` | `Source(` |
 | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: reason}`: a reason is text, or `None`, and `run.with_decline` checks it when you give it | `declines_as_json` |
 | `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
+| `NodeRegistry(context_type=Session[str])`, a generic class given its arguments | `NodeRegistry(context_type=Session)` | `context_type=` |
 | `definition.inputs`, `definition.context`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
-A type checker finds each of these but the check for `None`. The old call raises, and the check for `None` only does nothing now.
+A type checker finds each of these but the check for `None` and the `context_type`. The old call raises, and the check for `None` only does nothing now.
 
 ### Calling some nodes again, and stopping at one
 
@@ -181,7 +182,7 @@ Some public classes had members that only conductor itself used, or that handed 
 
 | 3.0 | 4.0 |
 |---|---|
-| `definition.inputs` | `definition.describe().inputs`, a list of each input's `PortDescription`: its `name`, `type`, `required`, `default` and the rest. A type's class is in `registry.types`, by that `type` |
+| `definition.inputs` | `definition.describe().inputs`, a list of each input's `PortDescription`: its `name`, `type`, `required`, `default` and the rest. If the `type` names one class, such as `str` or a `money` of your own, `registry.types[type]` is that class. `int | str`, `list[int]` and `Table` aren't in it: for those, `json_schema` says what the type holds |
 | `definition.context` | [`check_registry(registry)`](#a-nodes-context), to find each node whose `Context` your runs don't give |
 | `definition.input_names`, `definition.output_names` | `[port.name for port in definition.describe().inputs]` and `list(definition.outputs)` of a function; `definition.graph.inputs_offered` and `.outputs_offered` of a subgraph |
 | `definition.required_inputs`, `.required_constants`, `.input_default(name)` | `required`, `constant_only` and `default` of each port in `definition.describe().inputs`; in `registry.describe().nodes` for a subgraph too |

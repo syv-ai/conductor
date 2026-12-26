@@ -34,7 +34,7 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import MISSING, BaseModel
+from pydantic import MISSING, BaseModel, PlainSerializer
 
 from tests.test_core.nodes import jsonb, registry_of
 
@@ -1405,3 +1405,82 @@ def test_only_a_series_output_can_be_saved_with_items_on_a_skipped_branch() -> N
         "saved_run_unreadable",
         "outcomes.listed.skipped_items.result",
     )
+
+
+# -- a type that pydantic keeps as a shared definition ----------------------------------------------
+
+type Answers = dict[str, Answers] | bool
+type Numbers = list[Numbers] | int
+type Number = int
+
+
+def _handing_on(hint: Any) -> Graph[None]:
+    """Returns the graph of one node, whose input and output have the type ``hint``."""
+
+    def hand_on(value: Any) -> Any:
+        return value
+
+    hand_on.__annotations__ = {"value": hint, "return": hint}
+    definition = node("hand_on", title="Hand on", description="For a test.")(hand_on)
+    return Graph.compile(make_graph(definition), registry_of(definition))
+
+
+@pytest.mark.parametrize("place", ["inputs", "outcomes"])
+@pytest.mark.parametrize(
+    ("hint", "value", "lax"),
+    [
+        (Answers, {"q": True}, {"q": "no"}),
+        (Answers, {"q": True}, {"q": 1}),
+        (Numbers, [7, [8]], ["7", [8]]),
+        (tuple[Number, Number], [7, 8], ["7", 8]),
+    ],
+)
+def test_a_saved_value_of_an_alias_that_is_used_twice_or_in_itself_is_read_strictly(
+    hint: Any, value: Any, lax: Any, place: str
+) -> None:
+    """Pydantic defines such a type once, beside the classes of a saved run, where their config doesn't reach."""
+    graph = _handing_on(hint)
+    saved = json.loads(graph.run({"value": value}).to_json())
+    assert Run.from_json(json.dumps(saved), graph).status == "complete"
+
+    if place == "inputs":
+        saved["inputs"]["value"] = lax
+    else:
+        saved["outcomes"]["hand_on"]["outputs"]["result"] = [lax]
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(json.dumps(saved), graph)
+
+    assert refused.value.problems[0].type == "saved_run_unreadable"
+
+
+class Amount(TypedDict):
+    """An amount that is written as text."""
+
+    value: Annotated[int, PlainSerializer(str)]
+
+
+@host_type(id="invoice-line", title="Invoice line")
+class InvoiceLine(BaseModel, frozen=True):
+    net: Amount
+    gross: Amount
+
+
+def test_a_model_that_uses_a_typed_dict_twice_reads_it_by_its_own_config() -> None:
+    """``net`` is written as ``"8"``. The model isn't strict, so it reads that text as the number it was."""
+
+    @node("line", title="Line", description="For a test.")
+    def line() -> InvoiceLine:
+        return InvoiceLine(net={"value": 8}, gross={"value": 10})
+
+    graph = Graph.compile(make_graph(line), registry_of(line))
+    run = graph.run()
+    saved = json.loads(run.to_json())
+    assert saved["outcomes"]["line"]["outputs"]["result"] == [
+        {"net": {"value": "8"}, "gross": {"value": "10"}}
+    ]
+
+    assert Run.from_json(json.dumps(saved), graph).results == run.results
+
+    saved["outcomes"]["line"]["outputs"]["result"][0]["net"]["value"] = "eight"
+    with pytest.raises(InvalidCallError):
+        Run.from_json(json.dumps(saved), graph)

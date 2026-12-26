@@ -7,6 +7,7 @@ values its nodes emitted.
 
 import asyncio
 import contextvars
+import logging
 import warnings
 from asyncio import Event as AsyncioEvent
 from concurrent.futures import ThreadPoolExecutor
@@ -316,6 +317,7 @@ def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs
     policy: Policy, caplog: LogCaptureFixture
 ):
     """Each stream logs one line, however many calls emit. ``run.resume()`` has no stream, so it logs none."""
+    caplog.set_level(logging.INFO, "conductor")
     registry, lines, read = _reading(policy, event_type=None)
     run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab cd ef"})
     assert run.resume().status == "complete" and caplog.records == []
@@ -325,9 +327,7 @@ def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs
 
         assert ended.status == "complete"
         assert [event for event in events if isinstance(event, NodeEmitted)] == []
-        assert [(r.name, r.levelname) for r in caplog.records] == [
-            ("conductor", "WARNING")
-        ] * streams
+        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * streams
     assert "PageRead" in caplog.text and "event_type" in caplog.text
 
 

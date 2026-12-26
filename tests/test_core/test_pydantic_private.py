@@ -18,9 +18,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
-    serializer_of_a_copy,
     validated_field_by_field,
-    validator_of_a_copy,
     with_described_classes,
     without_guessed_key,
 )
@@ -124,26 +122,3 @@ def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
 
     for error in raised.value.errors():
         assert tuple(error.get("ctx", {})) == pydantic_error_keys()[error["type"]]
-
-
-def test_a_changed_copy_of_a_classs_schema_is_what_checks_and_writes() -> None:
-    """``validator_of_a_copy`` and ``serializer_of_a_copy`` go by the schema they are given, not by the class's own.
-
-    The codec of a graph's saved runs changes copies of the schemas of ``SavedRun``. Left to itself, pydantic-core
-    takes what the class has built already, and a saved run would be read with no check of its values.
-    """
-
-    class Held(BaseModel):
-        value: object
-
-    schema = TypeAdapter(Held).core_schema
-    assert schema["type"] == "model" and schema["schema"]["type"] == "model-fields"
-    a_number = core_schema.int_schema(
-        serialization=core_schema.plain_serializer_function_ser_schema(lambda value: -value)
-    )
-    fields = {"value": core_schema.model_field(a_number)}
-    copied: Any = {**schema, "schema": core_schema.model_fields_schema(fields)}
-
-    with pytest.raises(ValidationError):
-        validator_of_a_copy(copied, {}).validate_python({"value": "one"})
-    assert serializer_of_a_copy(copied, {}).to_json(Held(value=1)) == b'{"value":-1}'
