@@ -38,9 +38,9 @@ from conductor.events import RunEnd
 from pydantic import TypeAdapter, ValidationError
 from typing_extensions import TypeVar
 
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import no_such_run
-from conductor_providers.fastapi.state import RunOutcome, RunState
+from conductor_providers.log import log
+from conductor_providers.problems import no_such_run
+from conductor_providers.state import RunOutcome, RunState
 
 #: The type of a run's metadata: what the host keeps on it. ``dict[str, str]`` unless the host names a model.
 M = TypeVar("M", default=dict[str, str])
@@ -278,7 +278,7 @@ class RunStore(Protocol):
     take it to be there. Removing runs that stopped running, such as old ones, is the host's own.
 
     A method raises only when the database fails: the router takes an exception for an outage and waits for the
-    run's lease to run out. ``conductor_providers.fastapi.testing.check_run_store(store)`` checks a store against
+    run's lease to run out. ``conductor_providers.testing.check_run_store(store)`` checks a store against
     everything written here that can be seen from outside: not the isolation level, but that calls sent at once, as
     racing workers send them, don't raise.
     """

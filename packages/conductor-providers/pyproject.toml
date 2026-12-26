@@ -1,7 +1,7 @@
 [project]
 name = "syv-conductor-providers"
 version = "3.0.1"
-description = "Conductor served over HTTP: a FastAPI router that starts, follows, answers, resumes and cancels runs on several workers."
+description = "Conductor's runs kept in a database and resumed by several workers, with a FastAPI router that starts, follows, answers, resumes and cancels them."
 requires-python = ">=3.12"
 authors = [{ name = "Syvai", email = "billy@syv.ai" }]
 license = "Apache-2.0"
@@ -16,7 +16,11 @@ classifiers = [
     "Framework :: FastAPI",
     "Typing :: Typed",
 ]
-dependencies = ["syv-conductor==3.0.1", "fastapi>=0.135", "pydantic>=2.14.2", "typing-extensions>=4.16"]
+dependencies = ["syv-conductor==3.0.1", "pydantic>=2.14.2", "typing-extensions>=4.16"]
+
+[project.optional-dependencies]
+# conductor_providers.fastapi, the HTTP routes. The worker and the store need no web framework.
+fastapi = ["fastapi>=0.135"]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"

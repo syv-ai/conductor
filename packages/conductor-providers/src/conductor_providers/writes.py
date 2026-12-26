@@ -15,12 +15,12 @@ such as so many at once per user.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, Generic
 
 from conductor import (
     PROBLEMS,
-    RUN_GOING_ON,
+    RUN_ENDED_FOR_GOOD,
     Graph,
     GraphRecord,
     InvalidCallError,
@@ -31,9 +31,14 @@ from conductor import (
 )
 from pydantic import TypeAdapter
 
-from conductor_providers.fastapi.held_run import ResumeSettings
-from conductor_providers.fastapi.state import RunState, outcome_of
-from conductor_providers.fastapi.store import (
+from conductor_providers.held_run import ResumeSettings
+from conductor_providers.state import (
+    RunState,
+    listed_waiting_ids,
+    outcome_of,
+    reason_in,
+)
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     M,
@@ -43,8 +48,11 @@ from conductor_providers.fastapi.store import (
     run_write,
 )
 
+#: Each of conductor's kinds of problem, by its code. Calling one makes the problem, from its ``loc`` and its ``ctx``.
+_KINDS = {kind.code: kind for kind in PROBLEMS}
+
 #: conductor's refusal of an argument of the wrong type, which names the function the caller called.
-_INVALID_ARGUMENT = {kind.code: kind for kind in PROBLEMS}["invalid_argument"]
+_INVALID_ARGUMENT = _KINDS["invalid_argument"]
 
 _NODES = NodeRegistry()
 
@@ -54,9 +62,12 @@ def _unused(text: str) -> str:
     return text
 
 
+#: A run that is never resumed. Cancelling it checks a reason as conductor checks any, with no graph of the host's.
+_UNUSED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""})
+
 #: A cancelled run, which refuses a reply for any run whose row says ``cancelled``: every id is ``not_waiting`` there,
 #: whatever the graph. So the row's own graph isn't compiled, nor its run loaded, only to refuse.
-_CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""}).with_cancel()
+_CANCELLED_RUN = _UNUSED_RUN.with_cancel()
 
 
 class HostWrites(Generic[M]):
@@ -77,8 +88,8 @@ class HostWrites(Generic[M]):
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
 
     Nothing here resumes a run. Once the host has committed, ``Worker.resume`` with the run's id goes on with it, or the
-    next sweep of any serving worker does. When a method gave ``None``, nothing was written, so call ``Worker.read``
-    instead: a ``resume`` would try a failed run again.
+    next sweep of any serving worker does. When ``answer`` or ``admit`` gave ``None``, nothing was written, so call
+    ``Worker.read`` instead: a ``resume`` would try a run that ended early again.
 
     Args:
         settings: What the worker's resume calls are made with; its ``nodes_for`` gives a run's registry.
@@ -186,7 +197,12 @@ class HostWrites(Generic[M]):
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
-        answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
+        run = self._settings.loaded(stored, row.metadata, graph)
+        answered = _replied_to(
+            stored,
+            answers.keys(),
+            lambda now: run.with_answers({now.get(key, key): one for key, one in answers.items()}),
+        )
         running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
         return run_write(
             stored.rev,
@@ -222,8 +238,11 @@ class HostWrites(Generic[M]):
         reason = _checked_reason("decline", reason, waiting_id)
         if row.queues:
             return run_write(stored.rev, state=row.state.with_queued(declines={waiting_id: reason}))
-        declined = self._settings.loaded(stored, row.metadata).with_decline(
-            waiting_id, reason=reason
+        run = self._settings.loaded(stored, row.metadata)
+        declined = _replied_to(
+            stored,
+            [waiting_id],
+            lambda now: run.with_decline(now.get(waiting_id, waiting_id), reason=reason),
         )
         stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
@@ -232,10 +251,11 @@ class HostWrites(Generic[M]):
         """The write that cancels the run ``stored`` is, as ``Worker.cancel`` writes it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
-        write: a waiting run, a held one, and a running one that is free for any worker to take. Any other running
-        run is asked to stop: one a worker holds, its lease running or run out, and a free one that holds a queue,
-        which only a resume call can give it. It ends ``cancelled`` when the worker that holds it, or takes it next,
-        hears the cancel, unless it takes a decline queued first. Its ``run_cancelled`` keeps ``reason`` in
+        write: a waiting run, one that ended early, a held one, and a running one that is free for any worker to take.
+        So no resume after a cancel makes a failed call again. Any other running run is asked to stop: one a worker
+        holds, its lease running or run out, and a free one that holds a queue, which only a resume call can give it.
+        It ends ``cancelled`` when the worker that holds it, or takes it next, hears the cancel, unless it takes a
+        decline queued first. Its ``run_cancelled`` keeps ``reason`` in
         ``ctx.reason``: the first cancel's, when a second comes while the first is pending. A cancelled run has ended
         for good, as a declined one has: nothing waits in it, and nothing resumes it.
 
@@ -244,16 +264,17 @@ class HostWrites(Generic[M]):
             reason: Why the run is cancelled, such as ``"The run's time ran out"``; ``None`` for none.
 
         Returns:
-            The write; ``None`` for a run that has ended, early or for good, which has nothing to cancel.
+            The write; ``None`` for a run that has ended for good (``complete``, ``cancelled`` or ``declined``), which has
+            nothing to cancel.
 
         Raises:
             InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
-                ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
-                ``Run.reason_as_json``.
+                ``invalid_argument`` at ``("reason",)``, as ``run.with_cancel`` refuses it, but with ``ctx.function``
+                ``cancel``.
         """
         reason = _checked_reason("cancel", reason)
         row = RunRow.of(stored, self._metadata)
-        if row.state.status not in RUN_GOING_ON:
+        if row.state.status in RUN_ENDED_FOR_GOOD:
             return None
         if row.queues:
             return run_write(stored.rev, state=row.state.asked_to_stop(reason))
@@ -290,6 +311,65 @@ class HostWrites(Generic[M]):
         )
 
 
+def _replied_to(
+    stored: StoredRun, waiting_ids: Collection[str], reply: Callable[[Mapping[str, str]], Run[Any]]
+) -> Run[Any]:
+    """The run in ``stored`` once it takes a reply, which may name its questions by the ids the row lists.
+
+    A waiting id covers the code of the node that asked. So once a deploy changes that code, a run waits under other
+    ids than its row lists, and conductor refuses those as ``answer_stale``. But a host reads the row, not the run. What
+    it lists is of the run it keeps, so the question a listed id was shown for is the one that waits at that call now,
+    with the same inputs. So a reply by a listed id is given to that question. Any other id is refused as conductor
+    refuses it.
+
+    Args:
+        stored: The run's row as read.
+        waiting_ids: The ids the reply was sent under.
+        reply: Gives the run the reply. It takes the ids to give in place of those sent, by the id sent.
+
+    Raises:
+        InvalidCallError: The run refuses the reply, each problem under the id the reply was sent under.
+    """
+    try:
+        return reply({})
+    except InvalidCallError as refused:
+        now = {
+            str(problem.ctx["waiting_id"]): str(problem.ctx["current"])
+            for problem in refused.problems
+            if problem.type == "answer_stale"
+        }
+        if not now:
+            raise
+        listed = listed_waiting_ids(stored.outcome)
+        # a question sent two answers, under its listed id and its id now, takes neither
+        now = {
+            sent: current
+            for sent, current in now.items()
+            if sent in listed and current not in waiting_ids
+        }
+        if not now:
+            raise
+    try:
+        return reply(now)
+    except InvalidCallError as refused:
+        sent_as = {current: sent for sent, current in now.items()}
+        problems = [_under_the_id_sent(problem, sent_as) for problem in refused.problems]
+    raise InvalidCallError(problems)
+
+
+def _under_the_id_sent(problem: Problem, sent_as: Mapping[str, str]) -> Problem:
+    """``problem`` with the waiting id the host sent, so it finds the question it is about in what it read.
+
+    Args:
+        problem: conductor's refusal of an answer or a decline.
+        sent_as: The id the host sent, by the id the reply was given to the run under.
+    """
+    sent = sent_as.get(str(problem.ctx.get("waiting_id")))
+    if sent is None:
+        return problem
+    return _KINDS[problem.type](*problem.loc, **{**problem.ctx, "waiting_id": sent})
+
+
 def _checked_waiting_id(waiting_id: str) -> str:
     """The id a decline was given for, as ``run.with_decline`` reads it, refused in the name of ``decline``.
 
@@ -309,8 +389,10 @@ def _checked_waiting_id(waiting_id: str) -> str:
     raise AssertionError("a cancelled run took a decline")
 
 
-def _checked_reason(function: str, reason: object, waiting_id: str | None = None) -> str | None:
-    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of the method the host called.
+def _checked_reason(function: str, reason: Any, waiting_id: str | None = None) -> str | None:
+    """``reason`` as the text a run keeps of it, refused in the name of the method the host called.
+
+    ``run.with_cancel`` and ``run.with_decline`` check a reason by one rule, and the run's cause keeps it as text.
 
     Args:
         function: The method, ``decline`` or ``cancel``.
@@ -322,7 +404,7 @@ def _checked_reason(function: str, reason: object, waiting_id: str | None = None
             ``ctx.waiting_id``.
     """
     try:
-        return Run.reason_as_json(reason)
+        return reason_in(_UNUSED_RUN.with_cancel(reason=reason).cause)
     except InvalidCallError as refused:
         (problem,) = refused.problems
         raise _refused_argument("reason", function, problem, waiting_id) from None

@@ -31,16 +31,17 @@ from typing import Any
 from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunProgress
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
 
-from conductor_providers.fastapi.log import RUN_ID, log
-from conductor_providers.fastapi.problems import raised_outside_a_node
-from conductor_providers.fastapi.state import (
+from conductor_providers.log import RUN_ID, log
+from conductor_providers.problems import raised_outside_a_node
+from conductor_providers.state import (
     RunOutcome,
     RunState,
     Stopped,
     listed_waiting_ids,
     outcome_of,
+    reason_in,
 )
-from conductor_providers.fastapi.store import (
+from conductor_providers.store import (
     ANY_WORKER,
     GuardedStore,
     RunRow,
@@ -77,14 +78,14 @@ class ResumeSettings:
         context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
             context.
         checkpoint_every: The seconds between saves of a running run.
-        resume_timeout: The seconds one resume call may take; ``None`` for no limit.
+        timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """
 
     nodes_for: Callable[[Any], NodeRegistry[Any]]
     context: Callable[[str, Any, Event], Any] | None
     checkpoint_every: float
-    resume_timeout: float | None
+    timeout: float | None
     handing_back: AsyncioEvent
 
     def graph(self, stored: StoredRun, metadata: Any) -> Graph[Any]:
@@ -112,9 +113,11 @@ class ResumeSettings:
             InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read.
         """
         run = Run.from_json(stored.run, self.graph(stored, metadata) if graph is None else graph)
-        # a cancel leaves the row's run as it stopped, and only the row's state says it was cancelled
-        cancelled = RunState.model_validate_json(stored.state).status == "cancelled"
-        return run.with_cancel() if cancelled else run
+        # a cancel leaves the row's run as it stopped, and only the row's state says that it was cancelled, and why
+        state = RunState.model_validate_json(stored.state)
+        if state.status != "cancelled":
+            return run
+        return run.with_cancel(reason=reason_in(state.cause))
 
     async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
         """``loaded``, on a thread."""
@@ -310,7 +313,7 @@ class HeldRun:
             )
             stream = run.stream(
                 context=context,
-                timeout=settings.resume_timeout,
+                timeout=settings.timeout,
                 hand_back=_AnySet(self._stop, settings.handing_back),
                 checkpoint_every=settings.checkpoint_every,
             )

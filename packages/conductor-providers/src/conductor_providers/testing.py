@@ -3,7 +3,7 @@ runs a stored run to rest inside a test.
 
 Put one test like this in your suite, on an empty database of the test's own::
 
-    from conductor_providers.fastapi.testing import check_run_store
+    from conductor_providers.testing import check_run_store
 
     async def test_run_store():
         assert await check_run_store(PostgresRunStore(test_database_url)) == []
@@ -25,7 +25,7 @@ running. So a test whose store never commits, such as one inside a savepoint, ca
 A host that applies ``worker.writes``' ``RunWrite``s itself, in its own transaction, checks that too, with the
 function it applies them with::
 
-    from conductor_providers.fastapi.testing import check_run_writes
+    from conductor_providers.testing import check_run_writes
 
     async def test_run_writes():
         assert await check_run_writes(PostgresRunStore(test_database_url), apply_run_write) == []
@@ -46,12 +46,12 @@ from conductor.events import NodeComplete, RunEnd, RunStart
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
-from conductor_providers.fastapi.state import (
+from conductor_providers.state import (
     RunState,
     RunView,
     outcome_of,
 )
-from conductor_providers.fastapi.store import (
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     RunChanges,
@@ -64,7 +64,7 @@ from conductor_providers.fastapi.store import (
     refuse_an_update_without_an_event,
     run_write,
 )
-from conductor_providers.fastapi.worker import Worker
+from conductor_providers.worker import Worker
 
 __all__ = ["check_run_store", "check_run_writes", "resume_here"]
 
