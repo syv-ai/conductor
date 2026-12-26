@@ -161,7 +161,7 @@ class NoValues:
         port, call = node.outputs[output], self._calls[node.id, around]
         # a node decides what it returns, and which branch it takes, per call, and never for every item of a loop
         returned = (
-            _INSIDE if around == len(node.loops) and port.whole.optional else frozenset[Reason]()
+            _INSIDE if around == len(node.loops) and port.whole.gives_none else frozenset[Reason]()
         )
         if not port.is_branch:
             return WhyNoValue(call.none | returned, call.skipped)
@@ -198,11 +198,11 @@ class NoValues:
         if edge.per_item and depth > own_depth:
             # one item of a list that is there, or one field of it
             item = self._nodes[wired_to.node].outputs[wired_to.output].type
-            return _TAKES_NONE if edge.type.optional or item.optional else WhyNoValue()
+            return _TAKES_NONE if edge.type.gives_none or item.gives_none else WhyNoValue()
         value = self.output(edge.node, edge.output, depth)
         if edge.per_item or depth < own_depth or wired_to.field is None:
             return value
-        return WhyNoValue(value.none | _INSIDE, value.skipped) if edge.type.optional else value
+        return WhyNoValue(value.none | _INSIDE, value.skipped) if edge.type.gives_none else value
 
     def _joined(self, edges: list[WhyNoValue]) -> WhyNoValue:
         """Returns why an input may get no value from ``edges``, which come from different branches.

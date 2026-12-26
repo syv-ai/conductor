@@ -32,7 +32,7 @@ from conductor import (
     make_graph,
     subgraph,
 )
-from pydantic import MISSING, BeforeValidator
+from pydantic import MISSING, BeforeValidator, WithJsonSchema
 
 REGISTRY = NodeRegistry()
 
@@ -132,6 +132,13 @@ def zero_for_none(
     n: int,
 ) -> Annotated[int, BeforeValidator(lambda value: 0 if value is None else value)]:
     return n
+
+
+@_node("zeros-for-none")
+def zeros_for_none(
+    n: int,
+) -> Series[Annotated[int, BeforeValidator(lambda value: 0 if value is None else value)]]:
+    return list(range(n))
 
 
 @_node("no-way")
@@ -463,6 +470,50 @@ def test_an_output_that_may_be_none_is_described_as_one_of_its_type_or_none():
     assert json.loads(left_out.model_dump_json())["default"] is None
     assert (limited.title, limited.type) == ("Size", "int")
     assert limited.json_schema == {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+
+
+def test_a_type_that_makes_something_else_of_none_gives_no_none():
+    """The check of ``zero-for-none``'s output takes ``None`` and gives 0, so the node never gives ``None`` itself."""
+    graph = compile_wired(
+        {
+            "z: zero-for-none": {"n": "x"},
+            "l: zeros-for-none": {"n": "x"},
+            "d: double": {"n": "l.result"},
+        },
+        "z.result",
+        "d.result",
+    )
+    assert [said(port) for port in graph.outputs.values()] == [NEVER, NEVER]
+
+
+@pytest.mark.parametrize(
+    ("written", "takes"),
+    [
+        ({"type": ["integer", "null"]}, True),
+        ({"enum": [1, None]}, True),
+        ({"not": {"type": "null"}}, False),
+        ({"if": {"type": "null"}, "then": False}, False),
+        ({"oneOf": [{"type": "integer"}, {"type": "null"}]}, True),
+        ({"oneOf": [{"type": "null"}, {}]}, False),
+    ],
+)
+def test_a_schema_a_host_writes_gets_null_unless_it_surely_takes_it(
+    written: dict[str, Any], takes: bool
+):
+    """A schema that takes ``null`` stays as written. One that doesn't, or may not, gets it beside it, which does no
+    harm where it wasn't needed."""
+
+    def own(n: int) -> int:
+        return n
+
+    own.__annotations__["return"] = Annotated[int, WithJsonSchema(written)]
+    registry = NodeRegistry()
+    node = registry.node("own", title="Own", description="For a test.")(own)
+    registry.add(find)
+    graph = Graph.compile(make_graph(find, node), registry)
+    (port,) = graph.outputs.values()
+    expected = written if takes else {"anyOf": [*written.get("anyOf", [written]), {"type": "null"}]}
+    assert port.json_schema == expected
 
 
 def test_joining_every_branch_is_required_though_a_call_may_take_none():

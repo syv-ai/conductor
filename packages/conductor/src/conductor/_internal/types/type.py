@@ -300,6 +300,15 @@ class Type:
         return self.takes_value(None)
 
     @functools.cached_property
+    def gives_none(self) -> bool:
+        """Whether a value of the type may be ``None``: its own check takes ``None`` and gives it back.
+
+        ``int | None`` and ``Any`` may be ``None``. A type whose check makes 0 of a ``None`` takes one too, and so is
+        ``optional``, but its values are always numbers.
+        """
+        return self.takes_value(None, as_it_is=True)
+
+    @functools.cached_property
     def or_none(self) -> Type:
         """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
 
