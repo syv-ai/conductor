@@ -1213,7 +1213,9 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
                     await asyncio.sleep(0.01)
         assert not (await worker.read(first, allows=EVERY_RUN)).admitted
 
-        page.answer_ticket(path, second, {waiting_id: True})
+        with pytest.raises(LookupError):  # ben may not see anna's run
+            page.answer_ticket(path, second, {waiting_id: True}, lambda who: who["user"] == "ben")
+        page.answer_ticket(path, second, {waiting_id: True}, lambda who: who["user"] == "anna")
         assert not (await worker.read(second, allows=EVERY_RUN)).admitted  # held again
         assert page.admit_tickets(path, per_user=1) == [second]
         await worker.resume(second, allows=EVERY_RUN)  # after the commit

@@ -10,7 +10,7 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 2. **Run [the check](#what-to-change-in-stored-data) on your live data**, on that branch and on 3.0.
 3. **Mend what it lists while 3.0 still runs.** Finish on 3.0 the runs it lists. A run keeps the record it started with, so mending your stored record doesn't help it.
 4. **Deploy.** You need not stop 3.0 first: [3.0 and 4.0 can run side by side](#30-and-40-side-by-side), and you can go back.
-5. **Deploy the clients of your HTTP routes** once the last 3.0 process is gone, since two routes take [another body](#the-routes).
+5. **Deploy the clients of your HTTP routes** only once the last 3.0 process is gone, since two routes take [another body](#the-routes), and 3.0 can lose an answer sent in the new one.
 
 The tables need no migration. Runs that wait, run or are held carry on in 4.0. Fingerprints and the ids of questions stay the same.
 
@@ -29,7 +29,7 @@ The most likely change comes first. The last column is a pattern to search your 
 | `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
 | `definition.input_names`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
-A type checker finds each of these. The old call raises, but for the check for `None`, which only does nothing now.
+A type checker finds each of these but the check for `None`. The old call raises, and the check for `None` only does nothing now.
 
 ### Calling some nodes again, and stopping at one
 
@@ -77,7 +77,8 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | 3.0 | 4.0 | Search for |
 |---|---|---|
 | `created = await worker.create(...)`, then `await worker.resume(created.id, ...)`, and the same for `again` | `await worker.create(...)` | `worker.resume`, `.again(` |
-| `worker.create(...)` or `worker.again(...)` in a transaction, or in a process that doesn't serve | `worker.writes.create(..., run_id=...)`, and insert the row it returns | `worker.create`, `.again(` |
+| `worker.create(...)` in a transaction, or in a process that doesn't serve | `worker.writes.create(graph, inputs, metadata, run_id=...)`, and insert the row it returns. `previous=` takes the row of the previous run, not its id | `worker.create` |
+| `worker.again(run_id, ...)` in a transaction, or in a process that doesn't serve | `worker.writes.again(row, inputs, metadata, run_id=...)`, and insert the row it returns. `row` is the old run's, and `run_id` the new one's | `.again(` |
 | `worker.answer(..., resume=False)`, and `cancel` and `admit` with it | `worker.writes.answer(row, answers)`, and apply the write it returns | `resume=` |
 | `worker.decline(...)` in a transaction | `worker.writes.decline(row, waiting_id)`, applied in the same way | `.decline(` |
 | `run_router(worker, ..., start=False)`, and `start=False` on a call | `Worker(..., hold_runs=True)` | `start=` |
@@ -85,13 +86,16 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
 | `run_not_resumable` caught from a `resume` of a run that waits or is complete | Take the run it returns | `run_not_resumable` |
 
+**`worker.writes` checks no access.** `worker.answer(..., allows=...)` turned away a run the request may not see. `worker.writes` takes a row and no `allows`, so check the metadata of each row you read yourself, that of a `previous` run too.
+
 **Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
 
 A write of your own has one pattern: work it out, apply it, commit, then resume.
 
 ```python
 import asyncio
-from collections.abc import Mapping
+import json
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from conductor import GraphRecord
@@ -102,13 +106,26 @@ async def start(worker: Worker[dict[str, str], Any], store: RunStore, record: Gr
     row = await asyncio.to_thread(worker.writes.create, record, inputs, {"user": "anna"}, run_id=run_id)
     await store.create(row)  # yours: your transaction, with your other rows, then its commit
     return await worker.resume(run_id, allows=lambda metadata: True)  # or leave the run to the next sweep
+
+
+async def answer(
+    worker: Worker[dict[str, str], Any], store: RunStore, run_id: str, answers: Mapping[str, object], allows: Callable[[dict[str, str]], bool]
+) -> RunView:
+    while True:
+        row = await store.get(run_id)
+        if row is None or not allows(json.loads(row.metadata)):  # with a metadata_type: Member.model_validate_json(row.metadata)
+            raise LookupError(run_id)  # yours: your 404
+        write = await asyncio.to_thread(worker.writes.answer, row, answers)
+        # yours: apply the write in your transaction, then commit. False when another writer moved the row on: read it again
+        if write is None or await store.update(run_id, write.rev, write.changes, write.event):
+            return await worker.resume(run_id, allows=allows)
 ```
 
-[Your writes](serving-runs.md#your-writes) shows the same for an answer, with the loop for a write that misses because the worker moved the row on.
+A cancel and a decline go the same way, but a write with an `event` has ended the run. Then don't call `resume`, which would be `run_not_resumable`. [Your writes](serving-runs.md#your-writes) shows how to apply a write in SQL.
 
 **`resume` gives a run that waits or is complete as it is.** So the `resume` after your commit is no error when another worker took the run in between. Only a run that is `cancelled` or `declined` is still `run_not_resumable`. With `max_items`, a run that is running, waits or is complete refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running`.
 
-**`hold_runs=True` holds every run that would start, whichever way it comes.** With `run_router(..., start=False)`, a run your own code answered with `worker.answer` started anyway. Now it is held, so admit it. Give every worker on one store the same value. Rows that 3.0 stored held stay held.
+**`hold_runs=True` holds every run that would start, whichever way it comes.** `run_router(..., start=False)` held only what came over its routes: a run that your own code started or answered through the worker went on at once. Now that run is held too, and `resume` leaves it so. Where your own code should start a run at once, end with `await worker.admit(run_id, allows=...)`, after `create` or `answer`, or in place of the `resume` after your commit. Give every worker on one store the same value. Rows that 3.0 stored held stay held.
 
 **A method that starts a run needs a serving worker.** `create` and `again` now raise a `RuntimeError` on a worker that never entered `serving()`, as `answer` and `resume` do, and store nothing.
 
@@ -121,7 +138,9 @@ async def start(worker: Worker[dict[str, str], Any], store: RunStore, record: Gr
 | `POST /runs/{id}/resume` of a run that waits or is complete: a 409 | a 202, with the run as it is |
 | `POST /runs/{id}/resume` with `max_items`, of a run that waits or is complete: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
 
-A bare body is a 422 in 4.0, and a body with the new keys is a 422 in 3.0. Neither writes anything.
+4.0 answers a bare body with a 422 and writes nothing, so the person can answer again.
+
+**Never send the new `/answers` body to a 3.0 server.** It reads `{"answers": {...}}` as an answer to a question with the id `answers`. While the run is running, it says 202 and queues that. When the run stops, it refuses it as `not_waiting`, and what the person answered is lost. So switch your clients only once the last 3.0 process is gone. If you go back to 3.0, have them send the old bodies again before anyone answers.
 
 If you generate a client, generate it again from the new OpenAPI document. The two bodies are named `Answers` and `Again`, and a `Waiting` always has `node` and `version`.
 
@@ -159,6 +178,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `ask_not_declared_in_source`, from `@node` | `ask_not_declared`, reworded, the code a run stops on: a `NodeDeclarationError` still, and in `PROBLEMS`, not in `DECLARATION_PROBLEMS` | the same: empty |
 | `ask_not_declared`, as a run's cause | `ask_not_declared`, reworded | the same: empty |
 | `invalid_decline_reason`, from `run.with_decline`, at the call that waits | `invalid_argument`, at `("reason",)` | `argument` is `reason`, `function` is `run.with_decline`, `decline` from a worker or `worker.writes`, and `reason` is the first error's message. `waiting_id` and `errors` are the same |
+| `invalid_argument`, of a waiting id that isn't text, from `decline` of a worker or of `worker.writes`, at `("waiting",)`, or `("declines",)` while the run is running | `invalid_argument`, reworded, at `("waiting_id",)` | `argument` is `waiting_id`, and `function` is `decline`, where it was `run.with_decline` or `Run.declines_as_json` |
 | `invalid_argument`, of any other argument | `invalid_argument`, reworded, since text JSON can't write is of the right type | the same: no `waiting_id` |
 | `run_not_resumable`, of a run that is `cancelled` or `declined` (`conductor-providers`) | `run_not_resumable`, reworded, a 409 | the same |
 | `run_not_resumable`, of a run that is `waiting` or `complete`, given a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
@@ -168,6 +188,7 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 
 - **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [When a call is refused](serving-runs.md#when-a-call-is-refused) names the codes you have no sentence for.
 - **Three are gone:** `ask_not_declared_in_source`, `invalid_decline_reason` and `new_item_limit_while_running`.
+- **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. Search your sentences for the keys in the last column, and write those sentences without them.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.
 
 **A problem that 3.0 saved keeps its 3.0 code, message and `ctx`.** That goes for a saved run, a row of the runs table and a stored event. So use a sentence of your own only where conductor's sentence for the code, filled from the problem's `ctx`, gives the problem's `msg`. Everywhere else, show `msg`:
@@ -176,9 +197,12 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 import re
 from re import Match
 
+import conductor_nodes
 from conductor import PROBLEMS, Problem
+from conductor_providers.fastapi import SERVING_PROBLEMS
 
-SENTENCES = {kind.code: kind.sentence for kind in PROBLEMS}  # and those of conductor_nodes.PROBLEMS, if you use it
+# leave out the catalogue of a package you don't use
+SENTENCES = {kind.code: kind.sentence for catalogue in (PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS) for kind in catalogue}
 DANISH = {"unknown_graph_input": "Grafen har intet input '{name}'.", "timeout": "Trinnet tog over {seconds} sekunder."}  # yours
 
 
@@ -225,16 +249,27 @@ Some public classes had members that only conductor itself used and the referenc
 | `record.shape()` | `Graph.compile(record, registry).fingerprint`, to tell whether two records are the same graph |
 | `policy.most_at_once` | `policy.concurrency or 1` |
 | `policy.threaded` | `(policy.concurrency or 1) > 1 or policy.attempt_timeout is not None` |
+| `RunOutcome.of(run, status)`, `RunView.of(run, status)` | `RunView.of_row(row)`, for a run in your table |
 | `error.within(place)` of a `NodeDeclarationError` | `NodeDeclarationError(error.problems[0], place)` |
 
 ## What to change in stored data
 
-Three kinds of stored data can't be read in 4.0: a record with a number as text where a date goes, a run with a very deep table cell, and a question conductor 2.0 wrote. This check finds them. It changes nothing and calls no node:
+Four kinds of stored data can't be read in 4.0:
+
+- a record with a number as text where a date goes;
+- a run with a very deep table cell;
+- a run with a table whose row type declares a column named `""`;
+- a question conductor 2.0 wrote.
+
+This check finds them. It changes nothing and calls no node. It stands by itself, and runs on 3.0 as on 4.0:
+
+<!-- the Python from here runs by itself -->
 
 ```python
 from collections.abc import Iterator
+from typing import Any
 
-from conductor import InvalidCallError, Run
+from conductor import Graph, InvalidCallError, NodeRegistry, Run
 
 
 def check(what: str, record: str, registry: NodeRegistry[Any], saved_run: str | None = None) -> Iterator[str]:
@@ -254,6 +289,8 @@ Give it every record you have stored, and every run you saved yourself, each wit
 
 ```python
 import datetime
+
+registry = NodeRegistry()  # yours: your nodes
 
 
 @registry.node("weekday", title="Weekday", description="Tells which day of the week a date is.")
@@ -275,7 +312,7 @@ With `syv-conductor-providers`, give this every row of the runs table, as your s
 import json
 from collections.abc import Callable, Iterable
 
-from conductor_providers.fastapi import StoredRun
+from conductor_providers.fastapi import RunView, StoredRun
 
 
 def check_rows(rows: Iterable[StoredRun], nodes_for: Callable[[Any], NodeRegistry[Any]]) -> Iterator[str]:
@@ -301,6 +338,7 @@ A line that 3.0 gives too, such as for an unfinished draft, was there before the
 |---|---|
 | `invalid_value`, and that a number written as text is not a date | In a record, write the date you mean, as `"2026-01-02"`. 3.0 read `"0"` as 1970-01-01. Finish a run of such a record on 3.0: 4.0 can't load it |
 | `saved_run_unreadable`, and that a cell has more than 20 lists and objects inside one another | Finish the run on 3.0. For new runs, see [Tables](#tables) |
+| `saved_run_unreadable`, and that the column `''` is missing | 3.0 saved the column as `column_0`. Finish the run on 3.0. New runs keep the name |
 | `not read: ValidationError`, for the `node` and `version` of what waits | Conductor 2.0 wrote the row, and the run has waited since. Its question can't be shown in 4.0, though the run takes an answer. Answer it or cancel it on 3.0, which writes the row anew |
 | Anything on a `complete`, `cancelled` or `declined` run | The run still shows as before, unless the line says `not read`. Only a new run made from it, with `again` or `previous`, is refused |
 
@@ -314,10 +352,10 @@ Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes 
 
 Four things to know while both run, or after you have gone back:
 
-- **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A run that waits is left as it is: 4.0 refuses the answer.
-- **The bodies of `/answers` and `/again` differ.** A request that lands on the other version is a 422 and writes nothing. So let your clients send the new bodies once the last 3.0 process is gone, and the old ones again if you go back.
+- **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A person's answer that was queued for such a run is refused too, and shows in the run's `refused`, so the person answers again on 3.0. A run that waits is left as it is: 4.0 refuses the answer. The same goes the other way, for a run 4.0 wrote and 3.0 can't load.
+- **The bodies of `/answers` and `/again` differ.** While both run, your clients send the old ones. An answer that lands on 4.0 is then a 422, and the person tries again. The new body can [lose an answer on 3.0](#the-routes), so send it only while no 3.0 process runs, before you go back as well.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
-- **A column with no name is `column_0` again in 3.0.** A run with a table that has both an unnamed column and one named `column_0` can't be read there.
+- **3.0 names a column with no name by its place**, `column_0` for the first. So a run that 4.0 saved can't be read there if its table has a column of that name too, or if a row type declares the column `""`.
 
 This holds for 3.0. A 2.x process must not share a table with either.
 
@@ -342,7 +380,7 @@ The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's 
 
 **A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `table_cell_not_kept`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
 
-**A column with no name keeps it.** The index column of a CSV was renamed `column_0`, and is now `""`. A node that reads `column_0` for it reads `""`.
+**A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
 
 ### Outputs
 

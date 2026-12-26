@@ -514,6 +514,8 @@ Each method of `worker.writes` takes the action's arguments and, all but `create
 - `create(graph, inputs, metadata, run_id=..., previous=None)` and `again(row, inputs, metadata, run_id=..., forget=())` return the whole `StoredRun` to insert. You give the run's id. `previous` is the previous run's row, which you read, and checked the request may see.
 - `answer(row, answers)`, `decline(row, waiting_id, reason=None)`, `cancel(row, reason=None)` and `admit(row)` return a `RunWrite(rev, changes, event)`, or `None` when the action changes nothing, such as a cancel of a run that is complete.
 
+**Check access yourself.** `worker.writes` takes no `allows`: it works on the row you give it. So test the metadata of each row you read, as your `run_filter` does, before you write, and that of a `previous` run too.
+
 A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
 
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
@@ -576,12 +578,12 @@ def stored_run(ticket: object) -> StoredRun:
 A write misses when no row is at its `rev`: another writer, such as the worker saving a checkpoint, moved the row on after you read it. Read the row again and call the same method on what you read, so a change made meanwhile, such as a cancel, is never written over:
 
 ```python
-def answer_ticket(path: str, run_id: str, answers: dict[str, object]) -> None:
+def answer_ticket(path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]) -> None:
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         while True:
             connection.execute("BEGIN IMMEDIATE")
             row = read_run(connection, run_id)
-            if row is None:
+            if row is None or not allows(json.loads(row.metadata)):  # no such run, or not one this request may see
                 connection.execute("ROLLBACK")
                 raise LookupError(run_id)  # yours: your 404
             write = worker.writes.answer(row, answers)
@@ -619,9 +621,11 @@ async def test_run_writes(tmp_path: Path) -> None:
 Nothing goes on with a run you wrote until a worker takes it. Leave it to the sweep of a serving worker, or call `worker.resume` with the run's id once the transaction has committed, and the run goes on at once:
 
 ```python
-async def answer_and_go_on(path: str, run_id: str, answers: dict[str, object]) -> RunView:
-    await asyncio.to_thread(answer_ticket, path, run_id, answers)  # your transaction, committed
-    return await worker.resume(run_id, allows=lambda metadata: True)
+async def answer_and_go_on(
+    path: str, run_id: str, answers: dict[str, object], allows: Callable[[dict[str, str]], bool]
+) -> RunView:
+    await asyncio.to_thread(answer_ticket, path, run_id, answers, allows)  # your transaction, committed
+    return await worker.resume(run_id, allows=allows)
 ```
 
 Call it only after the commit. Then a transaction that is rolled back, or tried again, never resumes a run twice, nor on an answer that was never stored. A sweep of another worker may take the run between your commit and the `resume`. That is no error: a run that is running, waits or is complete by then is returned as it is.
