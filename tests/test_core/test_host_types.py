@@ -329,7 +329,7 @@ def test_the_line_a_class_that_is_not_declared_is_told_to_write_declares_it(
     assert line in str(refused)
     problem = refused.problems[0]
     host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(undeclared)
-    assert declared(f).inputs["value"].type.id == problem.ctx["suggested_id"]
+    assert declared(f).describe().inputs[0].type == problem.ctx["suggested_id"]
 
 
 def test_a_subclass_does_not_inherit_its_parents_declaration() -> None:

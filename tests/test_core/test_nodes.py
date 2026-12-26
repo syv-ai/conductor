@@ -1135,8 +1135,8 @@ def test_a_series_of_tables_is_accepted_as_many_tables():
     def f(x: Series[Table[Invoice]]) -> int:
         return 1
 
-    port = declared(f).inputs["x"]
-    assert port.is_series is True and port.type.id == "Table[name: str, amount: int]"
+    (port,) = declared(f).describe().inputs
+    assert port.is_series is True and port.type == "Table[name: str, amount: int]"
 
 
 def test_a_definition_is_frozen():

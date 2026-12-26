@@ -7,7 +7,7 @@ node that breaks one.
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 import polars as pl
 import pytest
@@ -16,6 +16,7 @@ from conductor import (
     Ask,
     Context,
     ExternalError,
+    Graph,
     GraphRecord,
     NodeError,
     NodeRegistry,
@@ -772,3 +773,68 @@ def test_what_a_check_says_is_made_from_its_ctx_alone():
             **missing.ctx
         )
     )
+
+
+# -- a node whose context the registry's class doesn't fit -----------------------------------------
+
+
+class HasDatabase(Protocol):
+    @property
+    def database(self) -> str: ...
+
+
+def _asking_for(needs: Any, **options: Any) -> Any:
+    def reads(ctx: Any, text: str = "") -> str:
+        raise AssertionError("no graph can call it")
+
+    reads.__annotations__["ctx"] = Context[needs]
+    return node("reads", title="Reads", description="For a test.", **options)(reads)
+
+
+@pytest.mark.parametrize(
+    ("needs", "code"),
+    [(int, "context_does_not_fit"), (HasDatabase, "context_does_not_fit_missing_member")],
+)
+def test_a_node_whose_context_the_registrys_class_does_not_fit_is_found_once(needs, code):
+    """No graph on the registry can use such a node, so it is reported with the code the graph would get.
+
+    An example of it would fail on the same thing, and so would the upgrade of its older version, so neither says it
+    again. An older version is looked at too, since a saved graph names it.
+    """
+    registry = registry_of(_asking_for(needs, replaces=_asking_for(needs)))
+
+    assert found(registry) == [(code, ("reads", 2)), (code, ("reads", 1))]
+    assert found(registry, examples={"reads": [{"text": "a"}]}, context=Session())[0] == (
+        code,
+        ("reads", 2),
+    )
+    assert Graph.compile(make_graph(registry["reads"]), registry).problems[0].type == code
+
+
+def test_a_hook_of_a_node_whose_context_does_not_fit_is_still_checked():
+    def broken() -> dict[str, Any]:
+        raise KeyError
+
+    def reads(ctx: Context[int]) -> dict[str, Any]:
+        return {}
+
+    definition = node("reads", title="Reads", description="For a test.", compute_outputs=broken)(
+        reads
+    )
+
+    assert [code for code, _ in found(registry_of(definition))] == [
+        "context_does_not_fit",
+        "hook_failed",
+    ]
+
+
+def test_nodes_that_take_a_context_are_checked_where_the_registry_names_its_class():
+    """A registry with no ``context_type`` may be a package's, meant for a host's registry. So its nodes are left be
+    there, the upgrade of an older version included, and checked once they are added to the host's."""
+    package = NodeRegistry()
+    package.add(_asking_for(HasDatabase, replaces=_asking_for(HasDatabase)))
+    host = NodeRegistry(context_type=Session)
+    host.add_subregistry(package)
+
+    assert found(package) == []
+    assert {code for code, _ in found(host)} == {"context_does_not_fit_missing_member"}

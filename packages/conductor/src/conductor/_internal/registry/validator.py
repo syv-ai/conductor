@@ -19,6 +19,7 @@ from conductor._internal.node import (
     NodeDefinition,
     NodeTitles,
     SubgraphDefinition,
+    input_ports,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -169,7 +170,7 @@ def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str,
     for version in definition.versions.values():
         match version:
             case FunctionDefinition():
-                for side, ports in (("inputs", version.inputs), ("outputs", version.outputs)):
+                for side, ports in (("inputs", input_ports(version)), ("outputs", version.outputs)):
                     for name, port in ports.items():
                         by_key = declared[side].setdefault(name, {})
                         for choice in port.type.choices or ():

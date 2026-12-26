@@ -78,7 +78,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    (name,) = sink.inputs
+    (name,) = (port.name for port in sink.describe().inputs)
     return Graph.compile(
         GraphRecord(
             nodes={
