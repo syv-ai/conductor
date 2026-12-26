@@ -3363,41 +3363,42 @@ class _Reason(StrEnum):
     LATE = "Too late"
 
 
-def test_a_reason_checked_alone_is_text_as_json_reads_it_and_a_refusal_names_its_own_argument():
-    """``Run.reason_as_json`` takes what a decline's reason takes, as the text JSON reads it back as: bytes as their
-    URL-safe base64 text and a ``str`` enum member as its plain text. What isn't text, or is text JSON can't write, is
-    refused as its own argument, since there is no waiting call to name."""
-    taken = [
-        (reason, Run.reason_as_json(reason))
-        for reason in ("Over budget", "", None, b"\xff", bytearray(b"x"), _Reason.LATE)
-    ]
-    assert taken == [
-        ("Over budget", "Over budget"),
-        ("", ""),
-        (None, None),
-        (b"\xff", "_w=="),
-        (bytearray(b"x"), "eA=="),
-        (_Reason.LATE, "Too late"),
-    ]
-    assert type(Run.reason_as_json(_Reason.LATE)) is str
+def test_a_cancel_keeps_its_reason_as_a_decline_does_and_refuses_what_a_decline_refuses():
+    """The reason is kept as the text JSON reads it back as: bytes as their URL-safe base64 text and a ``str`` enum
+    member as its plain text. What isn't text, or is text JSON can't write, is refused, also by a run that has ended
+    for good, which has nothing to cancel."""
+    run = _approve_then_pay().run({"text": "B:900"})
+    (waiting,) = run.waiting
+    for reason, kept in (
+        ("Over budget", {"reason": "Over budget"}),
+        ("", {"reason": ""}),
+        (None, {}),
+        (b"\xff", {"reason": "_w=="}),
+        (_Reason.LATE, {"reason": "Too late"}),
+    ):
+        cancelled = run.with_cancel(reason=reason)
+        read = _read_back(cancelled, run.graph)
+        for ended in (cancelled, read, run.with_decline(waiting, reason=reason)):
+            assert ended.cause.ctx == kept, reason
+        assert (read.status, read.cause) == ("cancelled", cancelled.cause)
     for reason, error in (
         (3, "string_type"),
-        (1.5, "string_type"),
         (True, "string_type"),
         (["x"], "string_type"),
-        ({}, "string_type"),
         (object(), "no_json_form"),
         ("\ud800", "no_json_form"),
     ):
-        (problem,) = _refused(lambda reason=reason: Run.reason_as_json(reason))
-        assert (problem.type, problem.loc, problem.ctx["argument"], problem.ctx["function"]) == (
-            "invalid_argument",
-            ("reason",),
-            "reason",
-            "Run.reason_as_json",
-        ), reason
-        assert "waiting_id" not in problem.ctx
-        assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])], reason
+        (declined,) = _refused(lambda reason=reason: run.with_decline(waiting, reason=reason))
+        for cancelling in (run, run.with_cancel()):
+            (problem,) = _refused(lambda reason=reason: cancelling.with_cancel(reason=reason))
+            assert (problem.type, problem.loc, problem.ctx["function"]) == (
+                "invalid_argument",
+                ("reason",),
+                "run.with_cancel",
+            ), reason
+            assert "waiting_id" not in problem.ctx
+            assert [e["type"] for e in problem.ctx["errors"]] == [error], reason
+            assert problem.ctx["errors"] == declined.ctx["errors"], reason
 
 
 # -- answers queued to give a run later ----------------------------------------------------------------
@@ -3414,7 +3415,7 @@ def _ask_for_a_pair(x: int) -> _Pair:
     raise Ask("Which pair?")
 
 
-def test_an_answer_and_a_reason_queued_for_later_are_refused_when_json_cant_write_them():
+def test_an_answer_queued_for_later_is_refused_when_json_cant_write_it():
     """A queued answer is kept as JSON before its question is read, so only what JSON can't write is refused then.
 
     The run refuses the same answer at its question, naming the question on a node of several.
@@ -3441,9 +3442,6 @@ def test_an_answer_and_a_reason_queued_for_later_are_refused_when_json_cant_writ
     for answer in ({"name": "\ud800", "count": 1}, _Pair(name="\ud800", count=1)):
         (named,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
         assert (named.ctx["question"], named.ctx["errors"][0]["type"]) == ("name", "no_json_form")
-    (alone,) = _refused(lambda: Run.reason_as_json("\ud800"))
-    (given,) = _refused(lambda: run.with_decline(waiting, reason="\ud800"))
-    assert (alone.type, alone.ctx["errors"]) == (given.type, given.ctx["errors"])
     # An id that names no call is refused at the call it names, as not_waiting would name it.
     (problem,) = _refused(lambda: run.graph.answers_as_json({"approval@x/pay": object()}))
     assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))

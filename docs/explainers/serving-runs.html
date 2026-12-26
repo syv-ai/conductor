@@ -1487,7 +1487,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
         row: { owner: "None", lease: "None", rev: "+n", status: "complete", run: "the whole run", state: "complete" },
         a: ["serving", ""], b: ["serving", "resume call 2 ended"], A: "", B: "", lA: "", lB: "row with run_end", ch: ["owner", "lease", "status"] }] },
     cancel: { name: "B is asked to cancel", steps: [BEGIN, WORK,
-      { t: "A request to cancel reaches B", cap: "B reads the row, sees it running, and writes a cancel, with its `reason` if the request gave one, into its `state` at the rev it read. That moves the rev on. B answers 200 with the run `running`.",
+      { t: "A request to cancel reaches B", cap: "B reads the row, sees it running, and writes a cancel, with its `reason` if the request gave one, into its `state` at the rev it read. That moves the rev on. B answers 202 with the run `running`.",
         row: { owner: "A", lease: "now + lease", rev: "+1", status: "running", run: "last checkpoint", state: "cancel asked" },
         a: ["holds the run", "doesn't know yet"], b: ["serving", "POST /cancel"], A: "holds", B: "", lA: "", lB: "update state at rev", ch: ["state", "rev"] },
       { t: "A hears it at its next write", cap: "A's next write (a checkpoint, or a renewal, which comes within a third of a lease) is at the rev it knew, so the store refuses it. A reads the row again, sees the cancel, and sets the stop event. The resume call ends before its next node call, and a node can stop the call it is in if the host's [`context`](nodes-and-types.html#context) hands it the stop event (`ctx.stop` in docs/serving-runs.md).",

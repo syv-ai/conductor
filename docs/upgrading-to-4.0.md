@@ -25,7 +25,7 @@ The most likely change comes first. The last column is a pattern to search your 
 | `run.again(changed, max_items=50)`, and `run.with_inputs` with it | `run.with_max_items(50).again(changed)` | `max_items` |
 | `only_costs_nothing="no"`, or any other value that isn't a `bool` | `only_costs_nothing=False` | `only_costs_nothing` |
 | `GraphRecord(outputs={"result": Source("join", "result")})` | `GraphRecord(outputs={"result": GraphOutputRecord(node="join", output="result")})` | `Source(` |
-| `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: Run.reason_as_json(reason)}` | `declines_as_json` |
+| `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: reason}`: a reason is text, or `None`, and `run.with_decline` checks it when you give it | `declines_as_json` |
 | `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
 | `definition.input_names`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
@@ -100,6 +100,7 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
 | `Worker(..., resume_timeout=600)` | `Worker(..., timeout=600)` | `resume_timeout` |
 | `Worker(...)` with no `resume_timeout`, and runs you want ended after five minutes | `Worker(..., timeout=300)`. [The default is no limit](#no-time-limit) | `Worker(` |
+| `worker.resume(run_id, max_items=None)`, to resume with the limit the run has | `worker.resume(run_id)`. `None` now removes the limit | `max_items` |
 | `run_not_resumable` caught from a `resume` | Take the run it returns, and read its `status` if you need to know that it was cancelled or declined | `run_not_resumable` |
 
 **Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
@@ -163,6 +164,9 @@ Give every worker on one store the same value. Rows that 3.0 stored held stay he
 | `POST /runs/{id}/answers` with `{"approve~3fa2c0d1": true}` | `{"answers": {"approve~3fa2c0d1": true}}` |
 | `POST /runs/{id}/again` with `{"text": "b"}` | `{"inputs": {"text": "b"}}`, and `"forget": ["fetch"]` beside it if you like |
 | `POST /runs/{id}/resume` of a run that waits, or is complete, cancelled or declined: a 409 | a 202, with the run as it is |
+| `POST /runs/{id}/resume` with `{"max_items": null}`: the run keeps its limit | the run has no limit any more, and a run that didn't end early refuses it, a 409. Send no `max_items` to keep the limit |
+| `POST /runs/{id}/cancel`: a 200 | a 202, as the other routes that change a run |
+| `POST /runs/{id}/cancel` of a run that failed, stopped or timed out: the run as it is | the run, `cancelled` |
 | `POST /runs/{id}/resume` with `max_items`, of such a run: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
 
 4.0 answers a bare body with a 422 and writes nothing, so the person can answer again.

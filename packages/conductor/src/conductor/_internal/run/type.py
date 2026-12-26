@@ -581,7 +581,7 @@ class Run[C]:
             ),
         )
 
-    def with_cancel(self) -> Run[C]:
+    def with_cancel(self, *, reason: str | None = None) -> Run[C]:
         """Returns a new run that the host cancelled, and so ended for good. No node is called.
 
         The run is ``cancelled``, with ``run_cancelled`` as its ``cause``, as one a ``resume(cancel=)`` ended. It is for
@@ -589,39 +589,29 @@ class Run[C]:
         outcome, and nothing waits any more, as in a run ``with_decline`` ended. A run that has already ended for good,
         ``complete``, ``cancelled`` or ``declined``, has nothing to cancel, and is returned as it is.
 
+        ``run.with_cancel(reason="Moved to another graph")`` says why, in the ``ctx["reason"]`` of the run's ``cause``.
+
+        Args:
+            reason: Why the run is cancelled, for the host to show. It goes in the problem's ``ctx``, and the message
+                doesn't quote it.
+
         Returns:
             A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
+
+        Raises:
+            InvalidCallError: ``invalid_argument`` at ``("reason",)`` for a reason that isn't text JSON can write, or
+                ``None``, whatever the run's status. It is checked as ``with_decline`` checks its reason.
         """
+        reason = ReasonValidator(function="run.with_cancel")(reason)
         if self.status in RUN_ENDED_FOR_GOOD:
             return self
         return dataclasses.replace(
             self,
             _outcomes=self._outcomes.without_waiting(),
-            _last_resume=EndedEarly(status="cancelled", cause=run_problems.run_cancelled()),
+            _last_resume=EndedEarly(
+                status="cancelled", cause=run_problems.run_cancelled(reason=reason)
+            ),
         )
-
-    @staticmethod
-    def reason_as_json(reason: object) -> str | None:
-        """Checks a reason a host keeps to give a run later, a decline's or a cancel's, and returns it as text.
-
-        A server can't give a running run a decline, so it queues it as JSON until the run stops, as it queues an
-        answer (``graph.answers_as_json``). The reason is checked by the rule ``run.with_decline`` checks it by: text
-        JSON can write, or ``None`` for none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe
-        base64 text and a ``str`` enum member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone
-        surrogate are refused. The refusal is a decline's but for ``ctx.function``, and with no ``ctx.waiting_id``.
-
-        Args:
-            reason: The reason.
-
-        Returns:
-            The reason as text, or ``None``.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``Run.reason_as_json``
-                and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
-                ``no_json_form`` for text JSON can't write.
-        """
-        return ReasonValidator(function="Run.reason_as_json")(reason)
 
     def _waiting_call(
         self,

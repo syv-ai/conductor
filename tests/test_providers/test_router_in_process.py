@@ -411,10 +411,10 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
             0,
             0,
         )  # the run as it was stored, before any call
-        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "running")
+        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (202, "running")
         gate.set()
         assert (await store.ended(run_id)).status == "cancelled"
-        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (200, "cancelled")
+        assert _status(await client.post(f"/runs/{run_id}/cancel")) == (202, "cancelled")
 
         # ended for good, so a resume gives it as it is; a new run made from it goes on from its calls
         assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "cancelled")
@@ -426,7 +426,7 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
         # a waiting run ends at once: the cancel answers with it cancelled, its cause keeping the reason
         timed_out = {"reason": "The run's time ran out"}
         assert _status(await client.post(f"/runs/{run_id}/cancel", json=timed_out)) == (
-            200,
+            202,
             "cancelled",
         )
         view = (await client.get(f"/runs/{run_id}")).json()
@@ -442,7 +442,7 @@ async def test_every_action_answers_with_the_run_as_it_wrote_it() -> None:
         assert _status(nothing) == (202, "cancelled")
 
 
-async def test_a_resume_refuses_an_item_limit_that_isnt_a_whole_number_of_one_or_more() -> None:
+async def test_a_resume_takes_an_item_limit_or_null_for_none_and_refuses_any_other_value() -> None:
     registry, graph, gate, inputs, _ = asking(items=True)
     gate.set()
     store = MemoryStore()
@@ -489,7 +489,12 @@ async def test_a_resume_refuses_an_item_limit_that_isnt_a_whole_number_of_one_or
                 [problem["type"] for problem in refused.json()["detail"]],
             ) == (422, ["int_type"])
         assert (await client.get(f"/runs/{run_id}")).json()["status"] == "stopped"
-        assert _status(await client.post(f"/runs/{run_id}/resume")) == (202, "running")
+
+        # left out, the run keeps its limit and stops there again, and null removes it
+        for body, ends in (({}, "stopped"), ({"max_items": None}, "waiting")):
+            resumed = await client.post(f"/runs/{run_id}/resume", json=body)
+            assert _status(resumed) == (202, "running")
+            assert (await store.ended(run_id)).status == ends
 
 
 async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at_all() -> None:
@@ -543,7 +548,7 @@ async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at
 
         for request in ({}, {"json": {}}, {"json": {"reason": None}}):
             cancelled = await client.post(f"/runs/{await held()}/cancel", **request)
-            assert _status(cancelled) == (200, "cancelled"), request
+            assert _status(cancelled) == (202, "cancelled"), request
             assert cancelled.json()["cause"]["ctx"] == {}, request
 
 

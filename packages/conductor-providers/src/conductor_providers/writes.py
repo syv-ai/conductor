@@ -32,7 +32,7 @@ from conductor import (
 from pydantic import TypeAdapter
 
 from conductor_providers.held_run import ResumeSettings
-from conductor_providers.state import RunState, outcome_of
+from conductor_providers.state import RunState, outcome_of, reason_in
 from conductor_providers.store import (
     ANY_WORKER,
     HELD,
@@ -54,9 +54,12 @@ def _unused(text: str) -> str:
     return text
 
 
+#: A run that is never resumed. Cancelling it checks a reason as conductor checks any, with no graph of the host's.
+_UNUSED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""})
+
 #: A cancelled run, which refuses a reply for any run whose row says ``cancelled``: every id is ``not_waiting`` there,
 #: whatever the graph. So the row's own graph isn't compiled, nor its run loaded, only to refuse.
-_CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""}).with_cancel()
+_CANCELLED_RUN = _UNUSED_RUN.with_cancel()
 
 
 class HostWrites(Generic[M]):
@@ -249,8 +252,8 @@ class HostWrites(Generic[M]):
 
         Raises:
             InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
-                ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``cancel`` and the ``ctx.errors`` of
-                ``Run.reason_as_json``.
+                ``invalid_argument`` at ``("reason",)``, as ``run.with_cancel`` refuses it, but with ``ctx.function``
+                ``cancel``.
         """
         reason = _checked_reason("cancel", reason)
         row = RunRow.of(stored, self._metadata)
@@ -310,8 +313,10 @@ def _checked_waiting_id(waiting_id: str) -> str:
     raise AssertionError("a cancelled run took a decline")
 
 
-def _checked_reason(function: str, reason: object, waiting_id: str | None = None) -> str | None:
-    """``reason`` as ``Run.reason_as_json`` checks it, refused in the name of the method the host called.
+def _checked_reason(function: str, reason: Any, waiting_id: str | None = None) -> str | None:
+    """``reason`` as the text a run keeps of it, refused in the name of the method the host called.
+
+    ``run.with_cancel`` and ``run.with_decline`` check a reason by one rule, and the run's cause keeps it as text.
 
     Args:
         function: The method, ``decline`` or ``cancel``.
@@ -323,7 +328,7 @@ def _checked_reason(function: str, reason: object, waiting_id: str | None = None
             ``ctx.waiting_id``.
     """
     try:
-        return Run.reason_as_json(reason)
+        return reason_in(_UNUSED_RUN.with_cancel(reason=reason).cause)
     except InvalidCallError as refused:
         (problem,) = refused.problems
         raise _refused_argument("reason", function, problem, waiting_id) from None

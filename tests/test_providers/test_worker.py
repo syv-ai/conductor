@@ -613,9 +613,11 @@ async def test_a_table_made_for_each_item_is_stored_as_its_columns_per_item() ->
 # -- an item limit, a resume ----------------------------------------------------------------------
 
 
-async def test_a_run_stopped_at_its_item_limit_says_why_and_is_resumed_at_the_same_or_a_higher_limit() -> (
-    None
-):
+@pytest.mark.parametrize("higher", [2, None])
+async def test_a_run_stopped_at_its_item_limit_says_why_and_is_resumed_at_the_same_or_a_higher_limit(
+    higher: int | None,
+) -> None:
+    """A resume with no ``max_items`` keeps the run's limit, and ``None`` removes it."""
     registry, store = NodeRegistry(), MemoryStore()
 
     @registry.node("split", title="Split", description="For a test.")
@@ -642,7 +644,7 @@ async def test_a_run_stopped_at_its_item_limit_says_why_and_is_resumed_at_the_sa
 
         await worker.resume(run_id, allows=EVERY_RUN)
         assert (await store.ended(run_id)).status == "stopped"
-        await worker.resume(run_id, max_items=2, allows=EVERY_RUN)
+        await worker.resume(run_id, max_items=higher, allows=EVERY_RUN)
         completed = await store.ended(run_id)
         assert completed.outputs == {"result": ["A", "B"]}
         assert completed.cause is None and (await last_end())["cause"] is None
@@ -716,10 +718,11 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
         ("complete", 5, ("new_item_limit_not_taken", {"status": "complete"})),
         ("cancelled", 5, ("new_item_limit_not_taken", {"status": "cancelled"})),
         ("declined", 5, ("new_item_limit_not_taken", {"status": "declined"})),
+        ("waiting", None, ("new_item_limit_not_taken", {"status": "waiting"})),
     ],
 )
 async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_limit(
-    status: str, max_items: int, refusal: tuple[str, dict[str, str]]
+    status: str, max_items: int | None, refusal: tuple[str, dict[str, str]]
 ) -> None:
     """Without a limit, a resume leaves each of these runs as it is, and is no error."""
     registry, graph, gate, inputs, waiting_id = asking()
@@ -828,7 +831,7 @@ async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_
 async def test_a_cancel_whose_reason_is_not_text_json_can_write_is_refused_and_leaves_the_run_as_it_was() -> (
     None
 ):
-    """A cancel's reason is checked by ``Run.reason_as_json`` before anything is written, and refused in the name of
+    """A cancel's reason is checked as ``run.with_cancel`` checks it before anything is written, and refused in the name of
     ``cancel``, the method the host called."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()

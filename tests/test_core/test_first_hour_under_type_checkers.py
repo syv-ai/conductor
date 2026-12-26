@@ -195,7 +195,7 @@ for waiting in run.waiting:
     assert isinstance(shown, str)
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
-Run.reason_as_json("Not today")
+run.with_cancel(reason="Not today")
 run.with_answers(queued).resume()
 run.with_decline(run.waiting[0], reason="No").resume()
 answered = Run.from_json(run.with_answers(run.waiting[0], True).resume().to_json(), graph)

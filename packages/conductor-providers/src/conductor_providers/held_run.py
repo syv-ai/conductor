@@ -39,6 +39,7 @@ from conductor_providers.state import (
     Stopped,
     listed_waiting_ids,
     outcome_of,
+    reason_in,
 )
 from conductor_providers.store import (
     ANY_WORKER,
@@ -112,9 +113,11 @@ class ResumeSettings:
             InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read.
         """
         run = Run.from_json(stored.run, self.graph(stored, metadata) if graph is None else graph)
-        # a cancel leaves the row's run as it stopped, and only the row's state says it was cancelled
-        cancelled = RunState.model_validate_json(stored.state).status == "cancelled"
-        return run.with_cancel() if cancelled else run
+        # a cancel leaves the row's run as it stopped, and only the row's state says that it was cancelled, and why
+        state = RunState.model_validate_json(stored.state)
+        if state.status != "cancelled":
+            return run
+        return run.with_cancel(reason=reason_in(state.cause))
 
     async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
         """``loaded``, on a thread."""

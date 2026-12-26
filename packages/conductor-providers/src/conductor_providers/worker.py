@@ -30,7 +30,7 @@ from conductor import (
     RunProgress,
     check_limits,
 )
-from pydantic import TypeAdapter
+from pydantic import MISSING, TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
@@ -455,7 +455,7 @@ class Worker(Generic[M, X]):
     async def resume(
         self,
         run_id: str,
-        max_items: int | None = None,
+        max_items: int | None | MISSING = MISSING,
         *,
         allows: Callable[[M], bool],
     ) -> RunView:
@@ -490,8 +490,9 @@ class Worker(Generic[M, X]):
 
         Args:
             run_id: The run's id.
-            max_items: A higher ceiling on the items of any one Series, for a run that stopped at its ceiling. The
-                run is stored with it as the run is claimed, so every later resume call has it. Only a run that
+            max_items: A new ceiling on the items of any one Series, for a run that stopped at its ceiling; ``None``
+                for no limit, as ``run.with_max_items`` takes it. Left out, the run keeps the one it has. The run is
+                stored with it as the run is claimed, so every later resume call has it. Only a run that
                 ended early takes one, and any other is refused.
             allows: The request's run filter.
 
@@ -508,11 +509,11 @@ class Worker(Generic[M, X]):
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
             if state.status not in RUN_ENDED_EARLY:
-                if max_items is not None:
+                if max_items is not MISSING:
                     raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
                 return await self._taken(row) if state.is_running else row
             changed = None
-            if max_items is not None:
+            if max_items is not MISSING:
                 run = await self._settings.load(row, row.metadata)
                 changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
             if self._hold_runs:

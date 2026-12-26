@@ -51,6 +51,16 @@ if TYPE_CHECKING:
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
 
 
+def reason_in(cancelled: Problem | None) -> str | None:
+    """The reason a cancelled run's cause keeps in ``ctx.reason``; ``None`` when it has none.
+
+    Args:
+        cancelled: The run's ``cause``, a ``run_cancelled``.
+    """
+    reason = None if cancelled is None else cancelled.ctx.get("reason")
+    return None if reason is None else str(reason)
+
+
 class RunOutcome(BaseModel):
     """What waits in a run and what it gave, read without loading the run: a row's ``outcome``, as JSON.
 
@@ -257,12 +267,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.reason_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons as ``run.with_decline`` keeps them. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, each as ``Run.reason_as_json`` returns it.
+            declines: Reasons by waiting id, each as text, or ``None``.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),
@@ -283,7 +293,7 @@ class RunState(BaseModel):
         """This state with a cancel asked, for ``reason``.
 
         Args:
-            reason: Why the cancel is asked, as ``Run.reason_as_json`` returns it; ``None`` for none.
+            reason: Why the cancel is asked, as text; ``None`` for none.
         """
         return self.model_copy(
             update={"cancel_asked": True, "cancel_reason": self._first_reason(reason)}

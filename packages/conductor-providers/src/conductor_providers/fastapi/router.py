@@ -250,8 +250,8 @@ def run_router(
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         body: Resume = Resume(),
     ) -> RunView:
-        """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
-        the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet, and
+        """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` gives a
+        run that stopped at its item limit a new one, ``null`` for none. A running run is left as it is, but one no worker holds yet, and
         that isn't held for the host to admit, is started. A run that waits, or that is ``complete``, ``cancelled``
         or ``declined``, which ended it for good, is answered as it is. Only a run that ended early takes a
         ``max_items``, and any other refuses it."""
@@ -268,7 +268,7 @@ def run_router(
         got before isn't made again, unless ``forget`` names its node."""
         return await worker.again(run_id, body.inputs, requester, forget=body.forget, allows=allows)
 
-    @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/cancel", status_code=202, responses=_refusals(no_such_run))
     async def cancel_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
