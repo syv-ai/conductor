@@ -1,7 +1,7 @@
 """Problems: how conductor tells a person that something is wrong.
 
 Whatever goes wrong, conductor reports it the same way, as a ``Problem``. A problem has a code such as
-``unknown_input``, a place, a message for a person, and the values the message was made from. So a host handles one
+``unknown_input``, a place, a message for whoever builds the graph, and the values the message was made from. So a host handles one
 model, whether the fault is in a graph, in a call or in a run.
 
 Each kind of problem is a small function that writes its message, and calling it makes the problem. The kinds live
@@ -24,7 +24,7 @@ with an example of each, is on the problems page: ``python -m conductor.about pr
 from . import call_problems, compile_problems, declaration_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
-from .error_codes import OWN_ERRORS
+from .error_codes import OWN_ERRORS, error_keys, known_error_codes
 from .errors import (
     LOGGER,
     OWN_MESSAGE,
@@ -78,6 +78,8 @@ __all__ = [
     "cell_of_another_type",
     "cell_type_not_kept",
     "conductor_error",
+    "error_keys",
+    "known_error_codes",
     "in_conductors_words",
     "is_conductor_error",
     "no_json_form",

@@ -1464,8 +1464,8 @@ print(sorted(PROBLEMS.codes - {"missing_input", "invalid_input"})[:2])  # ['answ
 ```
 
 - A code the host leaves out keeps conductor's sentence, so a host words only what its people meet. `PROBLEMS.codes - sentences.keys()` is what it left out.
-- `{reason}` is the first error of `ctx.errors`, as in `msg`, in the host's words for that error's `type`. An error it leaves out keeps its own text. The words stand in conductor's sentences too, for a code the host left out. They are part of a sentence, so they need no final full stop.
-- An error's code is one of pydantic's, one of conductor's in the table below, or one a type of the host's own raises, as `pydantic_core.PydanticCustomError("not_an_iban", ...)` does. The error of a type's own check has no `ctx`, which may quote the value, so its words have no field. The words for `value_error` also stand for each such error with no words of its own.
+- `{reason}` is the first error of `ctx.errors`, in the host's words for that error's `type`. `msg` says the first error too, but for three kinds only a developer meets: `invalid_ask` and `compute_hook_returned_invalid` also say what the error is in, and `invalid_declaration_argument` has every error, so the host's words for them say less. An error it leaves out keeps its own text. The words stand in conductor's sentences too, for a code the host left out. They are part of a sentence, so they need no final full stop.
+- An error's code is one of pydantic's, one of conductor's, both listed below, or one a type of the host's own raises, as `pydantic_core.PydanticCustomError("not_an_iban", ...)` does. The error of a type's own check has no `ctx`, which may quote the value, so its words have no field. The words for `value_error` also stand for each such error with no words of its own.
 - An error in a table's column has the `column` in its `ctx`, whatever its code and however the table was given. The words for it come after that name, `'age': mindst 18, tak`, so a person sees which column. Words that have `{column}` themselves, as those of any error may, or a sentence that has it, are written as they are. An error that is in no column has `–` for it.
 - An empty list, and a key that may be left out and is, are `–` in a host's sentence. A list's items are joined by `, `. Any other value is the one in `ctx`, so `{input}` is the input's name, not the title `with_titles` gave it.
 - The host's mistakes raise one `TypeError` that lists them all: a problem's code no kind of the catalogue has, a `{key}` that isn't in the `ctx` of the problem or of every error of the code, a sentence that isn't text, such as a `null` from a translation file, and a brace that is no such field. A code in `errors` that neither pydantic nor conductor has is taken for one of the host's own. Its words can have no `{key}` but `{column}`, so a misspelt code is found where its words have one, and not where they have none.
@@ -1473,9 +1473,13 @@ print(sorted(PROBLEMS.codes - {"missing_input", "invalid_input"})[:2])  # ['answ
 - `ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, conductor_providers.SERVING_PROBLEMS)` is one catalogue of the kinds of them all. A host's own catalogue goes in too. Sentences given before come along. Two catalogues with different words for one error raise a `TypeError`.
 - Each kind's own `sentence` stays conductor's, and so does every `msg`: a problem is worded where it is shown.
 
-The codes of the errors conductor raises itself, with the keys a host's words may use:
+The errors conductor raises itself, with the keys a host's words may use, beside `{column}`:
 
-<!-- error codes -->
+<!-- error codes: conductor -->
+
+Pydantic's, which a wrong value has most often. Its [list of errors](https://pydantic.dev/docs/validation/latest/errors/validation_errors/) says when each comes:
+
+<!-- error codes: pydantic -->
 
 **How a kind of problem is declared.** A kind of problem is declared once, by a function of a `ProblemCatalogue`. `PROBLEMS` is the catalogue of conductor's core. Each kind has:
 
@@ -1518,7 +1522,7 @@ print(run_gone_archived("r1").type)  # run_gone_archived
 - a list is its items joined by `, `, or `none` when it is empty: `several_edges_into_one_input`'s `{sources}` is `a.result, b.result` for `["a.result", "b.result"]`;
 - a text whose field has a full stop or a comma right after it drops the full stops it ends with, so they don't double: `invalid_input`'s `{reason}.` is `too small.` for `"too small."`.
 
-A key that may be left out has no field. `words` fills a host's sentence so too, with `–` for `none`. A host that fills sentences outside Python, such as in a browser, does it by this rule. It sends the problem, and shows `msg` for the ones `words` would.
+A key that may be left out has no field. `words` fills a host's sentence so too, with `–` for `none`. A host that fills sentences outside Python, such as in a browser, does it by this rule. Which problems to show as `msg` is found in Python alone: a browser writes a whole float without its `.0`, so its fill of conductor's `sentence` isn't the `msg`. So call `words` on the server, or compare there and send which it is.
 
 **A problem says which name is wrong, never every name that is right.** The host has those, and most messages say where:
 

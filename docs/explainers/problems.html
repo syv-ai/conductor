@@ -924,14 +924,15 @@ print(danish.words(problem))</pre>
     <figcaption>A kind is one function with one code. The declaration and <code>check_registry</code> catalogues stay apart from <code>PROBLEMS</code>, since neither is a problem of a graph, a call or a run.</figcaption>
   </figure>
   <div class="stack">
-    <h3>A test keeps a host's translations complete <span class="lvl pub">Public</span></h3>
-    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a> or the ready-made nodes' <code>not_json</code>, each declared on the companion's own catalogue: <code>SERVING_PROBLEMS</code>, <code>conductor_nodes.PROBLEMS</code>. <a href="overview.html#choices">The reference</a> suggests a test that keeps a host's translations complete when conductor adds a code. It asks for a translation of every code in <code>PROBLEMS</code>, and lets a host also translate the declaration and <code>check_registry</code> codes.</p>
+    <h3>A test finds what a host hasn't worded <span class="lvl pub">Public</span></h3>
+    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a> or the ready-made nodes' <code>not_json</code>, each declared on the companion's own catalogue: <code>SERVING_PROBLEMS</code>, <code>conductor_nodes.PROBLEMS</code>. A host joins those it uses into one catalogue, and gives its sentences to that. The codes it hasn't worded are the difference of two sets, so a test names them when conductor adds one.</p>
   </div>
   <div class="stack">
-    <pre data-lang="py">def test_translations_match_the_codes(translations: dict[str, str], own_codes: set[str]) -> None:
-    assert PROBLEMS.codes &lt;= translations.keys()  # every code conductor writes is translated
-    known = PROBLEMS.codes | DECLARATION_PROBLEMS.codes | REGISTRY_CHECK_PROBLEMS.codes
-    assert translations.keys() - own_codes &lt;= known  # every other translation names a real code</pre>
+    <pre data-lang="py">DANISH = {"cycle": "Trinnene går i ring."}
+LEFT_IN_ENGLISH = PROBLEMS.codes - {"cycle"}  # yours: a list of codes
+
+def test_every_problem_has_danish_words() -> None:
+    assert PROBLEMS.codes - DANISH.keys() == LEFT_IN_ENGLISH</pre>
     <pre data-lang="py">print("unreadable" in PROBLEMS.codes, "type_mismatch" in PROBLEMS.codes)</pre>
     <pre class="out">False True</pre>
   </div>
