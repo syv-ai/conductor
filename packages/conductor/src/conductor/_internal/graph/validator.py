@@ -150,13 +150,13 @@ def _event_schema(named: str, *classes: type) -> core_schema.CoreSchema:
     )
 
 
-#: What each limit must be, in words, for the problem that refuses it.
-_MUST_BE = {
-    "max_items": "a whole number of 1 or more",
-    "timeout": "a finite number of seconds above 0",
-    "checkpoint_every": "a finite number of seconds, 0 or more",
-    "cancel": "an asyncio.Event or a threading.Event",
-    "hand_back": "an asyncio.Event or a threading.Event",
+#: What each limit takes, written as code, for the problem that refuses it. A host shows it as it is in any language.
+_EXPECTED = {
+    "max_items": "int >= 1",
+    "timeout": "0 < float < inf",
+    "checkpoint_every": "0 <= float < inf",
+    "cancel": "asyncio.Event | threading.Event",
+    "hand_back": "asyncio.Event | threading.Event",
 }
 
 #: Checks the limits a caller gives a run. A limit left out is ``None``, which isn't checked.
@@ -250,7 +250,7 @@ def check_limits(
 def _refusal(limit: str, error: ValidationError) -> Problem:
     """The ``invalid_limit`` problem for one limit that ``error`` refused."""
     errors = UNTYPED.refusal(error, (limit,))["errors"]
-    return call_problems.invalid_limit(limit, must_be=_MUST_BE[limit], errors=errors)
+    return call_problems.invalid_limit(limit, expected=_EXPECTED[limit], errors=errors)
 
 
 class ConstantValidator(Validator[JsonValue, Any]):

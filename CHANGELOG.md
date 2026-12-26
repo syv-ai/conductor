@@ -72,6 +72,15 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `invalid_edge_value`, with `no_such_field` in `ctx.errors` | `invalid_edge_value_no_such_field` | `input` and `field` only: no `reason`, no `errors` |
   | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
   | `invalid_edge_value`, of a value the input's type refuses | `invalid_edge_value` | it never has `field` |
+  | `run_unwritable`, of a graph input or an output | `run_unwritable`, reworded | no `reason`, which was the same text for every one |
+  | `run_unwritable`, with `ctx.where` `the run`: a `NodeError` or an `Ask` has a text JSON can't write | `run_unwritable_message`, at `("saved_run",)` | empty |
+  | `invalid_limit` | `invalid_limit`, reworded | `expected` in place of `must_be`, written as code: `int >= 1` for `max_items`, `0 < float < inf` for `timeout`, `0 <= float < inf` for `checkpoint_every`, and `asyncio.Event \| threading.Event` for `cancel` and `hand_back` |
+  | `invalid_record`, `invalid_record_from_make_graph` and `invalid_record_from_upgrade`, of the record as a whole | the same | `where` is `record`, where it was `the record` |
+  | `saved_run_unreadable`, of the saved run as a whole | the same | `where` is `saved_run`, where it was `the run` |
+  | `choices_invalid`, with `not_a_choice` first in `ctx.errors`: a check on the hint changes the choices | `choices_invalid_changed_by_a_check` | no `instead` |
+  | `choices_invalid`, with any other fault first | `choices_invalid`, reworded | no `instead` |
+  | `named_value_invalid`, of a member of an enum that couldn't be a type itself | `named_value_invalid_enum`, or `named_value_invalid_alike` when two of its members have one JSON | the enum's: `enum` and `member`, or `values` |
+  | `named_value_invalid`, of any other value | `named_value_invalid` | `type`, the name of the type to take, in place of `instead` |
 
   A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
 - **`unknown_input` no longer lists the node's inputs (breaking).** The list came once per wrong name, so a graph's problems grew by names times inputs: 1,000 wrong names on a node of 1,000 inputs were 15 MB of JSON. `graph.describe()` has the inputs of a node with a wrong name, as it does of any.

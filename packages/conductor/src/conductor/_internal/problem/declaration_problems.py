@@ -169,32 +169,58 @@ def param_limit_value_invalid(*, limits: str, type: str, reason: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def choices_invalid(*, type: str, reason: str, errors: list[dict[str, Any]], instead: str) -> str:
+def choices_invalid(*, type: str, reason: str, errors: list[dict[str, Any]]) -> str:
     """A ``Param``'s choices can't be used: a choice isn't a value of the input's type, can't be written as JSON or is
     given twice, or there are none.
 
     An editor gets the choices as JSON to show them, and a saved graph stores them as JSON, so each choice is read from
-    its JSON form, as an answer is, and a number in one must be finite. Each is read by every check on the same hint,
-    wherever the ``Param`` sits: on the port, a list's item, a dict's value or a field of a host's own model. A check
-    that changes a value, like an ``AfterValidator`` that adds ``"!"``, moves a choice off itself, so every value
-    would fail on its call (``not_a_choice``).
+    its JSON form, as an answer is, and a number in one must be finite. Choices that a check on the same hint changes
+    are ``choices_invalid_changed_by_a_check``.
 
     ``ctx.errors`` has the fault of each choice that doesn't read, at the choice's index: the type's own code, such as
-    ``int_type``, ``finite_number`` or ``not_a_choice``, or ``no_json_form``. Only when every choice reads are repeats
-    looked for, so ``choice_twice`` comes alone, as does pydantic's ``too_short`` for no choices, each with ``loc``
-    ``[]``.
+    ``int_type`` or ``finite_number``, or ``no_json_form``. Only when every choice reads are repeats looked for, so
+    ``choice_twice`` comes alone, as does pydantic's ``too_short`` for no choices, each with ``loc`` ``[]``.
 
-    To fix it, give each choice once, as a value of the type that can be written as JSON. Where a check changes a
-    value (``not_a_choice``), give choices that every check on the hint keeps as they are, or make the change in the
-    node. ``ctx.instead`` is the one that fits.
+    To fix it, give at least one choice, and each once, as a value of the type that can be written as JSON.
+
+    Args:
+        type: The type the ``Param`` is on, as pydantic hands it over: the hint under its metadata, like ``int`` for
+            ``Annotated[int, Param(choices=[1, 2])]``, wherever that hint sits.
+        reason: The first fault.
+        errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+
+    Example:
+        def pick_size(size: Annotated[int, Param(choices=["small", "large"])]) -> int:
+            return size
+
+
+        declaration_refused(lambda: node("pick-size", title="Pick size", description="Hands back the chosen size.")(pick_size))
+    """
+    return (
+        f"the choices in {type} can't be used: {reason.rstrip('.')}. "
+        f"Give at least one choice, and each once, as a value of {type} that can be written as JSON."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def choices_invalid_changed_by_a_check(
+    *, type: str, reason: str, errors: list[dict[str, Any]]
+) -> str:
+    """A check on the same hint as a ``Param``'s choices changes them, so no value could ever be one of them.
+
+    Each choice is read by every check on its hint, wherever the ``Param`` sits: on the port, a list's item, a dict's
+    value or a field of a host's own model. A check that changes a value, like an ``AfterValidator`` that adds
+    ``"!"``, moves a choice off itself. Every value would then fail on its call.
+
+    ``ctx.errors`` has ``not_a_choice`` at the index of each choice a check changes.
+
+    To fix it, give choices that every check on the hint keeps as they are, or make the change in the node.
 
     Args:
         type: The type the ``Param`` is on, as pydantic hands it over: the hint under its metadata, like ``str`` for
             ``Annotated[str, AfterValidator(f), Param(choices=["a"])]``, wherever that hint sits.
         reason: The first fault.
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
-        instead: The fix, as a sentence: for ``not_a_choice``, to give choices every check keeps; for any other
-            fault, to give each choice once, as a value of the type that can be written as JSON.
 
     Example:
         from pydantic import AfterValidator
@@ -210,7 +236,10 @@ def choices_invalid(*, type: str, reason: str, errors: list[dict[str, Any]], ins
 
         declaration_refused(lambda: node("pick-moods", title="Pick moods", description="Counts the moods picked.")(pick_moods))
     """
-    return f"the choices in {type} can't be used: {reason.rstrip('.')}. {instead}"
+    return (
+        f"the choices in {type} can't be used: {reason.rstrip('.')}. "
+        "Give choices that every check on the value keeps as they are, or change the value in the node instead."
+    )
 
 
 @DECLARATION_PROBLEMS.problem
@@ -275,7 +304,7 @@ def choices_on_a_literal_beside_another_type() -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def named_value_invalid(*, value: str, instead: str) -> str:
+def named_value_invalid(*, value: str, type: str) -> str:
     """A ``Literal``'s value doesn't read back from its own JSON as itself.
 
     A type's named values, a ``Literal``'s values and an enum's members, are its choices, and a saved run, a person's
@@ -285,12 +314,15 @@ def named_value_invalid(*, value: str, instead: str) -> str:
     a tuple, a date and ``nan`` don't. This holds at any depth: on the port, a list's or a ``Series``'s item, a
     ``TypedDict``'s field and a table's column.
 
-    To fix it, take the value's type, or the enum itself, as the type, with ``Param(choices=[...])`` for some of its
-    values.
+    A member of an enum that couldn't be a type itself is refused as the enum is: ``named_value_invalid_enum`` or
+    ``named_value_invalid_alike``.
+
+    To fix it, take the value's type, for a member the enum itself, as the type, with ``Param(choices=[...])`` for some
+    of its values.
 
     Args:
         value: The value, as Python writes it.
-        instead: What to write instead.
+        type: The name of the value's type, to take in place of the ``Literal``: ``bytes``, or the enum's.
 
     Example:
         import enum
@@ -311,7 +343,7 @@ def named_value_invalid(*, value: str, instead: str) -> str:
     """
     return (
         f"the Literal's value {value} doesn't read back from its own JSON as itself, so a run of it couldn't be saved,"
-        f" described or asked. {instead}"
+        f" described or asked. Take {type} as the type, with Param(choices=[...]) for some of its values."
     )
 
 

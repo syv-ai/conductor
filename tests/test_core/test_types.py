@@ -436,7 +436,7 @@ def test_choices_a_converting_check_moves_off_are_refused_when_the_node_is_decla
     are read as one type wherever the Series is, so they are refused in a list of Series as on a Series port."""
     with pytest.raises(NodeDeclarationError) as raised:
         node("count", title="Count", description="For a test.")(_returning_its_input(hint))
-    assert raised.value.problems[0].type == "choices_invalid"
+    assert raised.value.problems[0].type == "choices_invalid_changed_by_a_check"
 
 
 def test_a_pydantic_field_that_tells_a_union_apart_is_refused_showing_the_discriminator_to_write() -> (
@@ -876,7 +876,7 @@ def test_a_models_class_variables_are_not_its_fields() -> None:
     assert compiled("city").run().outputs == {"result": "AARHUS"}
     for wrong in ("town", "type_id"):
         (problem,) = compiled(wrong).problems
-        assert (problem.type, problem.ctx["outputs"]) == ("unknown_output", ["a.result.city"])
+        assert (problem.type, problem.ctx["fields"]) == ("unknown_output_field", ["city"])
 
 
 def test_a_host_type_names_the_other_classes_it_takes() -> None:
@@ -1186,7 +1186,7 @@ def test_an_edge_reads_a_field_of_a_generic_typed_dict_by_its_filled_in_type() -
     unknown = Graph.compile(
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
-    assert [problem.type for problem in unknown.problems] == ["unknown_output"]
+    assert [problem.type for problem in unknown.problems] == ["unknown_output_field"]
 
 
 def test_a_generic_typed_dict_left_unfilled_reads_its_open_field_as_any() -> None:
@@ -1381,7 +1381,7 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
     unknown = Graph.compile(
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
-    assert unknown.problems[0].ctx["outputs"] == ["make.result.value"]
+    assert unknown.problems[0].ctx["fields"] == ["value"]
 
 
 @pytest.mark.parametrize(

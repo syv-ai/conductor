@@ -475,7 +475,7 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
 
 
 @CALL_PROBLEMS.problem
-def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) -> str:
+def invalid_limit(limit: str, /, *, expected: str, errors: list[dict[str, Any]]) -> str:
     """A call gives a limit or a stop event a value it doesn't take.
 
     ``max_items`` is a whole number of at least 1. ``timeout`` is a finite number of seconds above 0, and
@@ -484,12 +484,13 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
     ``ctx.errors`` has pydantic's error, such as ``greater_than_equal`` for ``max_items=0``, ``finite_number`` for
     ``timeout=float("inf")`` or ``is_instance_of`` for ``cancel=True``, without the value.
 
-    To fix it, give a value of the kind the message names. Or leave it out: no limit on items or time, no
-    checkpoints, or no event.
+    To fix it, give a value ``ctx.expected`` allows. Or leave it out: no limit on items or time, no checkpoints, or no
+    event.
 
     Args:
         limit: ``max_items``, ``timeout``, ``checkpoint_every``, ``cancel`` or ``hand_back``.
-        must_be: What the limit takes, in words, such as ``a whole number of 1 or more``.
+        expected: What the limit takes, written as code, so it reads the same in every language: ``int >= 1``,
+            ``0 < float < inf`` or ``0 <= float < inf`` for seconds, or ``asyncio.Event | threading.Event``.
         errors: What pydantic refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             value.
 
@@ -497,7 +498,7 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, max_items=0))
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, timeout=0))
     """
-    return f"{limit} must be {must_be}. Leave it out if the run needs none."
+    return f"{limit} takes {expected}. Give it such a value, or leave it out if the run needs none."
 
 
 @CALL_PROBLEMS.problem
@@ -517,7 +518,7 @@ def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[s
 
     Args:
         loc: ``"record"`` and the steps to the fault inside the graph record.
-        where: The same steps as one text, joined by dots. ``the record`` means the graph record as a whole.
+        where: The same steps as one text, joined by dots, or ``record`` for the graph record as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
@@ -1091,7 +1092,7 @@ def saved_run_unreadable(
 
     Args:
         loc: ``"saved_run"`` and the steps to the fault inside the saved run.
-        where: The same steps as one text, joined by dots. ``the run`` means the saved run as a whole.
+        where: The same steps as one text, joined by dots, or ``saved_run`` for the saved run as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
@@ -1107,25 +1108,28 @@ def saved_run_unreadable(
 
 
 @CALL_PROBLEMS.problem
-def run_unwritable(*loc: str | int, where: str, reason: str) -> str:
+def run_unwritable(*loc: str | int, where: str) -> str:
     """A run has a value that can't be written as JSON.
 
     ``ctx.where`` names the output. In the example, ``cut_emoji`` returns a text with half of an emoji's pair, a lone
-    surrogate, which JSON can't write. A value may also hold an object pydantic can't write, or ``SKIPPED`` inside
-    it, such as an item of a list typed ``Any``. A node's return isn't searched for ``SKIPPED``, so such a run
-    finishes in memory and is refused here, when it is saved. Until then, a node typed ``Any`` that passes on that
-    ``SKIPPED``, whole or as an item of a ``Series``, skips what it feeds, and the run reads ``complete`` with its
-    results shown. A host that reads the results without saving never sees the fault; the providers' worker saves at
-    every checkpoint, so it fails the run there.
+    surrogate, which JSON can't write. A value may also hold an object pydantic can't write, lists inside one another
+    hundreds deep, or ``SKIPPED``, such as an item of a list typed ``Any``. Conductor doesn't say which: the value isn't
+    searched, and what pydantic says of it may quote it.
 
-    To fix it, give the output a type that pydantic can write as JSON, and return ``SKIPPED`` only as a branch's
-    whole value or an item of a ``Series``.
+    A node's return isn't searched for ``SKIPPED`` either, so such a run finishes in memory and is refused here, when it
+    is saved. Until then, a node typed ``Any`` that passes on that ``SKIPPED``, whole or as an item of a ``Series``,
+    skips what it feeds, and the run reads ``complete`` with its results shown. A host that reads the results without
+    saving never sees the fault; the providers' worker saves at every checkpoint, so it fails the run there.
+
+    When every input and output can be written, the fault is in a node's own words: ``run_unwritable_message``.
+
+    To fix it, make the node return a value JSON can write. Return ``SKIPPED`` only as a branch's whole value or an
+    item of a ``Series``.
 
     Args:
         loc: ``"saved_run"`` and the steps to the value, ``"outputs"`` and the graph output's name, or
             ``"results"``, the node's id and the output's name.
         where: The same steps as one text.
-        reason: Why the value can't be written.
 
     Example:
         @registry.node("cut-emoji", title="Cut emoji", description="Ends a text with half of an emoji's pair.")
@@ -1137,7 +1141,36 @@ def run_unwritable(*loc: str | int, where: str, reason: str) -> str:
         refused(lambda: unwritable.to_json())
     """
     return (
-        f"The run can't be written as JSON at '{where}': {reason.rstrip('.')}, such as an object pydantic can't write "
-        "or SKIPPED inside a value. Give that output a type pydantic can write as JSON, and keep SKIPPED out of its "
-        "value."
+        f"The run can't be written as JSON: the value at '{where}' has no JSON form. JSON can't write half of an "
+        "emoji's pair in a text, an object pydantic can't write, lists hundreds deep, or SKIPPED inside a value. "
+        "Make the node return a value without them."
+    )
+
+
+@CALL_PROBLEMS.problem
+def run_unwritable_message(*loc: str | int) -> str:
+    """A run's inputs and outputs can all be written as JSON, but what a node said in a ``NodeError`` or an ``Ask``
+    can't.
+
+    A saved run keeps the message and the ``ctx`` of the ``NodeError`` that ended it, and the prompt and the choices of
+    each ``Ask``. A text with half of an emoji's pair, a lone surrogate, has no JSON form. A node often makes one by
+    cutting a text at a number of UTF-16 units.
+
+    To fix it, fix the text the node gives its ``NodeError`` or ``Ask``.
+
+    Args:
+        loc: ``"saved_run"``.
+
+    Example:
+        @registry.node("half-said", title="Half said", description="Fails, with half of an emoji's pair in its message.")
+        def half_said(text: str) -> str:
+            raise NodeError(f"Can't read {text}\\ud83d")
+
+
+        half = Graph.compile(make_graph(half_said), registry).run({"text": "a"})
+        refused(lambda: half.to_json())
+    """
+    return (
+        "The run can't be written as JSON, though each of its inputs and outputs can. A NodeError or an Ask in it has "
+        "a text JSON can't write, such as half of an emoji's pair. Fix the text the node gives it."
     )

@@ -247,7 +247,8 @@ def declared_choices(
 
     Raises:
         NodeDeclarationError: ``choices_invalid``, with the fault of each choice that doesn't read in
-            ``ctx.errors``, or the fault of the whole list once every choice reads.
+            ``ctx.errors``, or the fault of the whole list once every choice reads. A choice that a check on the hint
+            changes is ``choices_invalid_changed_by_a_check``.
     """
 
     # Type is built on choices, so the reader is imported here
@@ -265,16 +266,12 @@ def declared_choices(
             for raw, free in zip(refused.errors(), value_free_errors(refused), strict=True)
         ]
     # a check on the hint that changes a value moves a choice off itself, so the fix is the check, not the choice
-    instead = (
-        "Give choices that every check on the value keeps as they are, or change the value in the node instead."
+    kind = (
+        declaration_problems.choices_invalid_changed_by_a_check
         if errors[0]["type"] == "not_a_choice"
-        else f"Give each choice once, as a value of {where} that can be written as JSON."
+        else declaration_problems.choices_invalid
     )
-    raise NodeDeclarationError(
-        declaration_problems.choices_invalid(
-            type=where, reason=errors[0]["msg"], errors=errors, instead=instead
-        )
-    ) from None
+    raise NodeDeclarationError(kind(type=where, reason=errors[0]["msg"], errors=errors)) from None
 
 
 def choice_texts(choices: Iterable[Choice]) -> frozenset[str]:

@@ -477,7 +477,7 @@ async def test_a_resume_refuses_an_item_limit_that_isnt_a_whole_number_of_one_or
                 ["max_items"],
                 {
                     "limit": "max_items",
-                    "must_be": "a whole number of 1 or more",
+                    "expected": "int >= 1",
                     "errors": [
                         {
                             "type": "greater_than_equal",

@@ -3377,9 +3377,9 @@ def test_a_cancel_or_hand_back_that_is_not_an_event_is_refused_at_the_call(event
     for limit, call in calls:
         with pytest.raises(InvalidCallError) as refused:
             call()
-        assert [(p.type, p.loc, p.ctx["limit"]) for p in refused.value.problems] == [
-            ("invalid_limit", (limit,), limit)
-        ]
+        assert [
+            (p.type, p.loc, p.ctx["limit"], p.ctx["expected"]) for p in refused.value.problems
+        ] == [("invalid_limit", (limit,), limit, "asyncio.Event | threading.Event")]
         assert "value" not in refused.value.problems[0].ctx
 
 
@@ -3392,7 +3392,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "timeout",
-                "must_be": "a finite number of seconds above 0",
+                "expected": "0 < float < inf",
                 "errors": [
                     {
                         "type": "greater_than",
@@ -3407,7 +3407,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "checkpoint_every",
-                "must_be": "a finite number of seconds, 0 or more",
+                "expected": "0 <= float < inf",
                 "errors": [
                     {
                         "type": "bool_is_not_a_number",
