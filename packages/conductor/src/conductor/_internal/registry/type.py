@@ -34,10 +34,11 @@ import copy
 from collections import ChainMap
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from types import MappingProxyType
-from typing import Any, Concatenate, overload
+from typing import Any, Concatenate, Generic, overload
 
 from pydantic import JsonValue
 
+from conductor._internal.context import C
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
     DeclarationValidator,
@@ -75,7 +76,7 @@ def _takes_the_arguments_of[**P, R](
     return typed
 
 
-class NodeRegistry[C]:
+class NodeRegistry(Generic[C]):
     """The nodes a host offers, by id, and the types they use.
 
     Look a node up with ``"upper" in registry`` or ``registry["upper"]``. Looping over a registry gives the nodes in

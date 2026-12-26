@@ -29,13 +29,13 @@ import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Generic, Protocol
 
 from pydantic import MISSING, JsonValue
 
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
-from conductor._internal.context import ContextValidator
+from conductor._internal.context import C, ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
@@ -87,7 +87,7 @@ class Definitions[C](Protocol):
 
 
 @dataclass(frozen=True, eq=False)
-class Graph[C]:
+class Graph(Generic[C]):
     """A graph record that has been checked against a registry's nodes and can start runs.
 
     Make one with ``Graph.compile(record, registry)``. Compiling never fails on a wrong graph. Whatever is wrong

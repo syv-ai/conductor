@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from functools import cache
 from threading import Event as ThreadEvent
 from types import MappingProxyType
-from typing import Any, assert_never, overload
+from typing import Any, Generic, assert_never, overload
 
 from conductor._internal.ask import AnswerValidator, ReasonValidator
 from conductor._internal.base import (
@@ -34,6 +34,7 @@ from conductor._internal.base import (
     NodePath,
     write_waiting_id,
 )
+from conductor._internal.context import C
 from conductor._internal.graph import Graph, LimitsValidator
 from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
@@ -87,7 +88,7 @@ class NoneInputCall(ConductorModel):
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class Run[C]:
+class Run(Generic[C]):
     """One run of a graph: its inputs and the outcome of every call so far.
 
     A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_cancel``,
