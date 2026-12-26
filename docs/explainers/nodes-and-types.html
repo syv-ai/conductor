@@ -1074,7 +1074,7 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">The engine reads a node's <code>Policy</code> when it calls the node, as <a href="running-and-streaming.html">Running and streaming</a> shows. A <a href="subgraphs.html#open">subgraph</a> has none, since its inner nodes run by their own.</p>
       <p class="muted">Each field and its default:</p>
       <pre data-lang="py">print(Policy())</pre>
-<pre class="out">Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), reuse_when_inputs_match=True, costs_nothing=False)</pre>
+<pre class="out">Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), on_failure='fail', reuse_when_inputs_match=True, costs_nothing=False)</pre>
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>

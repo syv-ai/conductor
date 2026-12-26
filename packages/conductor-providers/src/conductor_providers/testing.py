@@ -110,7 +110,7 @@ def _node_complete(node: str) -> str:
 
 
 #: What the row of a check's run takes once a cancel ends it at once, as ``HostWrites.cancel`` writes one no worker holds.
-_CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None)
+_CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None, "{}")
 
 #: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
 _CANCELLED_END = RunEnd(

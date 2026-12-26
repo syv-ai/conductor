@@ -1137,28 +1137,26 @@ def run_unwritable(*loc: str | int, where: str) -> str:
 
 @CALL_PROBLEMS.problem
 def run_unwritable_message(*loc: str | int) -> str:
-    """A run's inputs and outputs can all be written as JSON, but what a node said in a ``NodeError`` or an ``Ask``
-    can't.
+    """A run's inputs and outputs can all be written as JSON, but what a node said in an ``Ask`` can't.
 
-    A saved run keeps the message and the ``ctx`` of the ``NodeError`` that ended it, and the prompt and the choices of
-    each ``Ask``. A text with half of an emoji's pair, a lone surrogate, has no JSON form. A node often makes one by
+    A saved run keeps the prompt and the choices of each ``Ask``. A text with half of an emoji's pair, a lone surrogate, has no JSON form. A node often makes one by
     cutting a text at a number of UTF-16 units.
 
-    To fix it, fix the text the node gives its ``NodeError`` or ``Ask``.
+    To fix it, fix the text the node gives its ``Ask``.
 
     Args:
         loc: ``"saved_run"``.
 
     Example:
-        @registry.node("half-said", title="Half said", description="Fails, with half of an emoji's pair in its message.")
-        def half_said(text: str) -> str:
-            raise NodeError(f"Can't read {text}\\ud83d")
+        @registry.node("half-asked", title="Half asked", description="Asks, with half of an emoji's pair in its prompt.", asks=True)
+        def half_asked(text: str) -> bool:
+            raise Ask(f"Keep {text}\\ud83d?")
 
 
-        half = Graph.compile(make_graph(half_said), registry).run({"text": "a"})
+        half = Graph.compile(make_graph(half_asked), registry).run({"text": "a"})
         refused(lambda: half.to_json())
     """
     return (
-        "The run can't be written as JSON, though each of its inputs and outputs can. A NodeError or an Ask in it has "
-        "a text JSON can't write, such as half of an emoji's pair. Fix the text the node gives it."
+        "The run can't be written as JSON, though each of its inputs and outputs can. An Ask in it has a text JSON "
+        "can't write, such as half of an emoji's pair. Fix the text the node gives it."
     )
