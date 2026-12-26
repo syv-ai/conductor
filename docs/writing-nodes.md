@@ -819,7 +819,7 @@ def look_up(word: str) -> str:
 
 Without a `concurrency`, a run takes no notice of the others: a server with ten runs open may call the node ten times at once. To hold it to one, write `Policy(concurrency=1)`.
 
-It counts one node. A quota that several nodes share is yours to keep, such as with a `threading.Semaphore` that each of them enters around its call. An attempt that waits for it is on its `attempt_timeout`.
+It counts one node. A quota that several nodes share is yours to keep, such as with a `threading.Semaphore` that each of them enters around its call. The time a call waits for the semaphore counts towards its `attempt_timeout`.
 
 An attempt given up at its `attempt_timeout` counts until its function returns. Don't set `concurrency` on a node whose function runs a graph that uses the same node again, since the inner run would wait for ever.
 
@@ -831,9 +831,9 @@ A node that pays an invoice, or sends a letter, may be called again after it has
 |---|---|
 | The call raises an `ExternalError`, and the node has `retries` | The same call. The bank may have paid, and only its answer got lost. |
 | The call runs past its `attempt_timeout`, and the node has `retries` | The same call, perhaps while the first one still runs. |
-| The run failed, and you `resume` it | The call that failed. One that ran past its `attempt_timeout` may still be running. |
-| The process dies, and the run goes on from its last save, as when another [worker](many-workers.md#a-kill) takes it over | The calls going on when it died, and those that finished after the save. |
-| You start a run from an earlier one, with `run.again` or `previous=` | A call whose arguments or code changed, one that failed, and those of a node you `forget`. |
+| The run failed or timed out, and you `resume` it | A call that failed, or was waiting to be retried. One that ran past its `attempt_timeout` may still be running. |
+| The run goes on from its last save, as when another [worker](many-workers.md#a-kill) takes it over: the process died, or it lives and couldn't reach its store until its lease ran out | The calls going on, and those that finished after the save. In a process that lives, the first ones may still be running. |
+| You start a run from an earlier one, with `run.again` or `previous=` | A call whose arguments or code changed, one that failed, one whose outcome the earlier run had [dropped](OVERVIEW.md#running-again), and every call of a node you `forget` or with `reuse_when_inputs_match=False`. |
 | You start a run with no `previous=` | Every call. |
 
 A call that finished and was saved is never made again in its run. You can't close the gap before the save, so make a second call harmless. Most payment services take an idempotency key, and answer one they have seen with the payment they made:
@@ -1162,7 +1162,7 @@ print(asyncio.run(translate_document()))  # [PageRead(page=1, of=2), PageRead(pa
 
 **Don't call `graph.run()` or `run.resume()` on the loop's own thread.** They call the nodes on the thread you are on, so the node would wait for ever for a loop that waits for the node. `run.stream()` calls them on threads of its own. For `resume`, write `await asyncio.to_thread(run.resume, context=services)`.
 
-An `attempt_timeout` gives up on the call, not on the coroutine, which goes on. So give the client a timeout too, such as `asyncio.timeout(30)` inside the coroutine. In a [served run](serving-runs.md#what-a-node-gets), save the loop when your app starts, since the worker calls your `context` function on a thread.
+An `attempt_timeout` gives up on the call, not on the coroutine, which goes on. So give the client a timeout too, such as `asyncio.timeout(30)` inside the coroutine. In a served run, [save the loop when your app starts](serving-runs.md#the-event-loop).
 
 ## A second version
 

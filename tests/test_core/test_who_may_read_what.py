@@ -1,0 +1,200 @@
+"""What the page ``docs/OVERVIEW.md`` says about who may read a document: the check in the node, and the walk.
+
+The walk tells a person early which documents a graph sets. It can't find all that a run may open, so each case here
+is one it finds, or one the page names among what it misses, where a node still gets the document.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Any
+from uuid import UUID
+
+import pytest
+from conductor import Graph, GraphRecord, NodeRegistry, Series, Table, host_type, make_graph
+from pydantic import BaseModel, ConfigDict
+from pytest import MonkeyPatch
+
+from tests.test_core.doc_examples import pages
+
+ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+
+@host_type("page-model", title="Document")
+class Model(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    id: str
+
+
+@host_type("page-strict", title="Document")
+class Strict(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    id: UUID
+
+
+@host_type("page-text", title="Document")
+class Text(str):
+    pass
+
+
+@host_type("page-dataclass", title="Document")
+@dataclass(frozen=True)
+class Plain:
+    id: str
+
+
+@host_type("page-other", title="Other")
+class Other(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    id: str
+
+
+@host_type("page-accepting", title="Document", accepts=[Other])
+class Accepting(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+    id: str
+
+
+@host_type("page-renamed", title="Renamed")
+@dataclass(frozen=True)
+class Renamed:
+    key: str
+
+    @property
+    def id(self) -> str:
+        return self.key
+
+
+@host_type("page-reading", title="Document", accepts=[Renamed])
+class Reading(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+    id: str
+
+
+@pytest.fixture
+def page(tmp_path: Any, monkeypatch: MonkeyPatch) -> ModuleType:
+    monkeypatch.chdir(tmp_path)
+    page = ModuleType("overview")
+    monkeypatch.setitem(sys.modules, page.__name__, page)
+    exec(compile(pages()["doc_docs_OVERVIEW_md"], "overview", "exec"), page.__dict__)  # noqa: S102
+    return page
+
+
+def _registry(document: type) -> tuple[NodeRegistry[Any], list[object]]:
+    """A registry of nodes a document may come through, and what its node ``use`` was given."""
+    registry, given = NodeRegistry(), []
+
+    @registry.node("any", title="Any", description="For a test.")
+    def pass_on(value: Any) -> Any:
+        return value
+
+    @registry.node("rows", title="Rows", description="For a test.")
+    def rows(value: Table) -> Series[Any]:
+        return value.to_dicts()
+
+    @registry.node("make", title="Make", description="For a test.")
+    def make(value: str) -> Any:
+        return {"id": value.strip("<>")}
+
+    @registry.node("keys", title="Keys", description="For a test.")
+    def keys(value: dict[str, int]) -> Series[Any]:
+        return list(value)
+
+    def use(document: Any) -> str:
+        given.append(document)
+        return "used"
+
+    def give(value: Any) -> Any:
+        return value
+
+    use.__annotations__["document"] = document
+    registry.node("use", title="Use", description="For a test.")(use)
+    for id, other in (("other", Other), ("renamed", Renamed)):
+        give.__annotations__.update(value=other, **{"return": other})
+        registry.node(id, title="Give", description="For a test.")(give)
+    return registry, given
+
+
+def _through(registry: NodeRegistry[Any], node: str, value: object) -> GraphRecord:
+    return make_graph(
+        registry[node],
+        registry["use"],
+        constants={f"{node}.value": value},
+        edges=[(f"{node}.result", "use.document")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("document", "node", "value"),
+    [
+        (Model, "any", {"id": ID}),
+        (Strict, "any", {"id": ID}),
+        (Text, "any", ID),
+        (Plain, "any", {"id": ID}),
+        (Accepting, "other", {"id": ID}),
+    ],
+)
+def test_the_walk_finds_a_document_kept_as_plain_json_whatever_its_class(
+    document: type, node: str, value: object, page: ModuleType
+) -> None:
+    registry, given = _registry(document)
+    graph = Graph.compile(_through(registry, node, value), registry)
+    inside = registry.subgraph("inside", title="Inside", description="For a test.")(graph.record)
+    page.__dict__["Document"] = document
+
+    for compiled in (graph, Graph.compile(make_graph(inside), registry)):
+        given.clear()
+        assert compiled.run().status == "complete"
+        assert set(given) <= set(page.documents_found(compiled)) and given
+
+
+@pytest.mark.parametrize(
+    ("document", "node", "value"),
+    [
+        (Plain, "rows", [{"id": ID}]),
+        (Plain, "make", f"<{ID}>"),
+        (Text, "keys", {ID: 1}),
+        (Reading, "renamed", {"key": ID}),
+    ],
+    ids=["in a table", "made by a node", "a key", "a class with other names"],
+)
+def test_the_walk_misses_what_the_page_says_it_misses(
+    document: type, node: str, value: object, page: ModuleType
+) -> None:
+    registry, given = _registry(document)
+    graph = Graph.compile(_through(registry, node, value), registry)
+    page.__dict__["Document"] = document
+
+    assert graph.run().status == "complete" and given
+    assert not set(given) & set(page.documents_found(graph))
+
+
+def test_the_walk_misses_a_document_on_a_node_that_did_not_compile(page: ModuleType) -> None:
+    registry, _ = _registry(Plain)
+    record = {"nodes": {"a": {"node": "gone", "inputs": {"value": {"constant": {"id": ID}}}}}}
+    page.__dict__["Document"] = Plain
+
+    assert list(page.documents_found(Graph.compile(record, registry))) == []
+
+
+def test_the_node_refuses_a_document_that_comes_through_a_table(page: ModuleType) -> None:
+    """The check in the node holds where the walk finds nothing."""
+
+    def rows(value: Table) -> Series[Any]:
+        return value.to_dicts()
+
+    split = page.reading.node("rows", title="Rows", description="For a test.")(rows)
+    record = make_graph(
+        split,
+        page.open_document,
+        constants={"rows.value": [{"id": "pay"}]},
+        edges=[("rows.result", "open.document")],
+    )
+    graph = Graph.compile(record, page.reading)
+
+    assert list(page.documents_found(graph)) == []
+    assert graph.run(context=page.ida).status == "complete"
+    refused = graph.run(context=page.bo).cause
+    assert refused is not None and refused.type == "may_not_read"

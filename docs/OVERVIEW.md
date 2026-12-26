@@ -153,7 +153,7 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
 
-Each code belongs to one of three groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets the largest, "Compiling a graph". What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
+Each code belongs to one of three groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph". What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
 
 A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
 
@@ -165,70 +165,90 @@ def test_every_problem_has_danish_words() -> None:
     assert every_problem.codes - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
 ```
 
-## Finding your values in a graph
+## Who may read what
 
-A host often needs its own values back out of a stored graph: every document a graph reads, say, to check who may read it. `graph.values_of(Address)` yields each `Address` the graph sets, with its place:
+Say your nodes open documents, and not everyone may read each one. **The node that opens a document checks who asks.** A document can reach it in many ways, but none goes around it, and the run's [context](writing-nodes.md#what-the-host-gives-the-run) says who the run is for:
 
 ```python
-from pydantic import BaseModel, ConfigDict
+from dataclasses import dataclass
 
-from conductor import host_type
-
-
-@host_type("address", title="Address")
-class Address(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    street: str
-    city: str
+from conductor import Context, NodeError, Policy, host_type
 
 
-@registry.node("city", title="City", description="Picks the city out of an address.")
-def city(address: Address) -> str:
-    return address.city
+@dataclass(frozen=True)
+class Reader:
+    may_read: frozenset[str]
 
 
-address_graph = Graph.compile(make_graph(city, constants={"city.address": {"street": "Nørregade 1", "city": "Aarhus"}}), registry)
-print([(loc, address.city) for loc, address in address_graph.values_of(Address)])  # [(('city', 'address'), 'Aarhus')]
+@host_type("document", title="Document")
+@dataclass(frozen=True)
+class Document:
+    id: str
+
+
+TEXTS = {"pay": "What everyone is paid"}  # stands in for your storage
+reading = NodeRegistry(context_type=Reader)
+
+
+@reading.node(
+    "open", title="Open", description="Opens a document.", policy=Policy(reuse_when_inputs_match=False)
+)
+def open_document(ctx: Context[Reader], document: Document) -> str:
+    if document.id not in ctx.may_read:
+        raise NodeError("You may not read this document.", code="may_not_read")
+    return TEXTS[document.id]
+
+
+opening = Graph.compile(make_graph(open_document, constants={"open.document": {"id": "pay"}}), reading)
+ida, bo = Reader(frozenset({"pay"})), Reader(frozenset())
+run = opening.run(context=ida)
+print(run.outputs)  # {'result': 'What everyone is paid'}
+refused = run.again(context=bo)
+print(refused.status, refused.cause)  # failed type='may_not_read' loc=('open',) msg='You may not read this document.'
 ```
 
-It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once. It doesn't look inside a table.
+Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened for Ida, since reuse doesn't look at the context.
 
-**It isn't an access check by itself.** Some inputs take any value: one of `Any` or `dict[str, Any]`, a type variable no edge binds, or a model that allows extra fields. A constant there stays the plain JSON the record holds, and a later node may still read it as an `Address`. So look at every value, `values_of(object)`, and read the plain ones too:
+### Finding your values in a graph
+
+To tell a person already while they edit, look for the documents the graph sets. `graph.values_of(Document)` yields each one with its place:
+
+```python
+print(list(opening.values_of(Document)))  # [(('open', 'document'), Document(id='pay'))]
+```
+
+It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once.
+
+A constant on an input that takes any value, such as `Any`, stays the plain JSON the record holds, and a later node may read it as a `Document`. This walk reads every value that way:
 
 ```python
 from collections.abc import Iterator, Mapping
-from contextlib import suppress
-from typing import Any
 
-from pydantic import ValidationError
+import polars as pl
+from pydantic import TypeAdapter, ValidationError
+
+from conductor import JSON_CONFIG
 
 
-def addresses_in(graph: Graph, inputs: Mapping[str, object] | None = None) -> Iterator[Address]:
-    """Every address the graph sets, or that `inputs` gives it, also one kept as plain JSON."""
+def documents_found(graph: Graph, inputs: Mapping[str, object] | None = None) -> Iterator[Document]:
+    """Documents the graph sets, or that `inputs` gives it. A run may open others too."""
     for _, value in graph.values_of(object, inputs=inputs):
-        if isinstance(value, Address):
+        if isinstance(value, Document):
             yield value
-        elif isinstance(value, dict):
-            with suppress(ValidationError):
-                yield Address.model_validate(value)
-
-
-loose = NodeRegistry()
-
-
-@loose.node("pass-on", title="Pass on", description="Passes any value on.")
-def pass_on(value: Any) -> Any:
-    return value
-
-
-hidden = loose.subgraph("hidden", title="Hidden", description="Passes on an address set inside it.")(
-    make_graph(pass_on, constants={"pass-on.value": {"street": "Vestergade 2", "city": "Odense"}})
-)
-hiding = Graph.compile(make_graph(hidden), loose)
-print(list(hiding.values_of(Address)))                    # []
-print([address.city for address in addresses_in(hiding)])  # ['Odense']
+        elif not isinstance(value, pl.DataFrame):
+            written = TypeAdapter(object, config=JSON_CONFIG).dump_json(value)
+            try:
+                found = TypeAdapter(Document).validate_json(written)
+            except ValidationError:
+                continue  # it can't be read as a document
+            yield found
 ```
 
-To refuse such an input instead, look at `takes_any` on its port in `graph.describe()`. That has the graph's own nodes, not the ones inside a subgraph, so check each subgraph's record the same way.
+**It is an early answer, and never the check that guards.** It misses:
 
-A graph can also make a value while it runs, such as by reading it from a text. So the node that opens a document checks once more that the person in the run's [context](writing-nodes.md#what-the-host-gives-the-run) may read it.
+- a document inside a table, or in a dict's keys;
+- one a node makes while the graph runs, such as by reading it from a text;
+- one on a node that didn't compile;
+- a value of another class that yours [`accepts`](writing-nodes.md#a-type-that-takes-another), if their fields have different names.
+
+It may also find a value that only looks like a document.

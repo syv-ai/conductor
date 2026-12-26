@@ -2,6 +2,8 @@
 
 Run as many workers on one store as you like. Each of them serves every run.
 
+A worker holds a lease on each run it works on. A sweep looks for runs whose lease ran out, three times a `lease`, so every 10 seconds by default. A resume call is one stretch of work on a run, until the run stops or the worker hands it back.
+
 ## A time limit
 
 A worker sets no time limit of its own. Give it `timeout=`, in seconds, to end a run `timed_out` when one resume call of it takes longer. No new node call starts after that, and the calls going on are waited for. `POST /resume` goes on with such a run. A node that may hang needs an `attempt_timeout` in its `Policy`.
@@ -16,7 +18,9 @@ A run keeps its place until it stops, and runs have no priority. So with `max_ru
 
 ## A kill
 
-A running run is saved every few seconds (`checkpoint_every`) as its calls finish, so a call that finished is saved within that time, also while the next one runs. Its worker holds a lease on it and keeps renewing it. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint, and logs one line with the run's id at `INFO` on the `conductor_providers` logger. Only the calls made since that checkpoint are made again, and the calls that were going on. If your calls cost money, pass `checkpoint_every=0`: a save follows every outcome recorded. Each save writes the whole run, so [keep large values out of it](writing-nodes.md#large-values). While one is being written no other is made; once it lands, the next comes with the run as it is then. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less. [A call that must happen once](writing-nodes.md#a-call-that-must-happen-once), such as a payment, needs more than that.
+A running run is saved every few seconds (`checkpoint_every`) as its calls finish, so a call that finished is saved within that time, also while the next one runs. Its worker keeps renewing its lease. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint, and logs one line with the run's id at `INFO` on the `conductor_providers` logger. Only the calls made since that checkpoint are made again, and the calls that were going on.
+
+If your calls cost money, pass `checkpoint_every=0`. Then a save follows every outcome recorded. Each save writes the whole run, so [keep large values out of it](writing-nodes.md#large-values). While one is being written no other is made; once it lands, the next comes with the run as it is then. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less. [A call that must happen once](writing-nodes.md#a-call-that-must-happen-once), such as a payment, needs more than that.
 
 ## What a follower sees
 

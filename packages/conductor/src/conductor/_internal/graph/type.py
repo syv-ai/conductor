@@ -329,6 +329,10 @@ class Graph(Generic[C]):
             for loc, document in graph.values_of(DocumentReference):
                 ...  # loc is ("read", "document"), or ("inputs", "picked") for a graph input's default
 
+        That can tell the person who edits the graph early that they may not read one. It isn't an access check: that
+        is in the node that opens the document, with the run's context saying who asks, since a walk over a graph
+        can't find every way a value reaches a node.
+
         A value is found if ``isinstance(value, cls)``, wherever it is inside what the graph sets: in a list, a
         tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass. The graph sets:
 
@@ -356,11 +360,11 @@ class Graph(Generic[C]):
         input whose compiled type takes any value stays, at least in part, the JSON the record holds: a ``dict``,
         not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, a model that
         allows extra fields, or ``value: T`` where no edge into the node binds ``T``. Such an input's port in
-        ``graph.describe()`` has ``takes_any`` true, but a node inside a subgraph isn't in that description. So this
-        isn't a complete list of the host's values: a host that relies on it goes through ``values_of(object)``, which
-        yields every value the graph sets, and reads each ``dict`` as its class too. A default the node's function declares is the node's, not the graph's, so it isn't
-        yielded. Nor is a value inside a table, since a table's columns can't be a host's class. Only nodes that
-        compiled are read, so the result is complete only for a graph with no problems.
+        ``graph.describe()`` has ``takes_any`` true, but a node inside a subgraph isn't in that description.
+        ``values_of(object)`` yields those plain values too, and a host may try to read each as its class. A default
+        the node's function declares is the node's, not the graph's, so it isn't yielded. Nor is a value inside a
+        table, since a table's columns can't be a host's class, though a node may take it out and an edge read it as
+        one. Nor is a value a node makes as it runs. Only nodes that compiled are read.
 
         It reads what the graph compiled, and never compiles again. It is a generator, so a host that stops at the
         first value found walks no further.

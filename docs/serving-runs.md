@@ -2,6 +2,8 @@
 
 Some runs outlive a request. A node might ask a person to approve something, and the answer comes the next day. Or the server restarts halfway through a long run. For that, `syv-conductor-providers` gives you a FastAPI router that keeps runs in your database. You can start a run, follow its events, answer its questions, resume it and cancel it, with one server process or ten.
 
+[Many workers](many-workers.md) says what a kill, a deploy and a graph change do to the runs, and [Runs in your own database](runs-in-your-database.md) how to write a store.
+
 ```bash
 uv add "syv-conductor-providers[fastapi]"
 ```
@@ -152,7 +154,7 @@ def team_runs(member: Annotated[Member, Depends(current_member)]) -> Callable[[M
 
 Make the worker with `metadata_type=Member`, so it reads the metadata back as a `Member`, and pass `metadata=current_member, run_filter=team_runs` to the router. `nodes_for` and `context` then get a `Member` too, which is how you give each team its own nodes.
 
-**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes a run is a `POST`, and so are `/compile` and `/estimate`. Here a member with no `may_steer` still reads the team's runs:
+**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes a run is a `POST`, and so are `/compile` and `/estimate`. With this guard, a member with no `may_steer` only reads:
 
 ```python
 from fastapi import HTTPException, Request
@@ -163,7 +165,7 @@ class Colleague(Member):
 
 
 def current_colleague() -> Colleague:
-    return Colleague(user="bo", team="sales", may_steer=False)  # yours: your login
+    return Colleague(user="bo", team="sales", may_steer=True)  # yours: your login
 
 
 def only_reads_or_steers(request: Request, colleague: Annotated[Colleague, Depends(current_colleague)]) -> None:
@@ -171,7 +173,15 @@ def only_reads_or_steers(request: Request, colleague: Annotated[Colleague, Depen
         raise HTTPException(403, "You may read these runs, not change them.")
 ```
 
-Put it on every route: `app.include_router(router, dependencies=[Depends(only_reads_or_steers)])`. If it depends on the run, such as its owner alone may cancel it, let `run_filter` take the `Request` too, and turn a `POST` away there: that answers 404.
+Give it to the router, in place of the line in `app.py`:
+
+```python
+app.include_router(
+    run_router(worker, metadata=run_metadata, run_filter=own_runs), dependencies=[Depends(only_reads_or_steers)]
+)
+```
+
+It guards that router alone, so give it to each router of yours that starts or changes runs too, as [Your own routes](#your-own-routes) does. If it depends on the run, such as its owner alone may cancel it, let `run_filter` take the `Request` too, and turn a `POST` away there: that answers 404.
 
 A host with no logins gives every run empty metadata and lets everyone in:
 
@@ -186,7 +196,7 @@ def every_run() -> Callable[[dict[str, str]], bool]:
 
 Neither dependency has a default, since no rule is safe for every host. The worker checks the metadata against its `metadata_type` before it stores a run. Since the metadata comes from your own code, a value of another type is a bug there, and pydantic's error is raised as a 500.
 
-The routes that take any graph (`POST /runs`, `/estimate`, `/compile` and `/nodes`) run whatever nodes the graph names. Guard them the usual FastAPI way: `app.include_router(router, dependencies=[Depends(is_author)])`. On those routes, the metadata picks the nodes the request may use, through `nodes_for`.
+The routes that take any graph (`POST /runs`, `/estimate`, `/compile` and `/nodes`) run whatever nodes the graph names. Guard them the usual FastAPI way, with a dependency of yours in the same `dependencies=`. On those routes, the metadata picks the nodes the request may use, through `nodes_for`.
 
 ## The routes
 
@@ -249,7 +259,7 @@ def why_it_stopped(view: RunView) -> str | None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. One that needs the running event loop, such as `asyncio.get_running_loop()` or an object bound to the loop, fails there, so save the loop when your app starts. Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. Neither can ask for the running event loop there: [save it when your app starts](#the-event-loop). Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
 
 Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
 
@@ -291,6 +301,37 @@ def reply(ctx: Context[HostContext], prompt: str) -> str:
 
 Raise when you stop, and never return what you have so far. A value a node returns is kept, so a resume wouldn't call the node again.
 
+### The event loop
+
+A node that [calls an async client](writing-nodes.md#calling-an-async-client) needs your app's event loop. `asyncio.get_running_loop()` fails in `context`, which runs on a thread. So save the loop as the app starts, before the router's worker serves, and read it in `context`:
+
+```python
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+
+@dataclass(frozen=True)
+class Services:
+    loop: asyncio.AbstractEventLoop  # and your client
+
+
+@asynccontextmanager
+async def save_loop(app: FastAPI) -> AsyncIterator[None]:
+    app.state.loop = asyncio.get_running_loop()
+    yield
+
+
+async_nodes = NodeRegistry(context_type=Services)
+async_app = FastAPI(lifespan=save_loop)
+async_worker = Worker(
+    SqliteRunStore("async_runs.db"),
+    nodes_for=lambda metadata: async_nodes,
+    context=lambda run_id, metadata, stop: Services(async_app.state.loop),
+)
+async_app.include_router(run_router(async_worker, metadata=run_metadata, run_filter=own_runs))
+```
+
 ### The run's id
 
 Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run: its `context` is given a new id, which no stored run has. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
@@ -319,7 +360,7 @@ from conductor_providers.fastapi import RefusalRoute
 from fastapi import APIRouter, Body, HTTPException
 
 saved_graphs: dict[str, GraphRecord] = {}  # yours: the graphs you offer
-own_routes = APIRouter(prefix="/saved", route_class=RefusalRoute)
+own_routes = APIRouter(prefix="/saved", route_class=RefusalRoute, dependencies=[Depends(only_reads_or_steers)])
 
 
 @own_routes.post("/{name}/runs", status_code=202)
