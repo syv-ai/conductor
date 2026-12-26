@@ -26,7 +26,7 @@ runs. A host never uses them.
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
@@ -551,6 +551,7 @@ class Graph[C]:
         *,
         max_items: int | None = None,
         previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
     ) -> Run[C]:
         """Returns a run with the caller's inputs checked, but not started. ``run.resume()`` starts it.
 
@@ -561,21 +562,31 @@ class Graph[C]:
                 ``run.again`` does. A node isn't called again where it gets the same arguments it got there, as
                 long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
                 edit changed, and what they feed, run again.
+            forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
+                They are called again though nothing changed, such as to check access again. A subgraph node's id means
+                every node inside it. A node downstream that then gets the same arguments as before is still reused.
+                Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
             The run, with the status ``ready``.
 
         Raises:
             InvalidCallError: The graph has problems. Or ``max_items`` isn't a whole number of at least 1
-                (``invalid_limit``). Or an input is missing, unknown or not of its type. Every fault in the inputs
-                is listed.
+                (``invalid_limit``). Or ``forget`` isn't a list of ids (``invalid_argument``), or names a node this
+                graph doesn't have (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every
+                fault in the inputs is listed.
         """
-        from conductor._internal.run import make_run
+        from conductor._internal.run import NodeIdsValidator, make_run
 
         if self.problems:
             raise InvalidCallError(self.problems)
         limits = LimitsValidator()({"max_items": max_items})
-        return make_run(self, self._inputs_validator({**inputs}), limits["max_items"], previous)
+        forgotten = NodeIdsValidator(self._nodes, function="graph.with_inputs", argument="forget")(
+            forget
+        )
+        return make_run(
+            self, self._inputs_validator({**inputs}), limits["max_items"], previous, forgotten
+        )
 
     def run(
         self,
@@ -583,17 +594,25 @@ class Graph[C]:
         *,
         max_items: int | None = None,
         previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
         context: C | None = None,
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs the graph with these inputs until it's done, waits for a person, fails or stops.
 
-        It's the same as ``graph.with_inputs(inputs, max_items=max_items, previous=previous).resume(context=context,
-        timeout=timeout, cancel=cancel)``.
+        It is ``graph.with_inputs(...)`` and then ``run.resume(...)``, and takes every argument of both.
         """
-        return self.with_inputs(inputs, max_items=max_items, previous=previous).resume(
-            context=context, timeout=timeout, cancel=cancel
+        return self.with_inputs(
+            inputs, max_items=max_items, previous=previous, forget=forget
+        ).resume(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+            only_costs_nothing=only_costs_nothing,
         )
 
 
