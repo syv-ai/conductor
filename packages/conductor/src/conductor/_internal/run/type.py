@@ -108,7 +108,8 @@ class Run(Generic[C]):
 
     Attributes:
         graph: The graph the run runs.
-        inputs: The graph inputs the caller gave, after they were checked, by name (``"text"``). It is read-only.
+        inputs: The graph inputs whose value isn't the graph's default, after they were checked, by name
+            (``"text"``). It is read-only.
         max_items: The item limit: the most items a series a node is called per item of may have. Past it, the
             run stops as ``stopped``. ``None`` means no limit.
     """
@@ -125,10 +126,28 @@ class Run(Generic[C]):
     #: again, and their reusable outcomes from the previous run are dropped.
     _complete_nodes: frozenset[NodePath] = frozenset()
 
-    @property
+    @functools.cached_property
     def inputs(self) -> Mapping[str, object]:
-        """The graph inputs the caller gave, by name. The run's outcomes hold them, read-only."""
-        return self._outcomes.graph_inputs
+        """The graph inputs the caller gave, by name. One whose value is the graph's default isn't here.
+
+        So a run moves to an edited graph with ``edited.with_inputs(old.inputs, max_items=old.max_items,
+        previous=old)``, and an input the caller left out gets the edited graph's default.
+
+        An input the caller gave the default's own value isn't here either, since a saved run doesn't say who gave a
+        value. Moved to a graph with another default, the run gets that one. To keep the old value, give it in the
+        call: ``edited.with_inputs({**old.inputs, "mark": "!"}, ...)``. Two values are the same when a saved run
+        writes them as the same JSON, so ``1`` isn't ``1.0`` or ``True``.
+
+        An input the edit made required is ``missing_input`` when the caller left it out, or gave the default's own
+        value. The old value to give is ``old.graph.inputs["mark"].default``.
+
+        For the value of every graph input, look up the defaults too: ``{**{name: port.default for name, port in
+        run.graph.inputs.items() if not port.required}, **run.inputs}``. A default there is JSON, as in
+        ``graph.describe()``.
+
+        The mapping is read-only.
+        """
+        return MappingProxyType(self.graph._without_defaults(self._outcomes.graph_inputs))
 
     def __repr__(self) -> str:
         outcomes = sum(
@@ -215,7 +234,8 @@ class Run(Generic[C]):
                 ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
-                inside it. ``None`` goes on as far as the run can, and an empty list calls nothing.
+                inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an
+                empty list calls nothing.
             only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
@@ -320,7 +340,8 @@ class Run(Generic[C]):
         blueprint = self.graph._blueprint
         not_called: set[BlueprintFunctionNode] = set()
         if up_to is not None:
-            named = NodeIdsValidator(self.graph._nodes, function=function, argument="up_to")(up_to)
+            own_nodes = {(node_id,) for node_id in self.graph._nodes}
+            named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
             not_called.update(blueprint.function_nodes.values())
             not_called -= with_all_upstream(blueprint.function_nodes_of(named))
         if YesOrNoValidator(function=function, argument="only_costs_nothing")(only_costs_nothing):
@@ -714,16 +735,21 @@ class Run(Generic[C]):
 
         The new run may reuse this run's outcomes. A call that gets the same arguments as a call of its node did before
         takes that call's outcome, and the node isn't called for it. That includes a person's answer, and a question
-        still waiting. Inputs are given and checked as ``graph.with_inputs`` takes them. ``python -m conductor.about
-        running-again`` has the rules for what is reused.
+        still waiting. Every other graph input keeps the value it has in this run, a default too. Inputs are given and
+        checked as ``graph.with_inputs`` takes them. ``python -m conductor.about running-again`` has the rules for what
+        is reused.
 
         ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed, as ``graph.with_inputs`` does. A host
-        forgets a node when it has to check the node's access again, for example.
+        forgets a node when it has to check the node's access again, for example. ``forget=["round/notes"]`` calls the
+        node ``notes`` inside the subgraph node ``round`` again, and no other inside it unless its arguments change.
 
         The new run keeps this run's item limit. ``run.with_max_items`` changes it.
         """
         return self.graph.with_inputs(
-            {**self.inputs, **inputs}, max_items=self.max_items, previous=self, forget=forget
+            {**self._outcomes.graph_inputs, **inputs},
+            max_items=self.max_items,
+            previous=self,
+            forget=forget,
         )
 
     def again(
@@ -824,6 +850,10 @@ class Run(Generic[C]):
     def results(self) -> dict[str, dict[str, object]]:
         """Every node's outputs so far, by node id and output name. It works whatever the run's status.
 
+        A node inside a subgraph is here by its path, as in ``run.progress.nodes``: ``results["round/notes"]`` is what
+        ``notes`` inside the subgraph node ``round`` gave, and ``results["round"]`` has the subgraph's own outputs. The
+        nodes come in the same order as there.
+
         A node called once shows what it returned. A node called per item shows a list with one entry per item, and
         ``None`` for an item with no value yet. A node called per item of a list that is itself made per item shows a
         list of lists. Say three documents are split into lines, and the second document is ``None``, so it is never
@@ -831,7 +861,7 @@ class Run(Generic[C]):
         ``None`` in place of a list means the list being looped over was never made, or no item of it could have a
         value.
         """
-        return results_of(self.graph, self._outcomes)
+        return results_of(self._outcomes)
 
     @property
     def outputs(self) -> dict[str, object]:
@@ -866,6 +896,8 @@ class Run(Generic[C]):
 
     def results_to_json(self) -> str:
         """Returns ``run.results`` as JSON text, by node id and output name, whatever the run's status.
+
+        A node inside a subgraph is there by its path too, such as ``"round/notes"``.
 
         Each value is written by its output's type, as ``outputs_to_json`` writes a graph output: a table as its
         columns, bytes as base64 text, and a node called per item as a list with one entry per item. A value
@@ -922,7 +954,7 @@ def make_run[C](
     inputs: dict[str, object],
     max_items: int | None,
     previous: Run[Any] | None,
-    forgotten: frozenset[str],
+    forgotten: frozenset[NodePath],
 ) -> Run[C]:
     """Returns a run of ``graph`` that hasn't started: what ``graph.with_inputs({"text": "a\\nb"})`` returns.
 

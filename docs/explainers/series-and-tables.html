@@ -572,7 +572,7 @@ print(run.progress.nodes["shout"])</pre>
       <pre class="out">finished=0 waiting=0 skipped=0 none_input=0 known=0 total=None
 {'result': ['A!', 'B!', 'C!']}
 {'result': 'A! B! C!'}
-{'join': None, 'lines': None, 'shout': 'lines.result'}
+{'lines': None, 'shout': 'lines.result', 'join': None}
 finished=3 waiting=0 skipped=0 none_input=0 known=3 total=3</pre>
     </div>
   </div>
@@ -651,7 +651,7 @@ print([w.prompt for w in run.waiting])
 run = run.with_answers({w.id: True for w in run.waiting}).resume()
 print(run.results["approve"]["result"])
 print(run.results["count"]["result"])</pre>
-      <pre class="out">{'approve': 'lines.result', 'count': 'docs.result', 'docs': None, 'lines': 'docs.result'}
+      <pre class="out">{'docs': None, 'lines': 'docs.result', 'approve': 'lines.result', 'count': 'docs.result'}
 ['approve@0@0', 'approve@0@1', 'approve@1@0']
 ['Approve a?', 'Approve b?', 'Approve c?']
 [[True, True], [True]]
@@ -699,12 +699,12 @@ for node_id, described in graph.describe().nodes.items():
     for one in described.inputs:
         print(f"{node_id}.{one.port.name:8} {one.source.mode:12} {one.source.series}")
 print(graph.run({"text": "a\nb"}).outputs)</pre>
-      <pre class="out">join.texts    collected    lines.result
-lines.text     graph_input  None
+      <pre class="out">lines.text     graph_input  None
+title.text     constant     None
 shout.line     item         lines.result
 shout.heading  outer_value  None
 shout.mark     constant     None
-title.text     constant     None
+join.texts    collected    lines.result
 {'result': 'NOTES: A! NOTES: B!'}</pre>
     </div>
   </div>
@@ -907,7 +907,7 @@ def keep(emails: Series[str | None]) -> list[str | None]:
 )
 print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
 print(graph.run({"text": "Ida,Bo,Al"}).outputs)</pre>
-      <pre class="out">{'email': 'names.result', 'keep': None, 'names': None, 'pair': None}
+      <pre class="out">{'names': None, 'email': 'names.result', 'keep': None, 'pair': None}
 {'keep': ['ida@a.dk', None, 'al@a.dk'], 'pair': ['Ida &lt;ida@a.dk&gt;', 'Al &lt;al@a.dk&gt;']}</pre>
       <script type="text/x-python" data-name="collect-widget">
 # The collecting widget's graph: the graph above, with an email that leaves out the names in without_email.

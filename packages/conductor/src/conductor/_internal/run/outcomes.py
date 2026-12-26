@@ -75,7 +75,8 @@ class RunOutcomes:
 
     Attributes:
         blueprint: The blueprint of the run's graph: every function node, by node path.
-        graph_inputs: The values the caller gave for the graph inputs, by name (``"text"``). It is read-only.
+        graph_inputs: The value of every graph input, by name (``"text"``): the caller's, or the graph's default. It
+            is read-only.
         constants: The constants of each function node, by node path: its blueprint node's ``constants``, copied for
             this run (``own_copy``) when the run is made. So a node that changes a constant, which it must not do,
             changes it only in its own run, never in a later run of the same compiled graph.
