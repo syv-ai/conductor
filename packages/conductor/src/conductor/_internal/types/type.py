@@ -299,6 +299,11 @@ class Type:
         """
         return self.takes_value(None)
 
+    @functools.cached_property
+    def or_none(self) -> Type:
+        """This type or ``None``: ``int | None`` for ``int``, and the type itself when it takes ``None`` already."""
+        return self if self.optional else Type(union_of((self.hint, type(None))))
+
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.
 

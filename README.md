@@ -133,6 +133,8 @@ print({name: output.type for name, output in graph.outputs.items()})  # {'summar
 print(graph.describe().nodes["approve"].per_item_of)  # read.result
 ```
 
+`graph.outputs` describes what a complete run gives: an output that may be `None`, because a node on the way to it may be left out, says so in its `json_schema` and its `default`.
+
 Each node has an id of its own in the graph, and `node` says which of your functions it uses. They're often the same, but a graph that uses `approve` twice needs two ids.
 
 Each input gets one of three things:

@@ -208,6 +208,15 @@ for call in run.none_input_calls:
 
 For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
 
+The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
+
+```python
+print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+```
+
+The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
+
 `shout` itself is never listed. A subgraph node is never called, so it's never listed there, or skipped, either.
 
 A skipped branch works the same way: it skips the inner nodes wired to it.

@@ -4,6 +4,21 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **A graph output that may be `None` says so (breaking).** A node isn't called when an input whose type doesn't take `None` gets it, and its outputs are then `None`. `graph.outputs`, `graph.describe().outputs` and the outputs of a subgraph, on its node and in the palette, described such an output by its type alone, as required and never `null`. Now it is described as one of type `X | None` is, through any number of nodes, subgraphs and loops, and `Any` counts as a type that takes `None`. In a list, `null` in the `json_schema` is an item, or a list inside the list, and `"default": null` is `None` in place of the whole. An output that may be skipped has no `default`, as before. Only descriptions change: how types bind, which graphs compile, fingerprints, waiting ids, saved runs and what runs give are the same, and so are a node's own outputs and a waiting call's questions. A host that takes an output's `required` or `json_schema` as a promise reads `null` where a run gave it already.
+
+  Take `find(name: str) -> int | None`, `double(n: int) -> int`, `parts(n: int) -> Series[int]` and `total(values: Series[int]) -> int`:
+
+  | Graph output | Before | After |
+  |---|---|---|
+  | `find -> double`: `double.result` | `"json_schema": {"type": "integer"}, "required": true` | `"json_schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}, "required": false, "default": null` |
+  | `find -> parts`: `parts.result`, a list, or `None` in its place | `"json_schema": {"type": "integer"}, "required": true` | `"json_schema": {"type": "integer"}, "required": false, "default": null` |
+  | an output of type `Series[int] \| None` | as the row above | as the row above |
+  | `parts -> find`, with `find` called per item: `find.result`, a list with `None` items | `null` in the `json_schema`, `"required": false, "default": null` | `null` in the `json_schema`, `"required": true`, since the list itself is never `None` |
+  | `parts -> find -> total`: `total.result`, which leaves the `None` items out | `"json_schema": {"type": "integer"}, "required": true` | the same as before |
+  | `double.result` where `find` reads a branch, so it may be skipped or `None` | `{"type": "integer"}`, `"required": false`, no `default` | `null` in the `json_schema`, `"required": false`, no `default` |
+  | what joins every branch of a node that `find` may leave out | `"required": true` | `"required": false`, no `default` |
+  | an output with choices, `None` among them: `Literal["a"] \| None` | `"required": true` | `"required": false, "default": null` |
+
 - **`up_to=` runs a graph up to the nodes it names (additive).** `run.resume(up_to=["answer"])` calls `answer` and every node it needs, and never another, whatever its `Policy`. So an editor where a person runs one node never sends the mail of another branch. `run.stream`, `run.again` and `graph.run` take it too. A node outside keeps its outcomes and reuses those of an earlier run that still hold; the run is `ready` when it has calls left, and a later `resume()` makes them.
 
   | Before | After |
