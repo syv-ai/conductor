@@ -511,9 +511,11 @@ def timeout(*loc: str | int, seconds: float) -> str:
     """One call of a node took longer than its ``Policy(attempt_timeout=)``, on every attempt its ``retries`` allow.
 
     A call that never began has it too, when it waited that long for a place among the node's ``concurrency`` calls
-    while calls that had timed out, and whose functions still ran, held every one.
+    while calls that had timed out, and whose functions still ran, held every one. That ends the run even with
+    ``Policy(on_failure="skip")``. ``resume()`` makes the calls that waited.
 
-    To fix it, increase the node's ``attempt_timeout``, or make the call faster.
+    To fix it, increase the node's ``attempt_timeout``, or make the call faster. If its places were taken, give the
+    node's own client a timeout, so its function returns.
 
     Args:
         loc: The call that failed.
@@ -529,6 +531,7 @@ def timeout(*loc: str | int, seconds: float) -> str:
         why_it_stopped(Graph.compile(make_graph(stuck), registry).run({"text": "a"}))
     """
     return (
-        f"The node didn't return within {seconds} seconds. Its Policy(attempt_timeout=) sets how long an attempt may "
-        "take, and Policy(retries=) how many more are made."
+        f"The node didn't return within {seconds} seconds, or this call couldn't begin in that time, since calls that "
+        "had timed out still held every place its Policy(concurrency=) allows. Its Policy(attempt_timeout=) sets how "
+        "long an attempt may take, and Policy(retries=) how many more are made."
     )

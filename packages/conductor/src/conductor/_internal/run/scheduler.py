@@ -78,8 +78,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
    to wait for it. Without it, there is no limit to keep, and it is counted out at once.
 
    When given-up attempts hold every place of a node, whichever runs made them, no call of it can start, and nobody
-   knows for how long. So a call that has waited ``attempt_timeout`` seconds for a place while that is so fails with
-   ``timeout`` too, and isn't retried (``_waited_too_long``).
+   knows for how long. So once a call has waited ``attempt_timeout`` seconds for a place while that is so, the run ends
+   ``failed`` with ``timeout`` (``_waited_too_long``). It does with ``on_failure="skip"`` too: the calls that wait have
+   not failed at their work, and a later ``resume()`` makes them.
 
    What the given-up attempt still emits and returns counts until the next attempt begins. If its function returns
    before that, the call has its outcome, and the retry is dropped. From then on it is ignored.
@@ -861,14 +862,10 @@ class Scheduler:
             if attempt.after is not None and attempt.after.returned_at is not None:
                 break
             if not running_calls.try_start(attempt, node.most_at_once, self):
-                if not self._waited_too_long(attempt, running_calls):
-                    break
-                waiting.popleft()
-                if not waiting:
-                    del self.waiting_to_start[node]
-                    running_calls.stop_waiting(self)
-                self._fail_with_timeout(attempt)
-                continue
+                if self._waited_too_long(attempt, running_calls):
+                    # Whatever the policy: a call that never began didn't fail at its work, so it isn't skipped.
+                    self._fail(node, self._timeout(attempt))
+                break
             # nothing is called between try_start and the try, so nothing can raise before it
             self.counted[attempt] = running_calls
             try:

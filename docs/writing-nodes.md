@@ -809,7 +809,7 @@ for problem in run.failed_calls:
 
 **Read `run.failed_calls` after every run of such a graph.** The run is `complete` and has no `cause`, even if every photo failed. The policy takes any exception, so a bug in the node looks the same as a broken photo until you read the problems. A node with failed calls is also logged as a warning.
 
-A node that collects the results gets a list without the failed items. `run.again()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it.
+A node that collects the results gets a list without the failed items. `run.again()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Only a call that was made is left out. If calls past their `attempt_timeout` still run and hold every place of the node's `concurrency`, the ones behind them can't begin. The run then ends `failed` with `timeout` after another `attempt_timeout`, and `run.resume()` goes on with them. Outside a loop, a failed call leaves out every node that depends on it.
 
 ## A node that runs graphs
 

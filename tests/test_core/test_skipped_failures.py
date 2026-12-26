@@ -224,28 +224,6 @@ def test_a_value_an_edge_cannot_give_is_a_failure_of_the_call_it_goes_to():
     )
 
 
-def test_a_loop_ends_though_a_function_that_hangs_holds_the_one_place():
-    release, calls = ThreadEvent(), []
-
-    def hang(letter: str) -> object:
-        calls.append(letter)
-        release.wait(BOUND)
-        return letter
-
-    policy = Policy(on_failure="skip", concurrency=1, attempt_timeout=0.2, retries=1, retry_delay=0)
-    letters = Letters("b", policy, hang)
-    began = time.monotonic()
-    try:
-        run = letters.graph.run({"letters": "abcde"})
-        assert not release.is_set() and time.monotonic() - began < BOUND / 2
-    finally:
-        release.set()
-
-    assert (run.status, run.outputs) == ("complete", {"result": "A"})
-    assert _failures(run) == [("timeout", ("work", item)) for item in (1, 2, 3, 4)]
-    assert calls == ["b"]
-
-
 # -- what is never skipped ---------------------------------------------------------------------------
 
 
@@ -285,6 +263,38 @@ def test_a_call_that_fails_once_the_host_asked_the_run_to_stop_is_not_skipped(
     assert (last.status, last.failed_calls) == (status, [])
     letters.failing.clear()
     assert (last.again() if stop == "cancel" else last.resume()).outputs == {"result": "A+B+C"}
+
+
+@pytest.mark.parametrize("retries", [0, 1])
+def test_a_call_that_never_got_a_place_is_not_skipped_and_the_next_resume_makes_it(retries: int):
+    """One slow item holds the only place. The items behind it haven't failed, so the run ends ``failed`` and keeps
+    them, whether the slow item is skipped by then or still has a retry."""
+    release = ThreadEvent()
+
+    def hang(letter: str) -> object:
+        release.wait(BOUND)
+        return letter
+
+    policy = Policy(
+        on_failure="skip", concurrency=1, attempt_timeout=0.2, retries=retries, retry_delay=0
+    )
+    letters = Letters("b", policy, hang)
+    began = time.monotonic()
+    try:
+        run = letters.graph.run({"letters": "abcde"})
+        assert time.monotonic() - began < BOUND / 2
+    finally:
+        release.set()
+
+    assert (run.status, run.cause and run.cause.type) == ("failed", "timeout")
+    assert run.cause is not None and run.cause.loc == ("work", 2)
+    assert _failures(run) == ([] if retries else [("timeout", ("work", 1))])
+    assert letters.calls == ["a", "b"]
+
+    letters.failing.clear()
+    resumed = run.resume()
+    joined = "A+B+C+D+E" if retries else "A+C+D+E"
+    assert (resumed.status, resumed.outputs) == ("complete", {"result": joined})
 
 
 # -- the events and the log --------------------------------------------------------------------------

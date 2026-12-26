@@ -39,7 +39,8 @@ class Policy:
     ``on_failure="skip"`` is for a node where one failed call shouldn't end the run, such as one called for each of a
     thousand photos. Once its retries are used up, the call counts as if the node had returned ``SKIPPED`` for every
     output, and the rest goes on. The run can then be ``complete`` though calls failed, even if every one did, so a host
-    reads ``run.failed_calls`` after it. It takes every failure, a bug in the node included.
+    reads ``run.failed_calls`` after it. It takes every failure of a call that was made, a bug in the node included. A
+    call that never began is not skipped: see ``attempt_timeout``.
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
     from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
@@ -68,7 +69,8 @@ class Policy:
             attempt is abandoned, not killed: it runs on until its function returns, and the next attempt may run
             beside it. A node with side effects guards against that itself. ``concurrency``, when set, counts the
             abandoned attempt until it returns, so with ``concurrency=1`` no two ever run at once. What it returns
-            is still used if the next attempt hasn't begun.
+            is still used if the next attempt hasn't begun. When abandoned attempts hold every place, the run ends
+            ``failed`` once a call has waited this long for one.
         retry_on: Exception classes of the node's own client to try again, like an ``ExternalError``.
         on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
             ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it

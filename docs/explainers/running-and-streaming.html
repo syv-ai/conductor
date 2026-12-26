@@ -948,7 +948,7 @@ def stuck(line: str) -> str:
 
 run = chain(lines, stuck).run({"text": "a"})
 print(run.status, run.cause.model_dump(mode="json"))</pre>
-<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds. Its Policy(attempt_timeout=) sets how long an attempt may take, and Policy(retries=) how many more are made.", 'ctx': {'seconds': 0.05}}</pre>
+<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds, or this call couldn't begin in that time, since calls that had timed out still held every place its Policy(concurrency=) allows. Its Policy(attempt_timeout=) sets how long an attempt may take, and Policy(retries=) how many more are made.", 'ctx': {'seconds': 0.05}}</pre>
     <p class="small">The call is made three times, and each attempt is given up after 0.05 seconds. Its function runs on, beside the next one: <code>python -m conductor.about retries-and-timeouts</code> says what that means for a node that pays or sends something.</p>
   </div>
   </div>
