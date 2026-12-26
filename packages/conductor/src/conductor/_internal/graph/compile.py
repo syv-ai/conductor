@@ -26,11 +26,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, NamedTuple, TypeVar, assert_never
+from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
-from conductor._internal.base import REQUIRED, NodePath, Source, place_text
+from conductor._internal.base import REQUIRED, NodePath, Source, annotated, place_text, union_of
 from conductor._internal.node import (
     FunctionDefinition,
     Hook,
@@ -61,7 +61,6 @@ from .edge_types import (
     field_type,
     first_mismatch,
     taken_apart,
-    union,
 )
 from .input import (
     CollectingInput,
@@ -377,7 +376,7 @@ class Compiler:
         if definition.compute_outputs is not None:
             # an input with edges from several branches gets any one of their types
             arriving = {
-                name: union(source.type.bare for source in node_input.sources)
+                name: union_of(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
             }
@@ -874,7 +873,7 @@ def _graph_port(
     )
     return Port(
         name,
-        Annotated[first.whole.hint, shown],
+        annotated(first.whole.hint, shown),
         default,
         is_output=first.is_output,
         display=declared.display,
