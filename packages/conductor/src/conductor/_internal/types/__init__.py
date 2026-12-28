@@ -45,6 +45,7 @@ from .fields import UnreadableFieldError, field_of
 from .fit import fit
 from .hint import (
     a_number,
+    alias_value,
     allows_extra,
     declares_fields,
     field_hints,
@@ -53,7 +54,6 @@ from .hint import (
     is_typed_dict,
     type_fields,
     union_members,
-    union_of,
 )
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
@@ -65,7 +65,7 @@ from .read import (
     read_as_output,
     written_as_json,
 )
-from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class
+from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class, made_key
 
 __all__ = [
     "GIVEN",
@@ -82,6 +82,7 @@ __all__ = [
     "Type",
     "TypeRefusal",
     "a_number",
+    "alias_value",
     "allows_extra",
     "as_written",
     "check_one_of",
@@ -99,6 +100,7 @@ __all__ = [
     "is_declared",
     "is_typed_dict",
     "json_by_its_class",
+    "made_key",
     "output_as_json",
     "pick_texts",
     "read_as_argument",
@@ -107,6 +109,5 @@ __all__ = [
     "split_hint",
     "type_fields",
     "union_members",
-    "union_of",
     "written_as_json",
 ]

@@ -51,9 +51,11 @@ from pydantic_core import (
 
 from conductor._internal.base import (
     WRITE_BY_NAME,
+    annotated,
     canonical_json,
     limit_pydantic_compares,
     plain_json,
+    union_of,
     value_parts,
 )
 from conductor._internal.problem import (
@@ -66,7 +68,7 @@ from conductor._internal.problem import (
 from conductor._internal.widget import Widget
 
 from .choice import check_one_of, declared_choices, pick_texts
-from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of
+from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members
 from .host_type import NotBlank
 from .json_schema import with_keys
 
@@ -258,7 +260,7 @@ class Param:
                 ``choices_on_a_literal_beside_another_type`` if it is a union of one with another type.
                 ``choices_invalid`` if the choices aren't each a value of ``source``, given once.
         """
-        limited = handler(Annotated[(source, *self.limits)] if self.limits else source)
+        limited = handler(annotated(source, *self.limits))
         names = [_KEYWORDS[type(limit)] for limit in self.limits]
         if unknown := not_taken(limited, names):
             raise NodeDeclarationError(
@@ -286,7 +288,7 @@ class Param:
 
         # the choices are read by the type's own argument check, limits included, as an answer is; the hint's other
         # checks are not in it, and Type.check_declared reads the choices by them, at any depth
-        value_type = Type(Annotated[(source, *self.limits)] if self.limits else source)
+        value_type = Type(annotated(source, *self.limits))
 
         def as_json(value: Any) -> JsonValue:
             """Returns ``value`` as plain JSON data.
@@ -404,7 +406,7 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
         # a limit belongs to the member it is written on: Annotated[int, Ge(0)] | str limits only the int
         params.append(dataclasses.replace(param, **dict.fromkeys(LIMITS)))
         on_member = (*kept, *param.limits)
-        options.append(Annotated[(option, *on_member)] if on_member else option)
+        options.append(annotated(option, *on_member))
     return union_of(options), merged_param(*params), ()
 
 

@@ -14,6 +14,7 @@ import polars as pl
 from pydantic import Discriminator, GetCoreSchemaHandler, GetPydanticSchema, Tag
 from pydantic_core import CoreSchema, core_schema
 
+from conductor._internal.base import annotated, union_of, with_arguments
 from conductor._internal.table import Table, is_bare_table_row, table_and_cells_schema
 from conductor._internal.types import (
     Param,
@@ -21,7 +22,6 @@ from conductor._internal.types import (
     is_typed_dict,
     split_hint,
     union_members,
-    union_of,
 )
 
 from .read import series_schema
@@ -78,7 +78,7 @@ class SeriesType(Type, of=_Series):
         on_items = (*others, *([] if param == Param() else [param]))
         (series,) = (option for option in union_members(bare) if option is not type(None))
         item = (get_args(series) or (Any,))[0]
-        return Type(Annotated[(item, *on_items)] if on_items else item)
+        return Type(annotated(item, *on_items))
 
     @functools.cached_property
     def _parts(self) -> tuple[Any, Param, tuple[Any, ...]]:
@@ -88,7 +88,9 @@ class SeriesType(Type, of=_Series):
         if not others and param == Param():
             return bare, param, others
         lifted = union_of(
-            option if option is type(None) else (get_origin(option) or option)[self.item.closed]
+            option
+            if option is type(None)
+            else with_arguments(get_origin(option) or option, (self.item.closed,))
             for option in union_members(bare)
         )
         return lifted, Param(), ()
@@ -128,7 +130,7 @@ class SeriesType(Type, of=_Series):
         if item.limited or not (is_bare_table_row(item.bare) or is_typed_dict(item.bare)):
             return None
         table: Any = Table
-        return Type(table[item.bare])
+        return Type(with_arguments(table, (item.bare,)))
 
     @functools.cached_property
     def stored_hint(self) -> Any:
@@ -140,15 +142,20 @@ class SeriesType(Type, of=_Series):
         fault, such as the column a cell is refused in, rather than that it isn't a list.
         """
         items: Any = SeriesItems
-        stored = items[union_of((self.item.closed, type(None)))]
+        stored = with_arguments(items, (union_of((self.item.closed, type(None))),))
         if self._table is None:
             return stored
         rows: Any = SeriesRows
-        return Annotated[
-            Annotated[stored, Tag(SeriesItems.__name__)]
-            | Annotated[rows[self.item.bare], Tag(SeriesRows.__name__)],
+        stored_rows = with_arguments(rows, (self.item.bare,))
+        return annotated(
+            union_of(
+                (
+                    annotated(stored, Tag(SeriesItems.__name__)),
+                    annotated(stored_rows, Tag(SeriesRows.__name__)),
+                )
+            ),
             Discriminator(_stored_form),
-        ]
+        )
 
     @functools.cached_property
     def returned_schema(self) -> CoreSchema:

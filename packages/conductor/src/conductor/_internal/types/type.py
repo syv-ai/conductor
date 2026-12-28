@@ -66,11 +66,15 @@ from conductor._internal.base import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
+    annotated,
+    forget_built_hints,
     looked_up,
     parts_of,
     plain_json,
     schemas_in,
     under_definitions,
+    union_of,
+    with_arguments,
     with_definitions,
 )
 from conductor._internal.problem import (
@@ -96,7 +100,6 @@ from .hint import (
     type_fields,
     types_and_left_out,
     union_members,
-    union_of,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
 from .json_schema import DescribedJsonSchema, takes_null
@@ -120,7 +123,7 @@ _KINDS: dict[Any, type[Type]] = {}
 TABLE_ROW = "conductor_table_row"
 
 
-def _made_key(hint: Any) -> tuple[Any, ...]:
+def made_key(hint: Any) -> tuple[Any, ...]:
     """Returns the key ``Type`` keeps the ``Type`` of ``hint`` by: its class, itself, and its arguments in order.
 
     Python counts some hints equal that differ: ``int | str == str | int``, ``Literal["a", "b"] ==
@@ -128,10 +131,11 @@ def _made_key(hint: Any) -> tuple[Any, ...]:
     ``Type(int | str)`` would return the ``Type`` made for ``str | int`` while that one lives. Its ``hint`` would
     read ``str | int``, and a ``Literal``'s choices would come in the other order.
 
-    This keeps apart only hints that come here apart. ``typing`` caches a subscripted form itself, so
-    ``Annotated[int | str, m]`` may already be the ``Annotated[str | int, m]`` made earlier in the process.
+    This keeps apart only hints that come here apart. ``typing`` caches a subscripted form itself, so a node author's
+    ``Annotated[int | str, m]`` may already be the ``Annotated[str | int, m]`` made earlier in the process. The hints
+    conductor builds are made past that cache (``base/typing_private.py``).
     """
-    return type(hint), hint, tuple(_made_key(arg) for arg in get_args(hint))
+    return type(hint), hint, tuple(made_key(arg) for arg in get_args(hint))
 
 
 def _written(hint: Any) -> str:
@@ -139,7 +143,7 @@ def _written(hint: Any) -> str:
 
     An ``Annotated`` nested inside it is written in full, with its metadata. A ``Literal``'s values are written
     sorted, since Python's typing cache may hand back ``Literal["s", "m"]`` where ``Literal["m", "s"]`` is written
-    (see ``_made_key``), and the order changes nothing about which values are taken.
+    (see ``made_key``), and the order changes nothing about which values are taken.
     """
     origin, args = get_origin(hint), get_args(hint)
     if origin is Annotated:
@@ -209,7 +213,7 @@ class TypeRefusal(TypedDict):
 class Type:
     """One type hint, with everything conductor needs to know about it.
 
-    ``Type(hint)`` returns the same object for the same hint (``_made_key``), so the work of reading a hint is done
+    ``Type(hint)`` returns the same object for the same hint (``made_key``), so the work of reading a hint is done
     once. Nothing is worked out until it is asked for. The object lives as long as something uses it, such as a
     port or a loaded graph. A hint made while a graph loads goes away with the graph.
 
@@ -249,7 +253,7 @@ class Type:
         If the same hint already has one, that object is returned. Otherwise a new one is made, of the subclass
         registered for the hint.
         """
-        key = _made_key(hint)
+        key = made_key(hint)
         try:
             return Type._made[key]
         except KeyError:
@@ -626,19 +630,23 @@ class Type:
         options = []
         for option in union_members(bare):
             if get_origin(option) in _CONTAINERS or get_origin(option) in _KINDS:
-                option = get_origin(option)[
-                    tuple(arg if arg is Ellipsis else Type(arg).carried for arg in get_args(option))
-                ]
+                option = with_arguments(
+                    get_origin(option),
+                    tuple(
+                        arg if arg is Ellipsis else Type(arg).carried for arg in get_args(option)
+                    ),
+                )
             elif get_origin(option) is Annotated:  # a union's member, built as a type of its own
                 option = Type(option).carried
             options.append(option)
         read: Any = union_of(options)
         if metadata := (*others, *([param] if param.limits or param.choices is not None else [])):
-            read = Annotated[(read, *metadata)]
+            read = annotated(read, *metadata)
         # Every type writes and reads by JSON_CONFIG: a float that isn't finite as text, and bytes as base64. Pydantic
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
+        forget_built_hints()  # pydantic builds a field of a host's class written as text
         try:
             given: Any = (
                 TypeAliasType("Fields", read)
@@ -775,7 +783,7 @@ class Type:
             choices: Some of the type's values, each id in its JSON form, as ``read_choices`` gives them.
         """
         bare, param, _ = self._parts
-        return Type(Annotated[(literal_classes(bare), *param.limits, Param(choices=choices))])
+        return Type(annotated(literal_classes(bare), *param.limits, Param(choices=choices)))
 
     @property
     def item(self) -> Type | None:
