@@ -8,7 +8,7 @@ In most tests ``a`` is the node a person presses, and the others stand beside it
 
 import asyncio
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
@@ -73,13 +73,20 @@ def _names(names: str) -> dict[str, Any]:
     return dict.fromkeys(names.split(","), str)
 
 
-def _registry(*without: str, broken_subgraph: bool = False) -> NodeRegistry[None]:
-    """Returns the nodes the tests use, but those ``without`` names, as after a deploy that lost them."""
+def _registry(
+    *without: str, broken_subgraph: bool = False, never_reuse: Collection[str] = ()
+) -> NodeRegistry[None]:
+    """Returns the nodes the tests use, but those ``without`` names, as after a deploy that lost them.
+
+    The nodes ``never_reuse`` names have a policy that says so, as after a deploy that gave them one.
+    """
     registry: NodeRegistry[None] = NodeRegistry()
 
     def node(name: str, **options: Any) -> Callable[[Any], Any]:
         if name in without:
             return lambda function: function
+        if name in never_reuse:
+            options["policy"] = Policy(reuse_when_inputs_match=False)
         return registry.node(name, title=name, description="For a test.", **options)
 
     @node("upper")
@@ -547,9 +554,10 @@ def test_a_wrong_value_kept_for_an_input_with_no_type_is_refused_once_it_has_one
     assert _refused(lambda: whole.with_inputs(run.inputs, previous=run, up_to=["a"])) == [
         ("invalid_input", ("inputs", "n"))
     ]
-    assert _refused(lambda: Run.from_json(run.to_json(), whole)) == [
-        ("saved_run_unreadable", ("saved_run",))
-    ]
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(run.to_json(), whole)
+    (problem,) = refused.value.problems
+    assert problem.type == "saved_run_unreadable" and problem.ctx["where"] == "inputs.n"
 
 
 def test_a_value_json_cant_write_is_refused_for_an_input_with_no_type_too() -> None:
@@ -571,6 +579,15 @@ def test_the_value_of_an_input_nobody_takes_any_more_is_kept() -> None:
         ("upper", "hej du"),
         ("double", 3),
     ]
+
+
+def test_values_of_inputs_with_no_type_come_after_the_others_by_name() -> None:
+    """So a run is saved as the same text in every process."""
+    unused = [f"n{number}" for number in range(8)]
+    graph = _graph({"a": A}, inputs=dict.fromkeys([*unused, "text"], {}))
+
+    run = graph.run({**dict.fromkeys(reversed(unused), 1), **TEXT}, up_to=["a"])
+    assert list(run.inputs) == ["text", *unused]
 
 
 def test_an_input_only_nodes_switched_off_take_is_refused_as_before() -> None:
@@ -606,6 +623,53 @@ def test_a_wrong_up_to_is_refused_where_it_is_given() -> None:
         assert _refused(lambda call=call: call(up_to=["gone"])) == [
             ("node_not_in_graph", ("up_to", "gone"))
         ]
+
+
+def test_the_ids_may_come_from_an_iterator_which_is_read_only_once() -> None:
+    graph = _graph({"a": A, "b": WHOLE["b"], **NO_VALUE})
+    run = graph.run({"text": "x"}, up_to=["a", "b"])
+    _called()
+
+    for press in (
+        lambda **said: graph.run(TEXT, **said),
+        lambda **said: graph.run(TEXT, previous=run, **said),
+        lambda **said: run.again(TEXT, **said),
+        lambda **said: graph.with_inputs(TEXT, up_to=["a"]).resume(**said),
+        lambda **said: _streamed(graph.with_inputs(TEXT, up_to=["a"]), **said)[-1].run,
+    ):
+        for up_to in (iter(["a"]), (node for node in ["a"]), {"a": 1}.keys()):
+            assert press(up_to=up_to).results["a"] == {"result": "HEJ DU"}
+            assert _called() == [("upper", "hej du")]
+    for forget in (iter(["a"]), (node for node in ["a"])):
+        run.again(up_to=iter(["a"]), forget=forget)
+        assert _called() == [("upper", "x")]
+
+
+def _fails() -> Iterator[str]:
+    yield "a"
+    raise ValueError("The database is gone.")
+
+
+@pytest.mark.parametrize(
+    ("make", "at"),
+    [(lambda: "a", []), (lambda: {"a": 1}, []), (lambda: 3, []), (lambda: [1], [0])]
+    + [(lambda: iter(["a", 1]), [1]), (_fails, [1])],
+)
+def test_what_is_no_list_of_ids_is_refused_alike_wherever_it_is_given(
+    make: Callable[[], Any], at: list[int]
+) -> None:
+    graph = _graph({"a": A, **NO_VALUE})
+    run = graph.run(TEXT, up_to=["a"])
+    _called()
+
+    for call in (graph.with_inputs, graph.run, run.with_inputs, run.again):
+        with pytest.raises(InvalidCallError) as refused:
+            call(TEXT, up_to=make())
+        (problem,) = refused.value.problems
+        assert (problem.type, problem.loc) == ("invalid_argument", ("up_to",))
+        assert problem.ctx["function"] == "graph.with_inputs"
+        assert [error["loc"] for error in problem.ctx["errors"]] == [at]
+    assert _called() == []
 
 
 def test_an_empty_up_to_asks_for_nothing_and_shows_what_still_holds() -> None:
@@ -747,6 +811,61 @@ def test_a_node_pressed_meanwhile_with_other_inputs_keeps_nothing_from_the_broke
 
     mended = _graph(WHOLE).run({"text": "ny"}, previous=run, up_to=["b"])
     assert mended.results["b"] == {"result": date(2026, 1, 2)} and _called() == [("day", "ny")]
+
+
+def test_what_a_node_could_still_reuse_when_it_broke_is_kept_too() -> None:
+    """``b`` isn't pressed for the new text, so what it gave for the old one is only what it may reuse."""
+    whole = _graph({"a": A, "b": WHOLE["b"]})
+    pressed = whole.run(TEXT).again({"text": "ny"}, up_to=["a"])
+    _called()
+
+    run = _graph({"a": A, "b": _node("day")}).run({"text": "ny"}, previous=pressed, up_to=["a"])
+    mended = whole.run(TEXT, previous=_saved_and_read(run), up_to=["b"])
+    assert mended.results["b"] == {"result": date(2026, 1, 6)} and _called() == []
+
+
+def _kept(run: Run[None]) -> set[str]:
+    """Returns the nodes that ``run`` keeps something for until they are mended, as its save says."""
+    return set(json.loads(run.to_json())["unfinished"])
+
+
+@pytest.mark.parametrize("read_back", [False, True])
+def test_a_node_that_never_reuses_after_a_deploy_loses_what_was_kept(read_back: bool) -> None:
+    """It doesn't get it back when a later deploy lets it reuse again."""
+    whole = {"a": A, "b": WHOLE["b"], "s": WHOLE["s"], "p": WHOLE["k"]}
+    broken = {**whole, "b": _node("day"), "s": _node("pair", text=_from("p.result"))}
+    run = _graph(broken).run(TEXT, previous=_graph(whole).run(TEXT), up_to=["a"])
+    assert _kept(run) == {"b", "s/first", "s/second"}
+
+    deployed = _graph(broken, _registry(never_reuse=["day", "upper"]))
+    if read_back:
+        assert _kept(Run.from_json(run.to_json(), deployed)) == set()
+    run = deployed.run(TEXT, previous=run, up_to=["a"])
+    assert _kept(run) == set()
+    _called()
+
+    assert _graph(whole).run(TEXT, previous=run).status == "complete"
+    assert ("day", "hej du") in _called()
+
+
+@pytest.mark.parametrize("lost", ["the node", "a node of the subgraph"])
+def test_a_node_whose_definition_isnt_known_keeps_it_until_it_is_forgotten(lost: str) -> None:
+    """Nothing says whether it may reuse now. Once it is mended, its policy does."""
+    whole = {"a": _node("free", text=_given("text")), "b": WHOLE["b"], "s": WHOLE["s"]}
+    whole["s"] = _node("pair", text=_given("text"), other=_given("text"))
+    gone, path, forgotten = {
+        "the node": ("day", "b", "b"),
+        "a node of the subgraph": ("upper", "s/first", "s"),
+    }[lost]
+    broken = _graph(whole, _registry(gone))
+    run = broken.run(TEXT, previous=_graph(whole).run(TEXT), up_to=["a"])
+    assert path in _kept(run)
+    assert _kept(run.again(up_to=["a"], forget=[forgotten])) == set()
+    _called()
+
+    never = _graph(whole, _registry(never_reuse=[gone]))
+    never.run(TEXT, previous=run)
+    assert {name for name, _ in _called()} == {gone}
 
 
 def test_a_node_that_never_reuses_keeps_nothing_and_a_forgotten_one_drops_it() -> None:

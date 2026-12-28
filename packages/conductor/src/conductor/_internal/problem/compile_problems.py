@@ -251,8 +251,8 @@ def context_does_not_fit_no_context_type(node_id: str, parameter: str, /, *, nee
 def cycle(*loc: str | int) -> str:
     """A node is on a cycle of edges.
 
-    A graph calls each node after the nodes upstream of it, so a graph with a cycle can't run. Every node on the cycle
-    gets this problem.
+    A graph calls each node after the nodes upstream of it, so no node on a cycle can be called, nor any node after
+    them. Every node on the cycle gets this problem.
 
     To fix it, remove one of the edges that close the cycle.
 

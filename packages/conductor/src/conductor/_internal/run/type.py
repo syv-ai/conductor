@@ -790,6 +790,8 @@ class Run(Generic[C]):
         It is ``run.with_inputs(...)`` and then ``resume(...)``, and takes every argument of both. A call that
         gets the same arguments as before isn't made again: its outcome is reused, whatever the context is.
         """
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self.graph, up_to, function="graph.with_inputs").up_to
         return self.with_inputs(inputs, forget=forget, up_to=up_to).resume(
             context=context,
             timeout=timeout,
@@ -939,8 +941,8 @@ class Run(Generic[C]):
 
         ``Run.from_json(run.to_json(), graph)`` has the inputs, the outcomes and the status of ``run``, in another
         process too. Each value is converted back by its type, so a date comes back from its text, for example.
-        What the saved run could still reuse is kept only for a node whose ``Policy`` says ``reuse_when_inputs_match``
-        in ``graph``.
+        What the saved run could still reuse is dropped for a node whose ``Policy`` in ``graph`` doesn't say
+        ``reuse_when_inputs_match``.
 
         A graph with problems reads a run that was made on it with ``up_to=``. Any other run is refused with those
         problems.

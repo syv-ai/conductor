@@ -75,7 +75,6 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         inputs: Mapping[str, Port],
         *,
         untyped: Collection[str] = (),
-        needs: Callable[[str], bool] = lambda _: True,
     ) -> None:
         """Builds the validator for a graph's inputs.
 
@@ -84,12 +83,12 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                 gives none, and is ``REQUIRED`` when there is none.
             untyped: The graph inputs that have no type now (``Unfinished.untyped_inputs``). A value given for one is
                 returned as its JSON data, to be checked once the input has a type.
-            needs: Whether the graph input of a name must have a value. It is asked about one that is missing, and one
-                that needs none is left out of what is returned. By default, every one must.
         """
-        self._inputs, self._untyped, self._needs = dict(inputs), untyped, needs
+        self._inputs, self._untyped = dict(inputs), dict.fromkeys(untyped)  # keeps their order
 
-    def __call__(self, given: Mapping[Any, Any]) -> dict[str, Any]:
+    def __call__(
+        self, given: Mapping[Any, Any], needs: Callable[[str], bool] = lambda _: True
+    ) -> dict[str, Any]:
         """Checks ``given`` and returns the value of every graph input that has one, by name, in the graph's order.
 
         Each value is the caller's, read by the input's type, or else a copy of the input's default. Those of inputs
@@ -97,6 +96,8 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
 
         Args:
             given: What the caller gave, each value under its input's name.
+            needs: Whether the graph input of a name must have a value (``HowFar.needs``). It is asked about one that is
+                missing, and one that needs none is left out of what is returned. By default, every one must.
 
         Raises:
             InvalidCallError: See the class.
@@ -114,7 +115,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                 except ValidationError as error:
                     problems.append(_refused(port, given[name], error))
             elif port.default is REQUIRED:
-                if self._needs(name):
+                if needs(name):
                     problems.append(call_problems.missing_input("inputs", name, name=name))
             else:
                 # the run's own copy, so a node that changes it can't change a later run

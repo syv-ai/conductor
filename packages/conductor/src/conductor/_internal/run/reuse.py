@@ -100,7 +100,8 @@ class ReusableOutcomes:
         ``into`` is the blueprint of the new run's graph, which may be the previous run's graph or an edited one. A
         node is only kept if ``into`` has it unchanged (the same ``code_fingerprint``). The other nodes' outcomes
         could never be reused there, and keeping them would only make the save bigger. Those of a node that can't be
-        called in ``into`` are kept, since what it will be once it is mended isn't known.
+        called in ``into`` are kept, since what it will be once it is mended isn't known. Only a node whose policy says
+        there that it never reuses loses them (``RunBlueprint.keeps``).
 
         Args:
             outcomes: The previous run's outcomes.
@@ -117,7 +118,7 @@ class ReusableOutcomes:
                 reusable.add(
                     new_node, itertools.chain(outcomes.of(path).items(), previous.entries(path))
                 )
-            elif into.is_uncallable(path):
+            elif into.keeps(path):
                 of_node = cls()
                 of_node.add(
                     old_node, itertools.chain(outcomes.of(path).items(), previous.entries(path))
@@ -137,8 +138,8 @@ class ReusableOutcomes:
     ) -> None:
         """Adds what was kept for nodes that couldn't be called.
 
-        A node that can be called now may reuse its outcomes again, and those of one that still can't stay kept. A node
-        that ``into`` doesn't have loses them, as in any run made from a previous one.
+        A node that can be called now may reuse its outcomes again, and those of one that still can't stay kept
+        (``RunBlueprint.keeps``). A node that ``into`` doesn't have loses them, as in any run made from a previous one.
 
         Args:
             kept: What was kept, by node path.
@@ -149,7 +150,7 @@ class ReusableOutcomes:
         for path, written in kept.items():
             if (node := into.function_nodes.get(path)) is not None:
                 self.add(node, read(node, written))
-            elif into.is_uncallable(path):
+            elif into.keeps(path):
                 self.kept[path] = written
 
     def add(

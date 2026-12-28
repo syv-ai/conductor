@@ -442,6 +442,13 @@ class RunCodec:
         return SchemaValidator(self._schema, _CODEC_CONFIG)
 
     @functools.cached_property
+    def _reusable_validator(self) -> SchemaValidator:
+        """The validator of what nodes may reuse, by the node's name: the ``reusable`` of a saved run alone."""
+        return SchemaValidator(
+            with_definitions(_exact_keys({}, self._reusable), self._definitions), _CODEC_CONFIG
+        )
+
+    @functools.cached_property
     def _serializer(self) -> SchemaSerializer:
         return SchemaSerializer(self._schema, _CODEC_CONFIG)
 
@@ -502,16 +509,13 @@ class RunCodec:
 
     def reusable_from_json(self, node: str, written: JsonValue) -> SavedReusable | None:
         """Returns what ``reusable_as_json`` wrote, read by the node's types now. ``None`` if they refuse it."""
-        validator = SchemaValidator(
-            with_definitions(self._reusable[node], self._definitions), _CODEC_CONFIG
-        )
         try:
-            read: SavedReusable = validator.validate_json(
-                to_json(written, inf_nan_mode="strings"), **READ_BY_NAME
+            read: dict[str, SavedReusable] = self._reusable_validator.validate_json(
+                to_json({node: written}, inf_nan_mode="strings"), **READ_BY_NAME
             )
         except ValidationError:
             return None
-        return read
+        return read[node]
 
 
 def where_in(loc: Sequence[str | int]) -> str:

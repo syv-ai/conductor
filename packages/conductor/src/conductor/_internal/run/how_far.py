@@ -26,6 +26,10 @@ class HowFar:
     """How far a run of one graph is to go: up to the nodes named by ``up_to=``, or all the way.
 
     Making one checks the ids alone. ``check_problems`` and ``check_inputs`` ask for the rest.
+
+    Attributes:
+        up_to: The ids named, each once, or ``None`` for all of the graph. What a host gives may be an iterator, which
+            can be read only once. So whoever says ``up_to`` twice, as ``graph.run`` does, gives these on.
     """
 
     def __init__(self, graph: Graph[Any], up_to: Collection[str] | None, *, function: str) -> None:
@@ -41,10 +45,11 @@ class HowFar:
                 the graph has no node for.
         """
         self._graph = graph
-        self._named = None
+        self.up_to: frozenset[str] | None = None
         if up_to is not None:
             own_nodes = {(node_id,) for node_id in graph.record.nodes}
-            self._named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
+            named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
+            self.up_to = frozenset(node_id for (node_id,) in named)
 
     @functools.cached_property
     def nodes(self) -> frozenset[BlueprintFunctionNode] | None:
@@ -52,9 +57,10 @@ class HowFar:
 
         A subgraph node that a named one reads is gone into only as far as the nodes behind the outputs read.
         """
-        if self._named is None:
+        if self.up_to is None:
             return None
-        return with_all_upstream(self._graph._blueprint.function_nodes_of(self._named))
+        named = {(node_id,) for node_id in self.up_to}
+        return with_all_upstream(self._graph._blueprint.function_nodes_of(named))
 
     @functools.cached_property
     def _graph_inputs(self) -> frozenset[str]:
@@ -72,8 +78,8 @@ class HowFar:
             InvalidCallError: Those problems, as ``graph.problems`` has them.
         """
         problems = self._graph.problems
-        if self._named is not None:
-            problems = self._graph._unfinished.problems_for([node_id for (node_id,) in self._named])
+        if self.up_to is not None:
+            problems = self._graph._unfinished.problems_for(self.up_to)
         if problems:
             raise InvalidCallError(problems)
 

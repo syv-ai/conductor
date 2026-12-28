@@ -60,11 +60,15 @@ class Unfinished:
             typed_inputs: The graph inputs that a compiled node gave a type.
         """
         self._record = record
+        self._taking: dict[str, set[str]] = {}
         self._problems: list[tuple[Problem, frozenset[str]]] = []
         self.nodes: frozenset[str] = frozenset()
         self.untyped_inputs: tuple[str, ...] = ()
         if not problems:
             return
+        for node_id, node_record in record.nodes.items():
+            for graph_input in graph_inputs_taken([node_record]):
+                self._taking.setdefault(graph_input, set()).add(node_id)
         self._problems = [(problem, self._nodes_with(problem)) for problem in problems]
         stopped = {node_id for _, node_ids in self._problems for node_id in node_ids}
         # Each node comes after those it reads. Only on a cycle it doesn't, and every node there has a problem.
@@ -78,7 +82,7 @@ class Unfinished:
             if problem.type == compile_problems.graph_input_used_two_ways.code
         }
         offered = record.inputs_offered.keys()
-        not_taken = record.inputs.keys() - graph_inputs_taken(record.nodes.values())
+        not_taken = record.inputs.keys() - self._taking.keys()
         self.untyped_inputs = tuple(
             sorted((offered - (set(typed_inputs) - used_two_ways)) | not_taken)
         )
@@ -108,16 +112,8 @@ class Unfinished:
             entry = self._record.nodes[node_id].inputs.get(place[0])
             # a constant its input refuses is an ``invalid_value`` too, of its own node alone
             if isinstance(entry, GraphInputEntry):
-                return self._taking(entry.graph_input)
+                return frozenset(self._taking[entry.graph_input])
         return frozenset({node_id})
-
-    def _taking(self, graph_input: str) -> frozenset[str]:
-        """Returns the ids of the nodes that take the graph input ``graph_input``."""
-        return frozenset(
-            node_id
-            for node_id, node_record in self._record.nodes.items()
-            if graph_input in graph_inputs_taken([node_record])
-        )
 
 
 def _read_by(node_record: NodeRecord) -> Iterator[str]:

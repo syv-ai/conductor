@@ -41,6 +41,7 @@ from .input import (
 )
 from .node import (
     CompiledFunctionNode,
+    CompiledNode,
     CompiledSubgraphNode,
 )
 from .type import Graph
@@ -49,6 +50,7 @@ from .validator import LimitsValidator, check_limits
 __all__ = [
     "CollectingInput",
     "CompiledFunctionNode",
+    "CompiledNode",
     "CompiledSubgraphNode",
     "ConstantInput",
     "Edge",

@@ -524,13 +524,13 @@ class Graph(Generic[C]):
 
     @functools.cached_property
     def _inputs_validator(self) -> InputsValidator:
-        """The validator for the graph inputs a caller gives a run of the whole graph. Built when the first is made."""
-        return InputsValidator(self._inputs)
+        """The validator for the graph inputs a caller gives. Built when the first run is made."""
+        return InputsValidator(self._typed_inputs(), untyped=self._unfinished.untyped_inputs)
 
     def _typed_inputs(self) -> dict[str, Port]:
         """Returns the graph inputs that have a type, by name: all of ``_inputs``, unless the graph has a problem with
         one."""
-        untyped = self._unfinished.untyped_inputs
+        untyped = frozenset(self._unfinished.untyped_inputs)
         return {name: port for name, port in self._inputs.items() if name not in untyped}
 
     def _without_defaults(self, graph_inputs: Mapping[str, Any]) -> dict[str, Any]:
@@ -685,16 +685,8 @@ class Graph(Generic[C]):
         forgotten = NodeIdsValidator(
             self._blueprint.nodes, function="graph.with_inputs", argument="forget"
         )(forget)
-        check = (
-            self._inputs_validator
-            if up_to is None
-            else InputsValidator(
-                self._typed_inputs(),
-                untyped=self._unfinished.untyped_inputs,
-                needs=how_far.needs,
-            )
-        )
-        return make_run(self, check({**inputs}), limits["max_items"], previous, forgotten)
+        given = self._inputs_validator({**inputs}, needs=how_far.needs)
+        return make_run(self, given, limits["max_items"], previous, forgotten)
 
     def run(
         self,
@@ -713,6 +705,10 @@ class Graph(Generic[C]):
 
         It is ``graph.with_inputs(...)`` and then ``run.resume(...)``, and takes every argument of both.
         """
+        from conductor._internal.run import HowFar
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
         return self.with_inputs(
             inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
         ).resume(

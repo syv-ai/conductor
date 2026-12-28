@@ -53,6 +53,7 @@ from conductor._internal.base import (
 from conductor._internal.graph import (
     CollectingInput,
     CompiledFunctionNode,
+    CompiledNode,
     CompiledSubgraphNode,
     ConstantInput,
     EdgeInput,
@@ -62,7 +63,13 @@ from conductor._internal.graph import (
     loops_in_outer_graph,
     path_in_outer_graph,
 )
-from conductor._internal.node import EventValidator, Policy, shared_running_calls
+from conductor._internal.node import (
+    EventValidator,
+    FunctionDefinition,
+    NodeDefinition,
+    Policy,
+    shared_running_calls,
+)
 
 from .validator import EdgeValidator
 
@@ -203,10 +210,34 @@ class UncallableNode:
     in the blueprint.
 
     Attributes:
-        outputs: The names of the outputs it is known to have. Empty when it didn't compile.
+        definition: The node definition its record names. ``None`` when the registry doesn't have it.
+        compiled_node: The node, as its graph compiled it. ``None`` when it didn't compile.
     """
 
-    outputs: tuple[str, ...]
+    definition: NodeDefinition | None
+    compiled_node: CompiledNode | None
+
+    @property
+    def outputs(self) -> tuple[str, ...]:
+        """The names of the outputs it is known to have. Empty when it didn't compile."""
+        return () if self.compiled_node is None else tuple(self.compiled_node.outputs)
+
+    def policy_of(self, path_inside: NodePath) -> Policy | None:
+        """Returns the policy of this node, or of the function node at ``path_inside`` in it.
+
+        It is ``None`` when it isn't known: the registry lacks the node, or a subgraph on the way has problems of its
+        own, so it didn't compile.
+
+        Args:
+            path_inside: The ids that lead from this node to the function node. Empty for this node itself.
+        """
+        definition, compiled_node = self.definition, self.compiled_node
+        for node_id in path_inside:
+            if not isinstance(compiled_node, CompiledSubgraphNode):
+                return None
+            inner = compiled_node.inner
+            definition, compiled_node = inner._definitions.get(node_id), inner._nodes.get(node_id)
+        return definition.policy if isinstance(definition, FunctionDefinition) else None
 
 
 def all_upstream(node: BlueprintFunctionNode) -> frozenset[BlueprintFunctionNode]:
@@ -290,9 +321,17 @@ class RunBlueprint:
     is_runnable: bool
     event_validator: EventValidator | None
 
-    def is_uncallable(self, path: NodePath) -> bool:
-        """Returns whether the function node at ``path`` is a node that can't be called, or is inside one."""
-        return isinstance(self.nodes.get(path[:1]), UncallableNode)
+    def keeps(self, path: NodePath) -> bool:
+        """Returns whether a run keeps what the function node at ``path`` gave until the node can be called again.
+
+        It does for a node that can't be called, or is inside one, unless the node's policy is known and says that it
+        never reuses.
+        """
+        node = self.nodes.get(path[:1])
+        if not isinstance(node, UncallableNode):
+            return False
+        policy = node.policy_of(path[1:])
+        return policy is None or policy.reuse_when_inputs_match
 
     def function_nodes_of(self, paths: Collection[NodePath]) -> list[BlueprintFunctionNode]:
         """Returns the function nodes that the nodes at ``paths`` stand for.
@@ -353,12 +392,11 @@ def _add_blueprint_nodes(
     """
     graph_path, outer_loops = (parent.node_path, parent.loops) if parent is not None else ((), ())
     graph_nodes: dict[str, BlueprintNode] = {}
-    for node_id in graph._definitions:
+    for node_id, definition in graph._definitions.items():
         compiled_node = graph._nodes.get(node_id)
         node_path = path_in_outer_graph(graph_path, (node_id,))
         if compiled_node is None or node_id in graph._unfinished.nodes:
-            outputs = () if compiled_node is None else tuple(compiled_node.outputs)
-            nodes[node_path] = UncallableNode(outputs)
+            nodes[node_path] = UncallableNode(definition, compiled_node)
             continue
         loops = loops_in_outer_graph(graph_path, outer_loops, compiled_node.loops)
         off = compiled_node.off or (parent is not None and parent.off)
