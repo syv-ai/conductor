@@ -30,7 +30,7 @@ from ..state import EndedEarly
 
 #: The config of every class here. A key a class doesn't declare is refused, ``inf`` and ``nan`` are written as
 #: text, and ``bytes`` as base64 (``JSON_CONFIG``). A saved run is read strictly, as a value that enters a graph is,
-#: so ``"Yes"`` is never a ``bool`` and ``"3"`` never an ``int`` (the codec's ``_read_strictly``). The config doesn't
+#: so ``"Yes"`` is never a ``bool`` and ``"3"`` never an ``int`` (the codec's ``_read_back``). The config doesn't
 #: leave defaults out: ``run_to_json`` writes with ``exclude_defaults=True``, so a key whose value is its default, an
 #: empty dict or list, is left out of the JSON.
 #:
