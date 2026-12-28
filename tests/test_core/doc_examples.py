@@ -2,7 +2,7 @@
 
 A reader copies these examples, so they have to work. Each page becomes one module of Python source.
 
-The pages are the README files, ``docs/``, ``skills/``, ``about/llms.txt`` and the problems page. A page's module is
+The pages are the README files, ``docs/``, the agent skills, ``about/llms.txt`` and the problems page. A page's module is
 its ``python`` blocks, one after another.
 
 A few pages need some help to run:
@@ -51,7 +51,7 @@ def pages() -> dict[str, str]:
     markdown = [
         *ROOT.glob("*.md"),
         *ROOT.glob("docs/*.md"),
-        *ROOT.glob("skills/*/*.md"),
+        *ROOT.glob("packages/conductor/src/conductor/.agents/skills/*/*.md"),
         *ROOT.glob("packages/*/README.md"),
     ]
     for path in sorted(markdown):

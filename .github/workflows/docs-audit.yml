@@ -66,7 +66,7 @@ jobs:
               packages/conductor/src/conductor/about/llms.txt
               docs/OVERVIEW.md, docs/writing-nodes.md, docs/subgraphs.md,
               docs/serving-runs.md
-              skills/*/SKILL.md, skills/*/REFERENCE.md
+              packages/conductor/src/conductor/.agents/skills/*/*.md
 
           Look for drift:
             - New public APIs (module, class, function, field) not documented.

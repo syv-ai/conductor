@@ -43,10 +43,11 @@ def _entry_of(module_name: str) -> str:
     return path.parent.name if path.name == "__init__.py" and "." in module_name else path.name
 
 
-def test_the_package_has_only_the_public_modules_and_one_private_directory():
+def test_the_package_has_only_the_public_modules_the_agent_skills_and_one_private_directory():
     package = ROOT / "packages" / "conductor" / "src" / "conductor"
     entries = {entry.name for entry in package.iterdir() if entry.name != "__pycache__"}
-    assert entries == {_entry_of(name) for name in PUBLIC_MODULES} | {"_internal", "py.typed"}
+    beside_them = {".agents", "_internal", "py.typed"}
+    assert entries == {_entry_of(name) for name in PUBLIC_MODULES} | beside_them
 
 
 @pytest.mark.parametrize("module_name", PUBLIC_MODULES)

@@ -1,4 +1,4 @@
-# add-node reference
+# conductor-add-node reference
 
 One module, one example per kind of node; the rules are in `python -m conductor.about`.
 

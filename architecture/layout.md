@@ -7,7 +7,6 @@
 - `packages/conductor-providers/` (`syv-conductor-providers`, import `conductor_providers`): `fastapi`, the routes that serve runs over a `Worker`, which keeps runs in the `RunStore` a host writes.
 - `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers.
 - `docs/`: the user docs (`architecture/docs.md` says what is where).
-- `skills/`: agent skills for adding a node and building a graph.
 - `conventions/`: how the code is written.
 - `scripts/setup.sh`: sets a checkout up. It checks uv, the environment, the commit hooks and rulecast, and installs what is missing; `--check` only reports.
 - `scripts/format_markdown.py`: the Markdown fixer a commit hook runs. It writes each paragraph and list item on one line and never changes a word.
@@ -16,7 +15,7 @@ Pushing a `v*` tag publishes the three packages to PyPI, at one version. The two
 
 ## The engine
 
-The public modules are files and packages of `conductor/`: `__init__.py`, `widgets.py` (the controls, which it lists from `_internal/widget/`), `events.py`, `testing/` (`check_registry`, one test for a whole registry) and `about/` (the reference). Everything else is in `_internal/`.
+The public modules are files and packages of `conductor/`: `__init__.py`, `widgets.py` (the controls, which it lists from `_internal/widget/`), `events.py`, `testing/` (`check_registry`, one test for a whole registry) and `about/` (the reference). Beside them, `.agents/skills/` holds the agent skills for adding a node and building a graph. They ship in the wheel, where `library-skills` looks for a package's skills, so a skill links to nothing outside its own folder but by a full URL. That tool reads only the packages a project lists itself, so each companion points it to `syv-conductor` in `.agents/library-skills.json`. Everything else is in `_internal/`.
 
 In `_internal/`, a concept is a package, and its `__init__.py` is its surface. Each package's docstring says what the concept is and what each of its files holds, and each file's docstring says what it has. Read those, not a copy here: the code keeps them true. A file is named for its job, and the same name means the same job in every package (`conventions/modules-and-imports.md`).
 
