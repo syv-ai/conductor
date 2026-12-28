@@ -29,6 +29,7 @@ from conductor import (
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeDeclarationError,
     Run,
     Table,
     host_type,
@@ -2116,3 +2117,252 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
     (problem,) = refused.value.problems
     assert problem.type == "invalid_answer"
     assert [error["type"] for error in problem.ctx["errors"]] == ["table_cell_not_kept"]
+
+
+Unnamed = TypedDict("Unnamed", {"": int, "column": str})
+
+
+class Coded(TypedDict):
+    code: Unnamed
+
+
+UNNAMED_ROWS = [{"": 1, "column": "a"}, {"": 2, "column": "b"}]
+
+
+@pytest.mark.parametrize("hint", [Table, Table[Unnamed]], ids=["bare", "declared"])
+@pytest.mark.parametrize("form", ["rows", "JSON", "frame"])
+def test_a_column_named_by_an_empty_text_keeps_its_name(hint: Any, form: str):
+    """An index column of a CSV has no name, so its name is ``""``."""
+
+    @node("same", title="Same", description="For a test.")
+    def same(table: hint) -> hint:
+        return table.rows(named=True) if form == "rows" else table
+
+    given: Any = {
+        "rows": UNNAMED_ROWS,
+        "JSON": {
+            "columns": [
+                {"name": "", "type": "int", "values": [1, 2]},
+                {"name": "column", "type": "str", "values": ["a", "b"]},
+            ]
+        },
+        "frame": pl.DataFrame({"": [1, 2], "column": ["a", "b"]}),
+    }[form]
+
+    run = Graph.compile(make_graph(same), registry_of(same)).run({"table": given})
+
+    for read in (run, Run.from_json(run.to_json(), run.graph)):
+        assert read.outputs["result"].to_dicts() == UNNAMED_ROWS
+
+
+@pytest.mark.parametrize("form", [[], pl.DataFrame({"": []}), _written("json")], ids=str)
+def test_a_table_of_no_rows_keeps_a_column_named_by_an_empty_text(form: Any):
+    form = form if not isinstance(form, dict) else {"columns": [{**form["columns"][0], "name": ""}]}
+
+    assert TypeAdapter(Table[Unnamed]).validate_python(form).columns == ["", "column"]
+
+
+def test_a_field_named_by_an_empty_text_keeps_its_name():
+    kept = TypeAdapter(Table[Coded]).validate_python([{"code": row} for row in UNNAMED_ROWS])
+
+    assert kept["code"].to_list() == UNNAMED_ROWS
+
+
+def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
+    @node("which", title="Which", description="For a test.", asks=True)
+    def which(text: str) -> Table:
+        raise Ask("Which rows?")
+
+    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    (waiting,) = run.waiting
+    queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
+
+    assert run.with_answers(queued).resume().outputs["result"].to_dicts() == UNNAMED_ROWS
+
+
+#: The most lists and objects a table keeps inside one another in a cell.
+MOST_NESTED = 20
+
+
+def _nested(depth: int) -> Any:
+    """A cell with ``depth`` lists and objects inside one another, by turns."""
+    cell: Any = 1
+    for level in range(depth):
+        cell = {"a": cell} if level % 2 else [cell]
+    return cell
+
+
+def _nested_objects(depth: int) -> Any:
+    cell: Any = 1
+    for _ in range(depth):
+        cell = {"a": cell}
+    return cell
+
+
+def _nested_dtype(depth: int) -> Any:
+    dtype: Any = pl.Int64
+    for level in range(depth):
+        dtype = pl.Struct({"a": dtype}) if level % 2 else pl.List(dtype)
+    return dtype
+
+
+type AnyDepth = list[AnyDepth]
+
+
+def _lists(depth: int) -> Any:
+    cell: Any = []
+    for _ in range(depth - 1):
+        cell = [cell]
+    return cell
+
+
+class Inner(TypedDict):
+    held: Any
+
+
+@pytest.mark.parametrize(
+    ("column", "cell_of"),
+    [
+        (None, _nested),
+        (Any, _nested),
+        (AnyDepth, _lists),
+        (Inner, lambda depth: {"held": _nested(depth - 1)}),
+    ],
+    ids=["bare", "Any", "a type that holds itself", "Any in a TypedDict"],
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        lambda cell: _rows(cell),
+        lambda cell: _written("json", cell),
+        lambda cell: pl.DataFrame({"cell": [cell]}),
+    ],
+    ids=["rows", "JSON", "frame"],
+)
+def test_a_cell_is_kept_as_deep_as_the_limit_and_refused_one_deeper(
+    column: Any, cell_of: Any, form: Any
+):
+    table = _table_of(column)
+
+    kept = table.validate_python(form(cell_of(MOST_NESTED)))
+
+    assert kept["cell"].to_list() == [cell_of(MOST_NESTED)]
+    assert table.validate_json(table.dump_json(kept)).equals(kept)
+    error = _refusal(column, form(cell_of(MOST_NESTED + 1)))
+    assert error["type"] == "table_cell_not_kept"
+    assert "more than 20 lists and objects inside one another" in error["msg"]
+    assert "Nest its cells at most 20 deep" in error["msg"]
+
+
+class Linked(TypedDict):
+    value: int
+    next: "Linked | None"
+
+
+class Left(TypedDict):
+    right: "Right | None"
+
+
+class Right(TypedDict):
+    left: "Left | None"
+
+
+def _struct_type(depth: int) -> Any:
+    """A type with ``depth`` objects inside one another, and ``Any`` in the innermost."""
+    hint: Any = Any
+    for _ in range(depth):
+        hint = TypedDict("Struct", {"a": hint})  # type: ignore[misc]  # the type is a test's parameter
+    return hint
+
+
+@pytest.mark.parametrize(
+    ("column", "cell"),
+    [
+        (Linked, {"value": 1, "next": {"value": 2, "next": None}}),
+        (Linked | None, None),
+        (Left, {"right": {"left": None}}),
+        (_struct_type(MOST_NESTED + 1), _nested_objects(MOST_NESTED + 1)),
+    ],
+    ids=["a field of itself", "a blank cell", "a field of itself by another", "21 objects"],
+)
+def test_a_column_whose_own_type_has_no_end_is_refused_for_its_type(column: Any, cell: Any):
+    """Its cells may be small, so advice to nest them less would be wrong."""
+    error = _refusal(column, _rows(cell))
+
+    assert error["type"] == "table_cell_not_kept"
+    assert "its type has more than 20 lists and objects inside one another" in error["msg"]
+    assert "Give the column a type a table keeps" in error["msg"]
+    assert "Nest its cells" not in error["msg"]
+
+
+def test_a_column_whose_type_has_as_many_objects_as_the_limit_is_kept():
+    cell = _nested_objects(MOST_NESTED)
+
+    kept = _table_of(_struct_type(MOST_NESTED)).validate_python(_rows(cell))
+
+    assert kept["cell"].to_list() == [cell]
+
+
+class Branch(TypedDict):
+    kids: "list[Branch]"
+
+
+def test_each_level_of_a_tree_counts_its_object_and_its_list():
+    def tree(levels: int) -> Any:
+        cell: Any = {"kids": []}
+        for _ in range(levels - 1):
+            cell = {"kids": [cell]}
+        return cell
+
+    kept = _table_of(Branch).validate_python(_rows(tree(10)))
+
+    assert kept["cell"].to_list() == [tree(10)]
+    assert "Nest its cells at most 20 deep" in _refusal(Branch, _rows(tree(11)))["msg"]
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("depth", [180, 100_000])
+def test_rows_nested_far_too_deep_are_refused_at_a_cost_that_follows_their_size(depth: int):
+    """Polars would take 12 seconds for 15 KB of rows 180 lists deep, and Python can't walk 100,000 lists by a call
+    in a call."""
+    error = _refusal(None, _rows(*[_lists(depth)] * 40))
+
+    assert error["type"] == "table_cell_not_kept" and "inside one another" in error["msg"]
+
+
+def test_a_frame_of_no_rows_with_a_column_nested_too_deep_is_refused_as_one_with_rows_is():
+    frame = pl.DataFrame({"cell": pl.Series([], dtype=_nested_dtype(MOST_NESTED + 1))})
+
+    assert _refusal(None, frame)["type"] == "table_cell_not_kept"
+    assert _refusal(Any, frame)["type"] == "table_cell_not_kept"
+
+
+def test_a_column_a_row_type_leaves_out_may_be_nested_to_any_depth():
+    frame = pl.DataFrame({"cell": [1], "other": [_nested(MOST_NESTED + 1)]})
+
+    assert _table_of(int).validate_python(frame).to_dicts() == [{"cell": 1}]
+
+
+def _list_type(depth: int) -> Any:
+    hint: Any = int
+    for _ in range(depth):
+        hint = list[hint]
+    return hint
+
+
+def test_a_column_whose_type_nests_too_deep_is_refused_when_its_node_is_declared():
+    def declared(depth: int) -> Any:
+        row: Any = TypedDict("Row", {"cell": _list_type(depth)})  # type: ignore[misc]
+
+        def give() -> Table[row]:
+            return []
+
+        return node("give", title="Give", description="For a test.")(give)
+
+    declared(MOST_NESTED)
+    with pytest.raises(NodeDeclarationError) as refused:
+        declared(MOST_NESTED + 1)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx["column"]) == ("table_cell_not_kept", "cell")
+    assert "more than 20 lists and objects inside one another" in problem.msg

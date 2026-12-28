@@ -48,7 +48,7 @@ def given_as_json(value: Any, columns: Mapping[str, CellType]) -> Any:
 def _written(name: str, word: str, kept_as: CellType, cells: list[Any]) -> dict[str, Any]:
     """Writes one column ``_columns_given`` yields, by the type polars picks where no type says what its cells are."""
     if word == JSON_WORD and kept_as.bare is Any:
-        frame = as_saved(pl.DataFrame([column_of(name, cells, kept_as)]))
+        frame = as_saved(column_of(name, cells, kept_as).to_frame())
         (column,) = written_table(frame)["columns"]
         return dict(column)
     return {"name": name, "type": word, "values": cells_given(name, cells, kept_as)}

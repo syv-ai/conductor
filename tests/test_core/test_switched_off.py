@@ -144,7 +144,7 @@ def test_an_output_of_a_node_switched_off_is_no_graph_output():
     graph = _chain(off=True)
     assert list(graph.outputs) == ["result"]
     assert list(graph.describe().outputs) == ["result"]
-    assert list(_chain(off=False).outputs) == ["result", "upper"]
+    assert list(_chain(off=False).outputs) == ["upper", "result"]
 
 
 def test_a_graph_output_downstream_of_a_node_switched_off_may_be_skipped():

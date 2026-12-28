@@ -255,7 +255,10 @@ class Compiler:
             self.problems.append(compile_problems.graph_input_not_used(graph_input=name))
 
     def _graph_outputs(self) -> dict[str, Port]:
-        """Returns each graph output whose node compiled, by name, sorted, as the port of the node output behind it.
+        """Returns each graph output whose node compiled, by name, as the port of the node output behind it.
+
+        They come in the order the graph inputs do: by node, in the order the nodes run in, and then as the node
+        declares its outputs. Two that read the same output go by name.
 
         The port is the node output's, under the graph output's name, with no default. So a graph output read from
         a branch is never a branch of a subgraph node that uses this graph: a branch is a function node's output.
@@ -268,7 +271,18 @@ class Compiler:
         """
         ports: dict[str, Port] = {}
         offered = self.record.outputs_offered
-        for name, source in sorted(self.record.outputs.items()):
+        in_order = [
+            (node_id, output) for node_id, node in self.nodes.items() for output in node.outputs
+        ]
+        places = {place: index for index, place in enumerate(in_order)}
+
+        def place_of(name: str) -> tuple[int, str]:
+            source = self.record.outputs[name]
+            # one that names no output of a compiled node comes last
+            return places.get((source.node, source.output), len(places)), name
+
+        for name in sorted(self.record.outputs, key=place_of):
+            source = self.record.outputs[name]
             node = self.nodes.get(source.node)
             if node is not None and source.output in node.outputs:
                 if name in offered:

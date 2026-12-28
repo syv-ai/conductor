@@ -2,8 +2,8 @@
 
 ``with_rules`` and ``with_strict_rules`` return a type's core schema with them, wherever a value sits in it: on the
 value itself, an item of a list or a ``Series``, a field of a ``TypedDict``, a value of a dict and a cell of a table.
-A dict's key is left as pydantic reads it, from its text. The fields of a host's own model or dataclass are left to
-the host's rules.
+Of these rules, a dict's key has only the one for a date. The fields of a host's own model or dataclass are left to the
+host's rules.
 
 - A yes or no is not a number. Pydantic takes ``True`` as the number 1 when it reads laxly, so the schema of
   ``list[int]`` turns ``[1, True]`` into ``[1, 1]``; with the rule it is refused with ``bool_is_not_a_number`` at
@@ -12,6 +12,9 @@ the host's rules.
   Python per number, and guards only a ``Literal`` and an enum of numbers. Pydantic's strict refusal,
   ``int_type`` or ``float_type``, is named ``bool_is_not_a_number`` in a problem (``value_free_errors``), so both
   schemas report the same code.
+- A number written as text is not a date. Pydantic takes ``"20260102"`` for a ``datetime`` as a count of seconds since
+  1970, so it gives 1970-08-23, and ``"0"`` for a ``date`` as 1970-01-01. With the rule each is refused with
+  ``number_is_not_a_date``. Pydantic reads no such text as a ``time`` or a ``timedelta``, so they need no rule.
 - A named value, a ``Literal``'s value or an enum's member, reads back from its own JSON as itself, so a run of it
   can be saved, described and asked. ``Literal[Color.RED]`` of a plain enum, ``Literal[b"a"]`` and an enum of
   tuples don't, so the walk refuses them, and ``@node`` does (``named_value_invalid``).
@@ -47,9 +50,16 @@ from conductor._internal.problem import (
     Problem,
     bool_is_not_a_number,
     declaration_problems,
+    number_is_not_a_date,
 )
 
 from .hint import a_number
+
+#: The core schema types that check a date.
+_DATES = frozenset({"date", "datetime"})
+
+#: The one tag of the union ``_dated`` makes.
+_A_DATE = "date"
 
 
 def _not_a_bool(value: Any) -> Any:
@@ -69,8 +79,8 @@ def with_rules(schema: CoreSchema) -> CoreSchema:
     Each number in it is wrapped in a guard that refuses a ``bool``. For the schema of ``list[int]``, the result
     takes ``[1, 2]`` and refuses ``[1, True]``, where pydantic alone, read laxly, returns ``[1, 1]``. A ``Literal`` of
     numbers and an enum of numbers refuse a ``bool`` too. The rule holds for JSON text too: a ``true`` in a saved run
-    is refused for an ``int``, just like ``True`` from a caller, and with the same message. ``schema`` itself is left
-    unchanged.
+    is refused for an ``int``, just like ``True`` from a caller, and with the same message. Each date in it refuses a
+    number written as text. ``schema`` itself is left unchanged.
 
     Raises:
         NodeDeclarationError: ``named_value_invalid``, for a ``Literal`` or an enum anywhere in ``schema`` whose named
@@ -87,7 +97,8 @@ def with_strict_rules(schema: CoreSchema) -> CoreSchema:
     Each ``int`` and ``float`` in it is left as it is, since every caller reads it strictly, and pydantic's strict
     check refuses a ``bool`` for it itself, as ``int_type`` or ``float_type``, with no call into Python per number.
     Read laxly, it would take ``True`` as 1, so it must never be. A ``Literal`` of numbers and an enum of numbers
-    are wrapped in the guard, as ``with_rules`` wraps them. ``schema`` itself is left unchanged.
+    are wrapped in the guard, as ``with_rules`` wraps them, and so is each date, which JSON gives as text.
+    ``schema`` itself is left unchanged.
 
     Raises:
         NodeDeclarationError: As ``with_rules`` raises it.
@@ -97,11 +108,10 @@ def with_strict_rules(schema: CoreSchema) -> CoreSchema:
 
 
 def _walked(schema: Mapping[str, Any], definitions: Mapping[str, Any], *, strict: bool) -> Any:
-    """Returns a core schema with every number in it set to refuse a ``bool``.
+    """Returns a core schema with every number and date in it held to its rule.
 
-    It walks down through the schema, wraps each number schema it finds with ``_guarded``, but for an ``int`` and a
-    ``float`` when ``strict``, and checks each ``literal`` and ``enum`` schema's named values
-    (``_check_named_values``).
+    It walks down through the schema, gives each number and date schema it finds its rule (``_with_its_rule``), and
+    checks each ``literal`` and ``enum`` schema's named values (``_check_named_values``).
 
     Args:
         schema: A core schema.
@@ -116,8 +126,8 @@ def _walked(schema: Mapping[str, Any], definitions: Mapping[str, Any], *, strict
     kind = schema["type"]
     if kind in HOSTS_OWN_CLASSES or _walked_already(schema):
         return schema
-    # Walk each declared schema once, here. A declared number is kept as it is: each reference to it gets the rule. A
-    # declared host's class is kept as it is too, as anywhere else.
+    # Walk each declared schema once, here. A declared number or date is kept as it is: each reference to it gets the
+    # rule. A declared host's class is kept as it is too, as anywhere else.
     if kind == "definitions":
         inner, declared_here = under_definitions(schema)
         declared = {**definitions, **declared_here}
@@ -131,20 +141,37 @@ def _walked(schema: Mapping[str, Any], definitions: Mapping[str, Any], *, strict
             "schema": _walked(inner, declared, strict=strict),
             "definitions": [
                 definition
-                if _a_number_schema(definition) or definition["type"] in HOSTS_OWN_CLASSES
+                if _has_a_rule(definition) or definition["type"] in HOSTS_OWN_CLASSES
                 else _walked_inside(definition, declared, strict=strict)
                 for definition in declared_here.values()
             ],
         }
     if kind == "definition-ref":
-        number = looked_up(schema, definitions)
-        if not _a_number_schema(number) or (strict and _strict_refuses_a_bool(number)):
-            return schema
-        return _guarded(schema)
+        return _with_its_rule(schema, looked_up(schema, definitions), strict=strict)
     _check_named_values(schema)
-    if _a_number_schema(schema):
-        return schema if strict and _strict_refuses_a_bool(schema) else _guarded(schema)
+    if _has_a_rule(schema):
+        return _with_its_rule(schema, schema, strict=strict)
     return _walked_inside(schema, definitions, strict=strict)
+
+
+def _has_a_rule(schema: Mapping[str, Any]) -> bool:
+    """Whether the core schema checks one value that a rule is about: a number, or a date."""
+    return _a_number_schema(schema) or schema["type"] in _DATES
+
+
+def _with_its_rule(schema: Any, checks: Mapping[str, Any], *, strict: bool) -> Any:
+    """Returns ``schema`` with the rule for the one value it checks, or as it is when no rule is about it.
+
+    Args:
+        schema: The schema to put the rule on, or a reference to it.
+        checks: The schema itself, looked up where ``schema`` is a reference.
+        strict: As ``_walked`` takes it.
+    """
+    if checks["type"] in _DATES:
+        return _dated(schema)
+    if not _a_number_schema(checks) or (strict and _strict_refuses_a_bool(checks)):
+        return schema
+    return _guarded(schema)
 
 
 def _check_named_values(schema: Mapping[str, Any]) -> None:
@@ -220,20 +247,38 @@ def _walked_inside(
 ) -> dict[str, Any]:
     """Returns ``schema`` with every schema inside it walked, and ``schema``'s own type kept.
 
-    A dict's ``keys_schema`` is left alone: a key is text in JSON, and so never a yes or no. Pydantic reads a key
-    like ``"1"`` from its text only when the key's schema is its own, so a guard around it would refuse every key of
-    ``dict[int, str]`` given as JSON.
+    A dict's ``keys_schema`` gets only the rule for a date (``_key_walked``).
     """
     return with_schemas_in(
         schema,
         lambda part, key: (
-            part if key == "keys_schema" else _walked(part, definitions, strict=strict)
+            _key_walked(part, definitions)
+            if key == "keys_schema"
+            else _walked(part, definitions, strict=strict)
         ),
     )
 
 
+def _key_walked(schema: Any, definitions: Mapping[str, Any]) -> Any:
+    """Returns the schema of a dict's key with every date in it held to its rule.
+
+    A number in it is left alone: a key is text in JSON, and so never a yes or no. Pydantic reads a key like ``"1"``
+    from its text only when the key's schema is its own, so ``_guarded`` would refuse every key of ``dict[int, str]``
+    given as JSON.
+    """
+    if schema["type"] in HOSTS_OWN_CLASSES or _walked_already(schema):
+        return schema
+    checks = looked_up(schema, definitions)
+    if checks["type"] in _DATES:
+        return _dated(schema)
+    return with_schemas_in(schema, lambda part, _: _key_walked(part, definitions))
+
+
 def _walked_already(schema: Mapping[str, Any]) -> bool:
-    """Whether ``_guarded`` already made ``schema``, so that a schema walked twice is only wrapped once."""
+    """Whether ``_guarded`` or ``_dated`` already made ``schema``, so that a schema walked twice is only wrapped
+    once."""
+    if schema["type"] == "tagged-union":
+        return schema["discriminator"] is _date_or_none
     return schema["type"] == "function-before" and schema["function"]["function"] is _not_a_bool
 
 
@@ -265,3 +310,37 @@ def _guarded(number: Any) -> CoreSchema:
     ``number`` is the schema of one number, or a reference to one.
     """
     return core_schema.no_info_before_validator_function(_not_a_bool, number)
+
+
+def _date_or_none(value: Any) -> str | None:
+    """Returns ``None`` for a number written as text, and ``_A_DATE`` for any other value, for pydantic to check.
+
+    ``float`` reads every text pydantic takes as a number, and no date's own text.
+    """
+    if not isinstance(value, str | bytes):
+        return _A_DATE
+    try:
+        float(value)
+    except ValueError:
+        return _A_DATE
+    return None
+
+
+def _dated(date: Any) -> CoreSchema:
+    """Returns a schema that refuses a number written as text and checks any other value with ``date``.
+
+    It is a union of one choice, whose tag ``_date_or_none`` gives. A function around ``date``, as ``_guarded`` has
+    one, would hand pydantic a JSON text as Python's ``str``, which a strict ``date`` refuses. A tagged union checks
+    the value as it was given.
+
+    Args:
+        date: The schema of a ``date`` or a ``datetime``, or a reference to one.
+    """
+    refused = number_is_not_a_date()
+    return core_schema.tagged_union_schema(
+        {_A_DATE: date},
+        discriminator=_date_or_none,
+        custom_error_type=refused.type,
+        custom_error_message=refused.message_template,
+        custom_error_context=refused.context,
+    )

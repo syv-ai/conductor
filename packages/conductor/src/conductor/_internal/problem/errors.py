@@ -206,6 +206,15 @@ def bool_is_not_a_number() -> PydanticCustomError:
     return conductor_error("bool_is_not_a_number", "a yes or no is not a number")
 
 
+def number_is_not_a_date() -> PydanticCustomError:
+    """The refusal of a number written as text, such as ``"20260102"``, where a ``date`` or a ``datetime`` is due.
+
+    Pydantic takes such a text as a count of seconds or milliseconds since 1970, so ``"20260102"`` would be
+    1970-08-23. The rules a type's check is built with refuse it (``with_rules``).
+    """
+    return conductor_error("number_is_not_a_date", "a number written as text is not a date")
+
+
 def set_has_no_order() -> PydanticCustomError:
     """The refusal of a set where a value is read from its JSON form, written into a graph record, or given for a
     ``Series``.
