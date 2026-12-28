@@ -43,6 +43,7 @@ from conductor._internal.base import (
     Loc,
     NodePath,
     Validator,
+    parse_node_path,
     parse_waiting_id,
 )
 from conductor._internal.graph import CollectingInput, EdgeInput
@@ -228,37 +229,38 @@ class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndex
 _NODE_IDS = TypeAdapter(dict[str, list[StrictStr]])
 
 
-class NodeIdsValidator(Validator[Any, frozenset[str]]):
-    """A validator for the node ids a host gives as ``forget=`` or ``up_to=``: the nodes to call again, or the nodes
+class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
+    """A validator for the nodes a host gives as ``forget=`` or ``up_to=``: the nodes to call again, or the nodes
     to go up to.
 
     They are given as a list, a tuple or a set. One text is refused, since ``forget="ab"`` would read as the nodes
-    ``a`` and ``b``. Each must be the id of a node of the graph itself. A node inside a subgraph is named with its
-    subgraph node, so ``"loud"`` is taken and ``"loud/shout"`` is refused.
+    ``a`` and ``b``. Each must be one of the nodes the argument takes. ``forget=`` takes a node inside a subgraph too,
+    by its path as ``run.progress.nodes`` names it, ``"loud/shout"``. ``up_to=`` takes the graph's own nodes only.
 
     Raises (when called):
         InvalidCallError: One ``invalid_argument`` when they aren't given that way. Else ``node_not_in_graph`` for
-            each id the graph has no node for, in the order given, with the argument first in its ``loc``.
+            each text that names none of the nodes, in the order given, with the argument first in its ``loc``.
     """
 
-    def __init__(self, nodes: Collection[str], *, function: str, argument: str) -> None:
-        """Builds the validator for a graph whose nodes have the ids ``nodes``, in the graph's order.
+    def __init__(self, nodes: Collection[NodePath], *, function: str, argument: str) -> None:
+        """Builds the validator for one argument.
 
         Args:
-            nodes: The ids of the graph's nodes.
+            nodes: The path of each node the argument takes.
             function: The function the ids are given to, such as ``run.resume``, for the refusal's message.
             argument: The argument they are given in, as the function's signature names it.
         """
         self._nodes, self._function, self._argument = nodes, function, argument
 
-    def __call__(self, given: Any) -> frozenset[str]:
-        """Returns the ids, each the id of a node of the graph.
+    def __call__(self, given: Any) -> frozenset[NodePath]:
+        """Returns the paths of the nodes given.
 
         Raises:
             InvalidCallError: See the class.
         """
-        node_ids = dict.fromkeys(_read_argument(_NODE_IDS, self._function, self._argument, given))
-        unknown = [node_id for node_id in node_ids if node_id not in self._nodes]
+        named = _read_argument(_NODE_IDS, self._function, self._argument, given)
+        paths = {node_id: parse_node_path(node_id) for node_id in named}
+        unknown = [node_id for node_id, path in paths.items() if path not in self._nodes]
         if unknown:
             raise InvalidCallError(
                 [
@@ -266,7 +268,7 @@ class NodeIdsValidator(Validator[Any, frozenset[str]]):
                     for node_id in unknown
                 ]
             )
-        return frozenset(node_ids)
+        return frozenset(paths.values())
 
 
 #: The argument that is a yes or no, by its name.

@@ -54,9 +54,9 @@ If you declare problems on a `ProblemCatalogue` of your own, give each function 
 
 This is for a host with a `RunStore` of its own, or one that reads the runs table itself.
 
-- **`changes` has `outcome` only when what waits may have changed.** Test `"outcome" in changes` before you read it, and leave the column as it is when it isn't there. A store that writes only the columns in `changes`, as the one in [Serving runs](serving-runs.md#writing-a-store) does, needs no change. `check_run_store` and `check_run_writes` check this too.
+- **`changes` has `outcome` only when what waits may have changed.** Test `"outcome" in changes` before you read it, and leave the column as it is when it isn't there. A store that writes only the columns in `changes`, as the one in [Serving runs](runs-in-your-database.md#writing-a-store) does, needs no change. `check_run_store` and `check_run_writes` check this too.
 - **`changes` has `status` at every checkpoint.** If your `update` pushes news when it sees one, it now does so with `running` every few seconds. Compare it with the status the row had.
-- **`RunOutcome` has no `progress`.** Read `RunView.of_row(row).progress`. A list of runs can do that [without loading each run](serving-runs.md#reading-a-run-from-your-table).
+- **`RunOutcome` has no `progress`.** Read `RunView.of_row(row).progress`. A list of runs can do that [without loading each run](runs-in-your-database.md#reading-a-run-from-your-table).
 - **A run 2.x stored shows `progress` as `null`** until its next checkpoint, stop or answer. One that has ended keeps `null`.
 - **`owner` is a new id each time a worker takes a run.** SQL that counts the runs of each worker by it now finds one run for each id.
 

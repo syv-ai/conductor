@@ -18,13 +18,17 @@ import sys
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
 from subprocess import Popen
+from types import ModuleType
 from typing import Any
 
 import pytest
-from conductor import Graph, Run
+from conductor import Context, Graph, Run, make_graph
+from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
 from tests.test_providers.served_nodes import served as served_nodes
 
@@ -295,13 +299,21 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
             served.open_the_gate()
             seen = await following
 
+            # each frame says when it happened, as text in UTC
+            assert all(
+                datetime.fromisoformat(frame["at"]).utcoffset() == timedelta(0) for frame in seen
+            )
             assert seen[0]["type"] == "run_start" and seen[-1] == {
+                "at": seen[-1]["at"],
                 "type": "run_end",
                 "status": "waiting",
                 "cause": None,
             }
             completed = next(frame for frame in seen if frame["type"] == "node_complete")
+            assert completed["seconds"] > 0
             assert completed == {
+                "at": completed["at"],
+                "seconds": completed["seconds"],
                 "type": "node_complete",
                 "loc": ["gate"],
                 "count": {
@@ -767,3 +779,62 @@ def test_a_run_started_from_the_work_of_a_previous_one_calls_only_what_changed(
             assert hidden.status_code == 404
 
     _run(scenario)
+
+
+def _page(directory: Path, monkeypatch: MonkeyPatch) -> ModuleType:
+    """The page's Python, run as one module, with the files it makes in ``directory``."""
+    monkeypatch.chdir(directory)
+    page = ModuleType("serving_runs")
+    monkeypatch.setitem(sys.modules, page.__name__, page)
+    source = "\n".join(re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S))
+    exec(compile(source, "serving runs", "exec"), page.__dict__)  # noqa: S102
+    return page
+
+
+@pytest.mark.parametrize(("may_steer", "changes"), [(False, [403, 403]), (True, [404, 202])])
+def test_the_pages_guard_lets_a_member_read_a_run_and_steers_only_one_who_may(
+    may_steer: bool, changes: list[int], tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The run ``gone`` is not there, so a request the guard lets through is a 404. The host's own route is guarded as
+    the router's are."""
+    page = _page(tmp_path, monkeypatch)
+    page.saved_graphs["approve"] = page.make_graph(page.approve)
+    app = page.FastAPI()
+    guard = [page.Depends(page.only_reads_or_steers)]
+    router = page.run_router(page.worker, metadata=page.run_metadata, run_filter=page.own_runs)
+    app.include_router(router, dependencies=guard)
+    app.include_router(page.own_routes)
+    someone = page.Colleague(user="bo", team="sales", may_steer=may_steer)
+    app.dependency_overrides[page.current_colleague] = lambda: someone
+
+    with TestClient(app) as client:
+        assert client.get("/runs/gone").status_code == 404
+        assert [
+            client.post("/runs/gone/cancel").status_code,
+            client.post("/saved/approve/runs", json={"invoice": "A-17"}).status_code,
+        ] == changes
+
+
+def test_the_pages_lifespan_gives_a_node_the_apps_event_loop(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    page = _page(tmp_path, monkeypatch)
+
+    def shout(ctx: Any, text: str) -> str:
+        async def client() -> str:
+            assert asyncio.get_running_loop() is ctx.loop
+            return text.upper()
+
+        return asyncio.run_coroutine_threadsafe(client(), ctx.loop).result(10)
+
+    shout.__annotations__["ctx"] = Context[page.Services]
+    node = page.async_nodes.node("shout", title="Shout", description="For a test.")(shout)
+    body = {"graph": make_graph(node).model_dump(mode="json"), "inputs": {"text": "hi"}}
+    with TestClient(page.async_app) as client:
+        run_id = client.post("/runs", json=body).json()["id"]
+        for _ in range(500):
+            view = client.get(f"/runs/{run_id}").json()
+            if view["status"] != "running":
+                break
+            time.sleep(0.02)
+    assert view["outputs"] == {"result": "HI"}, view

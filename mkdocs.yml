@@ -6,6 +6,8 @@ nav:
   - How it works: OVERVIEW.md
   - A graph inside a graph: subgraphs.md
   - Serving runs over HTTP: serving-runs.md
+  - Many workers: many-workers.md
+  - Runs in your own database: runs-in-your-database.md
   - Illustrated pages: explainers.md
   - Problem codes: problems.md
   - Upgrading to 4.0: upgrading-to-4.0.md
@@ -15,6 +17,8 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: ["."]
       check_paths: true
+validation:
+  anchors: warn
 hooks:
   - docs/hooks/problems.py
   - docs/hooks/explainers.py

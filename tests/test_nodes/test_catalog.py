@@ -1,5 +1,7 @@
 """Checks that every node in ``conductor_nodes`` must pass, run over the whole registry at once."""
 
+import re
+from pathlib import Path
 from types import ModuleType
 
 import conductor_nodes
@@ -123,3 +125,22 @@ def test_an_estimate_counts_the_calls_after_a_split_before_any_costly_call() -> 
         estimated.progress.nodes["costly"].finished,
         estimated.progress.nodes["costly"].total,
     ) == (0, 3)
+
+
+def test_the_readme_lists_every_node_of_each_module_as_the_package_describes_it() -> None:
+    """Each module's part of the list has its category, and one line per node with its title and description."""
+    readme = Path(__file__).parents[2] / "packages" / "conductor-nodes" / "README.md"
+    listed = readme.read_text().partition("## The nodes\n")[2].partition("\n## ")[0]
+    parts = re.split(
+        r"^\*\*`conductor_nodes\.(\w+)`\*\* \(category `(\w+)`\).*$", listed, flags=re.M
+    )[1:]
+
+    assert {
+        (name, category): re.findall(r"^- .*$", lines, re.M)
+        for name, category, lines in zip(parts[::3], parts[1::3], parts[2::3], strict=True)
+    } == {
+        (module.__name__.rpartition(".")[2], module.registry.describe().nodes[0].category): [
+            f"- `{node.id}`, {node.title}: {node.description}" for node in module.registry
+        ]
+        for module in MODULES
+    }

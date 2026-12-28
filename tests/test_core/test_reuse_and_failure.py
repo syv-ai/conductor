@@ -33,6 +33,7 @@ from conductor import (
     ExternalError,
     FunctionDefinition,
     Graph,
+    GraphInputRecord,
     GraphRecord,
     InvalidCallError,
     NodeError,
@@ -3851,3 +3852,148 @@ def test_outputs_redeclared_as_branches_are_called_again_never_reused():
     assert graph.run({"n": 1}).cause.type == "invalid_output"
     reused = graph.with_inputs({"n": 1}, previous=first).resume()
     assert (reused.status, reused.cause.type) == ("failed", "invalid_output")
+
+
+# -- the inputs of a run, and moving it to an edited graph ------------------------------------------------------
+
+
+@node("marked", title="Marked", description="For a test.")
+def marked(line: str, mark: str = "!") -> str:
+    return line + mark
+
+
+def _marking(mark: str) -> Graph[None]:
+    """Returns a graph of ``marked`` whose graph input ``mark`` has the default ``mark``."""
+    return Graph.compile(make_graph(marked, defaults={"marked.mark": mark}), registry_of(marked))
+
+
+def _stored(run: Run) -> Run:
+    return Run.from_json(run.to_json(), run.graph)
+
+
+@pytest.mark.parametrize("kept", [lambda run: run, _stored], ids=["in-memory", "stored"])
+def test_a_run_moved_to_an_edited_graph_takes_its_defaults_and_keeps_what_the_caller_gave(kept):
+    old = kept(_marking("!").run({"line": "a"}))
+    assert dict(old.inputs) == {"line": "a"} and old.outputs == {"result": "a!"}
+
+    def moved(run: Run, **changed: object) -> dict[str, object]:
+        inputs = {**run.inputs, **changed}
+        return _marking("?").with_inputs(inputs, previous=run).resume().outputs
+
+    assert moved(old) == {"result": "a?"}
+    assert moved(old, mark="!") == {"result": "a!"}
+    given = kept(_marking("!").run({"line": "a", "mark": "#"}))
+    assert dict(given.inputs) == {"line": "a", "mark": "#"}
+    assert moved(given) == {"result": "a#"}
+    # the default's own value counts as left out, before a save as after one
+    assert dict(kept(_marking("!").run({"line": "a", "mark": "!"})).inputs) == {"line": "a"}
+
+
+def test_a_run_moves_to_a_graph_that_no_longer_has_an_input_the_caller_left_out():
+    old = _marking("!").run({"line": "a"})
+    constant = Graph.compile(
+        make_graph(marked, constants={"marked.mark": "."}), registry_of(marked)
+    )
+    assert constant.with_inputs(old.inputs, previous=old).resume().outputs == {"result": "a."}
+
+
+def test_a_run_moved_to_a_graph_that_requires_an_input_the_caller_left_out_is_told_so():
+    old = _marking("!").run({"line": "a"})
+    required = Graph.compile(
+        make_graph(marked, inputs={"line": "marked.line", "mark": "marked.mark"}).model_copy(
+            update={"inputs": {"line": GraphInputRecord(), "mark": GraphInputRecord()}}
+        ),
+        registry_of(marked),
+    )
+    with pytest.raises(InvalidCallError) as refused:
+        required.with_inputs(old.inputs, previous=old)
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("missing_input", ("inputs", "mark"))
+    ]
+    before = {**old.inputs, "mark": old.graph.inputs["mark"].default}
+    assert required.with_inputs(before, previous=old).resume(up_to=[]).outputs == old.outputs
+
+
+@pytest.mark.parametrize("kept", [lambda run: run, _stored], ids=["in-memory", "stored"])
+def test_a_run_made_from_a_run_keeps_its_own_value_where_only_its_json_is_the_defaults(kept):
+    """``run.inputs`` leaves the value out, and a node can still tell the two apart."""
+
+    @node("keys", title="Keys", description="For a test.")
+    def keys(sizes: dict[str, int], mark: str) -> str:
+        return ",".join(sizes) + mark
+
+    graph = Graph.compile(
+        make_graph(keys, defaults={"keys.sizes": {"b": 1, "a": 2}}), registry_of(keys)
+    )
+    run = kept(graph.run({"sizes": {"a": 2, "b": 1}, "mark": "!"}))
+    assert dict(run.inputs) == {"mark": "!"}
+    assert run.outputs == {"result": "a,b!"}
+    assert run.again({"mark": "?"}).outputs == {"result": "a,b?"}
+    assert run.again(forget=["keys"]).outputs == {"result": "a,b!"}
+
+
+def test_a_default_a_node_changed_into_what_json_cannot_write_shows_in_the_runs_inputs():
+    """A node must not change a value it is given. One that does has its run read all the same."""
+
+    @node("spoils", title="Spoils", description="For a test.")
+    def spoils(values: Any) -> int:
+        values.append(object())
+        return len(values)
+
+    graph = Graph.compile(make_graph(spoils, defaults={"spoils.values": [1]}), registry_of(spoils))
+    ready = graph.with_inputs()
+    assert dict(ready.inputs) == {}
+    assert list(ready.resume().inputs) == ["values"]
+
+
+def test_a_run_made_from_a_run_keeps_what_was_given_and_calls_nothing_again():
+    run = _marking("!").run({"line": "a", "mark": "#"})
+    changed = _stored(run).again({"line": "b"})
+    assert dict(changed.inputs) == {"line": "b", "mark": "#"} and changed.outputs == {
+        "result": "b#"
+    }
+    again = _marking("!").run({"line": "a"}).with_inputs()
+    assert dict(again.inputs) == {"line": "a"}
+    assert again.resume(up_to=[]).outputs == {"result": "a!"}
+
+
+@pytest.mark.parametrize(
+    ("default", "given", "same"),
+    [
+        (1, 1, True),
+        (1, 1.0, False),
+        (1, True, False),
+        (0, False, False),
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}, True),
+        ([1, 2], [2, 1], False),
+        (None, None, True),
+    ],
+)
+def test_an_input_is_the_default_when_its_json_is(default, given, same):
+    """Python's ``==`` says ``1 == 1.0 == True``, and a saved run doesn't."""
+
+    @node("anything", title="Anything", description="For a test.")
+    def anything(value: Any) -> str:
+        return repr(value)
+
+    graph = Graph.compile(
+        make_graph(anything, defaults={"anything.value": default}), registry_of(anything)
+    )
+    run = graph.run({"value": given})
+    assert dict(run.inputs) == ({} if same else {"value": given})
+    assert dict(_stored(run).inputs) == dict(run.inputs)
+
+
+def test_a_table_is_the_default_when_its_columns_types_and_cells_are():
+    @node("rows", title="Rows", description="For a test.")
+    def rows(table: Table) -> int:
+        return table.height
+
+    graph = Graph.compile(
+        make_graph(rows, defaults={"rows.table": [{"a": 1, "b": "x"}]}), registry_of(rows)
+    )
+    same = pl.DataFrame({"a": [1], "b": ["x"]})
+    assert list(graph.run({"table": same}).inputs) == []
+    for other in (same.select("b", "a"), same.with_columns(a=pl.lit(1.0)), same.clear()):
+        run = graph.run({"table": other})
+        assert list(run.inputs) == list(_stored(run).inputs) == ["table"]

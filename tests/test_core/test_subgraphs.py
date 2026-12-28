@@ -1649,6 +1649,96 @@ def test_reuse_reaches_a_subgraph_inside_a_subgraph_and_forget_forgets_every_inn
     assert forgotten.status == "waiting" and CALLS == {"upper": 2, "ask": 2}
 
 
+@pytest.mark.parametrize("inner", ["shout-inner", "asking-inner", "wrapping"])
+def test_results_name_each_inner_node_by_its_path_with_what_it_gave(inner):
+    """``run.progress.nodes`` has the same names in the same order, and the JSON the same shape."""
+    run = inside_a_loop(inner).run({"text": "ab cd"})
+
+    assert list(run.results) == list(run.progress.nodes)
+    assert json.loads(run.results_to_json()) == run.results
+    assert run.results["w"] == {"result": ["ab", "cd"]}
+    returned = "e/in/up" if inner == "wrapping" else "e/up"
+    assert run.results[returned] == {"result": ["AB", "CD"]}
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "shout-inner",
+        "maybe-inner",
+        "lines-inner",
+        "series-per-item-inner",
+        "boom-inner",
+    ],
+)
+def test_an_inner_node_shows_what_it_would_in_one_graph_whatever_loops_are_inside(inner):
+    ids = inner_nodes(inner)[0]
+    for text in ("ab cde", "a", ""):
+        shown = inside_a_loop(inner).run({"text": text}).results
+        expected = in_one_graph(inner).run({"text": text}).results
+        assert {i: shown[f"e/{i}"] for i in ids} == {i: expected[i] for i in ids}
+
+
+def test_an_inner_node_on_a_branch_not_taken_shows_none_for_that_item():
+    run = inside_a_loop("words-deciding-inner").run({"text": "ab cdefghij"})
+    assert run.status == "complete"
+    for branch, node_id in (("short", "s"), ("long", "l")):
+        assert run.results[f"e/{node_id}"]["result"] == run.results["e"][branch]
+
+
+def test_results_as_json_refuse_an_inner_value_with_no_json_form_at_its_path():
+    @node("opens", title="Opens", description="For a test.")
+    def opens(text: str) -> Any:
+        return object()
+
+    @node("closes", title="Closes", description="For a test.")
+    def closes(handle: Any) -> str:
+        return "closed"
+
+    inside = subgraph("inside", title="Inside", description="For a test.")(
+        make_graph(opens, closes)
+    )
+    run = Graph.compile(make_graph(inside), registry_of(opens, closes, inside)).run({"text": "a"})
+
+    assert run.outputs_to_json() == '{"result":"closed"}'
+    with pytest.raises(InvalidCallError) as refused:
+        run.results_to_json()
+    assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
+        (
+            "run_unwritable",
+            ("results", "inside/opens", "result"),
+            {"where": "inside/opens.result"},
+        )
+    ]
+
+
+def test_forget_takes_one_inner_node_by_its_path_at_any_depth():
+    graph = inside_a_loop("wrapping")
+    run = graph.run({"text": "ab cd"})
+    done = run.with_answers({w.id: w.inputs["text"].lower() for w in run.waiting}).resume()
+
+    for forget, called in (
+        (["e/in/up"], {"upper": 2}),
+        (["e/in/q"], {"ask": 2}),
+        (["e/in"], {"upper": 2, "ask": 2}),
+        (["e/in/up", "e"], {"upper": 2, "ask": 2}),
+    ):
+        CALLS.clear()
+        again = Run.from_json(done.to_json(), graph).again(forget=forget)
+        assert called == CALLS
+        assert again.status == ("waiting" if "ask" in called else "complete")
+
+
+@pytest.mark.parametrize("path", ["e/nope", "nope/up", "e/", "/e", "e//in", "e/in/up/x", "up", ""])
+def test_forget_refuses_a_path_that_names_no_node(path):
+    run = inside_a_loop("wrapping").run({"text": "ab"})
+    with pytest.raises(InvalidCallError) as refused:
+        run.with_inputs(forget=["e/in/up", path])
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("node_not_in_graph", ("forget", path))
+    ]
+
+
 def test_a_previous_run_of_another_graph_is_reused_inside_a_subgraph_whose_nodes_are_unchanged():
     run = inside_a_loop("shout-inner").run({"text": "ab cd"})
     edited = compile_graph(
@@ -1768,15 +1858,16 @@ def test_an_answer_inside_a_subgraph_shows_in_its_results_before_resume_as_in_on
         compile_graph({"up": "upper", "q": "ask"}, [("up.result", "q.text")]).run({"text": "a"}),
     )
     assert in_subgraph.with_answers(in_subgraph.waiting[0], "yes").results == {
-        "e": {"result": "yes"}
+        "e/up": {"result": "A"},
+        "e/q": {"result": "yes"},
+        "e": {"result": "yes"},
     }
     assert one_graph.with_answers(one_graph.waiting[0], "yes").results == {
         "up": {"result": "A"},
         "q": {"result": "yes"},
     }
-    assert in_subgraph.results == {
-        "e": {"result": None}
-    }  # the run the answer was given to has none
+    # the run the answer was given to has none
+    assert in_subgraph.results["e"] == in_subgraph.results["e/q"] == {"result": None}
 
 
 def test_the_item_limit_names_the_inner_call_that_returned_a_series_a_node_outside_loops_over():

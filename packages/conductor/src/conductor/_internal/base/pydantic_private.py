@@ -8,6 +8,7 @@ installed pydantic, and fails naming the one that changed.
 - ``validated_field_by_field`` marks a model's own ``__init__`` with pydantic's private ``__pydantic_base_init__``.
 - ``limit_pydantic_compares`` recognises the check pydantic's private ``_known_annotated_metadata`` adds for a limit,
   like ``ge=0``, that a schema has no key of its own for.
+- ``checks_only_a_limit`` recognises the functions pydantic's private ``_validators`` checks a limit with.
 - ``guessed_limit`` and ``without_guessed_key`` read the key pydantic guesses for such a limit in a JSON schema, from
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
@@ -21,10 +22,16 @@ import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
+from pydantic._internal import _validators
 from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
 _TEXTS = ("str", "url", "multi-host-url")
+
+#: Pydantic's own functions for a limit. The module's others make a value, and one of them calls a host's class.
+_LIMIT_CHECKS = frozenset(
+    {*_validators.NUMERIC_VALIDATOR_LOOKUP.values(), _validators.forbid_inf_nan_check}
+)
 
 _Init = TypeVar("_Init", bound=Callable[..., None])
 
@@ -59,6 +66,19 @@ def limit_pydantic_compares(schema: Mapping[str, Any]) -> str | None:
     ):
         return str(next(iter(function.keywords)))
     return None
+
+
+def checks_only_a_limit(schema: Mapping[str, Any]) -> bool:
+    """Says whether the function of ``schema`` is pydantic's own check of a limit, which measures or compares a value and
+    hands it on as it is.
+
+    It goes by the function itself, so a ``functools.partial`` of a host's is never taken for one.
+    """
+    if schema["type"] != "function-after":
+        return False
+    function = schema["function"]["function"]
+    checked_by = function.func if isinstance(function, functools.partial) else function
+    return any(checked_by is check for check in _LIMIT_CHECKS)
 
 
 def guessed_limit(schema: Mapping[str, Any]) -> dict[str, Any]:

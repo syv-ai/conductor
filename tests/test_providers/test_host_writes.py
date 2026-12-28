@@ -45,7 +45,7 @@ from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, applied, aski
 #: The metadata of the runs the tests start.
 ANNA = {"user": "anna"}
 
-PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
+PAGE = Path(__file__).parents[2] / "docs" / "runs-in-your-database.md"
 UPGRADE_GUIDE = PAGE.with_name("upgrading-to-4.0.md")
 
 
@@ -72,6 +72,15 @@ def _copy(store: MemoryStore) -> MemoryStore:
     copy.rows = dict(store.rows)
     copy.written = {run_id: list(events) for run_id, events in store.written.items()}
     return copy
+
+
+def _without_time(event: str | None) -> dict[str, Any] | None:
+    """Reads a stored event, which must say when it was made, and leaves that out, since it is each write's own."""
+    if event is None:
+        return None
+    body: dict[str, Any] = json.loads(event)
+    assert body.pop("at") is not None
+    return body
 
 
 def _applied(store: MemoryStore, run_id: str, write: RunWrite | None) -> None:
@@ -200,11 +209,19 @@ async def test_a_write_the_host_applies_to_a_waiting_run_is_the_row_and_the_even
         await act(worker, run_id, waiting_id)
     row = hosts.rows[run_id]
     written = write(worker, row, waiting_id)
-    # worked out again from the same row, as a transaction that is tried again does, it is the same write
-    assert written == write(worker, row, waiting_id)
+    again = write(worker, row, waiting_id)
+    assert written is not None and again is not None
+    # worked out again from the same row, as a transaction that is tried again does, it is the same write, but for
+    # when its event was made
+    assert (written.rev, written.changes) == (again.rev, again.changes)
+    assert _without_time(written.event) == _without_time(again.event)
     _applied(hosts, run_id, written)
 
-    assert (hosts.rows[run_id], hosts.written[run_id]) == store.kept[run_id, row.rev + 1]
+    workers_row, workers_events = store.kept[run_id, row.rev + 1]
+    assert hosts.rows[run_id] == workers_row
+    assert [_without_time(event) for event in hosts.written[run_id]] == [
+        _without_time(event) for event in workers_events
+    ]
 
 
 async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_is_worked_out_again() -> (
@@ -1181,24 +1198,23 @@ async def test_a_sync_applier_is_called_off_the_event_loop() -> None:
 
 
 def _one_table_section(
-    monkeypatch: MonkeyPatch, worker: Worker[Any, Any] | None = None
+    monkeypatch: MonkeyPatch, tmp_path: Path, worker: Worker[Any, Any] | None = None
 ) -> ModuleType:
-    """The Python of the page's sections on writing a store and on one table, run as one module, with ``worker`` as
-    the page's worker."""
-    text = PAGE.read_text()
-    sections = text[text.index("## Writing a store") :]
-    page = ModuleType("serving_runs_one_table")
+    """The Python of the page, run as one module, with ``worker`` as the page's worker. The page's own worker makes
+    its file in ``tmp_path``."""
+    monkeypatch.chdir(tmp_path)
+    page = ModuleType("runs_in_your_database")
     monkeypatch.setitem(sys.modules, page.__name__, page)
+    source = "\n".join(re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S))
+    exec(compile(source, "runs in your own database", "exec"), page.__dict__)  # noqa: S102
     page.__dict__["worker"] = worker
-    source = "\n".join(re.findall(r"```python\n(.*?)```", sections, re.S))
-    exec(compile(source, "serving runs: one table", "exec"), page.__dict__)  # noqa: S102
     return page
 
 
 async def test_the_pages_one_table_store_and_its_applier_pass_both_checks(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
 
     await page.test_run_writes(tmp_path)
     assert await check_run_store(page.TicketStore(str(tmp_path / "store.db"))) == []
@@ -1210,7 +1226,7 @@ async def test_the_page_starts_a_run_at_once_in_the_write_itself_under_hold_runs
     """Another worker finishes each run with no admit and no resume, as after a death right after the commit."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
     store = page.TicketStore(str(tmp_path / "tickets.db"))
     page.worker = worker = _worker(store, registry, hold_runs=True)
     new = worker.writes.create(graph, inputs, {"user": "anna"}, run_id="r1")
@@ -1248,7 +1264,7 @@ async def test_the_answer_loop_a_page_teaches_goes_on_after_a_write_and_never_wh
         calls.append(text)
         raise RuntimeError("the bank is down")
 
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
     path = str(tmp_path / "tickets.db")
     store = page.TicketStore(path)
     page.worker = worker = _worker(store, registry)
@@ -1299,7 +1315,7 @@ async def test_the_page_leaves_a_run_held_that_was_held_before_its_answer(
         inputs={"text": ["left.text", "right.text"]},
         outputs={"left": "left.result", "right": "right.result"},
     )
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
     store = page.TicketStore(str(tmp_path / "tickets.db"))
     page.worker = worker = _worker(store, registry, hold_runs=True)
     new = worker.writes.create(graph, {"text": "a"}, {"user": "anna"}, run_id="r1")
@@ -1318,7 +1334,7 @@ async def test_the_pages_tickets_are_held_admitted_under_the_cap_and_answered_in
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     path = str(tmp_path / "tickets.db")
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
     store = page.TicketStore(path)
     worker = _worker(store, registry, hold_runs=True)
     page.worker = worker
@@ -1364,7 +1380,7 @@ async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_do
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     path = str(tmp_path / "tickets.db")
-    page = _one_table_section(monkeypatch)
+    page = _one_table_section(monkeypatch, tmp_path)
     store = page.TicketStore(path)
     worker = _worker(store, registry, hold_runs=True)
     page.worker = worker
@@ -1381,7 +1397,7 @@ async def test_the_pages_one_update_admits_only_the_held_runs_as_writes_admit_do
 
     copy = str(tmp_path / "copy.db")
     shutil.copy(path, copy)
-    drifted = _one_table_section(monkeypatch, worker)
+    drifted = _one_table_section(monkeypatch, tmp_path, worker)
     drifted.admit_every_held = _admit_every_running
     with pytest.raises(AssertionError):
         drifted.test_admit_every_held(copy, [held, waiting, admitted])

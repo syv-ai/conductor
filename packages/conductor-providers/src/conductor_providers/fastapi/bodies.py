@@ -128,7 +128,8 @@ class Again(BaseModel):
     )
     forget: list[str] = Field(
         default=[],
-        description="The ids of the nodes to call again, though what they get didn't change.",
+        description="The ids of the nodes to call again, though what they get didn't change. A node inside a subgraph is named by "
+        "its path, such as round/notes.",
     )
 
 

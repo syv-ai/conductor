@@ -185,6 +185,51 @@ A branch outside that you wire into a subgraph node counts only for the outputs 
 
 Such an output may still be skipped, so `describe()` shows it as one that may be skipped: `"required": false`, with no `default`. A skipped branch inside skips the nodes after the subgraph node that read it, as it would drawn flat, and two lists collected on different branches of one node inside are refused with `series_from_different_branches`, as they are drawn flat.
 
+### Repeating at most N times
+
+A graph has no way back: an edge into a node that comes before is refused, as a `cycle`. To repeat some steps, make them a subgraph, and use it once per round. Here a draft is improved until it is long enough, at most three times:
+
+```python
+from dataclasses import dataclass
+
+from conductor import SKIPPED
+
+
+@dataclass(frozen=True)
+class Verdict:
+    good: str = SKIPPED
+    poor: str = SKIPPED
+
+
+@registry.node("judge", title="Judge", description="Sends a draft one way when it is good enough, and another when it isn't.")
+def judge(draft: str) -> Verdict:
+    return Verdict(good=draft) if len(draft) >= 8 else Verdict(poor=draft)
+
+
+@registry.node("improve", title="Improve", description="Makes a draft better.")
+def improve(draft: str) -> str:
+    return draft + "+++"
+
+
+@registry.node("settle", title="Settle", description="Passes on the draft of whichever way was taken.")
+def settle(draft: str) -> str:
+    return draft
+
+
+one_round = registry.subgraph("round", title="Round", description="Improves a draft that isn't good enough yet.")(
+    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")])
+)
+
+graph = Graph.compile(make_graph(one_round, one_round, one_round), registry)
+run = graph.run({"draft": "abcde"})
+print(run.outputs)  # {'result': 'abcde+++'}
+print([run.progress.nodes[f"round-{n}/improve"].skipped for n in (1, 2, 3)])  # [0, 1, 1]
+```
+
+A good draft goes straight through the rounds that are left, and `improve` isn't called for it. The branches meet in `settle`, inside the subgraph, since [its outputs are never branches](#branches). If the last round may still leave a poor draft, judge it once more after the last round.
+
+When you don't know the number before the graph is drawn, repeat inside one node instead: a loop in its function, with a limit. The rounds are then one call, so a run that is cut off begins it again.
+
 ## A `None` or a skip coming in
 
 A `None` that reaches a subgraph isn't special. It goes to the inner nodes wired to that input, and they act as they would in the outer graph:
@@ -281,7 +326,23 @@ So give a subgraph a first node with a precise input type.
 
 ## Finding what happened inside
 
-`run.results` and `graph.describe()` show a subgraph as one node. Its outputs in `run.results` are its graph's outputs, each what the inner node behind it returned.
+`graph.describe()` shows a subgraph as one node. In `run.results` its outputs are its graph's outputs, each what the inner node behind it returned. The inner nodes are there too, by their path, and `forget=` takes the same path to call one of them again:
+
+```python
+graph = Graph.compile(make_graph(split, shout, join), registry)
+run = graph.run({"text": "hi there"})
+print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
+print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
+print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
+
+again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+```
+
+`run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
+
+- An event's `loc` is the path in parts, so `"/".join(map(str, event.loc))` is its key in `run.results`. A `node_complete` has no values, so read them from a checkpoint's `event.run.results`.
+- To find which node a path names, such as to put a price on each step, follow the record: `registry["shout"].graph.nodes["upper"].node` is `"upper"`.
+- A served run shows only the graph's outputs. [`worker.load`](serving-runs.md#your-own-routes) gives the `Run`, with its `results`.
 
 Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 
@@ -291,7 +352,7 @@ Everything that happens inside is reported with a `loc`. The `loc` starts with t
 - `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
-- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four.
+- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
 In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 

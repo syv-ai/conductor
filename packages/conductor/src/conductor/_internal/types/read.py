@@ -11,21 +11,24 @@ A value is read by one of its type's two checks. ``read_as_argument`` reads it a
 as what a node gives is read, by its ``output_validator``: a person's answer, an ``Ask``'s choices and default, and a
 value ``make_graph`` writes into a record.
 
-Two things have no JSON form here. A set has no order (``set_has_no_order``), and a frame is a value only where
-its type is a table, which reads it as it is. Anything else pydantic can't write, such as an object held in
-memory, is ``no_json_form``. And a number that enters is finite: ``inf`` and ``nan`` are refused here with
-pydantic's ``finite_number``, though what a node computes may hold them. Every refusal here is pydantic's
-``ValidationError``, as a type's own is, so a caller handles one kind of error.
+Two things have no JSON form here. A set has no order (``set_has_no_order``), and a frame is a value only where its
+type is a table. Anything else pydantic can't write, such as an object held in memory, is ``no_json_form``. And a number
+that enters is finite: ``inf`` and ``nan`` are refused here with pydantic's ``finite_number``, though what a node
+computes may hold them. Every refusal here is pydantic's ``ValidationError``, as a type's own is, so a caller handles one
+kind of error.
 
 A table is the one type that is read as it is. In JSON a ``datetime`` is text, and a column that names no type would
 keep the text, where a table's cell never becomes another value. So a frame and rows are read from Python, once, and the
-table is told that someone gives them (``GIVEN``), since a cell of theirs may be its type's JSON, as an enum's text is. A
-table inside another value goes through JSON with it, and is refused if a cell of it became its text
-(``check_tables_inside``).
+table is told that someone gives them (``GIVEN``), since a cell of theirs may be its type's JSON, as an enum's text is.
+
+A table inside another value goes through JSON with it. Rows there are refused if a cell of them became its text
+(``check_tables_inside``). A frame there is read as it is (``FramesInside``).
 """
 
 from __future__ import annotations
 
+import functools
+import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
 from typing import Any, Final
@@ -61,6 +64,103 @@ from .type import Type, json_by_its_class
 #: Whether the value being read is one a caller or a person gives in Python, read as it is. A table reads its rows by it
 #: (``table/read.py``). It isn't pydantic's context, which a host's own check may look at and finds to be ``None``.
 GIVEN: Final[ContextVar[bool]] = ContextVar("conductor_given", default=False)
+
+
+class FramesInside:
+    """The frames inside one value that is read from its JSON, such as a list of frames given for a ``Series[Table]``.
+
+    A frame has no JSON of its own that keeps every cell. So a key is written in its place, ``{"conductor_frame":
+    "<key>"}``, and the table that is read there takes the frame itself by it (``frame_at``), and checks it as a frame
+    given alone.
+
+    Two rules keep a key out of every value a host is given. A type whose reading runs a function outside its tables
+    takes no frame inside a value (``Type.runs_code_outside_its_tables``). And a value is taken
+    only if every frame is found in it as the table read from it (``tables_in``). Each key is in one place, so none is
+    left then. A special method of a host's own object, such as ``__getattribute__`` or ``__len__``, may still see a key
+    in the object while it is read, before the value is refused.
+    """
+
+    _NAME = "conductor_frame"
+
+    def __init__(self) -> None:
+        self._frames: dict[str, pl.DataFrame] = {}
+        #: The keys a table was given, whether it took the frame or refused it.
+        self._given_to_a_table: set[str] = set()
+        #: Each table read from a frame, by its ``id``, with the frame's key and the table's type. It is kept here, so
+        #: no other object has its ``id``.
+        self._read: dict[int, tuple[pl.DataFrame, str, Type]] = {}
+
+    def written(self, value: Any) -> Any:
+        """Writes an object pydantic can't write by itself, as ``_written`` does, and a frame as a key."""
+        if not isinstance(value, pl.DataFrame):
+            return _written(value)
+        key = uuid.uuid4().hex
+        self._frames[key] = value
+        return {self._NAME: key}
+
+    def is_key(self, value: Any) -> bool:
+        """Says whether ``value``, read from the JSON, stands for one of the frames."""
+        return (
+            isinstance(value, Mapping)
+            and len(value) == 1
+            and isinstance(key := value.get(self._NAME), str)
+            and key in self._frames
+        )
+
+    def frame_at(self, value: Mapping[str, str]) -> pl.DataFrame:
+        """Returns the frame ``value`` stands for, for the table that is read in its place."""
+        key = value[self._NAME]
+        self._given_to_a_table.add(key)
+        return self._frames[key]
+
+    def read_as(self, value: Mapping[str, str], table: Type, frame: pl.DataFrame) -> pl.DataFrame:
+        """Returns ``frame``, which the type ``table`` read from the frame ``value`` stands for, as an object of its
+        own, by which ``tables_in`` finds it."""
+        read = frame.clone()
+        self._read[id(read)] = (read, value[self._NAME], table)
+        return read
+
+    def tables_in(self, read: Any) -> dict[str, Type] | None:
+        """Returns the type of the table each frame was read as, by key, or ``None`` if ``read`` lacks one of them."""
+        found = [self._read[id(part)] for part in value_parts(read) if id(part) in self._read]
+        tables = {key: table for _, key, table in found}
+        return tables if len(tables) == len(self._frames) else None
+
+    def explained_by(self, error: ValidationError) -> bool:
+        """Says whether ``error`` is why every frame wasn't read: a table refused it, or a value around it was refused
+        before the frame was read, such as a list that is too long. Any other frame is where the type has no table."""
+        unexplained = self._frames.keys() - self._given_to_a_table
+        for fault in error.errors(include_url=False):
+            around = fault["input"]
+            if not self.is_key(around):
+                unexplained -= {
+                    part[self._NAME] for part in value_parts(around) if self.is_key(part)
+                }
+        return not unexplained
+
+    def as_json(self, data: Any, tables: Mapping[str, Type]) -> Any:
+        """Returns ``data``, the JSON the frames were written in, with each frame's own JSON for its key.
+
+        Args:
+            data: The JSON data, or a part of it.
+            tables: What ``tables_in`` gives for the value read from it.
+
+        Raises:
+            PydanticCustomError: ``Type.given_as_json`` can't write a frame.
+        """
+        if self.is_key(data):
+            key = data[self._NAME]
+            return tables[key].given_as_json(self._frames[key])
+        if isinstance(data, dict):
+            return {name: self.as_json(part, tables) for name, part in data.items()}
+        return [self.as_json(part, tables) for part in data] if isinstance(data, list) else data
+
+
+#: The frames inside the value being read, for the tables in it to take (``table/read.py``). ``None`` when a value is
+#: read whose type has no table inside, or that isn't given in Python.
+FRAMES_INSIDE: Final[ContextVar[FramesInside | None]] = ContextVar(
+    "conductor_frames_inside", default=None
+)
 
 
 def read_as_argument(value_type: Type, value: Any) -> Any:
@@ -107,9 +207,9 @@ def _read(value_type: Type, validator: SchemaValidator, value: Any) -> Any:
         raise error if isinstance(value, pl.DataFrame) else _worded_as_json(error) from None
     finally:
         GIVEN.reset(given)
-    if isinstance(read, pl.DataFrame) and (column := _column_not_finite(read)) is not None:
+    if isinstance(read, pl.DataFrame) and (refused := not_finite(read)) is not None:
         raise ValidationError.from_exception_data(
-            title, [{"type": _not_finite(column), "loc": (), "input": value}]
+            title, [{"type": refused, "loc": (), "input": value}]
         )
     return read
 
@@ -167,7 +267,7 @@ def output_as_json(value_type: Type, value: Any) -> Any:
         value = list(value) if isinstance(value, Iterator) else value
         read_as_output(value_type, value)
         return value_type.given_as_json(value)
-    return from_json(_read_from_its_json(value_type, value_type.output_validator, value)[0])
+    return _read_from_its_json(value_type, value_type.output_validator, value)[0]()
 
 
 def _is_read_as_it_is(value_type: Type, value: Any) -> bool:
@@ -179,17 +279,37 @@ def _is_read_as_it_is(value_type: Type, value: Any) -> bool:
 
 def _read_from_its_json(
     value_type: Type, validator: SchemaValidator, value: Any
-) -> tuple[str, Any]:
-    """Returns the JSON text of ``value``, and what ``validator``, a check of ``value_type``, reads from it.
+) -> tuple[Callable[[], Any], Any]:
+    """Returns what gives the JSON data of ``value``, and what ``validator``, a check of ``value_type``, reads from it.
 
     Raises:
-        ValidationError: As ``read_entering_value`` raises it, or ``cell_became_text`` for a table inside ``value``
-            with a cell that became its text.
+        ValidationError: As ``read_entering_value`` raises it. ``no_json_form`` for a frame inside ``value`` where the
+            type has no table, or runs a function outside its tables. Or
+            ``cell_became_text`` for a table inside ``value`` with a cell that became its text.
     """
-    text, read = _written_and_read(validator, value, title=value_type.id)
-    if value_type.holds_a_table and not is_json_data(value):
-        check_tables_inside(value_type.id, value, read)
-    return text, read
+    title = value_type.id
+    if not value_type.holds_a_table or is_json_data(value):
+        text = _text_of(title, value, _written)
+        return functools.partial(from_json, text), _read_text(validator, value, text, title)
+    frames = FramesInside()
+    takes_frames = not value_type.runs_code_outside_its_tables
+    text = _text_of(title, value, frames.written if takes_frames else _written)
+    inside = FRAMES_INSIDE.set(frames)
+    try:
+        read = _read_text(validator, value, text, title)
+        tables = frames.tables_in(read)
+    except ValidationError as error:
+        if frames.explained_by(error):
+            raise
+        tables = None
+    finally:
+        FRAMES_INSIDE.reset(inside)
+    if tables is None:
+        raise ValidationError.from_exception_data(
+            title, [{"type": _no_frame_here(), "loc": (), "input": value}]
+        ) from None
+    check_tables_inside(title, value, read)
+    return lambda: frames.as_json(from_json(text), tables), read
 
 
 def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -> Any:
@@ -222,12 +342,16 @@ def read_entering_value(validator: SchemaValidator, value: Any, *, title: str) -
             ``set_has_no_order`` if the value has a set in it, or ``no_json_form`` if it can't be written as JSON,
             a frame among them.
     """
-    return _written_and_read(validator, value, title=title)[1]
+    return _read_text(validator, value, _text_of(title, value, _written), title)
 
 
-def _written_and_read(validator: SchemaValidator, value: Any, *, title: str) -> tuple[str, Any]:
-    """Returns the JSON text of ``value``, and what ``validator`` reads from it, as ``read_entering_value`` says."""
-    text = written_as_json(title, value, lambda: finite_json_text(value, title, fallback=_written))
+def _text_of(title: str, value: Any, fallback: Callable[[Any], Any]) -> str:
+    """Returns the JSON text of ``value``, as ``read_entering_value`` says. ``fallback`` writes what pydantic can't."""
+    return written_as_json(title, value, lambda: finite_json_text(value, title, fallback=fallback))
+
+
+def _read_text(validator: SchemaValidator, value: Any, text: str, title: str) -> Any:
+    """Returns what ``validator`` reads from ``text``, the JSON of ``value``, as ``read_entering_value`` says."""
     read = _checked(
         title,
         value,
@@ -238,7 +362,7 @@ def _written_and_read(validator: SchemaValidator, value: Any, *, title: str) -> 
     finite_json_text(
         [key for part in value_parts(read) if isinstance(part, dict) for key in part], title
     )
-    return text, read
+    return read
 
 
 def _checked(title: str, value: Any, check: Callable[[], Any]) -> Any:
@@ -258,18 +382,17 @@ def _checked(title: str, value: Any, check: Callable[[], Any]) -> Any:
         ) from None
 
 
-def _not_finite(column: str) -> PydanticCustomError:
-    """The refusal of a table with a number that isn't finite: pydantic's own, naming the column."""
+def not_finite(frame: pl.DataFrame) -> PydanticCustomError | None:
+    """The refusal of a table given with a number that isn't finite: pydantic's own, naming the first float column of
+    ``frame`` with a ``NaN`` or an infinite cell. ``None`` when it has none."""
+    floats = frame.select(pl.col(pl.Float32, pl.Float64))
+    held = floats.select((~pl.all().is_finite()).any())
+    column = next((column for column in held.columns if held[column].item()), None)
+    if column is None:
+        return None
     return in_conductors_words(
         "finite_number", "column '{column}': Input should be a finite number", {"column": column}
     )
-
-
-def _column_not_finite(frame: pl.DataFrame) -> str | None:
-    """The first float column of ``frame`` with a ``NaN`` or an infinite cell, or ``None`` when it has none."""
-    floats = frame.select(pl.col(pl.Float32, pl.Float64))
-    held = floats.select((~pl.all().is_finite()).any())
-    return next((column for column in held.columns if held[column].item()), None)
 
 
 def _written(value: Any) -> Any:
@@ -281,11 +404,17 @@ def _written(value: Any) -> Any:
         TypeError: The object's class has no schema that writes it.
     """
     if isinstance(value, pl.DataFrame):
-        raise no_json_form(
-            "a frame is read as it is only where a run is given it for a table, or a union with one; anywhere else, such"
-            " as a constant or a choice, give its rows as a list with one object per row"
-        )
+        raise _no_frame_here()
     return json_by_its_class(value)
+
+
+def _no_frame_here() -> PydanticCustomError:
+    """The refusal of a frame where no table is read, or where one inside a value may not take it (``FramesInside``)."""
+    return no_json_form(
+        "a frame is read as it is only where a run is given it for a table, or a union with one, and inside another"
+        " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
+        " give its rows as a list with one object per row"
+    )
 
 
 def written_as_json[T](title: str, value: Any, write: Callable[[], T]) -> T:

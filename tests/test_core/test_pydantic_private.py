@@ -8,6 +8,7 @@ runs them first against the newest pydantic, before the cap moves.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Annotated, Any
 
 import pytest
@@ -15,6 +16,7 @@ from annotated_types import Ge, MaxLen
 
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    checks_only_a_limit,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -22,7 +24,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     with_described_classes,
     without_guessed_key,
 )
-from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
+from pydantic import AfterValidator, AllowInfNan, BaseModel, Field, TypeAdapter, ValidationError
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
 
@@ -69,6 +71,22 @@ def test_a_schema_whose_function_is_a_plain_function_is_no_comparison() -> None:
     called = core_schema.call_schema(core_schema.arguments_schema([]), dict)
 
     assert limit_pydantic_compares(called) is None
+
+
+def test_pydantics_check_of_a_limit_is_told_from_a_hosts_function() -> None:
+    """A type with nothing but pydantic's own checks of its limits takes a frame inside its value."""
+
+    def longer(value: Any, min_length: int) -> Any:
+        return value
+
+    hosts = Annotated[str, AfterValidator(partial(longer, min_length=1)), Field(description="A.")]
+
+    for limit in (Ge("a"), MaxLen(4)):
+        assert checks_only_a_limit(after_a_validator(str, limit))
+    assert checks_only_a_limit(after_a_validator(float, AllowInfNan(False)))
+    assert not checks_only_a_limit(TypeAdapter(hosts).core_schema)
+    called = core_schema.call_schema(core_schema.arguments_schema([]), dict)
+    assert not checks_only_a_limit(called)
 
 
 def after_a_validator(hint: Any, limit: object) -> Any:
