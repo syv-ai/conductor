@@ -21,6 +21,7 @@ import functools
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cache
 from threading import Event as ThreadEvent
 from types import MappingProxyType
@@ -369,7 +370,7 @@ class Run(Generic[C]):
         node_events: NodeEvents | None = None
         checkpoint: Callable[[LastResume], bool] | None = None
         if emit is not None:
-            emit(RunStart(waiting=tuple(self.waiting)))
+            emit(RunStart(at=datetime.now(UTC), waiting=tuple(self.waiting)))
             node_events = NodeEvents(emit, outcomes, complete_before)
             if checkpoint_every is not None:
                 listener, announced = emit, node_events.complete
@@ -389,7 +390,7 @@ class Run(Generic[C]):
                             path for path, node in nodes.items() if node in announced
                         ),
                     )
-                    listener(with_run(RunCheckpoint(), saved))
+                    listener(with_run(RunCheckpoint(at=datetime.now(UTC)), saved))
                     return True
 
         stopped: LastResume
@@ -437,10 +438,10 @@ class Run(Generic[C]):
         # A run handed back is still running. It didn't end, and the host saves it to go on elsewhere.
         if emit is not None:
             if stopped == "running":
-                emit(with_run(RunCheckpoint(), run))
+                emit(with_run(RunCheckpoint(at=datetime.now(UTC)), run))
             else:
                 status, cause = status_of(run._outcomes, run._last_resume)
-                emit(with_run(RunEnd(status=status, cause=cause), run))
+                emit(with_run(RunEnd(at=datetime.now(UTC), status=status, cause=cause), run))
         return run
 
     @overload

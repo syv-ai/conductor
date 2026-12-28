@@ -184,12 +184,14 @@ def test_a_free_node_that_asks_or_fails_does_so_with_only_costs_nothing_as_in_a_
     )
     assert estimated.resume().status == status
     full, free = (
-        _events(graph.with_inputs({"files": ["d2"]}), **options)
+        [
+            event.model_copy(update={"at": None})
+            for event in _events(graph.with_inputs({"files": ["d2"]}), **options)
+            if hasattr(event, "loc")
+        ]
         for options in ({}, {"only_costs_nothing": True})
     )
-    assert [event for event in free if hasattr(event, "loc")] == [
-        event for event in full if hasattr(event, "loc")
-    ]
+    assert free == full
 
 
 def test_a_graph_of_free_nodes_only_is_complete() -> None:

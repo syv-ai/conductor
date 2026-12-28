@@ -29,6 +29,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cached_property
 from types import MethodType
 from typing import Generic, Protocol, TypedDict
@@ -237,7 +238,8 @@ def run_write(
     ``status`` is written with ``state``, from it. A state that stops the run writes no ``owner`` and no
     ``lease_until``, whatever ``lease`` says: a stopped row holds no lease, or every sweep would take it again. It also
     appends a ``run_end`` that says what the state says, so a row that stops always carries a matching ``run_end``.
-    A write that leaves the run running appends ``call_end``, if it is given.
+    That is ``call_end`` when it says so, with the time the call ended, and one made here when it doesn't. A write
+    that leaves the run running appends ``call_end``, if it is given.
 
     Args:
         rev: The ``rev`` of the row as read.
@@ -246,8 +248,7 @@ def run_write(
         outcome: The row's new outcome; ``None`` to leave it.
         lease: The row's new ``owner`` and ``lease_until``: a take's id and until when it holds the run,
             ``ANY_WORKER`` or ``HELD``; ``None`` to leave both.
-        call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None`` for
-            none.
+        call_end: The ``run_end`` of the resume call this write ends; ``None`` for none.
     """
     changes: RunChanges = {}
     if state is not None:
@@ -257,7 +258,9 @@ def run_write(
     if outcome is not None:
         changes["outcome"] = outcome.model_dump_json()
     if state is not None and not state.is_running:
-        lease, call_end = (None, None), RunEnd(status=state.status, cause=state.cause)
+        lease = (None, None)
+        if call_end is None or (call_end.status, call_end.cause) != (state.status, state.cause):
+            call_end = RunEnd(at=datetime.now(UTC), status=state.status, cause=state.cause)
     if lease is not None:
         changes["owner"], changes["lease_until"] = lease
     event = None if call_end is None else call_end.model_dump_json()
@@ -535,8 +538,7 @@ class GuardedStore(Generic[M]):
             run: The row's new ``run``, as JSON; ``None`` to leave it.
             outcome: The row's new outcome; ``None`` to leave it. It can be megabytes, so the write is worked out on
                 a thread.
-            call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None``
-                for none.
+            call_end: The ``run_end`` of the resume call this write ends; ``None`` for none.
 
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.

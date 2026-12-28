@@ -74,6 +74,15 @@ def _copy(store: MemoryStore) -> MemoryStore:
     return copy
 
 
+def _without_time(event: str | None) -> dict[str, Any] | None:
+    """Reads a stored event, which must say when it was made, and leaves that out, since it is each write's own."""
+    if event is None:
+        return None
+    body: dict[str, Any] = json.loads(event)
+    assert body.pop("at") is not None
+    return body
+
+
 def _applied(store: MemoryStore, run_id: str, write: RunWrite | None) -> None:
     """Applies ``write`` as a host does, and checks that it landed."""
     assert write is not None and store.apply(run_id, write)
@@ -200,11 +209,19 @@ async def test_a_write_the_host_applies_to_a_waiting_run_is_the_row_and_the_even
         await act(worker, run_id, waiting_id)
     row = hosts.rows[run_id]
     written = write(worker, row, waiting_id)
-    # worked out again from the same row, as a transaction that is tried again does, it is the same write
-    assert written == write(worker, row, waiting_id)
+    again = write(worker, row, waiting_id)
+    assert written is not None and again is not None
+    # worked out again from the same row, as a transaction that is tried again does, it is the same write, but for
+    # when its event was made
+    assert (written.rev, written.changes) == (again.rev, again.changes)
+    assert _without_time(written.event) == _without_time(again.event)
     _applied(hosts, run_id, written)
 
-    assert (hosts.rows[run_id], hosts.written[run_id]) == store.kept[run_id, row.rev + 1]
+    workers_row, workers_events = store.kept[run_id, row.rev + 1]
+    assert hosts.rows[run_id] == workers_row
+    assert [_without_time(event) for event in hosts.written[run_id]] == [
+        _without_time(event) for event in workers_events
+    ]
 
 
 async def test_a_write_worked_out_from_a_row_another_writer_moved_on_misses_and_is_worked_out_again() -> (

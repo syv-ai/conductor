@@ -111,12 +111,12 @@ def _gated(node_id: str, held: str, *, threaded: bool) -> Any:
 def _one_line(event: Event) -> str:
     """Writes an event as one short line, so a test can compare events as text.
 
-    The line has the event's type, its loc, and each field that isn't at its default. A problem is shortened to
+    The line has the event's type, its loc, and each field that isn't at its default, but for the times. A problem is shortened to
     its type and loc, a waiting call to its loc, and a count to its six numbers, which come first. For example,
     ``NodeProgress(loc=("shout",), count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=3,
     total=3))`` becomes ``"node_progress shout finished=1 waiting=0 skipped=0 none_input=0 known=3 total=3"``.
     """
-    fields = event.model_dump(exclude={"type", "loc"}, exclude_defaults=True)
+    fields = event.model_dump(exclude={"type", "loc", "at", "seconds"}, exclude_defaults=True)
     if "waiting" in fields:
         fields["waiting"] = "/".join(map(str, fields["waiting"]["loc"]))
     fields = {**fields.pop("count", {}), **fields}

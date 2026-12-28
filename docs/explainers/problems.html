@@ -760,7 +760,7 @@ def fetch_always(url: str) -&gt; str:
 started = Graph.compile(make_graph(fetch_always), registry).with_inputs({"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
-        print(json.dumps(event.model_dump(mode="json", exclude={"run"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch_always"], "type": "node_retry", "attempt": 1, "retries": 1, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
+        print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch_always"], "type": "node_retry", "attempt": 1, "retries": 1, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"loc": ["fetch_always"], "type": "node_failed", "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"type": "run_end", "status": "failed", "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}</pre></div></div></div>
     </div>
@@ -1012,7 +1012,7 @@ def fetch(url: str) -&gt; str:
 started = Graph.compile(make_graph(fetch), registry).with_inputs({"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
-        print(json.dumps(event.model_dump(mode="json", exclude={"run"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch"], "type": "node_retry", "attempt": 1, "retries": 2, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
+        print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch"], "type": "node_retry", "attempt": 1, "retries": 2, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"loc": ["fetch"], "type": "node_retry", "attempt": 2, "retries": 2, "delay": 0.02, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"type": "run_end", "status": "complete", "cause": null}</pre></div></div><div class="panel" data-i="2" hidden><script type="text/x-python">
 registry = NodeRegistry()

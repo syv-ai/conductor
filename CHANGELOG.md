@@ -159,6 +159,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | a function that fills a sentence from `ctx`, and one that shows `msg` where conductor's own sentence doesn't give it | `danish.words(problem)` |
 
 - **An error in a table's column has the column in its `ctx` (additive).** `ctx.errors` had it only for some errors of conductor's own, such as `column_missing` of a frame and not of rows. Now each has `"column": "age"`, whatever its code and however the table was given, also `finite_number` of a bare `Table`, whose message and `loc` name the column too. Three errors name no column, in their message or their `ctx`: a cell that a saved run's type refuses, one of a table inside another value, such as a `dict`, and a number that isn't finite in a constant.
+- **Every event says when it happened, and `node_complete` how long its calls took (breaking).** `event.at` is a `datetime` in UTC, set where the event is made, so a host that reads or stores it late gets the right time. `node_complete.seconds` adds up the time the node's function ran in this stream, retries included. The delay before a retry and the wait for a place are left out, a reused call counts 0, and calls that run at once each count in full. A subgraph's node has the sum of the nodes inside it. A run read back or answered doesn't have the time of earlier streams.
+  - A test that compares whole events with ones made by hand takes the times out first. [The upgrade guide](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md#runs) says how.
+  - An event that 3.0 stored is read as before, with `None` for both. 3.0 can't read an event of 4.0 into its class.
+  - A served run's `run_end` has the time the run ended, not the time its row was written.
 - **`Problem.msg` is for whoever builds the graph.** Its docstring and the README said it was for a person. It says what is wrong and how to fix it, in English, as it did.
 
 ## [3.0.1]

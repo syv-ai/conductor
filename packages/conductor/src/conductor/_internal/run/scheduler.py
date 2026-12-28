@@ -125,8 +125,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
    while the last one waits for the host to take it.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
-   an outcome is recorded, a call is retried or fails, a call is waited for, or nothing is ready. ``NodeEvents`` makes
-   the events from that (``node_events.py``).
+   an attempt took some time, an outcome is recorded, a call is retried or fails, a call is waited for, or nothing is
+   ready. ``NodeEvents`` makes the events from that (``node_events.py``).
 
    When the registry names an ``event_type``, each attempt in a stream also gets a ``CallScope``, where the values
    its function hands to ``emit`` go (``emitted.py``). They go straight to the listener, from whatever thread the
@@ -224,6 +224,8 @@ class _Attempt:
         deadline: The timer for its ``attempt_timeout``, for an attempt on a thread whose node has one. ``None``
             otherwise. It is taken off the timers when the attempt comes back.
         waiting_since: The ``time.monotonic()`` at which it began to wait for a place among its node's running calls.
+        counted_to: The ``time.monotonic()`` up to which its time is counted (``_count_time``): when its function
+            began, and later when it was given up. ``None`` before it begins.
         returned_at: The ``time.monotonic()`` at which its function returned or raised. The scheduler may see the
             attempt back later than that, while it makes a call of its own.
         scope: Where the values its function emits go, from when the attempt starts. ``None`` before that, and
@@ -242,6 +244,7 @@ class _Attempt:
     future: Future[None] | None = None
     deadline: _Timer | None = None
     waiting_since: float = 0.0
+    counted_to: float | None = None
     returned_at: float | None = None
     scope: CallScope | DroppedEvents | None = None
     after: _Attempt | None = None
@@ -1065,6 +1068,7 @@ class Scheduler:
         It runs on whatever thread the call is made on. ``call`` returns a node's own exception. But ``call`` itself
         can raise, with a ``SystemExit`` say, or a bug in a type's own validation, and so does this.
         """
+        attempt.counted_to = time.monotonic()
         try:
             return (attempt, *call(attempt.node, attempt.arguments, self.context, attempt.scope))
         except BaseException:
@@ -1225,6 +1229,7 @@ class Scheduler:
         else:  # the run loop makes the next one, in its turn
             self.call_thread_busy = False
         if self.running.get(call) is attempt:
+            self._count_time(attempt)
             self._attempt_over(attempt, outputs, error)
         elif (
             error is None
@@ -1232,7 +1237,22 @@ class Scheduler:
             and not self.going
             and attempt.item_indexes not in self.outcomes.of(node.node_path)
         ):
+            self._count_time(attempt)
             self._write_outcome(node, attempt.item_indexes, self._outcome(attempt, outputs, None))
+
+    def _count_time(self, attempt: _Attempt) -> None:
+        """Tells the listener how long the function of ``attempt`` has run since it began, or since this was last
+        called for it.
+
+        It is called when the attempt is given up, and when what its function gave is used. So an attempt given up
+        whose function still returns in time counts in full, and one that goes on for nothing counts until it was
+        given up.
+        """
+        if self.node_events is None or attempt.counted_to is None:
+            return
+        until = time.monotonic() if attempt.returned_at is None else attempt.returned_at
+        self.node_events.call_took(attempt.node, until - attempt.counted_to)
+        attempt.counted_to = until
 
     def _retry(self, attempt: _Attempt, error: BaseException | Problem | None) -> bool:
         """Sets a timer to make the call again, if ``attempt`` failed and its node's ``Policy`` retries the error.
@@ -1351,6 +1371,7 @@ class Scheduler:
         if self.running.get((node, item_indexes)) is not attempt:
             return
         self._cancel_queued(attempt)
+        self._count_time(attempt)
         if node.policy.concurrency is None:
             self._count_out(attempt)
         if self.pool is not None:
