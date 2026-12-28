@@ -56,7 +56,7 @@ from .outcomes import RunOutcomes
 from .progress import RunProgress, call_count, is_complete, progress_of
 from .results import outputs_of, results_of
 from .reuse import ReusableOutcomes
-from .scheduler import Scheduler
+from .scheduler import Checkpoints, Scheduler
 from .state import (
     RUN_ENDED_FOR_GOOD,
     Declined,
@@ -292,7 +292,9 @@ class Run(Generic[C]):
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
           wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
-          was recorded since the last and the seconds have passed, also while a long call runs. One more comes when the
+          was recorded since the last and the seconds have passed, also while a long call runs. They count from when
+          you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
+          the seconds of finished calls you can afford to make again. One more comes when the
           stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
           the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every
           outcome recorded, reused ones included. Each is a copy of the whole run, so ``0`` suits a few calls that cost
@@ -356,7 +358,7 @@ class Run(Generic[C]):
         context: C | None,
         emit: Callable[[EventBase], None] | None,
         stop: Callable[[], LastResume] | None,
-        checkpoint_waits: Callable[[], bool] | None = None,
+        checkpoint_taken_at: Callable[[], float | None] | None = None,
         checkpoint_every: float | None = None,
     ) -> Run[C]:
         """Runs the scheduler on a copy of this run's outcomes, and returns a new run with them.
@@ -370,11 +372,9 @@ class Run(Generic[C]):
             context: The run's context, given to each node that takes it.
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
-            checkpoint_waits: Says whether the last checkpoint still waits for the host to take it, for ``stream``.
-                While it does, no checkpoint is made until the scheduler stops; from then on, every one is.
-            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
-                recorded.
-                ``None`` means no checkpoints.
+            checkpoint_taken_at: Says when the host took the last checkpoint, for ``stream`` (``Checkpoints``).
+            checkpoint_every: The fewest seconds from when the host took one checkpoint to the next; ``0`` for one after
+                every outcome recorded. ``None`` means no checkpoints.
 
         Returns:
             The new run, with the outcomes as the scheduler left them.
@@ -389,19 +389,16 @@ class Run(Generic[C]):
         nodes = self.graph._blueprint.function_nodes
         complete_before = self._complete_nodes
         node_events: NodeEvents | None = None
-        checkpoint: Callable[[LastResume], bool] | None = None
+        checkpoints: Checkpoints | None = None
         if emit is not None:
             emit(RunStart(at=datetime.now(UTC), waiting=tuple(self.waiting)))
             node_events = NodeEvents(emit, outcomes, complete_before)
-            if checkpoint_every is not None:
+            if checkpoint_every is not None and checkpoint_taken_at is not None:
                 listener, announced = emit, node_events.complete
 
                 # A checkpoint lists the nodes announced complete so far, so a run read back from it doesn't
                 # announce them again.
-                def checkpoint(stopped: LastResume) -> bool:
-                    # a copy costs the whole run, so none is made while the last one waits to be taken
-                    if stopped is None and checkpoint_waits is not None and checkpoint_waits():
-                        return False
+                def checkpoint(stopped: LastResume) -> None:
                     saved = dataclasses.replace(
                         self,
                         _outcomes=_left_by(stopped, outcomes),
@@ -412,7 +409,8 @@ class Run(Generic[C]):
                         ),
                     )
                     listener(with_run(RunCheckpoint(at=datetime.now(UTC)), saved))
-                    return True
+
+                checkpoints = Checkpoints(checkpoint, checkpoint_every, checkpoint_taken_at)
 
         stopped: LastResume
         if isinstance(self._last_resume, EndedEarly) and self._last_resume.for_good:
@@ -427,8 +425,7 @@ class Run(Generic[C]):
                 node_events=node_events,
                 stop=stop,
                 context=context,
-                checkpoint=checkpoint,
-                checkpoint_every=checkpoint_every,
+                checkpoints=checkpoints,
             ).run()
         complete = frozenset(
             path
