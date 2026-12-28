@@ -3,10 +3,10 @@
 When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one resume call after another: it loads
 the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. A checkpoint
 is the run and its progress, and the row's outcome too when what waits may have changed. The worker writes each one
-before it asks the stream for the next event, and the stream makes no copy of the run until then. So a store slower
-than the run gets the run as it is when each write lands, and no copies pile up. Meanwhile it renews the lease, so no
-other worker takes the run. When a resume call ends, it writes how it ended, and lets the run go unless an answer
-queued meanwhile means it should go on at once.
+before it asks the stream for the next event, and the stream makes no copy of the run until then. The seconds to the
+next one count from then too. So a slow store gets fewer checkpoints and not a slower run, and no copies pile up.
+Meanwhile it renews the lease, so no other worker takes the run. When a resume call ends, it writes how it ended, and
+lets the run go unless an answer queued meanwhile means it should go on at once.
 
 Each time a worker takes a run it writes a new id as the row's ``owner``, the id of that take, and the ``HeldRun`` goes
 by it. So one that lost its run stays without it, also when its own worker has taken the run again since: it writes

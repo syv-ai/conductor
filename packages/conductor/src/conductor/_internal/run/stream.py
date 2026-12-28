@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import time
 from asyncio import AbstractEventLoop, Queue
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncGenerator, Callable
@@ -25,7 +26,8 @@ from .state import LastResume, stop_check
 
 async def stream(
     run_scheduler: Callable[
-        [Callable[[EventBase], None], Callable[[], LastResume] | None, Callable[[], bool]], object
+        [Callable[[EventBase], None], Callable[[], LastResume] | None, Callable[[], float | None]],
+        object,
     ],
     timeout: float | None,
     cancel: AsyncioEvent | ThreadEvent | None,
@@ -38,13 +40,14 @@ async def stream(
 
     ``run_scheduler`` is the streamed run's ``Run._run_scheduler``, with the run's context and settings already
     given. It is called with three things: the function to hand each event to, the check to make before each
-    call, and whether a checkpoint still waits for the host to take it. The check is ``stop_check``'s, from
+    call, and when the host took the last checkpoint. The check is ``stop_check``'s, from
     ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
 
     Each checkpoint is a copy of the whole run, so while the run goes on, the scheduler makes no copy while the last
     waits to be taken. A checkpoint is taken once the host asks for the event after it, so a host that saves it in
-    its loop holds the next copy back until the save is done. A host that falls behind gets the newest run in its
-    next checkpoint, and fewer copies are made.
+    its loop holds the next copy back until the save is done. The seconds to the next copy count from then too, so
+    the run goes on for that long between two saves, however long a save takes. A host that falls behind gets the
+    newest run in its next checkpoint, and fewer copies are made.
 
     If the host stops iterating, no new call starts. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
@@ -54,17 +57,19 @@ async def stream(
     stop = stop_check(timeout, cancelled, cancel, hand_back=hand_back)
 
     failed: list[BaseException] = []
-    # set while a checkpoint is on the queue, from the scheduler's thread, and cleared as the host takes it
-    checkpoint_waits = ThreadEvent()
+    # when the host took the last checkpoint, or the stream started. The scheduler's thread sets it to None as it hands
+    # one over, before the host can see it, and this one sets the time as the host takes it.
+    checkpoint_taken_at: float | None = time.monotonic()
 
     def emit(event: EventBase) -> None:
+        nonlocal checkpoint_taken_at
         if isinstance(event, RunCheckpoint):
-            checkpoint_waits.set()
+            checkpoint_taken_at = None
         _hand_over(loop, events, event)
 
     def call_scheduler() -> None:
         try:
-            run_scheduler(emit, stop, checkpoint_waits.is_set)
+            run_scheduler(emit, stop, lambda: checkpoint_taken_at)
         except BaseException as error:  # an engine bug: the host gets it after the events
             failed.append(error)
         finally:
@@ -83,7 +88,7 @@ async def stream(
             yield event
             # taken once the host asks for the next event, so no copy is made while it is still saving this one
             if isinstance(event, RunCheckpoint):
-                checkpoint_waits.clear()
+                checkpoint_taken_at = time.monotonic()
         if failed:
             raise failed[0]
     finally:

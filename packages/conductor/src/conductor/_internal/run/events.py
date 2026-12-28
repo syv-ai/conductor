@@ -357,17 +357,16 @@ class RunCheckpoint(_EventWithRun):
     ``run.resume()`` makes only the calls that have no outcome in it.
 
     It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes once a call's outcome
-    was written since the last copy, and at least that many seconds have passed since that copy or since the stream
-    started. So an outcome written sooner is in the copy that comes when the seconds have passed, also while a long
-    call runs. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
+    was written since the last copy, and at least that many seconds have passed since the host took that copy or
+    since the stream started. So an outcome written sooner is in the copy that comes when the seconds have passed, also
+    while a long call runs. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
 
     Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"`` gives
     ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on.
 
     A copy costs the whole run, so while the run goes on, none is made while the last one waits to be taken. A copy
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
-    until the save is done. One that fell due meanwhile comes once the host has taken the last, with the run as it is
-    then.
+    until the save is done. The seconds count from then, so a slow save gives fewer copies and not a slower run.
 
     With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
     Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run

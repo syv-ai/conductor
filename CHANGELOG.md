@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **A host that is slow to save a checkpoint no longer slows its run (fix, behaviour change).** `run.stream(checkpoint_every=)` counted its seconds from when a checkpoint was made. So a host that took longer than that to save one was handed the next almost at once, and a run of quick calls nearly stopped: 9,500 of them, with 0.36 seconds of work on each checkpoint and `checkpoint_every=0.2`, took over 60 seconds. Now the seconds count from when the host has taken the checkpoint, which is when it asks for the event after it, and that run took 2 to 7. An outcome may be saved later than before, by the time a save takes and never by more than `checkpoint_every`. So a worker that takes over a run makes again the calls of at most about `checkpoint_every` and two writes, where it was the longer of the two and one write. `checkpoint_every=0` and the checkpoints of a run that has stopped are as before.
+
 ## [4.1.0]
 
 - **A host shows its own title for an input in a problem's sentence (additive).** `danish.words(problem, name="Procent")` gives `'Procent' er forkert: det må højst være 50.`, where `danish.words(problem)` has the graph's name, `'percent'`. The title stands in place of `{name}` or `{input}`, whichever the sentence has, in the host's sentence and in conductor's, so a host needs no table of codes. A sentence with neither, and a problem shown by its `msg`, are as without it, and `name=None` keeps the graph's name. The problem and its `ctx` stay as they are.
