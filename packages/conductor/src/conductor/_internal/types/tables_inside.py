@@ -29,7 +29,7 @@ def check_tables_inside(title: str, given: Any, read: Any) -> None:
     """Refuses ``given`` if a table in ``read``, which was read from its JSON, has a cell that became its text.
 
     Raises:
-        ValidationError: ``table_cell_not_kept``, at the first such table, titled ``title``.
+        ValidationError: ``cell_became_text``, at the first such table, titled ``title``.
     """
     for loc, frame, table in _tables_beside(read, given):
         if (changed := _cell_that_became_text(frame, table)) is not None:

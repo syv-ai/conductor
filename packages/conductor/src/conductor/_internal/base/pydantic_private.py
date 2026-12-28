@@ -12,6 +12,7 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
+
+from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
 _TEXTS = ("str", "url", "multi-host-url")
@@ -97,6 +100,18 @@ def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
     return {
         **schema,
         "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
+    }
+
+
+@functools.cache
+def pydantic_error_keys() -> Mapping[str, tuple[str, ...]]:
+    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's code.
+
+    ``greater_than_equal`` has ``ge``, and ``missing`` has none.
+    """
+    return {
+        error["type"]: tuple(error["example_context"] or ())
+        for error in _pydantic_core.list_all_errors()
     }
 
 

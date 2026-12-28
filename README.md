@@ -168,7 +168,19 @@ for problem in unfinished.problems:
 # ('mail',) unknown_node
 ```
 
-Each problem also has a `msg` for a person and a `ctx` with the details. To show it in another language, translate by `type` and fill your sentence from `ctx`, a list as its items joined by commas (`python -m conductor.about problem-and-error-codes` gives the whole rule, and says when to show `msg` as it is).
+Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by code. Conductor's stand for the rest:
+
+```python
+from conductor import PROBLEMS
+
+danish = PROBLEMS.with_sentences({"input_has_no_value": "Feltet '{input}' er tomt."})
+for problem in unfinished.problems:
+    print(danish.words(problem))
+# Feltet 'amount' er tomt.
+# The registry has no node 'send-mail'. Add it to the registry, or use one that registry.describe() lists.
+```
+
+[How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md#in-your-own-words) shows a server with two languages.
 
 Compiling only raises `InvalidCallError` when the JSON isn't a graph record at all, such as a misspelled key.
 

@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic import Field as PydanticField
+from pydantic_core import PydanticKnownError
 
 from conductor._internal.base import JSON_CONFIG
 from conductor._internal.problem import conductor_error
@@ -328,9 +329,7 @@ class SavedRun(BaseModel):
             PydanticCustomError: pydantic's own ``literal_error``, whose input is the saved whole number.
         """
         if format != SAVED_RUN_FORMAT:
-            raise conductor_error(
-                "literal_error", "Input should be {expected}", {"expected": str(SAVED_RUN_FORMAT)}
-            )
+            raise PydanticKnownError("literal_error", {"expected": str(SAVED_RUN_FORMAT)})
         return format
 
 

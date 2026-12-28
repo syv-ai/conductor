@@ -916,6 +916,17 @@ class _Money(BaseModel, frozen=True):
     amount: float
 
 
+#: The code of each reason a table doesn't keep a type, and the key a value of the type may leave out.
+_REFUSED_CELL_TYPES = {
+    "a table has no column type for it": ("cell_type_not_in_tables",),
+    "a value of a union may be of either type": ("cell_type_union",),
+    "a value may leave out its key 'b'": ("cell_type_key_left_out", "b"),
+    "a value may have keys it doesn't declare": ("cell_type_extra_keys",),
+    "its items differ in type": ("cell_type_items_differ",),
+    "its values are of different classes": ("cell_type_values_differ",),
+}
+
+
 @with_config(ConfigDict(extra="allow"))
 class _OpenRow(TypedDict):
     a: int
@@ -995,9 +1006,20 @@ def test_a_table_cell_of_a_type_a_table_does_not_keep_is_refused_where_the_node_
     with pytest.raises(NodeDeclarationError) as raised:
         declared(table_of_rows)
 
-    assert [(one.type, one.ctx["cell"], one.ctx["reason"]) for one in raised.value.problems] == [
-        ("table_cell_not_kept", named, reason)
-    ]
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["cell"], problem.ctx["reason"]) == (
+        "table_cell_not_kept",
+        named,
+        reason,
+    )
+    (error,) = problem.ctx["errors"]
+    code, *key = _REFUSED_CELL_TYPES[reason]
+    assert error == {
+        "type": code,
+        "loc": [],
+        "msg": reason,
+        "ctx": {"column": "cell", "cell": named, **({"key": key[0]} if key else {})},
+    }
     declared(series_of_rows)
 
 
@@ -2592,7 +2614,10 @@ def test_a_wrongly_typed_limit_is_refused_as_a_bound():
         declared(f)
     (problem,) = raised.value.problems
     assert problem.type == "param_limit_value_invalid"
-    assert "error" not in problem.ctx and "coercible to an integer" in problem.ctx["reason"]
+    assert "coercible to an integer" in problem.ctx["reason"]
+    assert problem.ctx["errors"] == [
+        {"type": "limit_value_invalid", "loc": [], "msg": problem.ctx["reason"]}
+    ]
 
 
 def test_a_hook_reads_a_whole_table_arriving_with_its_columns():

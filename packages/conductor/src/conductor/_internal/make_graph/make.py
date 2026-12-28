@@ -193,11 +193,7 @@ def make_graph(
                 *(["inputs"] if len(names) == 1 else [f'inputs["{name}"]' for name in names]),
                 *(["edges"] if place in sources_of else []),
             ]
-            problems.append(
-                call_problems.input_given_two_ways(
-                    node_id, name, input=place_text((node_id,), name), ways=ways
-                )
-            )
+            problems.append(call_problems.input_given_two_ways(node_id, name, ways=ways))
         elif place in constant_of:
             entries[node_id][name] = {"constant": constant_of[place]}
         elif place in graph_input_of:

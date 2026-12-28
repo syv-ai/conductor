@@ -77,6 +77,7 @@ from conductor._internal.problem import (
     compile_problems,
     conductor_error,
     declaration_problems,
+    in_conductors_words,
     run_problems,
     shape_error,
 )
@@ -295,7 +296,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             # hook gave, so the problem keeps only its code.
             except NodeDeclarationError as error:
                 refused = shape_error(
-                    conductor_error(
+                    in_conductors_words(
                         error.problems[0].type,
                         "its {hook} hook gave '{name}' a type or a default that @node refuses",
                         {"hook": self._hook, "name": name},
