@@ -78,8 +78,8 @@ class GraphNodeDescription(ConductorModel):
     Attributes:
         node: The id of the node definition it uses, like ``"shout"``.
         version: The version of that definition.
-        found: Whether the node compiled. For that, its definition must be found at its version, and its hooks
-            must return its inputs and outputs. When it didn't compile, ``problems`` says why, ``per_item_of`` is
+        found: Whether the node compiled. For that, its definition must be found at its version, its hooks
+            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, ``problems`` says why, ``per_item_of`` is
             ``None``, and ``inputs`` and ``outputs`` are empty.
         problems: The problems on this node. A node that compiled can have some too. For example, an input that
             gets no value because of a problem has the source ``missing``.

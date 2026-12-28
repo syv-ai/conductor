@@ -708,7 +708,7 @@ def test_the_inputs_a_subgraph_declares_are_given_by_the_outer_graphs_inputs_as_
     assert list(graph.inputs) == ["first", "second"] and graph.inputs["first"].type == "str"
 
 
-def test_a_subgraphs_problems_are_the_outer_graphs_with_the_subgraph_nodes_id_in_front():
+def test_an_input_with_no_value_inside_a_subgraph_is_a_problem_of_the_subgraphs_own_graph():
     registry = NodeRegistry()
     registry.add_subregistry(REGISTRY)
     inner = {
@@ -730,8 +730,9 @@ def test_a_subgraphs_problems_are_the_outer_graphs_with_the_subgraph_nodes_id_in
         )
     )
     assert problems(compile_graph({"e": "inner"}, [], registry)) == [
-        ("input_has_no_value", ("e", "p", "b"))
+        ("subgraph_has_problems", ("e",))
     ]
+    assert problems(Graph.compile(inner, registry)) == [("input_has_no_value", ("p", "b"))]
 
 
 def test_the_graph_fingerprint_changes_with_its_subgraphs():

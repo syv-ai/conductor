@@ -348,7 +348,7 @@ class Graph(Generic[C]):
         subgraph is longer, since the subgraph node's id comes first.
 
         A constant's place is the one a problem with it names: a constant a node's input refuses is
-        ``invalid_value`` at ``(node_id, input)``, and a caller's value is refused at ``("inputs", name)``. A graph
+        ``invalid_value`` at ``(node_id, input)``, in the subgraph's own graph for one inside a subgraph, and a caller's value is refused at ``("inputs", name)``. A graph
         input's default has no such problem place of its own: a default its type refuses is named at the first input
         that takes it.
 

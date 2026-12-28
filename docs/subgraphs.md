@@ -324,6 +324,32 @@ print(palette["shout-contacts"].inputs[0].type)  # Table[name: str]
 
 So give a subgraph a first node with a precise input type.
 
+### When its own graph has a problem
+
+A subgraph with a problem can't run in any graph. Its problems are listed once, in its own graph. The outer graph has one [`subgraph_has_problems`](problems.md#subgraph_has_problems) on each node that uses it, and the message has the line that lists them:
+
+```python
+wrong = subgraph("whisper", title="Whisper", description="Writes a text in small letters.")(
+    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}'  # no node here is called lower
+)
+registry.add(wrong)
+
+outer = Graph.compile(make_graph(wrong), registry)
+print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('whisper',))]
+print(outer.problems[0].msg)
+# The graph of the subgraph 'whisper' doesn't compile. Problems found in it: 1. To read them: Graph.compile(registry['whisper'].versions[1].graph, registry).problems
+
+inside = Graph.compile(wrong.graph, registry)
+print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('small',))]
+```
+
+So an editor marks the subgraph node in the outer graph, and shows the problems themselves where a person opens the subgraph. A subgraph that uses a broken one has `subgraph_has_problems` in its own graph too, so follow it one graph further in.
+
+- A subgraph that contains itself is [`subgraph_contains_itself`](problems.md#subgraph_contains_itself), on each node that uses it.
+- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
+- What only the outer graph can get wrong, such as an input of the subgraph node with no value, is a problem of that node, as on any other.
+- `check_registry(registry)` from `conductor.testing` finds every broken subgraph in a test.
+
 ## Finding what happened inside
 
 `graph.describe()` shows a subgraph as one node. In `run.results` its outputs are its graph's outputs, each what the inner node behind it returned. The inner nodes are there too, by their path, and `forget=` takes the same path to call one of them again:
@@ -344,10 +370,8 @@ again = run.again(forget=["shout/upper"])  # calls upper for each word, and reus
 - To find which node a path names, such as to put a price on each step, follow the record: `registry["shout"].graph.nodes["upper"].node` is `"upper"`.
 - A served run shows only the graph's outputs. [`worker.load`](serving-runs.md#your-own-routes) gives the `Run`, with its `results`.
 
-Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
+Everything that happens inside on a run is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 
-- A problem in the subgraph's own record gets the subgraph node's id in front: `("shout", "upper", "text")`. When a subgraph with a problem is used in several places inside one node, the node lists the problem once, at the first of them.
-- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
 - A failure of `upper` for the second word is at `("shout", 1, "upper")`.
 - `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.

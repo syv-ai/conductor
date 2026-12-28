@@ -854,7 +854,7 @@ type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call o
     <h2 id="comp-h">What compiling does</h2>
     <p class="muted"><code>Graph.compile</code> checks every node and edge against the definitions. It also works out, once for every run, where each input gets its value and which <a href="series-and-tables.html#loop">loops</a> each node is in.</p>
   </div>
-      <p>A <a href="subgraphs.html#open">subgraph</a> used as a node is compiled on its own record. Its problems become this graph's problems, each <a href="subgraphs.html#places"><code>loc</code></a> starting with the subgraph node's id. Subgraphs have <a href="subgraphs.html">a page of their own</a>.</p>
+      <p>A <a href="subgraphs.html#open">subgraph</a> used as a node is compiled on its own record. Its problems stay in its own graph, and a node that uses it gets one, <code>subgraph_has_problems</code>, which says how to read them. Subgraphs have <a href="subgraphs.html">a page of their own</a>.</p>
       <p>A node is left out of the compiled nodes when its definition isn't found, its <a href="nodes-and-types.html#hooks">hook</a> fails or can't be called, or it is a subgraph with problems of its own. Every other node is kept, even with a problem on one of its inputs, so an editor can still draw it.</p>
       <p>An edge from a node that didn't compile gets no second problem. The input it leads into has no value, and the first problem says why.</p>
     </div>
