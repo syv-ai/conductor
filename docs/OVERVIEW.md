@@ -87,6 +87,54 @@ A node whose result depends on the outside world rather than its arguments opts 
 
 The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).stream(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
 
+`graph.inputs_up_to(["answer"])` gives the inputs such a run takes, described as in `graph.inputs`. An editor shows these fields for the node a person is about to run, and gives no other:
+
+```python
+from conductor import Graph, NodeRegistry
+
+editor = NodeRegistry()
+
+
+@editor.node("fetch", title="Fetch", description="Fetches a page.")
+def fetch(url: str) -> str:
+    return f"the page at {url}"
+
+
+@editor.node("answer", title="Answer", description="Answers a question about a page.")
+def answer(page: str, question: str) -> str:
+    return f"{question} See {page}."
+
+
+@editor.node("mail", title="Mail", description="Sends a mail.")
+def mail(to: str, body: str) -> str:
+    return f"sent to {to}"
+
+
+drawn = Graph.compile(
+    {
+        "inputs": {"url": {}, "question": {"default": "What is it about?"}, "to": {}},
+        "nodes": {
+            "fetch": {"node": "fetch", "inputs": {"url": {"graph_input": "url"}}},
+            "answer": {
+                "node": "answer",
+                "inputs": {
+                    "page": {"sources": [{"node": "fetch", "output": "result"}]},
+                    "question": {"graph_input": "question"},
+                },
+            },
+            "mail": {"node": "mail", "inputs": {"to": {"graph_input": "to"}}},  # not done: it has no body
+        },
+    },
+    editor,
+)
+for name, field in drawn.inputs_up_to(["answer"]).items():
+    print(name, field.type, "required" if field.required else field.default)
+# url str required
+# question str What is it about?
+pressed = drawn.run({"url": "example.com"}, up_to=["answer"])
+print(pressed.results["answer"])  # {'result': 'What is it about? See the page at example.com.'}
+```
+
 This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
 ## When something fails

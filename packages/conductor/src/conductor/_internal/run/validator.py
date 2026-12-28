@@ -87,8 +87,7 @@ class EdgeValidator(Validator[dict[str, Any], dict[str, Any]]):
     It checks each of those inputs against the input's type, and returns the arguments with the checked values. A
     value whose class is exactly one of the type's plain classes is kept as it is, and so is ``SKIPPED``.
 
-    ``EdgeValidator.of`` builds one for each node that needs it. That happens once, with the run blueprint, when the
-    graph's first run is made or read.
+    ``EdgeValidator.of`` builds one for each node that needs it. That happens once, with the run blueprint.
 
     Raises (when called):
         InvalidCallError: ``invalid_edge_value`` for the first input whose type refuses its value. The problem
