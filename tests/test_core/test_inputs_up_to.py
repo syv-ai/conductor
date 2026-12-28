@@ -220,6 +220,7 @@ def test_a_node_that_cant_be_called_takes_what_its_record_names_and_those_it_rea
                 "two", first=_from("fetch.result"), second=_given("q"), gone=_from("s.left")
             ),
             "after": _node("two", first=_from("broken.result"), second=_given("z")),
+            "other_part": _node("two", first=_from("s.right"), gone=_given("q")),
             "beside": _node("one", text=_given("outside")),
         }
     )
@@ -229,6 +230,31 @@ def test_a_node_that_cant_be_called_takes_what_its_record_names_and_those_it_rea
     ]
     assert set(_names(graph, "broken")) == {"url", "l", "q"}
     assert set(_names(graph, "after")) == {"url", "l", "q", "z"}
+    assert set(_names(graph, "other_part")) == {"r", "q"}
+
+
+def test_a_subgraph_that_cant_be_called_takes_all_its_inputs_whichever_output_is_read() -> None:
+    def names(**broken: Any) -> set[str]:
+        graph = _graph(
+            {
+                "z": _node("one", text=_given("z"), **broken),
+                "s": _node("pair", left=_given("l"), right=_from("z.result"), unread=_given("u")),
+                "reads": _node("one", text=_from("s.left")),
+            }
+        )
+        return set(_names(graph, "reads"))
+
+    assert names() == {"l"}
+    assert names(gone=_given("z")) == {"l", "u", "z"}
+
+
+def test_a_node_switched_off_in_a_loop_takes_nothing_once_it_cant_be_called() -> None:
+    def names(**broken: Any) -> list[str]:
+        off = _node("one", text=_from("lines.result"), **broken) | {"off": True}
+        return _names(_graph({"lines": _node("lines", text=_given("x")), "off": off}), "off")
+
+    assert names() == ["x"]
+    assert names(gone=_given("x")) == []
 
 
 def test_edges_to_what_isnt_there_lead_nowhere() -> None:

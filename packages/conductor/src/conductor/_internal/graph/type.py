@@ -197,10 +197,12 @@ class Graph(Generic[C]):
 
         They are the graph inputs that the named nodes and every node they read take, one with a default too. A value
         for each that is ``required`` is enough for ``with_inputs(..., up_to=)``. What only a node switched off takes
-        isn't here, nor what only a part of a subgraph takes that no named node reads.
+        isn't here, except for the series it runs per item of. Nor is what only a part of a subgraph takes that no
+        named node reads.
 
         It calls no node, and the graph may have problems. A node that can't be called takes the graph inputs its
-        record names. A graph input that ``inputs`` doesn't have, since no node that takes it compiled, isn't here either.
+        record names, and those that the nodes it reads take. For a subgraph node that is all of its inputs, whichever
+        of its outputs are read. If such a node is switched off, it takes none. A graph input that ``inputs`` doesn't have, since no node that takes it compiled, isn't here either.
 
         Args:
             up_to: The ids of the nodes, as ``run.resume`` takes them. ``None`` means all of the graph, which gives
@@ -595,9 +597,9 @@ class Graph(Generic[C]):
 
     @functools.cached_property
     def _blueprint(self) -> RunBlueprint:
-        """The run blueprint every run of this graph works from. Built and kept when the first run is made or read.
+        """The run blueprint every run of this graph works from. Built when it is first needed, and kept.
 
-        ``graph.with_inputs`` makes a run, and ``Run.from_json`` reads one. If two threads do that at once, each may
+        The first run made or read needs it, and so does ``inputs_up_to``. If two threads need it at once, each may
         build a blueprint. They're equal, and one is kept.
         """
         from conductor._internal.run import RunBlueprint

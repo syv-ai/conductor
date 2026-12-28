@@ -1463,9 +1463,9 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 - The run asks only for what the named nodes need. A problem elsewhere in the graph doesn't stop it, nor does an input that is missing there ("An unfinished graph").
 - `graph.inputs_up_to(["answer"])` is the graph inputs such a run takes: those that the named nodes and every node they read take, one with a default too. An editor shows these fields for the node a person is about to run, and gives no other. They have the order and the descriptions of `graph.inputs`.
   - A value for each that is `required` is enough for `graph.with_inputs(inputs, up_to=["answer"])`. Leaving out one of those is `missing_input`.
-  - What only a node switched off takes isn't there, nor what only a part of a subgraph takes that no named node reads.
+  - What only a node switched off takes isn't there, except for the series it runs per item of, which it still needs. Nor is what only a part of a subgraph takes that no named node reads.
   - It takes what `up_to=` takes, and refuses the same, with `graph.inputs_up_to` in `ctx.function`. `None` gives all of `graph.inputs`, and an empty list gives none.
-  - It calls no node, and works on a graph with problems. A node that can't be called takes the graph inputs its record names, and the nodes it reads count too. A graph input that `graph.inputs` doesn't have, since no node that takes it compiled, isn't there either.
+  - It calls no node, and works on a graph with problems. A node that can't be called takes the graph inputs its record names, and the nodes it reads count too. For a subgraph node that is all of its inputs, whichever of its outputs are read. If such a node is switched off, it takes none. A graph input that `graph.inputs` doesn't have, since no node that takes it compiled, isn't there either.
 - `node_start` and `node_complete` come for the nodes called, and for a node outside that reuses an outcome. A node with no call to make, such as one skipped or one per item of an empty list, completes with no start.
 
 **An unfinished graph.** A person draws a graph, leaves half of it unfinished, and runs the one node that is ready. With `up_to=`, a run asks only for what the named nodes need. Without it, it asks for all of the graph.
