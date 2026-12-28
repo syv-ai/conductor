@@ -183,7 +183,7 @@ def greet(first: str, last: str) -> str:
 assert list(greet.versions) == [2, 1] and greet.versions[1] is greet_v1
 ```
 
-**Policy.** A node's `Policy` says how it is called: `Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), on_failure="fail", reuse_when_inputs_match=True, costs_nothing=False)`. Retries and `on_failure` are in "Retries and Timeouts", `reuse_when_inputs_match` in "Running again", and `costs_nothing` under "Running".
+**Policy.** A node's `Policy` says how it is called: `Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), reuse_when_inputs_match=True, costs_nothing=False, on_failure="fail")`. Retries and `on_failure` are in "Retries and Timeouts", `reuse_when_inputs_match` in "Running again", and `costs_nothing` under "Running".
 
 `concurrency` limits how many calls of the node run at once.
 
