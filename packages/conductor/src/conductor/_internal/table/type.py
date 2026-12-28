@@ -16,11 +16,13 @@ from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from conductor._internal.base import annotated, with_arguments
+from conductor._internal.base import annotated, validate_as_json, with_arguments
 from conductor._internal.types import (
+    UNTYPED,
     Type,
     is_typed_dict,
     json_by_its_class,
+    written_as_json,
 )
 
 from .cells import CellType, cell_type
@@ -203,8 +205,8 @@ class TableType(Type, of=_Table, value_class=pl.DataFrame):
 def json_fallback(value: Any) -> Any:
     """Writes an object pydantic can't write by itself as JSON, where no type says what the value is.
 
-    That happens for a person's answer a host queues for later (``graph.answers_as_json``), and for the inputs a waiting
-    call shows. A frame is written as a table, its columns first converted the way a run stores them (``as_saved``).
+    That happens for a value kept until its type is known (``untyped_as_json``), and for the inputs a waiting call
+    shows. A frame is written as a table, its columns first converted the way a run stores them (``as_saved``).
     Any other object is written by its own class's schema (``json_by_its_class``). Pydantic's ``to_json`` calls it as
     its ``fallback``.
 
@@ -215,6 +217,23 @@ def json_fallback(value: Any) -> Any:
     if not isinstance(value, pl.DataFrame):
         return json_by_its_class(value)
     return written_table(as_saved(value))
+
+
+def untyped_as_json(value: Any) -> Any:
+    """Returns ``value`` as the JSON data it can be read from later, where no type says yet what it is.
+
+    It is for a value a host gives before it can be checked: an answer it queues, or the value of a graph input that
+    no compiled node takes. A ``date`` becomes its ISO text, a dataclass or a pydantic model a mapping of its fields,
+    and a frame its columns, each with the type of its cells (``json_fallback``).
+
+    Raises:
+        ValidationError: ``no_json_form`` or ``set_has_no_order``, as ``written_as_json`` raises them.
+    """
+    return written_as_json(
+        UNTYPED.id,
+        value,
+        lambda: validate_as_json(UNTYPED.output_validator, value, fallback=json_fallback),
+    )
 
 
 def hash_fallback(value: Any) -> Any:

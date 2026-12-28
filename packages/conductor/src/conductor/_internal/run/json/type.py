@@ -326,7 +326,12 @@ class SavedRun(BaseModel):
             ``null`` here, and when read back its status comes from its outcomes. A declined run keeps the question
             declined here too, under ``declined``.
         max_items: The run's item limit.
-        inputs: The value of every graph input, by name: the caller's, or the graph's default.
+        unfinished: Only in a run of an unfinished graph: one with a problem, or with a graph input that has no value.
+            By node, what each node that can't be called may reuse once the graph is mended, written as under
+            ``reusable``. It is plain JSON data, since such a node may have no types to read it by. Its key alone says
+            that the run was saved from such a graph, so it is there when it is empty too.
+        inputs: The value of every graph input, by name: the caller's, or the graph's default. Only an unfinished
+            graph's run may lack one.
         outcomes: By node, the outcomes of each node that has any.
         reusable: By node, the outcomes of the previous run that this run may still reuse.
         complete: The nodes that were complete when the run last stopped, so going on doesn't report them complete
@@ -338,6 +343,8 @@ class SavedRun(BaseModel):
     graph: str
     ended_early: EndedEarly | None
     max_items: PositiveInt | None
+    # before ``inputs``, which are checked by whether it is there
+    unfinished: dict[str, Any] | None = None
     inputs: dict[str, Any]
     outcomes: dict[str, SavedOutcomes]
     reusable: dict[str, SavedReusable]

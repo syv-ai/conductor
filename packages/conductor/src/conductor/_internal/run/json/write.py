@@ -16,8 +16,8 @@ import pydantic_core
 from pydantic import JsonValue
 from pydantic_core import PydanticSerializationError
 
-from conductor._internal.base import SKIPPED, ItemIndexes, NodePath, place_text
-from conductor._internal.graph import Edge
+from conductor._internal.base import SKIPPED, NodePath, place_text
+from conductor._internal.graph import Edge, Graph
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem, call_problems
 from conductor._internal.types import Type
@@ -26,6 +26,7 @@ from ..blueprint import BlueprintFunctionNode
 from ..outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
 from ..results import result_edges
+from ..reuse import Entries
 from .codec import RunCodec, saved_type
 from .type import (
     SAVED_DONE,
@@ -97,7 +98,9 @@ def results_to_json(run: Run) -> str:
     results = run.results
     written = {
         node: {
-            output: _shown_as_json(
+            output: None
+            if edge is None
+            else _shown_as_json(
                 run,
                 edge,
                 results[node][output],
@@ -148,6 +151,7 @@ def saved_run(run: Run) -> SavedRun:
     under its node path as text (``"loud/shout"``). A node with no outcome and nothing to reuse has no key at all.
     """
     outcomes, reusable = run._outcomes, run._reusable
+    kept = {place_text(path): written for path, written in reusable.kept.items()}
     function_nodes = outcomes.blueprint.function_nodes
     names = {path: place_text(path) for path in function_nodes}
     saved = {
@@ -169,7 +173,9 @@ def saved_run(run: Run) -> SavedRun:
         # a resume still going is never saved
         ended_early=None if run._last_resume == "running" else run._last_resume,
         max_items=run.max_items,
-        # every graph input, those with their default too, so that a run reads back with the values it was called with
+        unfinished=kept if outcomes.is_unfinished else None,
+        # every graph input that has a value, those with their default too, so that a run reads back with the values it
+        # was called with
         inputs=dict(outcomes.graph_inputs),
         outcomes=saved,
         reusable=saved_reusables,
@@ -288,7 +294,7 @@ def saved_outcomes[S: SavedOutcomes](
 
 def saved_reusable(
     outputs: Mapping[str, Port],
-    entries: list[tuple[ItemIndexes, Done | Unanswered]],
+    entries: Entries,
 ) -> SavedReusable:
     """Returns the outcomes one node may reuse from the previous run, the way a saved run writes them.
 
@@ -303,6 +309,15 @@ def saved_reusable(
     return saved_outcomes(SavedReusable, outputs, outcomes).model_copy(
         update={"item_indexes": [item_indexes for item_indexes, _ in entries]}
     )
+
+
+def outcomes_as_json(graph: Graph[Any], node: BlueprintFunctionNode, entries: Entries) -> JsonValue:
+    """Returns outcomes that ``node``, a node of ``graph``, may reuse as the JSON data a saved run writes.
+
+    A run keeps them this way while the node can't be called. It is ``None`` if a value among them has no JSON form.
+    """
+    saved = saved_reusable(node.compiled_node.outputs, entries)
+    return graph._codec.reusable_as_json(place_text(node.node_path), saved)
 
 
 def first_unwritable_value(

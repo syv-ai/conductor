@@ -860,9 +860,9 @@ def invalid_argument(
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
             waiting ids, a ``reason``, ``forget``, ``up_to`` or ``only_costs_nothing``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
-            ``run.with_cancel``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
-            ``only_costs_nothing`` ``run.resume`` or ``run.stream``, also when they were given to ``run.with_inputs``,
-            ``run.again`` or ``graph.run``.
+            ``run.with_cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
+            ``graph.with_inputs``, also when they were given to ``run.with_inputs``, ``run.again`` or ``graph.run``.
+            For ``only_costs_nothing``, and for ``up_to`` given to one of them, it is ``run.resume`` or ``run.stream``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
         waiting_id: For the ``reason`` of a decline, the id the decline was given for.
