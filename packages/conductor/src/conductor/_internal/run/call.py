@@ -17,15 +17,19 @@ from typing import Any
 from pydantic_core import PydanticSerializationError
 
 from conductor._internal.base import place_text, plain_json
+from conductor._internal.node import context_parameter
 from conductor._internal.problem import InvalidCallError, Problem, author_code_problem, run_problems
 from conductor._internal.table import json_fallback
 
 from .blueprint import BlueprintFunctionNode
-from .emitted import CALL_SCOPE, CallScope
+from .emitted import CALL_SCOPE, CallScope, DroppedEvents
 
 
 def call(
-    node: BlueprintFunctionNode, arguments: dict[str, Any], context: Any, scope: CallScope | None
+    node: BlueprintFunctionNode,
+    arguments: dict[str, Any],
+    context: Any,
+    scope: CallScope | DroppedEvents | None,
 ) -> tuple[Any, BaseException | Problem | None]:
     """Calls the function of ``node`` with ``arguments``, and checks what goes in and what comes out.
 
@@ -47,7 +51,7 @@ def call(
         node: The node to call.
         arguments: The call's arguments by input name, as ``arguments_for`` returns them.
         context: The run's context, already checked when the run started. Only a node that takes it gets it.
-        scope: Where the values the function emits go, in a stream whose registry names an ``event_type``.
+        scope: Where the values the function emits go, in a stream.
             ``None`` everywhere else.
 
     Returns:
@@ -72,7 +76,7 @@ def call(
         try:
             returned = (
                 definition.function(**arguments)
-                if definition.context is None
+                if context_parameter(definition) is None
                 else definition.function(context, **arguments)
             )
         except BaseException as error:  # noqa: BLE001  the scheduler turns it into a problem, or a call that waits for a person

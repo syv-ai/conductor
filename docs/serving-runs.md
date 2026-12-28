@@ -587,7 +587,7 @@ Each method of `worker.writes` takes the action's arguments and, all but `create
 
 **Check access yourself.** `worker.writes` takes no `allows`: it works on the row you give it. So test the metadata of each row you read, as your `run_filter` does, before you write, and that of a `previous` run too.
 
-A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling costs, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
+A call the row refuses raises `InvalidCallError`, as the worker's own method does, and you write nothing. The same arguments always give the same write, so a transaction you try again just calls the method again. `create` and `again` compile the run's graph on your `nodes_for`, so they cost what compiling the graph and writing its new run as JSON cost, a few milliseconds for a graph of ten nodes, but conductor does no I/O in them. The worker's own methods of the same names call these, write through your store, and then go on with the run. The methods of `worker.writes` never do: that is your next call, [after the commit](#after-the-commit).
 
 A `RunWrite` is applied at its `rev`: write `changes`, move `rev` on by one, only while the row is still at `rev`, and insert `event` in the same transaction. The event is a run's `run_end`, as when a decline ends the run.
 

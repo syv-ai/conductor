@@ -34,10 +34,11 @@ import copy
 from collections import ChainMap
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from types import MappingProxyType
-from typing import Any, Concatenate, overload
+from typing import Any, Concatenate, Generic, overload
 
 from pydantic import JsonValue
 
+from conductor._internal.context import C
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
     DeclarationValidator,
@@ -48,6 +49,7 @@ from conductor._internal.node import (
     NodeTitles,
     SubgraphDefinition,
     description_of,
+    input_ports,
     node,
     retitled,
     subgraph,
@@ -74,7 +76,7 @@ def _takes_the_arguments_of[**P, R](
     return typed
 
 
-class NodeRegistry[C]:
+class NodeRegistry(Generic[C]):
     """The nodes a host offers, by id, and the types they use.
 
     Look a node up with ``"upper" in registry`` or ``registry["upper"]``. Looping over a registry gives the nodes in
@@ -137,17 +139,18 @@ class NodeRegistry[C]:
             extra: ``extra`` keys every node gets, unless it sets the same key itself.
             types: Host types to offer, whether or not a node uses them.
             context_type: The class of the object the host passes as ``context=`` to every run of a graph compiled
-                here. Each node's ``Context[X]`` is checked against it when a graph is compiled.
+                here. Each node's ``Context[X]`` is checked against it when a graph is compiled. A generic class is
+                given without its arguments, ``Session`` for ``Session[str]``, since no object is checked by them.
             event_type: The type of the values its nodes hand to ``emit``, such as a model or a union of models. A
                 stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags`` or ``extra`` isn't of the
-                type the signature says, as ``@node`` holds its own. ``type_not_supported`` if pydantic can't check
-                ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
+                ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
+                ``type_not_supported`` if pydantic can't check ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
         """
         read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra}
+            {"category": category, "tags": tags, "extra": extra, "context_type": context_type}
         )
         self._context_type = context_type
         #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is
@@ -702,7 +705,7 @@ def _types_declared_by(definitions: Iterable[NodeDefinition]) -> list[type]:
         for step in definition.versions.values():
             match step:
                 case FunctionDefinition():
-                    ports = (*step.inputs.values(), *step.outputs.values())
+                    ports = (*input_ports(step).values(), *step.outputs.values())
                 case SubgraphDefinition():  # a subgraph declares no classes of its own
                     continue
             found.extend(cls for port in ports for cls in port.whole.classes)

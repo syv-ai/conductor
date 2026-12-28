@@ -424,7 +424,7 @@ class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
-    ``category``, ``tags`` and ``extra``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
+    ``category``, ``tags``, ``extra`` and ``context_type``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
     Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
     the title and description are text a person reads, so they aren't blank.
     """
@@ -444,6 +444,7 @@ class DeclarationArguments(TypedDict, total=False):
     replaces: Annotated[NodeDefinition, PlainValidator(_a_definition)] | None
     upgrade: Upgrade | None
     asks: bool
+    context_type: type | None
     nodes: Mapping[StrictStr, NodeTitles]
     types: Mapping[StrictStr, NotBlank]
     categories: Mapping[StrictStr, NotBlank]

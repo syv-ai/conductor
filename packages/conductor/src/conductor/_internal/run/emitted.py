@@ -10,13 +10,16 @@ A node that reads a long document can say how far it has got::
 
 The stream gives each value as a ``NodeEmitted``, in the same order as every other event. ``emit`` finds where
 to send it through a context variable. ``call`` (``call.py``) sets it to a ``CallScope`` for each call it makes
-in a stream whose registry names an ``event_type``, and to ``None`` for any other call. So a graph that a node runs
+in a stream whose registry names an ``event_type``, to the run's ``DroppedEvents`` in a stream whose registry names
+none, and to ``None`` for any other call. So a graph that a node runs
 inside its own call sets its own scope, and the outer stream never gets the inner run's values.
 
 One rule decides whether a value counts: its call is open, in a stream. The scope opens when the scheduler starts
 the call. It closes when the function returns or raises, or when the scheduler gives up on the call because its
 ``attempt_timeout`` ran out. A value emitted anywhere else is dropped: in ``run.resume()``, in a direct call of
-the node, after its call is over, or with a registry that names no ``event_type``.
+the node, after its call is over, or with a registry that names no ``event_type``. The last may be meant,
+as by a host that uses a package's nodes and doesn't want their events, or forgotten, so ``DroppedEvents`` logs it at
+``INFO``.
 
 A context variable is seen only by the call's own thread, and by a thread that runs in a copy of its context:
 ``contextvars.copy_context().run`` or ``asyncio.to_thread``. A plain ``threading.Thread`` or a
@@ -29,10 +32,10 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Any
+from typing import Any, ClassVar
 
 from conductor._internal.node import EventValidator
-from conductor._internal.problem import InvalidCallError, Problem
+from conductor._internal.problem import LOGGER, InvalidCallError, Problem
 
 
 @dataclass(slots=True, eq=False)
@@ -59,14 +62,62 @@ class CallScope:
     refused: Problem | None = None
     lock: Lock = field(default_factory=Lock)
 
+    def take(self, event: object) -> None:
+        """Checks a value the call emitted and hands it over, or drops it if the call is over.
+
+        Raises:
+            InvalidCallError: ``invalid_event`` if the registry's ``event_type`` refuses the value.
+        """
+        # read again under the lock below; this first look only saves checking a value that would be dropped
+        if not self.open:
+            return
+        try:
+            checked = self.validator(event)
+        except InvalidCallError as refused:
+            if self.refused is None:
+                (self.refused,) = refused.problems
+            raise
+        with self.lock:
+            if self.open:
+                self.hand_over(checked)
+
     def close(self) -> None:
         """Closes the scope, so every value emitted from now on is dropped."""
         with self.lock:
             self.open = False
 
 
+@dataclass(slots=True, eq=False)
+class DroppedEvents:
+    """Where the values go in a stream whose registry names no ``event_type``: nowhere, and the log says so once.
+
+    Every call of the run shares one, where a call of any other stream has a ``CallScope`` of its own.
+
+    Attributes:
+        logged: Held from the first value on, so only that one is logged, whatever threads emit.
+        refused: ``None``, since no value is checked.
+    """
+
+    logged: Lock = field(default_factory=Lock)
+    refused: ClassVar[None] = None
+
+    def take(self, event: object) -> None:
+        """Drops a value a call emitted, and logs a line for the first."""
+        if self.logged.acquire(blocking=False):
+            LOGGER.info(
+                "a node emitted a %s, and the stream drops everything this run's nodes emit, since the registry names "
+                "no event_type. To get the events, name one: NodeRegistry(event_type=...)",
+                type(event).__name__,
+            )
+
+    def close(self) -> None:
+        """Does nothing: the run's other calls go on."""
+
+
 #: The scope of the call running in this context, or ``None`` outside such a call.
-CALL_SCOPE: ContextVar[CallScope | None] = ContextVar("conductor_call_scope", default=None)
+CALL_SCOPE: ContextVar[CallScope | DroppedEvents | None] = ContextVar(
+    "conductor_call_scope", default=None
+)
 
 
 def emit(event: object) -> None:
@@ -82,7 +133,8 @@ def emit(event: object) -> None:
 
     Outside a call in a stream, ``emit`` drops the value and does nothing else. That is the case in
     ``run.resume()``, in a direct call of the node, after the call is over, on a thread that doesn't copy the call's
-    context, and when the registry names no ``event_type``. A test collects what a node emits with
+    context, and when the registry names no ``event_type``. A stream logs that last one, once per run, on the
+    ``conductor`` logger. A test collects what a node emits with
     ``conductor.testing.emitted``.
 
     Args:
@@ -92,16 +144,5 @@ def emit(event: object) -> None:
         InvalidCallError: ``invalid_event`` if the registry's ``event_type`` refuses the value. The call fails with
             it, whether or not the node catches it.
     """
-    scope = CALL_SCOPE.get()
-    # read again under the lock below; this first look only saves checking a value that would be dropped
-    if scope is None or not scope.open:
-        return
-    try:
-        checked = scope.validator(event)
-    except InvalidCallError as refused:
-        if scope.refused is None:
-            (scope.refused,) = refused.problems
-        raise
-    with scope.lock:
-        if scope.open:
-            scope.hand_over(checked)
+    if (scope := CALL_SCOPE.get()) is not None:
+        scope.take(event)

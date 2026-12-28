@@ -50,7 +50,7 @@ from .events import (
     RunEnd,
     RunStart,
 )
-from .json import SavedRun, codec_of
+from .json import RunCodec, codec_of
 from .progress import CallCount, RunProgress
 from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
 from .type import (
@@ -83,12 +83,12 @@ __all__ = [
     "Question",
     "Run",
     "RunBlueprint",
+    "RunCodec",
     "RunCheckpoint",
     "RunEnd",
     "RunProgress",
     "RunStart",
     "RunStatus",
-    "SavedRun",
     "Waiting",
     "WaitingIdValidator",
     "codec_of",

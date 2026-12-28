@@ -41,11 +41,11 @@ from __future__ import annotations
 
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, ClassVar
 
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema
-from typing_extensions import get_protocol_members, is_protocol
+from typing_extensions import TypeVar, get_protocol_members, is_protocol
 
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -53,6 +53,11 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
+
+#: The class of the run's context, which ``NodeRegistry``, ``Graph`` and ``Run`` are generic over. Written bare, each
+#: takes any: ``def save(run: Run)`` is given the run of any graph, also under ``mypy --strict``. Python 3.12 has no
+#: ``class Run[C = Any]``, so the default is given here.
+C = TypeVar("C", default=Any)
 
 _T = TypeVar("_T")
 
@@ -99,10 +104,18 @@ class ContextParameter:
     Attributes:
         name: The parameter's name. No input of the node may have the same name.
         cls: The class inside ``Context[...]``: the registry's class, a base of it, or a ``Protocol``.
+        unfit_codes: The codes of the problems ``fit`` gives.
     """
 
     name: str
     cls: type
+    unfit_codes: ClassVar[frozenset[str]] = frozenset(
+        {
+            compile_problems.context_does_not_fit.code,
+            compile_problems.context_does_not_fit_missing_member.code,
+            compile_problems.context_does_not_fit_no_context_type.code,
+        }
+    )
 
     def fit(self, node_id: str, context_type: type | None) -> Problem | None:
         """Checks whether the registry's context class, ``context_type``, is what this parameter asks for.
