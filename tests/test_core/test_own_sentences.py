@@ -21,6 +21,7 @@ from conductor import (
     make_graph,
     node,
 )
+from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pydantic import AfterValidator, JsonValue
 from pydantic_core import PydanticCustomError
 
@@ -171,6 +172,94 @@ def test_the_cause_of_a_saved_run_is_worded_once_the_run_is_read_back() -> None:
 
     assert run.cause is not None
     assert worded.words(run.cause) == "Trinnet fejlede (KeyError)."
+
+
+# --- a title of the host's in place of an input's name ----------------------------------------------------------------
+
+
+def test_a_title_stands_in_place_of_the_inputs_name_and_the_problem_keeps_the_name() -> None:
+    refused = _refused(AGE, 3)
+    before = refused.model_dump_json()
+
+    said = DANISH.words(refused, name="Alder")
+
+    assert said == "'Alder' kan ikke bruges: det skal være mindst 18."
+    assert refused.model_dump_json() == before
+
+
+def test_no_title_is_the_inputs_name() -> None:
+    """So a host hands on the title a port may lack."""
+    refused = _refused(AGE, 3)
+
+    assert DANISH.words(refused, name=None) == DANISH.words(refused)
+
+
+@pytest.mark.parametrize("kind", PROBLEMS, ids=lambda kind: kind.code)
+def test_a_title_stands_for_the_name_or_the_input_of_any_sentence_and_changes_no_other(
+    kind: Any,
+) -> None:
+    """A host can rely on it without knowing the code, also where the sentence has neither."""
+    for problem in run_problem_example(kind.code).made:
+        said = PROBLEMS.words(problem, name="Alder")
+
+        titled = kind.sentence.replace("{name}", "Alder").replace("{input}", "Alder")
+        assert said == PROBLEMS.with_sentences({kind.code: titled}).words(problem)
+
+
+def test_no_sentence_has_both_so_a_title_never_stands_for_two_inputs() -> None:
+    kinds = (*PROBLEMS, *DECLARATION_PROBLEMS, *REGISTRY_CHECK_PROBLEMS)
+
+    assert [
+        kind.code for kind in kinds if "{name}" in kind.sentence and "{input}" in kind.sentence
+    ] == []
+
+
+def test_a_title_is_put_in_as_it_is() -> None:
+    """A field written in it isn't filled."""
+    assert DANISH.words(_refused(AGE, 3), name="{reason}") == (
+        "'{reason}' kan ikke bruges: det skal være mindst 18."
+    )
+
+
+def test_a_hosts_sentence_without_the_name_leaves_the_title_out() -> None:
+    worded = DANISH.with_sentences({"missing_input": "Et felt mangler."})
+    (missing,) = run_problem_example("missing_input").made
+
+    assert worded.words(missing, name="Alder") == "Et felt mangler."
+
+
+def test_a_title_stands_for_the_name_in_the_sentence_and_never_in_its_reason() -> None:
+    """Words for an error may have a ``{name}`` too, which names something else."""
+    kinds = {kind.code: kind for kind in PROBLEMS}
+    worded = PROBLEMS.with_sentences(errors={"added_input_exists": "'{name}' findes i forvejen"})
+    problem = kinds["invalid_value"](
+        "a",
+        "text",
+        reason="taken",
+        errors=[{"type": "added_input_exists", "loc": [], "msg": "taken", "ctx": {"name": "b"}}],
+    )
+
+    assert worded.words(problem, name="Tekst") == (
+        "The graph record gives 'Tekst' a value that isn't valid: 'b' findes i forvejen. "
+        "Give it a value of the input's type."
+    )
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        Problem(
+            type="missing_input",
+            loc=("inputs", "text"),
+            msg="'text' is required; give it a value.",
+            ctx={"name": "text"},
+        ),
+        NodeError("The case is locked.", code="missing_input").problems[0],
+    ],
+    ids=["an older version's", "a node's"],
+)
+def test_a_problem_shown_by_its_message_has_no_place_for_a_title(problem: Problem) -> None:
+    assert DANISH.words(problem, name="Tekst") == problem.msg
 
 
 # --- an error of a host's own type -----------------------------------------------------------------------------------
