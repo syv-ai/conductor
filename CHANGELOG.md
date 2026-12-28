@@ -76,7 +76,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `worker.create(...)` in a transaction, or on a process that doesn't serve | `row = worker.writes.create(..., run_id=...)`, and insert `row` |
   | `worker.answer(..., resume=False)`, and `cancel` and `admit` with it | `write = worker.writes.answer(row, answers)`, apply `write`, and read the row and try again when it misses |
   | `worker.decline(...)` in a transaction | `write = worker.writes.decline(row, waiting_id)`, applied in the same way |
-  | `run_router(worker, ..., start=False)`, or `start=False` on a call | `Worker(..., hold_runs=True)` |
+  | `run_router(worker, ..., start=False)`, or `start=False` on an `answer` | `Worker(..., hold_runs=True)` |
+  | `start=False` on a call that makes a new run, to hold that run alone | `row = worker.writes.create(..., run_id=...)`, and insert `dataclasses.replace(row, owner=None, lease_until=None)` |
   | `worker.resume(run_id, start=True)` on a gated host, to start a run that failed | `worker.resume(run_id)`, then `worker.admit(run_id)` |
   | `worker.resume(run_id)` or `POST /resume` of a run that waits, or is complete, cancelled or declined: `run_not_resumable`, a 409 | the run as it is, a 202; with `max_items` a 409 still, `new_item_limit_not_taken` |
   | `POST /runs/{run_id}/answers` with `{"approve~3fa2c0d1": true}` | `{"answers": {"approve~3fa2c0d1": true}}` |

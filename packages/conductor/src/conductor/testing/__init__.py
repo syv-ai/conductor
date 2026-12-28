@@ -230,10 +230,10 @@ def _version_problems(
 ) -> list[Problem]:
     """Checks one version of a node.
 
-    A subgraph's own graph is compiled first (``_own_graph_problems``). One with problems is ``subgraph_broken``, and its examples
-    aren't run, since each would fail on the same problems. Nor are those of a node whose ``Context`` doesn't fit
-    (``_context_problem``). Then, with no examples, only a function's hooks are
-    checked. With examples, each one is run.
+    A subgraph's own graph is compiled first (``_own_graph_problems``). One with problems is ``subgraph_broken``, and
+    its examples aren't run, since each would fail on the same problems. Nor are those of a node whose ``Context``
+    doesn't fit (``_context_problem``). Then, with no examples, only a function's hooks are checked. With examples,
+    each one is run.
     """
     if isinstance(version, SubgraphDefinition):
         if graph_problems := _own_graph_problems(version, registry):

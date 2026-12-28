@@ -334,6 +334,8 @@ Make the worker with `hold_runs=True`, and you decide when each run starts: `Wor
 
 A held run is `running`, with no lease at all (`lease_until` `None`). No sweep takes it, and a `resume` returns it as it is, on any worker. Its view says `admitted: false`, so you can show it as queued. No worker holds a held run, so it takes an answer or a decline at once, as a waiting run does: an answer leaves it held, and a decline ends it. A cancel ends it `cancelled` at once, with its `run_end`, as it ends a waiting run. A run you have admitted stays admitted until it stops: an answer it takes while it runs doesn't hold it again.
 
+To hold only runs your own code inserts, leave `hold_runs` off. Insert the row from `writes.create` or `writes.again` as `dataclasses.replace(row, owner=None, lease_until=None)`, the row that `hold_runs=True` gives. You admit it in the same way, and every other run starts by itself.
+
 `admit` lets a held run go. `worker.admit` starts the run here, and `writes.admit` writes its lease as already run out, so the next sweep of any worker, or a `resume`, takes it. Admitting a run that isn't held changes nothing. Which runs to admit, and when, is yours: here at most `per_user` runs of one person run at once, and the most urgent go first:
 
 ```python
