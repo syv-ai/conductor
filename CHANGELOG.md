@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.2.0]
+
 - **`checkpoint_every` counts from when the host has taken the last checkpoint (fix, behaviour change).** It counted from when that one was made. So a host whose work in Python on a checkpoint, such as writing its JSON, took longer than `checkpoint_every` was handed the next almost at once, and a run of quick calls nearly stopped. A save that only waited for a database or a disk held nothing back. Now the seconds start when the host asks for the event after the checkpoint, also once the run has stopped. So an outcome may be saved later, by the time a save takes and at most by `checkpoint_every`, and a crash may repeat that much more. `checkpoint_every=0` and the checkpoint made as a run stops are as before. There is nothing to change, but a host that saves slowly and can't afford that passes fewer seconds.
 
 ## [4.1.0]
@@ -1214,7 +1216,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/syv-ai/conductor/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/syv-ai/conductor/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/syv-ai/conductor/compare/v3.0.1...v4.0.0
 [3.0.1]: https://github.com/syv-ai/conductor/compare/v3.0.0...v3.0.1
