@@ -77,11 +77,12 @@ from conductor._internal.problem import (
     compile_problems,
     conductor_error,
     declaration_problems,
+    in_conductors_words,
     run_problems,
     shape_error,
 )
 from conductor._internal.record import WrittenValuesValidator
-from conductor._internal.types import NotBlank, Type
+from conductor._internal.types import NotBlank, Type, written_as_json
 
 from .describe import NodeTitles
 from .policy import Deprecation, Policy
@@ -295,7 +296,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             # hook gave, so the problem keeps only its code.
             except NodeDeclarationError as error:
                 refused = shape_error(
-                    conductor_error(
+                    in_conductors_words(
                         error.problems[0].type,
                         "its {hook} hook gave '{name}' a type or a default that @node refuses",
                         {"hook": self._hook, "name": name},
@@ -412,9 +413,9 @@ def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     """Returns ``extra`` if every number in it is finite, by the one rule for a number that enters (``finite_json_text``).
 
     Raises:
-        ValidationError: Pydantic's ``finite_number``, at ``extra``.
+        ValidationError: Pydantic's ``finite_number``, or ``no_json_form`` for one nested too deep, at ``extra``.
     """
-    finite_json_text(extra, "extra")
+    written_as_json("extra", extra, lambda: finite_json_text(extra, "extra"))
     return extra
 
 
@@ -423,7 +424,7 @@ class DeclarationArguments(TypedDict, total=False):
     """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
-    ``category``, ``tags`` and ``extra``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
+    ``category``, ``tags``, ``extra`` and ``context_type``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
     Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
     the title and description are text a person reads, so they aren't blank.
     """
@@ -443,6 +444,7 @@ class DeclarationArguments(TypedDict, total=False):
     replaces: Annotated[NodeDefinition, PlainValidator(_a_definition)] | None
     upgrade: Upgrade | None
     asks: bool
+    context_type: type | None
     nodes: Mapping[StrictStr, NodeTitles]
     types: Mapping[StrictStr, NotBlank]
     categories: Mapping[StrictStr, NotBlank]
@@ -540,7 +542,10 @@ class EventValidator(Validator[Any, Any]):
             create_model("EmittedEvent", __base__=ConductorModel, event=(event_type, ...))
         except PydanticUserError as refused:
             raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=repr(event_type))
+                declaration_problems.type_not_supported(
+                    type=repr(event_type),
+                    reason="pydantic can't check it, or can't write it as JSON",
+                )
             ) from refused
 
     def __call__(self, event: Any) -> Any:

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from conductor._internal.base import ConductorModel
 
-from .json import SavedRun, answer_to_json
+from .json import RunCodec, answer_to_json
 from .outcome import Done
 from .outcomes import RunOutcomes
 from .state import EndedEarly, LastResume
@@ -44,7 +44,7 @@ class Asked(ConductorModel):
     reason: str | None
 
 
-def asked_of(outcomes: RunOutcomes, last_resume: LastResume, codec: type[SavedRun]) -> list[Asked]:
+def asked_of(outcomes: RunOutcomes, last_resume: LastResume, codec: RunCodec) -> list[Asked]:
     """Returns every call of a run that a person answered or declined, as ``run.asked`` lists them.
 
     The answered calls come in the graph's node order, the order a run tries its nodes, each after the nodes

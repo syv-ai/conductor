@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -30,6 +30,7 @@ from typing import (
     TypedDict,
     TypeVar,
     Union,
+    cast,
     get_args,
     get_origin,
 )
@@ -49,10 +50,10 @@ from pydantic import (
 )
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic.fields import FieldInfo
-from pydantic.json_schema import GenerateJsonSchema
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
+    ErrorDetails,
     PydanticSerializationError,
     SchemaError,
     SchemaSerializer,
@@ -64,22 +65,31 @@ from conductor._internal.base import (
     JSON_CONFIG,
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
+    JsonSchemaOfParts,
+    annotated,
+    checks_only_a_limit,
+    enum_members,
+    forget_built_hints,
     looked_up,
     parts_of,
     plain_json,
     schemas_in,
     under_definitions,
+    union_of,
+    with_arguments,
     with_definitions,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
+    conductor_error,
     declaration_problems,
     is_conductor_error,
+    shape_error,
     value_free_errors,
 )
 from conductor._internal.utils import qualified_name
 
-from .choice import Choice, declared_choices
+from .choice import Choice, canonical_json, declared_choices
 from .fit import fit
 from .hint import (
     READ_AS,
@@ -94,15 +104,19 @@ from .hint import (
     type_fields,
     types_and_left_out,
     union_members,
-    union_of,
+    unreadable_type,
 )
 from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
-from .json_schema import DescribedJsonSchema
+from .json_schema import DescribedJsonSchema, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
 
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.
 _CONTAINERS = (list, dict, tuple, set, frozenset)
+
+#: What pydantic refuses a value with when a recursive type can't follow it to the end: one nested too deep, or one
+#: that holds itself.
+_NOT_FOLLOWED = frozenset({"recursion_depth_exceeded", "recursion_loop"})
 
 #: The ``Type`` subclass for each generic class that has one: ``Series`` to ``SeriesType``, ``Table`` to
 #: ``TableType``.
@@ -114,7 +128,7 @@ _KINDS: dict[Any, type[Type]] = {}
 TABLE_ROW = "conductor_table_row"
 
 
-def _made_key(hint: Any) -> tuple[Any, ...]:
+def made_key(hint: Any) -> tuple[Any, ...]:
     """Returns the key ``Type`` keeps the ``Type`` of ``hint`` by: its class, itself, and its arguments in order.
 
     Python counts some hints equal that differ: ``int | str == str | int``, ``Literal["a", "b"] ==
@@ -122,10 +136,11 @@ def _made_key(hint: Any) -> tuple[Any, ...]:
     ``Type(int | str)`` would return the ``Type`` made for ``str | int`` while that one lives. Its ``hint`` would
     read ``str | int``, and a ``Literal``'s choices would come in the other order.
 
-    This keeps apart only hints that come here apart. ``typing`` caches a subscripted form itself, so
-    ``Annotated[int | str, m]`` may already be the ``Annotated[str | int, m]`` made earlier in the process.
+    This keeps apart only hints that come here apart. ``typing`` caches a subscripted form itself, so a node author's
+    ``Annotated[int | str, m]`` may already be the ``Annotated[str | int, m]`` made earlier in the process. The hints
+    conductor builds are made past that cache (``base/typing_private.py``).
     """
-    return type(hint), hint, tuple(_made_key(arg) for arg in get_args(hint))
+    return type(hint), hint, tuple(made_key(arg) for arg in get_args(hint))
 
 
 def _written(hint: Any) -> str:
@@ -133,7 +148,7 @@ def _written(hint: Any) -> str:
 
     An ``Annotated`` nested inside it is written in full, with its metadata. A ``Literal``'s values are written
     sorted, since Python's typing cache may hand back ``Literal["s", "m"]`` where ``Literal["m", "s"]`` is written
-    (see ``_made_key``), and the order changes nothing about which values are taken.
+    (see ``made_key``), and the order changes nothing about which values are taken.
     """
     origin, args = get_origin(hint), get_args(hint)
     if origin is Annotated:
@@ -203,7 +218,7 @@ class TypeRefusal(TypedDict):
 class Type:
     """One type hint, with everything conductor needs to know about it.
 
-    ``Type(hint)`` returns the same object for the same hint (``_made_key``), so the work of reading a hint is done
+    ``Type(hint)`` returns the same object for the same hint (``made_key``), so the work of reading a hint is done
     once. Nothing is worked out until it is asked for. The object lives as long as something uses it, such as a
     port or a loaded graph. A hint made while a graph loads goes away with the graph.
 
@@ -243,7 +258,7 @@ class Type:
         If the same hint already has one, that object is returned. Otherwise a new one is made, of the subclass
         registered for the hint.
         """
-        key = _made_key(hint)
+        key = made_key(hint)
         try:
             return Type._made[key]
         except KeyError:
@@ -293,6 +308,24 @@ class Type:
         """
         return self.takes_value(None)
 
+    @functools.cached_property
+    def gives_none(self) -> bool:
+        """Whether a value of the type may be ``None``: its own check takes ``None`` and gives it back.
+
+        ``int | None`` and ``Any`` may be ``None``. A type whose check makes 0 of a ``None`` takes one too, and so is
+        ``optional``, but its values are always numbers.
+        """
+        return self.takes_value(None, as_it_is=True)
+
+    @functools.cached_property
+    def or_none(self) -> Type:
+        """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
+
+        It is the type itself when its ``json_schema`` takes ``null`` already. That isn't what ``optional`` asks: a
+        host's check may take ``None`` and make a number of it, and its schema is then still a number's.
+        """
+        return self if takes_null(self.json_schema) else Type(union_of((self.hint, type(None))))
+
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.
 
@@ -323,14 +356,16 @@ class Type:
         ``str`` and a ``TypedDict`` refuse ``["a"]`` as a whole. ``list[str]``, ``tuple[int, ...]``, ``set[int]`` and a
         table take ``[]``, and ``Annotated[list[str], Param(min_length=1)]`` refuses it only by its limit. For
         ``int | list[int]`` given ``["x"]``, ``list[int]`` refuses it because of its item, so a loop isn't the fix.
-        Each option is checked without its limits and choices.
+        A recursive type, such as ``JsonValue``, takes a list, so one it can't follow to the end is refused for what
+        is in it too. Each option is checked without its limits and choices.
         """
         for option in self.options:
             one = Type(option)
             try:
                 one.argument_validator.validate_python(value)
             except ValidationError as error:
-                if all(not fault["loc"] for fault in one.refusal(error)["errors"]):
+                faults = one.refusal(error)["errors"]
+                if not any(fault["loc"] or fault["type"] in _NOT_FOLLOWED for fault in faults):
                     continue
             # a host's own check may raise something else where pydantic would refuse, as ``takes_value`` says
             except Exception:  # noqa: BLE001
@@ -600,19 +635,23 @@ class Type:
         options = []
         for option in union_members(bare):
             if get_origin(option) in _CONTAINERS or get_origin(option) in _KINDS:
-                option = get_origin(option)[
-                    tuple(arg if arg is Ellipsis else Type(arg).carried for arg in get_args(option))
-                ]
+                option = with_arguments(
+                    get_origin(option),
+                    tuple(
+                        arg if arg is Ellipsis else Type(arg).carried for arg in get_args(option)
+                    ),
+                )
             elif get_origin(option) is Annotated:  # a union's member, built as a type of its own
                 option = Type(option).carried
             options.append(option)
         read: Any = union_of(options)
         if metadata := (*others, *([param] if param.limits or param.choices is not None else [])):
-            read = Annotated[(read, *metadata)]
+            read = annotated(read, *metadata)
         # Every type writes and reads by JSON_CONFIG: a float that isn't finite as text, and bytes as base64. Pydantic
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
+        forget_built_hints()  # pydantic builds a field of a host's class written as text
         try:
             given: Any = (
                 TypeAliasType("Fields", read)
@@ -620,17 +659,31 @@ class Type:
                 else read
             )
             adapter = TypeAdapter(given, config=JSON_CONFIG)
+            adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
+            refused = shape_error(conductor_error("limit_value_invalid", str(error)))
             raise NodeDeclarationError(
                 declaration_problems.param_limit_value_invalid(
-                    limits=repr(param.limits), type=self.id, reason=str(error)
+                    limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
         except PydanticSchemaGenerationError:
             raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=self.id)
+                declaration_problems.type_not_supported(
+                    type=self.id,
+                    reason="pydantic has no schema for it, as it has for a pydantic model or a dataclass",
+                )
             ) from None
+        except NameError as undefined:
+            raise unreadable_type(self.id, undefined) from None
+        except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it
+            raise
+        # a part that is no type, or a text that can't be read, may make pydantic raise anything
+        except Exception:
+            _ = self.id  # a type that can't be named is refused for that first
+            refuse_what_is_no_type(self.hint)
+            raise
         # a StringConstraints that sets more than a pattern is pydantic's, and held to its type as a Param's limits are
         for constraints in (other for other in others if isinstance(other, StringConstraints)):
             given = [
@@ -701,6 +754,21 @@ class Type:
         return any(_is_table(part) for part in parts_of(self.schema))
 
     @functools.cached_property
+    def runs_code_outside_its_tables(self) -> bool:
+        """Whether reading a value of the type from JSON gives some part of it to a Python function, but for a table's.
+
+        A validator does, whether it runs before, after or beside a table, a host's or one of pydantic's, and so does
+        any other hook ``_reads_by_a_function`` names. With a ``Param(choices=...)`` inside, a function that writes a
+        value does too, since a value is written to find its choice.
+        """
+        parts = [part for part in parts_of(self.schema, _read_from_json) if not _is_table(part)]
+        has_choices = any(CHOICES in part.get("metadata", {}) for part in parts)
+        return any(
+            _reads_by_a_function(part) or (has_choices and _writes_by_a_function(part))
+            for part in parts
+        )
+
+    @functools.cached_property
     def choices(self) -> tuple[Choice, ...] | None:
         """The choices the type takes, if it names any, or ``None``.
 
@@ -749,7 +817,7 @@ class Type:
             choices: Some of the type's values, each id in its JSON form, as ``read_choices`` gives them.
         """
         bare, param, _ = self._parts
-        return Type(Annotated[(literal_classes(bare), *param.limits, Param(choices=choices))])
+        return Type(annotated(literal_classes(bare), *param.limits, Param(choices=choices)))
 
     @property
     def item(self) -> Type | None:
@@ -804,9 +872,14 @@ class Type:
         A float that isn't finite, like ``inf``, becomes its text.
 
         Raises:
-            PydanticSerializationError: The value can't be written as JSON.
+            PydanticSerializationError: The value can't be written as JSON, one nested too deep among them.
         """
-        return plain_json(self.serializer.to_python(value, mode="json", **WRITE_BY_NAME))
+        try:
+            data = self.serializer.to_python(value, mode="json", **WRITE_BY_NAME)
+        # pydantic's to_python raises a plain ValueError for a value nested too deep, or one that holds itself
+        except ValueError as error:
+            raise PydanticSerializationError(str(error)) from None
+        return plain_json(data)
 
     def fits(self, source: Type) -> dict[TypeVar, Any] | None:
         """Says whether an edge may pass a value of ``source`` to this type, and what that binds its type variables
@@ -846,7 +919,8 @@ class Type:
         in the class's schema, not in the value: a schema must take its own instance.
 
         A ``loc`` keeps list indexes, declared fields and table columns. It stops at the first other step, such as a
-        dict key, since a key is part of the value. An error in a table's column names the column.
+        dict key, since a key is part of the value. An error in a table's column names the column, in its message and
+        its ``ctx``.
 
         Args:
             error: What pydantic raised when it checked a value of this type, or a value with one of this type
@@ -859,12 +933,27 @@ class Type:
                 by ``UNTYPED``.
         """
         start = len(under)
-        pairs = [
-            (value_free_error, raw)
-            for value_free_error, raw in zip(value_free_errors(error), error.errors(), strict=True)
-            if (raw["loc"] if exactly else raw["loc"][:start]) == under
-        ]
-        value_free = [value_free_error for value_free_error, _ in pairs]
+        return self.refusal_of(
+            [
+                fault
+                for fault in error.errors()
+                if (fault["loc"] if exactly else fault["loc"][:start]) == under
+            ],
+            start,
+        )
+
+    def refusal_of(self, faults: Sequence[ErrorDetails], start: int) -> TypeRefusal:
+        """Explains the faults of one value of the type, as ``refusal`` does, once they are picked out.
+
+        A caller that explains the faults of many values from one ``ValidationError`` groups them itself and calls
+        this for each, since ``refusal`` reads every fault of the error.
+
+        Args:
+            faults: The faults of the value, at least one, as ``ValidationError.errors()`` gives them.
+            start: How many steps of each ``loc`` lead down to the value.
+        """
+        value_free = value_free_errors(faults)
+        pairs = list(zip(value_free, faults, strict=True))
         columns: list[str] = []
         for value_free_error, raw in pairs:
             at, kept, column, owner = self, list[int | str](), None, self
@@ -886,8 +975,11 @@ class Type:
                 value_free_error["type"], value_free_error["msg"] = owner._fault_in(
                     column, value_free_error["type"], value_free_error["msg"], in_cell
                 )
+                value_free_error["ctx"] = {**value_free_error.get("ctx", {}), "column": column}
             # an error conductor raised about a whole column of a frame; a host's error may put anything in its ctx
-            elif is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")):
+            elif (
+                is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")) is not None
+            ):
                 columns.append(whole)
                 value_free_error["loc"] = [whole]
         refusal = TypeRefusal(
@@ -1189,6 +1281,59 @@ def _is_table(part: Mapping[str, Any]) -> bool:
     return TABLE_ROW in part.get("metadata", {})
 
 
+def _read_from_json(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
+    """Returns the schemas inside one part of a core schema that read a value given as JSON, strictly.
+
+    It leaves out the schemas for a value given in Python and for a lax reading, and those inside a table, whose
+    functions are conductor's.
+    """
+    if _is_table(part):
+        return ()
+    if part["type"] == "lax-or-strict":
+        return (part["strict_schema"],)
+    if part["type"] == "json-or-python":
+        return (part["json_schema"],)
+    return (one for one, _ in schemas_in(part))
+
+
+def _reads_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it reads, or a value inside it, to a Python function.
+
+    It is a validator of any kind, a class's own ``__init__``, ``__new__``, ``__post_init__`` or ``_missing_``, a
+    function that picks a union's member, or one that makes a default from the fields before it. The check of a
+    ``Param``'s choices, which is conductor's, and of a limit, which is pydantic's, hand the value on as it is and don't
+    count.
+    """
+    match part:
+        case (
+            {"custom_init": True}
+            | {"post_init": str() | True}
+            | {"default_factory_takes_data": True}
+        ):
+            return True
+        case {"function": _}:
+            return CHOICES not in part.get("metadata", {}) and not checks_only_a_limit(part)
+        case {"type": "tagged-union", "discriminator": discriminator}:
+            return callable(discriminator)
+        case {"type": "enum", "cls": cls}:
+            # pydantic calls it for a value that is no member's
+            return any("_missing_" in vars(base) for base in cls.__mro__ if base is not Enum)
+        case {"type": "named-tuple", "cls": cls}:
+            # a NamedTuple can't have a __new__ of its own, and a class made from one can
+            return tuple not in cls.__bases__
+        case _:
+            return False
+
+
+def _writes_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it writes to a Python function."""
+    return (
+        "function" in part.get("serialization", {})
+        or "serialization_exclude_if" in part
+        or bool(part.get("computed_fields"))
+    )
+
+
 def _walked_by_takes_any(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
     """Returns the schemas inside one part of a core schema that ``_holds_any`` walks into.
 
@@ -1357,10 +1502,10 @@ def _member(schema: Any, definitions: dict[str, Any], walked: frozenset[str]) ->
             whole,
             frozenset(),
             schema["cls"],
-            named=tuple(schema["members"]),
+            named=tuple(enum_members(schema)),
         )
     try:
-        written = GenerateJsonSchema().generate(whole, mode="serialization")
+        written = JsonSchemaOfParts().generate(whole, mode="serialization")
     except PydanticInvalidForJsonSchema:
         written = {}
     written = written.get("$defs", {}).get(written.get("$ref", "").rpartition("/")[2], written)
@@ -1513,14 +1658,33 @@ def _check_choices(
             and the choices as it read them.
         definitions: The schemas pydantic declared beside the type, which ``checked`` may refer to.
     """
+    # reading a value is built on Type, so the reader is imported here
+    from .read import read_entering_value
+
     on, read = choices
     whole = with_definitions(checked, definitions)
     serializer = SchemaSerializer(whole, config=JSON_CORE_CONFIG)
+
+    def write(value: Any) -> JsonValue:
+        return plain_json(serializer.to_python(value, mode="json", **WRITE_BY_NAME))
+
+    def changed(choice: Choice) -> bool:
+        """Whether the hint's other checks, without the look at the choices, read ``choice`` as another value."""
+        others = with_definitions(cast("Any", checked)["schema"], definitions)
+        try:
+            value = read_entering_value(
+                SchemaValidator(others, config=JSON_CORE_CONFIG), choice.id, title="choice"
+            )
+        except ValidationError:  # one of them refuses it, such as choices written inside the type
+            return False
+        return canonical_json(write(value)) != canonical_json(choice.id)
+
     declared_choices(
         read,
         SchemaValidator(whole, config=JSON_CORE_CONFIG),
-        lambda value: plain_json(serializer.to_python(value, mode="json", **WRITE_BY_NAME)),
+        write,
         where=as_written(on.bare),
+        changed=changed,
     )
 
 
@@ -1542,7 +1706,34 @@ def _check_is_type(hint: Any) -> None:
         NodeDeclarationError: ``type_not_supported`` if the hint is no type.
     """
     if not isinstance(get_origin(hint) or hint, type):
-        raise NodeDeclarationError(declaration_problems.type_not_supported(type=repr(hint)))
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(type=repr(hint), reason="it is no type")
+        )
+
+
+def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> None:
+    """Refuses a hint with a part that is no type, or with one written as text that can't be read.
+
+    Pydantic looks at such a part only as it builds the hint, and may raise anything for it. It takes a dataclass's
+    instance for a class, for one, and raises an ``AttributeError`` for the name it doesn't have. So this is asked
+    once pydantic has raised, and returns when the parts are all types and the error is another's.
+
+    Args:
+        hint: The hint. The fields of a host's class in it are looked at too.
+        walked: The classes already looked at on the way down (by ``id``), so one that holds itself ends.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported``.
+    """
+    try:
+        _ = Type(hint).id  # naming a type checks each part of it
+    except NodeDeclarationError as refused:
+        if refused.problems[0].type == declaration_problems.type_not_supported.code:
+            raise
+    for part in hint_parts(hint):
+        if declares_fields(part) and id(part) not in walked:
+            for field in field_hints(part).values():
+                refuse_what_is_no_type(field, walked | {id(part)})
 
 
 def _row_name(row: Any, enclosing: tuple[Any, ...]) -> str:

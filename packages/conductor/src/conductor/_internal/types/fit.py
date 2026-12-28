@@ -28,6 +28,8 @@ import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar, get_args, get_origin
 
+from conductor._internal.base import union_of
+
 from .hint import (
     a_number,
     aliased,
@@ -39,7 +41,6 @@ from .hint import (
     revalidates_instances,
     types_and_left_out,
     union_members,
-    union_of,
 )
 from .host_type import accepted_classes
 from .param import Param, split_hint

@@ -78,8 +78,8 @@ class GraphNodeDescription(ConductorModel):
     Attributes:
         node: The id of the node definition it uses, like ``"shout"``.
         version: The version of that definition.
-        found: Whether the node compiled. For that, its definition must be found at its version, and its hooks
-            must return its inputs and outputs. When it didn't compile, ``problems`` says why, ``per_item_of`` is
+        found: Whether the node compiled. For that, its definition must be found at its version, its hooks
+            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, ``problems`` says why, ``per_item_of`` is
             ``None``, and ``inputs`` and ``outputs`` are empty.
         problems: The problems on this node. A node that compiled can have some too. For example, an input that
             gets no value because of a problem has the source ``missing``.
@@ -111,10 +111,10 @@ class GraphDescription(ConductorModel):
     """A compiled graph as an editor draws it.
 
     Attributes:
-        nodes: Every node of the graph record, by id.
+        nodes: Every node of the graph record, by id, in the order they run in, as ``run.progress.nodes`` has them.
         inputs: The graph inputs, by name. Each is the port a caller gives a value for. Its ``default`` is the
             record's default, as JSON, and it's ``required`` when the record gives none.
-        outputs: The graph outputs, by name, sorted. Each is the port a complete run gives (see ``graph.outputs``).
+        outputs: The graph outputs, by name, in the order of ``graph.outputs``. Each is the port a complete run gives.
         problems: Every problem of the graph, including those on nodes.
     """
 

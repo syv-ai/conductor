@@ -5,8 +5,9 @@ node that breaks one.
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 import polars as pl
 import pytest
@@ -15,10 +16,13 @@ from conductor import (
     Ask,
     Context,
     ExternalError,
+    Graph,
     GraphRecord,
+    NodeError,
     NodeRegistry,
     Param,
     Series,
+    SubgraphDefinition,
     Table,
     Upgrade,
     host_type,
@@ -130,6 +134,73 @@ def test_a_subgraph_whose_graph_does_not_compile_is_reported_with_its_graphs_pro
         "unknown_node",
     )
     assert found(registry_of(upper, shout), examples=examples) == []
+
+
+def _wraps(used: str, version: int = 1) -> dict[str, Any]:
+    """A graph of one node, which uses ``used`` at ``version`` and hands on a text."""
+    return {
+        "inputs": {"text": {}},
+        "nodes": {
+            "x": {"node": used, "version": version, "inputs": {"text": {"graph_input": "text"}}}
+        },
+        "outputs": {"result": {"node": "x", "output": "result"}},
+    }
+
+
+def _wrapped(subgraph_id: str, record: dict[str, Any], **options: Any) -> SubgraphDefinition:
+    return subgraph(subgraph_id, title=subgraph_id, description="For a test.", **options)(
+        GraphRecord.model_validate(record)
+    )
+
+
+@node("number", title="Number", description="For a test.")
+def asks_for_a_number(ctx: Context[int], text: str) -> str:
+    return text
+
+
+@pytest.mark.parametrize(
+    ("newest", "behind"),
+    [
+        (_wraps("nowhere"), "unknown_node"),
+        (_wraps("number"), "context_does_not_fit"),
+        (_wraps("wrapped", 2), "subgraph_contains_itself"),
+    ],
+    ids=["a-node-that-is-gone", "a-context-that-does-not-fit", "itself"],
+)
+def test_a_broken_newest_version_of_a_subgraph_is_no_fault_of_the_upgrade_to_it(
+    newest: dict[str, Any], behind: str
+):
+    """No graph can use the newest version, however it came to. So it is told there, and only there."""
+    older = _wrapped("wrapped", _wraps("upper"))
+    registry = registry_of(upper, _wrapped("wrapped", newest, replaces=older), asks_for_a_number)
+
+    assert [
+        (p.type, p.loc, p.ctx["problem"]) for p in check_registry(registry) if p.loc[0] == "wrapped"
+    ] == [("subgraph_broken", ("wrapped", 2), behind)]
+
+
+def test_an_upgrade_that_is_refused_is_told_also_when_the_newest_version_is_broken():
+    def raising(values: dict[str, Any]) -> dict[str, Any]:
+        raise KeyError
+
+    older = _wrapped("wrapped", _wraps("upper"))
+    newest = _wrapped(
+        "wrapped", _wraps("nowhere"), replaces=older, upgrade=Upgrade(rewrite=raising)
+    )
+
+    assert found(registry_of(upper, newest)) == [
+        ("subgraph_broken", ("wrapped", 2)),
+        ("upgrade_broken", ("wrapped", 1)),
+    ]
+
+
+def test_an_older_versions_example_runs_beside_the_newer_version_its_graph_uses():
+    """``wrapped`` version 1 uses ``between``, which uses ``wrapped`` version 2. That is no circle."""
+    older = _wrapped("wrapped", _wraps("between"))
+    newest = _wrapped("wrapped", _wraps("upper"), replaces=older)
+    registry = registry_of(upper, newest, _wrapped("between", _wraps("wrapped", 2)))
+
+    assert found(registry, examples={("wrapped", 1): [{"text": "a"}]}) == []
 
 
 def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_they_are():
@@ -266,6 +337,30 @@ def test_a_hook_reading_a_number_between_two_limits_is_checked_on_a_value_betwee
     assert found(registry_of(cut)) == []
 
 
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (list[str], []),
+        (Annotated[list[Annotated[str, Param(min_length=3)]], Param(min_length=2)], []),
+        (list[Annotated[str, Param(pattern=r"^\d{4}$")]], [("needs_example", ("columns", 1))]),
+    ],
+    ids=["a-list", "a-list-with-limits", "a-list-of-what-cant-be-made-up"],
+)
+def test_a_hook_reading_a_list_is_checked_on_a_list_of_made_up_items(names, expected):
+    def _columns(names: list[str]) -> dict[str, Any]:
+        return {names[0]: str}
+
+    def columns(names) -> dict[str, Any]:
+        return dict.fromkeys(names, "")
+
+    columns.__annotations__["names"] = names
+    definition = node(
+        "columns", title="Columns", description="For a test.", compute_outputs=_columns
+    )(columns)
+
+    assert found(registry_of(definition)) == expected
+
+
 # -- upgrades --------------------------------------------------------------------------------------
 
 
@@ -281,6 +376,43 @@ def test_an_older_version_whose_input_no_value_can_be_made_up_for_upgrades_witho
         return value
 
     assert found(registry_of(relay)) == []
+
+
+def _narrowed(names: list[Literal["a", "b"]]) -> int:
+    return len(names)
+
+
+def _at_least_two(names: Annotated[list[str], Param(min_length=2)]) -> int:
+    return len(names)
+
+
+def _as_before(names: list[str]) -> int:
+    return len(names)
+
+
+def _only_known(values: Mapping[str, Any]) -> dict[str, Any]:
+    if not set(values.get("names", ())) <= {"a", "b"}:
+        raise NodeError("a name must be a or b")
+    return dict(values)
+
+
+@pytest.mark.parametrize(
+    ("newest", "upgrade"),
+    [
+        (_narrowed, Upgrade()),
+        (_at_least_two, Upgrade()),
+        (_as_before, Upgrade(rewrite=_only_known)),
+    ],
+    ids=["narrower-items", "a-longer-list", "a-rewrite-that-knows-its-names"],
+)
+def test_an_older_versions_list_that_an_edge_can_give_is_not_made_up(newest, upgrade):
+    """No made-up item could be right for them all, and the upgrade is sound: its list comes from the graph."""
+    older = node("count", title="Count v1", description="For a test.")(_as_before)
+    count = node(
+        "count", title="Count", description="For a test.", replaces=older, upgrade=upgrade
+    )(newest)
+
+    assert found(registry_of(count)) == []
 
 
 def test_an_older_subgraph_whose_input_gets_no_value_upgrades_without_an_example():
@@ -448,7 +580,7 @@ def test_each_problem_behind_a_check_is_one_problem_with_its_message_and_its_cod
         (
             "example_not_compiled",
             "unknown_input",
-            "'pair' has no input 'lft'. Its inputs are left, right.",
+            "'pair' is version 1 of its node, which has no input 'lft'. Use the name of one of its inputs, or remove 'lft' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest.",
         ),
         (
             "example_not_compiled",
@@ -709,3 +841,68 @@ def test_what_a_check_says_is_made_from_its_ctx_alone():
             **missing.ctx
         )
     )
+
+
+# -- a node whose context the registry's class doesn't fit -----------------------------------------
+
+
+class HasDatabase(Protocol):
+    @property
+    def database(self) -> str: ...
+
+
+def _asking_for(needs: Any, **options: Any) -> Any:
+    def reads(ctx: Any, text: str = "") -> str:
+        raise AssertionError("no graph can call it")
+
+    reads.__annotations__["ctx"] = Context[needs]
+    return node("reads", title="Reads", description="For a test.", **options)(reads)
+
+
+@pytest.mark.parametrize(
+    ("needs", "code"),
+    [(int, "context_does_not_fit"), (HasDatabase, "context_does_not_fit_missing_member")],
+)
+def test_a_node_whose_context_the_registrys_class_does_not_fit_is_found_once(needs, code):
+    """No graph on the registry can use such a node, so it is reported with the code the graph would get.
+
+    An example of it would fail on the same thing, and so would the upgrade of its older version, so neither says it
+    again. An older version is looked at too, since a saved graph names it.
+    """
+    registry = registry_of(_asking_for(needs, replaces=_asking_for(needs)))
+
+    assert found(registry) == [(code, ("reads", 2)), (code, ("reads", 1))]
+    assert found(registry, examples={"reads": [{"text": "a"}]}, context=Session())[0] == (
+        code,
+        ("reads", 2),
+    )
+    assert Graph.compile(make_graph(registry["reads"]), registry).problems[0].type == code
+
+
+def test_a_hook_of_a_node_whose_context_does_not_fit_is_still_checked():
+    def broken() -> dict[str, Any]:
+        raise KeyError
+
+    def reads(ctx: Context[int]) -> dict[str, Any]:
+        return {}
+
+    definition = node("reads", title="Reads", description="For a test.", compute_outputs=broken)(
+        reads
+    )
+
+    assert [code for code, _ in found(registry_of(definition))] == [
+        "context_does_not_fit",
+        "hook_failed",
+    ]
+
+
+def test_nodes_that_take_a_context_are_checked_where_the_registry_names_its_class():
+    """A registry with no ``context_type`` may be a package's, meant for a host's registry. So its nodes are left be
+    there, the upgrade of an older version included, and checked once they are added to the host's."""
+    package = NodeRegistry()
+    package.add(_asking_for(HasDatabase, replaces=_asking_for(HasDatabase)))
+    host = NodeRegistry(context_type=Session)
+    host.add_subregistry(package)
+
+    assert found(package) == []
+    assert {code for code, _ in found(host)} == {"context_does_not_fit_missing_member"}

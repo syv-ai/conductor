@@ -20,7 +20,7 @@ from conductor.testing import REGISTRY_CHECK_PROBLEMS
 from pytest import MonkeyPatch
 
 from tests.test_core.doc_examples import problem_examples, run_problem_example
-from tests.test_core.sentences import filled, wrong_fills
+from tests.test_core.sentences import wrong_fills
 
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "packages" / "conductor" / "src" / "conductor"
@@ -112,6 +112,29 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
         assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
 
 
+#: The kinds of a graph's problem. What a hook gave is left out: its reason may name a port that no node can have.
+_OF_A_GRAPH = [
+    kind
+    for kind in PROBLEMS
+    if kind.section == "Compiling a graph" and kind.code != "compute_hook_returned_invalid"
+]
+
+
+@pytest.mark.parametrize("kind", _OF_A_GRAPH, ids=[kind.code for kind in _OF_A_GRAPH])
+def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_in_ctx(
+    kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A host finds the port a message names under one set of keys, whatever the kind, with no text to split."""
+    monkeypatch.chdir(tmp_path)
+    for problem in run_problem_example(kind.code).made:
+        if len(problem.loc) != 2 or not re.search(
+            rf"['.]{re.escape(str(problem.loc[1]))}'", problem.msg
+        ):
+            continue
+        ports = [problem.ctx.get(key) for key in ("input", "output", "parameter")]
+        assert problem.ctx["node_id"] == problem.loc[0] and problem.loc[1] in ports
+
+
 @pytest.mark.parametrize(
     "saved",
     [
@@ -158,11 +181,11 @@ def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sente
 ) -> None:
     """Conductor 2 made each of these. Its ``ctx`` fills the kind's sentence, which then says less, or something false.
 
-    The fill isn't the ``msg``, and that is how the reference tells a host to show the ``msg`` as it is.
+    So a host's own sentence for the code isn't used for it either, and its ``msg`` is shown.
     """
-    [kind] = [kind for kind in PROBLEMS if kind.code == saved.type]
+    worded = PROBLEMS.with_sentences({saved.type: "Noget andet."})
 
-    assert filled(kind.sentence, saved.ctx) != saved.msg
+    assert worded.words(saved) == saved.msg
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a

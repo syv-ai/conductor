@@ -26,20 +26,28 @@ runs. A host never uses them.
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Generic, Protocol
 
 from pydantic import MISSING, JsonValue
+from pydantic_core import PydanticSerializationError
 
 from conductor._internal.ask import AnswerAsJsonValidator
-from conductor._internal.base import REQUIRED, Loc, json_hash, place_text, value_parts
-from conductor._internal.context import ContextValidator
-from conductor._internal.node import EventValidator, NodeDefinition
+from conductor._internal.base import (
+    REQUIRED,
+    Loc,
+    canonical_json,
+    json_hash,
+    place_text,
+    value_parts,
+)
+from conductor._internal.context import C, ContextValidator
+from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import PORT_LABELS, ConstantEntry, GraphRecord, RecordValidator
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -51,6 +59,7 @@ from .describe import (
     input_source_of,
 )
 from .input import ConstantInput, Edge
+from .no_value import NoValues, WhyNoValue
 from .node import (
     CompiledNode,
     CompiledSubgraphNode,
@@ -61,7 +70,7 @@ if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Run, RunBlueprint, SavedRun
+    from conductor._internal.run import Run, RunBlueprint, RunCodec
 
 
 class Definitions[C](Protocol):
@@ -86,7 +95,7 @@ class Definitions[C](Protocol):
 
 
 @dataclass(frozen=True, eq=False)
-class Graph[C]:
+class Graph(Generic[C]):
     """A graph record that has been checked against a registry's nodes and can start runs.
 
     Make one with ``Graph.compile(record, registry)``. Compiling never fails on a wrong graph. Whatever is wrong
@@ -116,17 +125,18 @@ class Graph[C]:
     #: Each graph input, by name, as a port: its type, and the value used when the caller gives none
     #: (``REQUIRED`` when the caller must give one).
     _inputs: dict[str, Port]
-    #: Each graph output whose node compiled, by name, sorted: the port of the node output behind it, under the
-    #: graph output's name, with no default.
+    #: Each graph output whose node compiled, by name, in the order ``outputs`` gives: the port of the node output
+    #: behind it, under the graph output's name, with no default.
     _outputs: dict[str, Port]
     #: The ``context_type`` the registry names, or ``None``. Every node's ``Context[X]`` was checked against it,
     #: and a run's ``context=`` is an instance of it.
     _context_type: type[C] | None
     #: Checks what a node emits in a stream against the registry's ``event_type``. ``None`` when it names none.
     _event_validator: EventValidator | None
-    #: The definition each node of the record names, at the version it names, by node id. A node that didn't
-    #: compile is here too, if its definition was found, so ``describe()`` can show its version's deprecation.
-    _resolved: dict[str, NodeDefinition]
+    #: The definition each node of the record names, at the version it names, by node id. ``None`` when it isn't
+    #: found. Every node of the record is here, in the order the nodes run in, those that didn't compile too, so
+    #: ``describe()`` can show each in its place, with its version's deprecation.
+    _definitions: dict[str, NodeDefinition | None]
 
     @staticmethod
     def compile[R](
@@ -176,13 +186,26 @@ class Graph[C]:
 
     @functools.cached_property
     def outputs(self) -> Mapping[str, PortDescription]:
-        """The graph outputs, by name, sorted: what a complete run gives (``run.outputs``).
+        """The graph outputs, by name: what a complete run gives (``run.outputs``).
+
+        They come in the order ``inputs`` do: by the node behind each, in the order the nodes run in, and a node's own
+        in the order it declares them. Two that read the same output go by name. ``run.outputs`` and its JSON have
+        the same order.
 
         Each is described as the output of the node behind it, under the graph output's name. In the example,
         ``result`` is ``join``'s ``result``, a ``str``.
 
-        An output that needs a branch may be skipped on a run, so it is described as one that may be skipped:
-        ``"required": false``, with no ``default``.
+        An output may have no value on a run, which shows as ``None`` (``no_value.py`` has the rules). It may be
+        ``None``: its type takes it, or its node is left out because an input that doesn't take ``None`` may get it. Or
+        it may be skipped, when a run takes a branch that leaves it out.
+
+        One that may be ``None`` is described as an output of type ``X | None`` is: its ``json_schema`` takes ``null``,
+        and it is ``"required": false`` with the ``default`` ``null``. One that may be skipped is ``"required": false``
+        with no ``default``, also when it may be ``None`` too, since a skip wins.
+
+        For a list, ``json_schema`` is about what is in it, and ``required`` and ``default`` about the whole. So it
+        takes ``null`` when an item may be ``None`` or skipped, and the list is ``"required": false`` only when there
+        may be no list.
 
         An output whose node is inside loops is described as a list (``is_series``), with one level per entry of
         ``loops``. If ``join`` were called once per document, ``result`` would have ``is_series`` true and the
@@ -195,19 +218,32 @@ class Graph[C]:
         The mapping is read-only, since every caller shares it, ``describe()`` and a subgraph node that uses this
         graph included: copy it with ``dict(graph.outputs)`` to change it.
         """
+        no_values = NoValues(self._nodes, {})
         described: dict[str, PortDescription] = {}
         for name, port in self._outputs.items():
             node, output = self._node_returning(name)
-            description = port.description
-            if node.branches_required_for(output):
-                description = description.model_copy(update={"required": False, "default": MISSING})
             edge = node.edge_reading(output)
             loops = [place_text(*loop) for loop in edge.loops]
             if loops and port.is_series:
                 loops.append(place_text(edge.node, edge.output))
-            if loops:
-                description = description.model_copy(update={"is_series": True, "loops": loops})
-            described[name] = description
+            # what is shown is a list per loop, and innermost what the node returns
+            whole, *inside = [
+                no_values.output(*place, depth)
+                for depth, place in enumerate((*edge.loops, (edge.node, edge.output)))
+            ]
+            is_series = bool(loops) or port.is_series
+            # a list is skipped as a whole when every item is, whichever item it is
+            skipped = whole.skipped or no_values.output(edge.node, edge.output, 0).skipped
+            changed: dict[str, object] = {
+                "is_series": is_series,
+                "loops": loops,
+                "required": not skipped and not whole.none,
+                "default": None if whole.none and not skipped else MISSING,
+            }
+            takes_null = any(place.none or place.skipped for place in inside)
+            if takes_null or (whole.none and not is_series):
+                changed["json_schema"] = dict(port.type.or_none.json_schema)
+            described[name] = port.description.model_copy(update=changed)
         return MappingProxyType(described)
 
     @functools.cached_property
@@ -223,7 +259,9 @@ class Graph[C]:
         """Returns the graph as an editor draws it.
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
-        item. Each node lists its own problems, and the description's ``problems`` lists all of them.
+        item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
+        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems``
+        lists all of them.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -235,8 +273,9 @@ class Graph[C]:
         that didn't compile has it too, when its definition was found at that version, as an old release of a
         subgraph whose graph no longer compiles.
 
-        A subgraph node is one node, with its subgraph's inputs and outputs. A problem inside the subgraph is a
-        problem of this graph too. Its ``loc`` starts with the subgraph node's id, followed by the place inside.
+        A subgraph node is one node, with its subgraph's inputs and outputs. A problem inside the subgraph is in
+        the subgraph's own graph. The subgraph node has one ``subgraph_has_problems``, whose message has the line that
+        lists them.
         """
         problems_of: dict[
             Loc, list[Problem]
@@ -244,10 +283,10 @@ class Graph[C]:
         for graph_problem in self.problems:
             problems_of.setdefault(graph_problem.loc[:1], []).append(graph_problem)
         nodes: dict[str, GraphNodeDescription] = {}
-        for node_id, node_record in sorted(self.record.nodes.items()):
+        for node_id, definition in self._definitions.items():
+            node_record = self.record.nodes[node_id]
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            definition = self._resolved.get(node_id)
             deprecation = None if definition is None else definition.deprecation
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(
@@ -291,6 +330,10 @@ class Graph[C]:
             for loc, document in graph.values_of(DocumentReference):
                 ...  # loc is ("read", "document"), or ("inputs", "picked") for a graph input's default
 
+        That can tell the person who edits the graph early that they may not read one. It isn't an access check: that
+        is in the node that opens the document, with the run's context saying who asks, since a walk over a graph
+        can't find every way a value reaches a node.
+
         A value is found if ``isinstance(value, cls)``, wherever it is inside what the graph sets: in a list, a
         tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass. The graph sets:
 
@@ -306,7 +349,7 @@ class Graph[C]:
         subgraph is longer, since the subgraph node's id comes first.
 
         A constant's place is the one a problem with it names: a constant a node's input refuses is
-        ``invalid_value`` at ``(node_id, input)``, and a caller's value is refused at ``("inputs", name)``. A graph
+        ``invalid_value`` at ``(node_id, input)``, in the subgraph's own graph for one inside a subgraph, and a caller's value is refused at ``("inputs", name)``. A graph
         input's default has no such problem place of its own: a default its type refuses is named at the first input
         that takes it.
 
@@ -318,16 +361,14 @@ class Graph[C]:
         input whose compiled type takes any value stays, at least in part, the JSON the record holds: a ``dict``,
         not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, a model that
         allows extra fields, or ``value: T`` where no edge into the node binds ``T``. Such an input's port in
-        ``graph.describe()`` has ``takes_any`` true. So this isn't a complete list of the host's values: a host that
-        relies on it checks or refuses the constants of node inputs, and the defaults of graph inputs, whose compiled
-        ``takes_any`` is true. A default the node's function declares is the node's, not the graph's, so it isn't
-        yielded. Nor is a value inside a table, since a table's columns can't be a host's class. Only nodes that
-        compiled are read, so the result is complete only for a graph with no problems.
+        ``graph.describe()`` has ``takes_any`` true, but a node inside a subgraph isn't in that description.
+        ``values_of(object)`` yields those plain values too, and a host may try to read each as its class. A default
+        the node's function declares is the node's, not the graph's, so it isn't yielded. Nor is a value inside a
+        table, since a table's columns can't be a host's class, though a node may take it out and an edge read it as
+        one. Nor is a value a node makes as it runs. Only nodes that compiled are read.
 
         It reads what the graph compiled, and never compiles again. It is a generator, so a host that stops at the
         first value found walks no further.
-
-        It is provisional: the name and shape may change.
 
         Args:
             cls: The class to find. A subclass counts, as with ``isinstance``.
@@ -398,6 +439,17 @@ class Graph[C]:
             default=0,
         )
 
+    @functools.cached_property
+    def _no_values_as_subgraph(self) -> NoValues:
+        """Where this graph may have no value when it is used as a subgraph, whose inputs may get none.
+
+        It is worked out once, for every subgraph node that uses this graph, and only when a graph around it is asked
+        for its ``outputs``.
+        """
+        return NoValues(
+            self._nodes, {name: WhyNoValue.of_graph_input(name) for name in self._inputs}
+        )
+
     def _node_returning(self, output: str) -> tuple[CompiledNode, str]:
         """Returns the node that returns the graph output ``output``, and that output's name on the node.
 
@@ -422,7 +474,7 @@ class Graph[C]:
     def fingerprint(self) -> str:
         """A short hash of the graph's shape.
 
-        It covers the graph record, without what conductor never reads (``GraphRecord.shape``): each node's
+        It covers the graph record, without what only a person reads or only the host keeps: each node's
         ``display``, and the ``title``, ``description`` and ``display`` of each graph input and output. It covers the
         fingerprint of every subgraph used in it too. Keys are sorted first. So a record that comes back from a JSON
         store with its keys in another order has the same fingerprint.
@@ -434,7 +486,11 @@ class Graph[C]:
 
         It stays the same across the releases of one major version: a release that changes it is a major one.
         """
-        own = self.record.shape()
+        every = {"__all__": set(PORT_LABELS)}
+        own = self.record.model_dump(
+            mode="json",
+            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
+        )
         subgraph_fingerprints = {
             p.id: p.inner.fingerprint
             for p in self._nodes.values()
@@ -450,7 +506,7 @@ class Graph[C]:
         including those inside subgraphs.
         """
         contexts = {
-            path: node.compiled_node.definition.context
+            path: context_parameter(node.compiled_node.definition)
             for path, node in self._blueprint.function_nodes.items()
         }
         return ContextValidator(
@@ -462,6 +518,32 @@ class Graph[C]:
     def _inputs_validator(self) -> InputsValidator:
         """The validator for the graph inputs a caller gives. Built when the first run is made."""
         return InputsValidator(self._inputs)
+
+    def _without_defaults(self, graph_inputs: Mapping[str, Any]) -> dict[str, Any]:
+        """Returns the graph inputs whose value isn't the graph's own default, by name, for ``run.inputs``.
+
+        A saved run writes the value of every graph input and not where it came from. So a default the caller left out
+        and the same value given by the caller can't be told apart once a run is stored, and they aren't before either.
+
+        Two values are the same when their JSON is, the keys of an object in any order: ``1``, ``1.0`` and ``True``
+        are three values, and two tables are compared by their columns' names, types and cells. A value that can't be
+        written as JSON, as one a node changed in place may be, is no default.
+
+        Args:
+            graph_inputs: The value of every graph input, by name, as a run holds them.
+        """
+
+        def is_default(name: str, value: Any) -> bool:
+            port = self._inputs[name]
+            if port.default is REQUIRED:
+                return False
+            try:
+                given, default = port.whole.to_json(value), port.whole.to_json(port.default)
+            except PydanticSerializationError:
+                return False
+            return canonical_json(given) == canonical_json(default)
+
+        return {name: value for name, value in graph_inputs.items() if not is_default(name, value)}
 
     @functools.cached_property
     def _blueprint(self) -> RunBlueprint:
@@ -475,8 +557,8 @@ class Graph[C]:
         return RunBlueprint.of(self)
 
     @functools.cached_property
-    def _codec(self) -> type[SavedRun]:
-        """The model that converts this graph's runs to and from JSON.
+    def _codec(self) -> RunCodec:
+        """What converts this graph's runs to and from JSON.
 
         Built the first time a run is saved or loaded, and kept.
         """
@@ -497,8 +579,6 @@ class Graph[C]:
         queued answer reads back as the answer itself. What JSON can't write is refused as a whole, since the
         call's question isn't read here (``run.with_answers`` refuses the same value at its question). What depends
         on the question, such as an answer of the wrong type, is checked when the run is given the data.
-
-        It is provisional: the name and shape may change before 2.0.
 
         Args:
             answers: Answers by waiting id, as ``run.with_answers`` takes them.
@@ -547,6 +627,7 @@ class Graph[C]:
         *,
         max_items: int | None = None,
         previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
     ) -> Run[C]:
         """Returns a run with the caller's inputs checked, but not started. ``run.resume()`` starts it.
 
@@ -554,24 +635,36 @@ class Graph[C]:
             inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
             max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
             previous: An earlier run of this graph, or of an older version of it, to reuse work from, as
-                ``run.again`` does. A node isn't called again where it gets the same arguments it got there, as
-                long as its id, version, code, ports and loops are the same. So after an edit, only the nodes the
-                edit changed, and what they feed, run again.
+                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't
+                called again where it gets the same arguments it got there, as long as its id, version, code, ports
+                and loops are the same. So after an edit, only the nodes the edit changed, and what they feed, run
+                again.
+            forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
+                They are called again though nothing changed, such as to check access again. A subgraph node's id means
+                every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
+                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still
+                reused. Without ``previous`` there is nothing to forget, and only the ids are checked.
 
         Returns:
             The run, with the status ``ready``.
 
         Raises:
             InvalidCallError: The graph has problems. Or ``max_items`` isn't a whole number of at least 1
-                (``invalid_limit``). Or an input is missing, unknown or not of its type. Every fault in the inputs
-                is listed.
+                (``invalid_limit``). Or ``forget`` isn't a list of ids (``invalid_argument``), or names a node this
+                graph doesn't have (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every
+                fault in the inputs is listed.
         """
-        from conductor._internal.run import make_run
+        from conductor._internal.run import NodeIdsValidator, make_run
 
         if self.problems:
             raise InvalidCallError(self.problems)
         limits = LimitsValidator()({"max_items": max_items})
-        return make_run(self, self._inputs_validator({**inputs}), limits["max_items"], previous)
+        forgotten = NodeIdsValidator(
+            self._blueprint.nodes, function="graph.with_inputs", argument="forget"
+        )(forget)
+        return make_run(
+            self, self._inputs_validator({**inputs}), limits["max_items"], previous, forgotten
+        )
 
     def run(
         self,
@@ -579,17 +672,25 @@ class Graph[C]:
         *,
         max_items: int | None = None,
         previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
         context: C | None = None,
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs the graph with these inputs until it's done, waits for a person, fails or stops.
 
-        It's the same as ``graph.with_inputs(inputs, max_items=max_items, previous=previous).resume(context=context,
-        timeout=timeout, cancel=cancel)``.
+        It is ``graph.with_inputs(...)`` and then ``run.resume(...)``, and takes every argument of both.
         """
-        return self.with_inputs(inputs, max_items=max_items, previous=previous).resume(
-            context=context, timeout=timeout, cancel=cancel
+        return self.with_inputs(
+            inputs, max_items=max_items, previous=previous, forget=forget
+        ).resume(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+            only_costs_nothing=only_costs_nothing,
         )
 
 

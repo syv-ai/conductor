@@ -31,15 +31,17 @@ from typing import Any
 from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunProgress
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
 
-from conductor_providers.fastapi.log import RUN_ID, log
-from conductor_providers.fastapi.problems import raised_outside_a_node
-from conductor_providers.fastapi.state import (
+from conductor_providers.log import RUN_ID, log
+from conductor_providers.problems import raised_outside_a_node
+from conductor_providers.state import (
     RunOutcome,
     RunState,
     Stopped,
     listed_waiting_ids,
+    outcome_of,
+    reason_in,
 )
-from conductor_providers.fastapi.store import (
+from conductor_providers.store import (
     ANY_WORKER,
     GuardedStore,
     RunRow,
@@ -76,14 +78,14 @@ class ResumeSettings:
         context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
             context.
         checkpoint_every: The seconds between saves of a running run.
-        resume_timeout: The seconds one resume call may take; ``None`` for no limit.
+        timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """
 
     nodes_for: Callable[[Any], NodeRegistry[Any]]
     context: Callable[[str, Any, Event], Any] | None
     checkpoint_every: float
-    resume_timeout: float | None
+    timeout: float | None
     handing_back: AsyncioEvent
 
     def graph(self, stored: StoredRun, metadata: Any) -> Graph[Any]:
@@ -111,9 +113,11 @@ class ResumeSettings:
             InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read.
         """
         run = Run.from_json(stored.run, self.graph(stored, metadata) if graph is None else graph)
-        # a cancel leaves the row's run as it stopped, and only the row's state says it was cancelled
-        cancelled = RunState.model_validate_json(stored.state).status == "cancelled"
-        return run.with_cancel() if cancelled else run
+        # a cancel leaves the row's run as it stopped, and only the row's state says that it was cancelled, and why
+        state = RunState.model_validate_json(stored.state)
+        if state.status != "cancelled":
+            return run
+        return run.with_cancel(reason=reason_in(state.cause))
 
     async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
         """``loaded``, on a thread."""
@@ -297,10 +301,11 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
-        # how many calls waited at this call's last checkpoint; none is written yet
-        waiting: int | None = None
+        # how many calls waited, and had failed and been skipped, at this call's last checkpoint; none is written yet
+        listed: tuple[int, int] | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
         failures: list[Problem] = []
+        told_of_stop = False
         try:
             run = await settings.load(row, row.metadata)
             last = run
@@ -309,7 +314,7 @@ class HeldRun:
             )
             stream = run.stream(
                 context=context,
-                timeout=settings.resume_timeout,
+                timeout=settings.timeout,
                 hand_back=_AnySet(self._stop, settings.handing_back),
                 checkpoint_every=settings.checkpoint_every,
             )
@@ -319,7 +324,7 @@ class HeldRun:
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
-                        waiting = await self._write_checkpoint(event.run, waiting)
+                        listed = await self._write_checkpoint(event.run, listed)
                         last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
@@ -328,14 +333,20 @@ class HeldRun:
                     else:
                         if isinstance(event, NodeFailed):
                             failures.append(event.cause)
-                            if self._stop.is_set() and len(failures) > 1:
-                                continue  # calls that read the stop event all fail for it, so one tells of them
+                            if self._stop.is_set():
+                                if told_of_stop:
+                                    continue  # calls that read the stop event all fail for it, so one tells of them
+                                told_of_stop = True
                         if not await self._store.add_event(
                             self.run_id, self.take, event.model_dump_json()
                         ):
                             self._stop.set()  # the run was taken again
             if not self._stop.is_set():
+                # a failure the run went on without has its outcome, and isn't made again
+                skipped = {failure.loc for failure in last.failed_calls}
                 for failure in failures:
+                    if failure.loc in skipped:
+                        continue
                     log.warning(
                         "a call of run %s failed as the worker shut down, and the next worker makes it again unless it "
                         "still returned: %s at %s",
@@ -370,40 +381,45 @@ class HeldRun:
             cause = raised_outside_a_node(error=type(error).__name__)
         return lambda state: state.failed(cause, last)
 
-    async def _write_checkpoint(self, checkpoint: Run[Any], waiting: int | None) -> int:
-        """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what waits may have changed.
+    async def _write_checkpoint(
+        self, checkpoint: Run[Any], listed: tuple[int, int] | None
+    ) -> tuple[int, int]:
+        """Write a checkpoint: the run and its progress, and the row's ``outcome`` when what it lists may have changed.
 
         The outcome is far larger than the rest of the write when many questions wait, since each carries its call's
-        inputs. Within one resume call what waits only grows: a run is given replies only between resume calls, and a
-        waiting call waits until then. So while as many calls wait as at the call's last checkpoint, the same ones
-        do. The row still lists them too, since only the take that holds a run writes its ``outcome``: a reply or a
-        cancel sent meanwhile writes ``state`` alone. So the outcome is neither built nor written.
+        inputs. Within one resume call what waits only grows, and so does what failed and was skipped: a run is given
+        replies only between resume calls, and a waiting call waits until then. So while as many calls wait and failed
+        as at the call's last checkpoint, they are the same ones. The row still lists them too, since only the take
+        that holds a run writes its ``outcome``: a reply or a cancel sent meanwhile writes ``state`` alone. So the
+        outcome is neither built nor written.
 
         A resume call's first checkpoint always writes it. Before that the row may list a question as the code before
         a deploy asked it, or none, for a run that couldn't be loaded.
 
         Args:
             checkpoint: The run as the checkpoint saves it, still going on.
-            waiting: How many calls waited at the resume call's last checkpoint; ``None`` for its first.
+            listed: How many calls waited, and how many had failed and been skipped, at the resume call's last
+                checkpoint; ``None`` for its first.
 
         Returns:
-            How many calls wait in this one.
+            The two numbers of this one.
         """
 
-        def written() -> tuple[str, RunProgress, RunOutcome | None]:
+        def written() -> tuple[str, RunProgress, tuple[int, int], RunOutcome | None]:
             saved, progress = checkpoint.to_json(), checkpoint.progress
-            if waiting == progress.waiting:
-                return saved, progress, None
+            now = progress.waiting, len(checkpoint.failed_calls)
+            if listed == now:
+                return saved, progress, now, None
             # the row stays running, so its outcome is the checkpoint's as a running row shows it
-            return saved, progress, RunOutcome.of(checkpoint, "running")
+            return saved, progress, now, outcome_of(checkpoint, "running")
 
-        saved, progress, outcome = await asyncio.to_thread(written)
+        saved, progress, now, outcome = await asyncio.to_thread(written)
         await self._write(
             lambda row: self._store.update(
                 row, state=row.state.with_progress(progress), run=saved, outcome=outcome
             )
         )
-        return progress.waiting
+        return now
 
     async def _finish(self, ended: Callable[[RunState], Stopped]) -> None:
         """Write how a resume call ended.
@@ -412,8 +428,8 @@ class HeldRun:
         written meanwhile is never written over. It is worked out under the lock, so no renewal lands between
         working it out and writing it. It runs on a thread, so other runs on this worker go on meanwhile. The call's
         ``run_end``, as ``RunState.ended_with`` keeps it, goes to ``GuardedStore.update``, which writes it with the
-        row in one ``update``, so it lands once, with the write that lands. Once the run stops, the store writes the
-        state's own instead: a decline queued meanwhile ends the run ``declined``, though the call's own ``run_end``
+        row in one ``update``, so it lands once, with the write that lands. When the run stops another way than the
+        call ended, the store writes the state's own instead: a decline queued meanwhile ends the run ``declined``, though the call's own ``run_end``
         said ``waiting``. A run another worker took is left as it is. A run that is to go on as the worker shuts
         down is handed back for another worker, and its call keeps no ``run_end``.
 

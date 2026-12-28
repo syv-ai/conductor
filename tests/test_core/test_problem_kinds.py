@@ -8,6 +8,8 @@ as it is declared.
 
 from __future__ import annotations
 
+import inspect
+import re
 import typing
 from collections.abc import Callable
 from typing import Any
@@ -209,8 +211,10 @@ def test_ctx_error_is_only_a_developers_code_or_an_exceptions_class() -> None:
         for kind in declared:
             if "error" not in kind.ctx_type.__annotations__:
                 continue
+            # cleaned, since Python takes a docstring's indentation off itself from 3.13 on
+            arguments = inspect.cleandoc(kind.__doc__).split("\nArgs:\n", 1)[1]
             said = " ".join(
-                kind.__doc__.split("        error: ", 1)[1].split("\n        ")[0].split()
+                re.split(r"\n    \w|\n\n", arguments.split("    error: ", 1)[1])[0].split()
             )
             assert "class name" in said or ("``NodeError``" in said and "``code``" in said), (
                 kind.code,

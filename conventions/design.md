@@ -7,7 +7,7 @@ Write each rule, grammar, format or fact once and call it from every other site;
 Why: DRY means each piece of knowledge has one authoritative place, not that every repeated line is abstracted.
 
 ```python
-gone = set(older.input_names) - set(newer.input_names)   # bad: in upgrade.py, while declare.py skips a subgraph
+gone = set(input_names(older)) - set(input_names(newer))   # bad: in upgrade.py, while declare.py skips a subgraph
 gone = gone_inputs(older, newer)                          # good: the declaration and the upgrade call one rule
 ```
 

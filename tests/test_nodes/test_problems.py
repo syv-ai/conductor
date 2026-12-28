@@ -15,9 +15,18 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, GraphRecord, NodeError, Problem, ProblemKind, make_graph
+from conductor import (
+    PROBLEMS,
+    Graph,
+    GraphRecord,
+    NodeError,
+    Problem,
+    ProblemCatalogue,
+    ProblemKind,
+    make_graph,
+)
 from conductor.about import fill_placeholders
-from conductor_nodes import control, json_ops, logic, math, regex_ops, tables
+from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables
 from pytest import MonkeyPatch
 
 from tests.test_core.sentences import wrong_fills
@@ -55,6 +64,10 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
     "a group name the pattern doesn't have": lambda: regex_ops.replace_all("a", "(a)", r"\g<x>"),
     "a pattern that takes too long": lambda: regex_ops.match("a" * 50_000 + "b", r"(a|aa)+$"),
     "a column taken": lambda: tables.collect(ONE_ROW, constant_columns=["a"], a=1),
+    "tables of other columns": lambda: series.stack([ONE_ROW, pl.DataFrame({"b": [1], "c": [2]})]),
+    "tables with their columns in another order": lambda: series.stack(
+        [pl.DataFrame({"a": [1], "b": [2]}), pl.DataFrame({"b": [1], "a": [2]})]
+    ),
     "a column not aligned": lambda: tables.collect(ONE_ROW, columns=["g"], g=[1, 2]),
 }
 
@@ -225,3 +238,15 @@ def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
     assert [
         kind.code for kind in conductor_nodes.PROBLEMS if f"### `{kind.code}`" not in filled
     ] == []
+
+
+def test_a_host_words_a_nodes_failure_in_the_catalogue_it_joins_with_conductors() -> None:
+    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+        {"division_by_zero": "Man kan ikke dele med 0."}
+    )
+    failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run(
+        {"a": 1.0, "b": 0.0}
+    )
+
+    assert failed.cause is not None
+    assert worded.words(failed.cause) == "Man kan ikke dele med 0."

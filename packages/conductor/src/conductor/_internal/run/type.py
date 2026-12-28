@@ -1,7 +1,7 @@
 """``Run``, one run of a graph: its inputs and the outcome of every call so far.
 
 Take the README's graph. ``graph.run({"text": "a\\nb"})`` calls ``lines`` once, ``shout`` once per line and ``join``
-once. The run stores one outcome per call, such as ``Done`` when the call returned (``outcome.py`` has the four
+once. The run stores one outcome per call, such as ``Done`` when the call returned (``outcome.py`` has the five
 kinds). A call with no outcome hasn't been made yet.
 
 ``resume()`` calls every node that is ready, until the run is complete or has to stop. It may stop to wait for a
@@ -19,14 +19,15 @@ from __future__ import annotations
 import dataclasses
 import functools
 from asyncio import Event as AsyncioEvent
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cache
 from threading import Event as ThreadEvent
 from types import MappingProxyType
-from typing import Any, assert_never, overload
+from typing import Any, Generic, assert_never, overload
 
-from conductor._internal.ask import AnswerValidator, ReasonValidator, decline_reason_validator
+from conductor._internal.ask import AnswerValidator, ReasonValidator
 from conductor._internal.base import (
     ConductorModel,
     ItemIndexes,
@@ -34,11 +35,12 @@ from conductor._internal.base import (
     NodePath,
     write_waiting_id,
 )
+from conductor._internal.context import C
 from conductor._internal.graph import Graph, LimitsValidator
 from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
 from .asked import Asked, asked_of
-from .blueprint import BlueprintFunctionNode, outcome_loc
+from .blueprint import BlueprintFunctionNode, outcome_loc, with_all_upstream
 from .events import (
     Event,
     EventBase,
@@ -49,7 +51,7 @@ from .events import (
 )
 from .json import outputs_to_json, results_to_json, run_from_json, run_to_json
 from .node_events import NodeEvents
-from .outcome import Done, NoneInput, Outcome, Skipped, Unanswered
+from .outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes
 from .progress import RunProgress, call_count, is_complete, progress_of
 from .results import outputs_of, results_of
@@ -66,7 +68,7 @@ from .state import (
     stop_check,
 )
 from .stream import stream
-from .validator import ForgetValidator, WaitingIdValidator
+from .validator import NodeIdsValidator, WaitingIdValidator, YesOrNoValidator
 from .waiting import Waiting, question_fingerprint, waiting_of
 
 
@@ -87,14 +89,15 @@ class NoneInputCall(ConductorModel):
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class Run[C]:
+class Run(Generic[C]):
     """One run of a graph: its inputs and the outcome of every call so far.
 
     A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_cancel``,
-    ``with_inputs``, ``with_forgotten``, ``with_max_items``) returns a new ``Run`` with that change and calls no node; ``resume`` and
-    ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep what they return:
-    ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs`` can't be changed.
-    ``to_json`` saves all of it.
+    ``with_inputs``, ``with_max_items``) returns a new ``Run`` with that change and calls no node. Such a method says
+    what the run is and what it may reuse. ``resume`` and ``stream`` say how far to go now, and ``again`` does both
+    halves. ``resume`` and ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep
+    what they return: ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs``
+    can't be changed. ``to_json`` saves all of it.
 
     A run is made by ``graph.with_inputs(...)``, ``graph.run(...)`` or ``Run.from_json(saved, graph)``. Each checks
     what the run is made of.
@@ -105,7 +108,8 @@ class Run[C]:
 
     Attributes:
         graph: The graph the run runs.
-        inputs: The graph inputs the caller gave, after they were checked, by name (``"text"``). It is read-only.
+        inputs: The graph inputs whose value isn't the graph's default, after they were checked, by name
+            (``"text"``). It is read-only.
         max_items: The item limit: the most items a series a node is called per item of may have. Past it, the
             run stops as ``stopped``. ``None`` means no limit.
     """
@@ -122,10 +126,28 @@ class Run[C]:
     #: again, and their reusable outcomes from the previous run are dropped.
     _complete_nodes: frozenset[NodePath] = frozenset()
 
-    @property
+    @functools.cached_property
     def inputs(self) -> Mapping[str, object]:
-        """The graph inputs the caller gave, by name. The run's outcomes hold them, read-only."""
-        return self._outcomes.graph_inputs
+        """The graph inputs the caller gave, by name. One whose value is the graph's default isn't here.
+
+        So a run moves to an edited graph with ``edited.with_inputs(old.inputs, max_items=old.max_items,
+        previous=old)``, and an input the caller left out gets the edited graph's default.
+
+        An input the caller gave the default's own value isn't here either, since a saved run doesn't say who gave a
+        value. Moved to a graph with another default, the run gets that one. To keep the old value, give it in the
+        call: ``edited.with_inputs({**old.inputs, "mark": "!"}, ...)``. Two values are the same when a saved run
+        writes them as the same JSON, so ``1`` isn't ``1.0`` or ``True``.
+
+        An input the edit made required is ``missing_input`` when the caller left it out, or gave the default's own
+        value. The old value to give is ``old.graph.inputs["mark"].default``.
+
+        For the value of every graph input, look up the defaults too: ``{**{name: port.default for name, port in
+        run.graph.inputs.items() if not port.required}, **run.inputs}``. A default there is JSON, as in
+        ``graph.describe()``.
+
+        The mapping is read-only.
+        """
+        return MappingProxyType(self.graph._without_defaults(self._outcomes.graph_inputs))
 
     def __repr__(self) -> str:
         outcomes = sum(
@@ -147,7 +169,10 @@ class Run[C]:
 
     @property
     def cause(self) -> Problem | None:
-        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise."""
+        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise.
+
+        A ``complete`` run has none, also when calls failed that the run went on without (``failed_calls``).
+        """
         return status_of(self._outcomes, self._last_resume)[1]
 
     # -- running ----------------------------------------------------------------
@@ -157,7 +182,8 @@ class Run[C]:
 
         A run stops as ``stopped`` when a series that a node is called per item of has more items than the limit. Say
         a run started with ``max_items=30`` met 40 items. ``run.with_max_items(100).resume()`` goes on from there.
-        ``None`` removes the limit. The limit is saved with the run.
+        ``None`` removes the limit. The limit is saved with the run, and ``with_inputs`` and ``again``
+        keep it.
 
         Raises:
             InvalidCallError: ``invalid_limit`` if ``max_items`` isn't a whole number of at least 1, or ``None``.
@@ -171,8 +197,9 @@ class Run[C]:
         *,
         context: C | None = None,
         timeout: float | None = None,
-        only_costs_nothing: bool = False,
         cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Calls every node that is ready, and returns a new run once it has to stop.
 
@@ -185,35 +212,49 @@ class Run[C]:
         outcomes are kept. So ``resume`` may return later than ``timeout``, but a call that returned is never made
         again.
 
-        ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says ``costs_nothing``. A host uses it to
-        learn how many calls each costly node will have, before any of them is made. Say only ``files`` costs nothing
-        in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf", "b.pdf"]}).resume(only_costs_nothing=True)``
-        calls only ``files``, and ``progress.nodes["summarize"].total`` is 2. The run is ``ready`` afterwards, unless
+        ``up_to=["answer"]`` goes no further than the node ``answer``: it calls that node and every node it needs, and
+        no other. A call that has an outcome, or may reuse one, isn't made again. An editor uses it to run one node.
+        A node outside is never called, whatever its ``Policy``. It keeps the outcomes it has, and reuses those of an
+        earlier run that still hold. So once the named nodes are done, the run is ``ready`` when a node outside has
+        calls left to make, ``waiting`` when one still waits for a person, and else ``complete``. A later ``resume()``
+        goes on as if ``up_to`` had never been said. ``up_to`` isn't saved with the run.
+
+        ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says ``costs_nothing``, by the same rule. A
+        host uses it to learn how many calls each costly node will have, before any of them is made. Say only
+        ``files`` costs nothing in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf",
+        "b.pdf"]}).resume(only_costs_nothing=True)`` calls only ``files``, and
+        ``progress.nodes["summarize"].total`` is 2. The run is ``ready`` afterwards, unless
         one of these calls fails, asks, or meets a series over the item limit. The next ``resume()`` doesn't make those
-        calls again.
+        calls again. With ``up_to`` as well, a node is called only if both allow it.
 
         Args:
             context: The run's context, given to every node that takes ``Context[...]``.
             timeout: The seconds after which no new call starts. ``None`` means no limit.
-            only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
             cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, and the run
-                ends ``cancelled``, for good (provisional). To stop a run and go on with it later, use
+                ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
+            up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
+                inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an
+                empty list calls nothing.
+            only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
             A new run, after those calls. The run you called it on is left as it was, so keep this one.
 
         Raises:
             InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
-                ``cancel`` isn't an event. ``invalid_context`` if ``context`` isn't an instance
-                of the registry's ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
+                ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids or
+                ``only_costs_nothing`` isn't a ``bool``, and ``node_not_in_graph`` for an id in ``up_to`` that the graph
+                has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's
+                ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
+        not_called = self._not_called("run.resume", up_to, only_costs_nothing)
         return self._run_scheduler(
+            not_called,
             self.graph._context_validator(context),
             None,
             stop_check(limits["timeout"], limits["cancel"]),
-            only_costs_nothing=only_costs_nothing,
         )
 
     def stream(
@@ -221,16 +262,19 @@ class Run[C]:
         *,
         context: C | None = None,
         timeout: float | None = None,
-        only_costs_nothing: bool = False,
         cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        only_costs_nothing: bool = False,
         hand_back: AsyncioEvent | ThreadEvent | None = None,
         checkpoint_every: float | None = None,
     ) -> AsyncGenerator[Event]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
-        ``only_costs_nothing`` and ``cancel`` as ``resume`` does. The nodes are called on a thread of their own, so a
-        slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it ends.
+        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on threads of the
+        stream's own, so a slow node never blocks the event loop, and events and checkpoints come while it runs. The last
+        event is a ``RunEnd``, whose ``run`` is the run as it ends.
+
         A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
         ``event_type``. The stream is typed ``Event``, so a type checker sees ``event`` as an ``object``: narrow it with
         ``isinstance(event.event, PageRead)``.
@@ -246,12 +290,13 @@ class Run[C]:
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
           process. A host that shuts down does this. The calls on threads are waited for and kept. The last event is
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
-          wins.
-        - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often while calls return, and one
-          more when the stream stops with calls still on threads. If the process dies, a host that saves each
-          checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
-          checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
-          suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
+          wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
+        - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
+          was recorded since the last and the seconds have passed, also while a long call runs. One more comes when the
+          stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
+          the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every
+          outcome recorded, reused ones included. Each is a copy of the whole run, so ``0`` suits a few calls that cost
+          money. For many quick calls, pass a number above 0. While the run goes on, no checkpoint
           is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:
@@ -269,20 +314,50 @@ class Run[C]:
         )
         run_scheduler = functools.partial(
             self._run_scheduler,
+            self._not_called("run.stream", up_to, only_costs_nothing),
             self.graph._context_validator(context),
             checkpoint_every=limits["checkpoint_every"],
-            only_costs_nothing=only_costs_nothing,
         )
         return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
 
+    def _not_called(
+        self, function: str, up_to: Collection[str] | None, only_costs_nothing: bool
+    ) -> frozenset[BlueprintFunctionNode]:
+        """Returns the function nodes that ``up_to`` or ``only_costs_nothing`` keeps a ``resume()`` from calling.
+
+        With ``up_to``, those are the nodes that aren't named and that no named one needs. A subgraph node that a named
+        one reads is gone into only as far as the nodes behind the outputs read. With ``only_costs_nothing``, they are
+        the nodes whose ``Policy`` doesn't say ``costs_nothing``.
+
+        Args:
+            function: The function the two are given to, for a refusal's message.
+            up_to: As ``resume`` takes it.
+            only_costs_nothing: As ``resume`` takes it.
+
+        Raises:
+            InvalidCallError: See ``resume``.
+        """
+        blueprint = self.graph._blueprint
+        not_called: set[BlueprintFunctionNode] = set()
+        if up_to is not None:
+            own_nodes = {(node_id,) for node_id in self.graph._nodes}
+            named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
+            not_called.update(blueprint.function_nodes.values())
+            not_called -= with_all_upstream(blueprint.function_nodes_of(named))
+        if YesOrNoValidator(function=function, argument="only_costs_nothing")(only_costs_nothing):
+            not_called.update(
+                node for node in blueprint.function_nodes.values() if not node.policy.costs_nothing
+            )
+        return frozenset(not_called)
+
     def _run_scheduler(
         self,
+        not_called: frozenset[BlueprintFunctionNode],
         context: C | None,
         emit: Callable[[EventBase], None] | None,
         stop: Callable[[], LastResume] | None,
         checkpoint_waits: Callable[[], bool] | None = None,
         checkpoint_every: float | None = None,
-        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs the scheduler on a copy of this run's outcomes, and returns a new run with them.
 
@@ -291,6 +366,7 @@ class Run[C]:
         here, since they carry the run.
 
         Args:
+            not_called: The nodes this ``resume()`` never calls (``_not_called``).
             context: The run's context, given to each node that takes it.
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
@@ -299,8 +375,6 @@ class Run[C]:
             checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
                 recorded.
                 ``None`` means no checkpoints.
-            only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``. Every call of
-                any other node is treated as not ready.
 
         Returns:
             The new run, with the outcomes as the scheduler left them.
@@ -317,7 +391,7 @@ class Run[C]:
         node_events: NodeEvents | None = None
         checkpoint: Callable[[LastResume], bool] | None = None
         if emit is not None:
-            emit(RunStart(waiting=tuple(self.waiting)))
+            emit(RunStart(at=datetime.now(UTC), waiting=tuple(self.waiting)))
             node_events = NodeEvents(emit, outcomes, complete_before)
             if checkpoint_every is not None:
                 listener, announced = emit, node_events.complete
@@ -337,7 +411,7 @@ class Run[C]:
                             path for path, node in nodes.items() if node in announced
                         ),
                     )
-                    listener(with_run(RunCheckpoint(), saved))
+                    listener(with_run(RunCheckpoint(at=datetime.now(UTC)), saved))
                     return True
 
         stopped: LastResume
@@ -349,7 +423,7 @@ class Run[C]:
                 outcomes=outcomes,
                 reusable=reusable,
                 max_items=self.max_items,
-                only_costs_nothing=only_costs_nothing,
+                not_called=not_called,
                 node_events=node_events,
                 stop=stop,
                 context=context,
@@ -370,23 +444,25 @@ class Run[C]:
             _last_resume=stopped,
             _complete_nodes=complete,
         )
-        if (
-            stopped is None
-            and not only_costs_nothing
-            and len(complete) < len(nodes)
-            and run.status == "ready"
-        ):
-            lacking = sorted(path for path in nodes if path not in complete)
+        # With nothing waiting, a node it may call is complete once every node it reads is.
+        lacking = [
+            path
+            for path, node in nodes.items()
+            if path not in complete
+            and node not in not_called
+            and all(upstream.node_path in complete for upstream in node.upstream)
+        ]
+        if stopped is None and lacking and run.status == "ready":
             raise RuntimeError(
                 f"the scheduler has nothing to try, and no outcome for every call of {lacking}"
             )
         # A run handed back is still running. It didn't end, and the host saves it to go on elsewhere.
         if emit is not None:
             if stopped == "running":
-                emit(with_run(RunCheckpoint(), run))
+                emit(with_run(RunCheckpoint(at=datetime.now(UTC)), run))
             else:
                 status, cause = status_of(run._outcomes, run._last_resume)
-                emit(with_run(RunEnd(status=status, cause=cause), run))
+                emit(with_run(RunEnd(at=datetime.now(UTC), status=status, cause=cause), run))
         return run
 
     @overload
@@ -421,9 +497,10 @@ class Run[C]:
             InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such id in
                 ``ctx.errors``. Else every fault at once, and the run is left as it was. ``answer_given_twice`` for a call
                 answered twice in one ``with_answers``. ``invalid_answer`` for an answer its question refuses, or
-                ``invalid_answer_to_question`` for each question refused of a node that asks several. ``not_waiting``
-                for an id that names no waiting call. ``answer_stale`` for an id whose call now asks another
-                question, with ``ctx.moved_to`` when that question now waits on another call.
+                ``invalid_answer_to_question`` for each question refused of a node that asks several, with
+                ``missing_answer`` for one left out and ``unknown_question`` for a name that is none of them.
+                ``not_waiting`` for an id that names no waiting call. ``answer_stale`` for an id whose call now asks
+                another question, with ``ctx.moved_to`` when that question now waits on another call.
         """
         match waiting, value:
             case Mapping(), ():
@@ -445,10 +522,11 @@ class Run[C]:
         answered: dict[tuple[BlueprintFunctionNode, ItemIndexes], Outcome] = {}
         # Working out the status looks at every outcome, so it is only done when a refusal needs it.
         status = cache(lambda: self.status)
+        moved = cache(self._waiting_by_fingerprint)
         for waiting_id, one in given.items():
             try:
                 node, item_indexes, loc, found = self._waiting_call(
-                    waiting_id, parts[waiting_id], status
+                    waiting_id, parts[waiting_id], status, moved
                 )
             except InvalidCallError as refused:
                 problems.extend(refused.problems)
@@ -502,7 +580,7 @@ class Run[C]:
         Raises:
             InvalidCallError: ``invalid_argument`` for an id that isn't text. ``not_waiting`` for an id that names
                 no waiting call, and ``answer_stale`` for an id whose call now asks another question, as
-                ``with_answers`` refuses them. ``invalid_decline_reason``
+                ``with_answers`` refuses them. ``invalid_argument`` at ``("reason",)``, with ``ctx.waiting_id``,
                 for a reason that isn't text JSON can write, or ``None``. It is checked as its JSON text
                 would be, so ``bytes`` are taken as their base64 text and a ``str`` enum member as its text, and ``1.5`` and a ``str``
                 with a lone surrogate are refused. The run is left as it was.
@@ -511,10 +589,10 @@ class Run[C]:
         parts = WaitingIdValidator(function="run.with_decline", argument="waiting", keyed=False)(
             waiting_id
         )
-        node, item_indexes, loc, declined = self._waiting_call(
-            waiting_id, parts[waiting_id], cache(lambda: self.status)
+        node, item_indexes, _, declined = self._waiting_call(
+            waiting_id, parts[waiting_id], lambda: self.status, self._waiting_by_fingerprint
         )
-        reason = decline_reason_validator(loc=loc, waiting_id=waiting_id)(reason)
+        reason = ReasonValidator(function="run.with_decline", waiting_id=waiting_id)(reason)
         # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
         # ended, for run.asked.
         return dataclasses.replace(
@@ -531,7 +609,7 @@ class Run[C]:
             ),
         )
 
-    def with_cancel(self) -> Run[C]:
+    def with_cancel(self, *, reason: str | None = None) -> Run[C]:
         """Returns a new run that the host cancelled, and so ended for good. No node is called.
 
         The run is ``cancelled``, with ``run_cancelled`` as its ``cause``, as one a ``resume(cancel=)`` ended. It is for
@@ -539,89 +617,36 @@ class Run[C]:
         outcome, and nothing waits any more, as in a run ``with_decline`` ended. A run that has already ended for good,
         ``complete``, ``cancelled`` or ``declined``, has nothing to cancel, and is returned as it is.
 
-        It is provisional.
+        ``run.with_cancel(reason="Moved to another graph")`` says why, in the ``ctx["reason"]`` of the run's ``cause``.
+
+        Args:
+            reason: Why the run is cancelled, for the host to show. It goes in the problem's ``ctx``, and the message
+                doesn't quote it.
 
         Returns:
             A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
+
+        Raises:
+            InvalidCallError: ``invalid_argument`` at ``("reason",)`` for a reason that isn't text JSON can write, or
+                ``None``, whatever the run's status. It is checked as ``with_decline`` checks its reason.
         """
+        reason = ReasonValidator(function="run.with_cancel")(reason)
         if self.status in RUN_ENDED_FOR_GOOD:
             return self
         return dataclasses.replace(
             self,
             _outcomes=self._outcomes.without_waiting(),
-            _last_resume=EndedEarly(status="cancelled", cause=run_problems.run_cancelled()),
+            _last_resume=EndedEarly(
+                status="cancelled", cause=run_problems.run_cancelled(reason=reason)
+            ),
         )
-
-    @staticmethod
-    def declines_as_json(declines: Mapping[str, object]) -> dict[str, str | None]:
-        """Turns the declines a host queues for a run into the reasons the run will be given.
-
-        A server can't give a running run a decline, so it queues it as JSON until the run stops, as it queues an
-        answer (``graph.answers_as_json``). Each reason becomes the text ``run.with_decline`` keeps, and one it
-        refuses is refused now, with the very problem ``run.with_decline`` gives it.
-
-        It is provisional: the name and shape may change before 2.0.
-
-        Args:
-            declines: Reasons by waiting id, as ``run.with_decline`` takes them.
-
-        Returns:
-            The reasons by waiting id, as the run is to be given them.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such key in
-                ``ctx.errors``. Else every refusal at once, each at the call its waiting id names:
-                ``invalid_decline_reason`` for a reason that isn't a ``str`` JSON can write, or ``None``.
-        """
-        parts = WaitingIdValidator(
-            function="Run.declines_as_json", argument="declines", keyed=True
-        )(declines)
-        problems: list[Problem] = []
-        reasons: dict[str, str | None] = {}
-        for waiting_id, reason in declines.items():
-            try:
-                reasons[waiting_id] = decline_reason_validator(
-                    loc=parts[waiting_id][0], waiting_id=waiting_id
-                )(reason)
-            except InvalidCallError as refused:
-                problems.extend(refused.problems)
-        if problems:
-            raise InvalidCallError(problems)
-        return reasons
-
-    @staticmethod
-    def reason_as_json(reason: object) -> str | None:
-        """Checks a reason a host keeps to give a run later, such as a cancel's, and returns it as text.
-
-        It checks by the rule ``run.with_decline`` checks its ``reason`` by: text JSON can write, or ``None`` for
-        none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe base64 text and a ``str`` enum
-        member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone surrogate are refused. Only the
-        refusal differs from a decline's: it names this function's own argument, not a waiting call.
-
-        It is provisional.
-
-        Args:
-            reason: The reason.
-
-        Returns:
-            The reason as text, or ``None``.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` at ``("reason",)``, with ``ctx.function`` ``Run.reason_as_json``
-                and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
-                ``no_json_form`` for text JSON can't write.
-        """
-        return ReasonValidator(
-            refused=lambda errors: call_problems.invalid_argument(
-                "reason", function="Run.reason_as_json", reason=errors[0]["msg"], errors=errors
-            )
-        )(reason)
 
     def _waiting_call(
         self,
         waiting_id: str,
         parts: tuple[Loc, NodePath, ItemIndexes, str | None],
         status: Callable[[], RunStatus],
+        moved: Callable[[NodePath], Mapping[str, str]],
     ) -> tuple[BlueprintFunctionNode, ItemIndexes, Loc, Unanswered]:
         """Finds the call that ``waiting_id`` names, still waiting on the question the id was written for.
 
@@ -632,6 +657,8 @@ class Run[C]:
             waiting_id: The id, as a host gave it.
             parts: The id split by ``WaitingIdValidator``: its loc, node path, item indexes and fingerprint.
             status: Returns the run's status, for a refusal's message. It is only called when the id is refused.
+            moved: Returns the questions waiting on a node (``_waiting_by_fingerprint``), for a refusal's ``moved_to``.
+                It looks at every call of the node, so a caller with many ids keeps what it returns.
 
         Returns:
             The call's node, its item indexes, its loc, and its outcome.
@@ -653,8 +680,8 @@ class Run[C]:
                 outcome_loc(node, item_indexes) == loc
             ):  # each item index in the id comes right after the node whose loop it counts
                 pass
-            case _, Unanswered() | Done() | Skipped() | NoneInput() | None:
-                moved_to = self._moved_to(nodes, fingerprint) if fingerprint is not None else None
+            case _, Unanswered() | Done() | Skipped() | NoneInput() | Failed() | None:
+                moved_to = moved(nodes).get(fingerprint) if fingerprint is not None else None
                 raise InvalidCallError(
                     [
                         call_problems.not_waiting(
@@ -672,81 +699,81 @@ class Run[C]:
                         *loc,
                         waiting_id=waiting_id,
                         current=write_waiting_id(outcome_loc(node, item_indexes), asked),
-                        moved_to=self._moved_to(nodes, fingerprint),
+                        moved_to=moved(nodes).get(fingerprint),
                     )
                 ]
             )
         return node, item_indexes, loc, found
 
-    def _moved_to(self, nodes: NodePath, fingerprint: str) -> str | None:
-        """Returns the id of the call where a stale question now waits, or ``None``.
+    def _waiting_by_fingerprint(self, nodes: NodePath) -> dict[str, str]:
+        """Returns the waiting id of each question waiting on the node at ``nodes``, by the question's fingerprint.
 
         A waiting id names a call and the question it asked. After an edit, the same question may be waiting on another
-        call of the node at ``nodes``. This finds it by the question's fingerprint.
+        call of the node, and its fingerprint finds it. Of two calls with one fingerprint, the first is given.
         """
         # None when the id names a subgraph, a node the graph doesn't have, or no node at all ("" reads as ())
         node = self.graph._blueprint.function_nodes.get(nodes)
+        found: dict[str, str] = {}
         if node is None:
-            return None
+            return found
         for item_indexes, outcome in self._outcomes.of(nodes).items():
-            if (
-                isinstance(outcome, Unanswered)
-                and question_fingerprint(node, outcome) == fingerprint
-            ):
-                return write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
-        return None
+            if not isinstance(outcome, Unanswered):
+                continue
+            if (fingerprint := question_fingerprint(node, outcome)) is not None:
+                found.setdefault(
+                    fingerprint, write_waiting_id(outcome_loc(node, item_indexes), fingerprint)
+                )
+        return found
 
     def with_inputs(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
-        max_items: int | None = None,
+        forget: Collection[str] = (),
     ) -> Run[C]:
         """Returns a new run with some inputs changed and the rest as before, ready to ``resume`` or ``stream``.
 
         The new run may reuse this run's outcomes. A call that gets the same arguments as a call of its node did before
         takes that call's outcome, and the node isn't called for it. That includes a person's answer, and a question
-        still waiting. Inputs are given and checked as ``graph.with_inputs`` takes them. ``python -m conductor.about
-        running-again`` has the rules for what is reused.
+        still waiting. Every other graph input keeps the value it has in this run, a default too. Inputs are given and
+        checked as ``graph.with_inputs`` takes them. ``python -m conductor.about running-again`` has the rules for what
+        is reused.
 
-        ``max_items`` left out, or ``None``, keeps this run's item limit. ``run.with_max_items(None)`` removes it.
+        ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed, as ``graph.with_inputs`` does. A host
+        forgets a node when it has to check the node's access again, for example. ``forget=["round/notes"]`` calls the
+        node ``notes`` inside the subgraph node ``round`` again, and no other inside it unless its arguments change.
+
+        The new run keeps this run's item limit. ``run.with_max_items`` changes it.
         """
         return self.graph.with_inputs(
-            {**self.inputs, **inputs},
-            max_items=max_items if max_items is not None else self.max_items,
+            {**self._outcomes.graph_inputs, **inputs},
+            max_items=self.max_items,
             previous=self,
+            forget=forget,
         )
-
-    def with_forgotten(self, *node_ids: str) -> Run[C]:
-        """Returns a run of the same inputs that has forgotten these nodes' outcomes, ready to ``resume`` or ``stream``.
-
-        Only the forgotten nodes are called again. Everything else is reused as ``with_inputs`` reuses it, so a node
-        downstream that then gets the same arguments as before isn't called. A host forgets a node when it has to
-        check the node's access again.
-        """
-        node_ids = ForgetValidator(self.graph._nodes)(node_ids)
-        fresh = self.with_inputs()
-        # Forgetting a subgraph node forgets every node inside it.
-        fresh._reusable.drop(
-            {path for path in self.graph._blueprint.function_nodes if path[0] in node_ids}
-        )
-        return fresh
 
     def again(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
-        max_items: int | None = None,
+        forget: Collection[str] = (),
         context: C | None = None,
         timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs again with some inputs changed and the rest as before, and returns the new run.
 
-        It is ``run.with_inputs(...).resume(context=context, timeout=timeout)``. A call that gets the same arguments as
-        before isn't made again: its outcome is reused, whatever the context is.
+        It is ``run.with_inputs(...)`` and then ``resume(...)``, and takes every argument of both. A call that
+        gets the same arguments as before isn't made again: its outcome is reused, whatever the context is.
         """
-        return self.with_inputs(inputs, max_items=max_items).resume(
-            context=context, timeout=timeout
+        return self.with_inputs(inputs, forget=forget).resume(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+            only_costs_nothing=only_costs_nothing,
         )
 
     # -- what a host reads ------------------------------------------------------
@@ -775,8 +802,6 @@ class Run[C]:
         nodes upstream of it, then in item order; not in the order the answers came. A declined one comes last, since
         it ended the run. A call the function returned for isn't listed, nor one still waiting (``run.waiting`` lists
         those). A record's ``question`` is a ``Question``, with no id: it is never an answer's target.
-
-        It is provisional: the name and shape may change before 2.0.
         """
         return asked_of(self._outcomes, self._last_resume, self.graph._codec)
 
@@ -806,8 +831,28 @@ class Run[C]:
         ]
 
     @property
+    def failed_calls(self) -> list[Problem]:
+        """Why each call failed that the run went on without, since its node's ``Policy`` says ``on_failure="skip"``.
+
+        Such a run may be ``complete`` with ``cause`` ``None``, even if every call of the node failed, so a host that
+        uses the policy reads this after a run. Each problem's ``loc`` says which call it was: ``("fetch", 2)`` is the
+        call of ``fetch`` for the third item. They come in the graph's node order, then in item order. ``again`` and
+        ``with_inputs`` make a run that tries these calls again and reuses the rest.
+
+        A call that ended the run as ``failed`` isn't here. It is the run's ``cause``, and ``resume()`` tries it again.
+        """
+        return [
+            outcome.cause_at(outcome_loc(node, item_indexes))
+            for node, item_indexes, outcome in self._outcomes.calls(Failed)
+        ]
+
+    @property
     def results(self) -> dict[str, dict[str, object]]:
         """Every node's outputs so far, by node id and output name. It works whatever the run's status.
+
+        A node inside a subgraph is here by its path, as in ``run.progress.nodes``: ``results["round/notes"]`` is what
+        ``notes`` inside the subgraph node ``round`` gave, and ``results["round"]`` has the subgraph's own outputs. The
+        nodes come in the same order as there.
 
         A node called once shows what it returned. A node called per item shows a list with one entry per item, and
         ``None`` for an item with no value yet. A node called per item of a list that is itself made per item shows a
@@ -816,7 +861,7 @@ class Run[C]:
         ``None`` in place of a list means the list being looped over was never made, or no item of it could have a
         value.
         """
-        return results_of(self.graph, self._outcomes)
+        return results_of(self._outcomes)
 
     @property
     def outputs(self) -> dict[str, object]:
@@ -851,6 +896,8 @@ class Run[C]:
 
     def results_to_json(self) -> str:
         """Returns ``run.results`` as JSON text, by node id and output name, whatever the run's status.
+
+        A node inside a subgraph is there by its path too, such as ``"round/notes"``.
 
         Each value is written by its output's type, as ``outputs_to_json`` writes a graph output: a table as its
         columns, bytes as base64 text, and a node called per item as a list with one entry per item. A value
@@ -903,19 +950,22 @@ def _left_by(stopped: LastResume, outcomes: RunOutcomes) -> RunOutcomes:
 
 
 def make_run[C](
-    graph: Graph[C], inputs: dict[str, object], max_items: int | None, previous: Run[Any] | None
+    graph: Graph[C],
+    inputs: dict[str, object],
+    max_items: int | None,
+    previous: Run[Any] | None,
+    forgotten: frozenset[NodePath],
 ) -> Run[C]:
     """Returns a run of ``graph`` that hasn't started: what ``graph.with_inputs({"text": "a\\nb"})`` returns.
 
     No node has an outcome yet. The inputs have already been checked. With ``previous``, the new run may reuse
-    that run's outcomes (see ``Run.with_inputs``).
+    that run's outcomes (see ``Run.with_inputs``), but not those of the nodes ``forgotten``.
     """
     blueprint = graph._blueprint
-    return Run(
-        graph,
-        max_items,
-        RunOutcomes(blueprint, inputs),
-        ReusableOutcomes.from_previous(previous._outcomes, previous._reusable, into=blueprint)
-        if previous is not None
-        else ReusableOutcomes(),
-    )
+    reusable = ReusableOutcomes()
+    if previous is not None:
+        reusable = ReusableOutcomes.from_previous(
+            previous._outcomes, previous._reusable, into=blueprint
+        )
+        reusable.drop([node.node_path for node in blueprint.function_nodes_of(forgotten)])
+    return Run(graph, max_items, RunOutcomes(blueprint, inputs), reusable)

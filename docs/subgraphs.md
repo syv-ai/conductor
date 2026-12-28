@@ -181,7 +181,54 @@ In the description, the output's `type` is `str`: what `upper` returns for one l
 
 A branch is a function node's output. A subgraph node's outputs are never branches, even one the subgraph reads from a branch inside, so no two of them may be wired into one input outside: that is `several_edges_into_one_input`. To join two branches, wire them into one input inside the subgraph, and return what that node gives.
 
+A branch outside that you wire into a subgraph node counts only for the outputs that need that input inside. An output that does without it has a value whichever way the branch goes, so it can't share an input with another branch of the same node: that is `several_edges_into_one_input` too.
+
 Such an output may still be skipped, so `describe()` shows it as one that may be skipped: `"required": false`, with no `default`. A skipped branch inside skips the nodes after the subgraph node that read it, as it would drawn flat, and two lists collected on different branches of one node inside are refused with `series_from_different_branches`, as they are drawn flat.
+
+### Repeating at most N times
+
+A graph has no way back: an edge into a node that comes before is refused, as a `cycle`. To repeat some steps, make them a subgraph, and use it once per round. Here a draft is improved until it is long enough, at most three times:
+
+```python
+from dataclasses import dataclass
+
+from conductor import SKIPPED
+
+
+@dataclass(frozen=True)
+class Verdict:
+    good: str = SKIPPED
+    poor: str = SKIPPED
+
+
+@registry.node("judge", title="Judge", description="Sends a draft one way when it is good enough, and another when it isn't.")
+def judge(draft: str) -> Verdict:
+    return Verdict(good=draft) if len(draft) >= 8 else Verdict(poor=draft)
+
+
+@registry.node("improve", title="Improve", description="Makes a draft better.")
+def improve(draft: str) -> str:
+    return draft + "+++"
+
+
+@registry.node("settle", title="Settle", description="Passes on the draft of whichever way was taken.")
+def settle(draft: str) -> str:
+    return draft
+
+
+one_round = registry.subgraph("round", title="Round", description="Improves a draft that isn't good enough yet.")(
+    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")])
+)
+
+graph = Graph.compile(make_graph(one_round, one_round, one_round), registry)
+run = graph.run({"draft": "abcde"})
+print(run.outputs)  # {'result': 'abcde+++'}
+print([run.progress.nodes[f"round-{n}/improve"].skipped for n in (1, 2, 3)])  # [0, 1, 1]
+```
+
+A good draft goes straight through the rounds that are left, and `improve` isn't called for it. The branches meet in `settle`, inside the subgraph, since [its outputs are never branches](#branches). If the last round may still leave a poor draft, judge it once more after the last round.
+
+When you don't know the number before the graph is drawn, repeat inside one node instead: a loop in its function, with a limit. The rounds are then one call, so a run that is cut off begins it again.
 
 ## A `None` or a skip coming in
 
@@ -207,6 +254,15 @@ for call in run.none_input_calls:
 ```
 
 For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+
+The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
+
+```python
+print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+```
+
+The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
 
 `shout` itself is never listed. A subgraph node is never called, so it's never listed there, or skipped, either.
 
@@ -268,19 +324,59 @@ print(palette["shout-contacts"].inputs[0].type)  # Table[name: str]
 
 So give a subgraph a first node with a precise input type.
 
+### When its own graph has a problem
+
+A subgraph with a problem can't run in any graph. Its problems are listed once, in its own graph. The outer graph has one [`subgraph_has_problems`](problems.md#subgraph_has_problems) on each node that uses it, and the message has the line that lists them:
+
+```python
+wrong = subgraph("whisper", title="Whisper", description="Writes a text in small letters.")(
+    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}'  # no node here is called lower
+)
+registry.add(wrong)
+
+outer = Graph.compile(make_graph(wrong), registry)
+print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('whisper',))]
+print(outer.problems[0].msg)
+# The graph of the subgraph 'whisper' doesn't compile. Problems found in it: 1. To read them: Graph.compile(registry['whisper'].versions[1].graph, registry).problems
+
+inside = Graph.compile(wrong.graph, registry)
+print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('small',))]
+```
+
+So an editor marks the subgraph node in the outer graph, and shows the problems themselves where a person opens the subgraph. A subgraph that uses a broken one has `subgraph_has_problems` in its own graph too, so follow it one graph further in.
+
+- A subgraph that contains itself is [`subgraph_contains_itself`](problems.md#subgraph_contains_itself), on each node that uses it.
+- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
+- What only the outer graph can get wrong, such as an input of the subgraph node with no value, is a problem of that node, as on any other.
+- `check_registry(registry)` from `conductor.testing` finds every broken subgraph in a test.
+
 ## Finding what happened inside
 
-`run.results` and `graph.describe()` show a subgraph as one node. Its outputs in `run.results` are its graph's outputs, each what the inner node behind it returned.
+`graph.describe()` shows a subgraph as one node. In `run.results` its outputs are its graph's outputs, each what the inner node behind it returned. The inner nodes are there too, by their path, and `forget=` takes the same path to call one of them again:
 
-Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
+```python
+graph = Graph.compile(make_graph(split, shout, join), registry)
+run = graph.run({"text": "hi there"})
+print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
+print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
+print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
 
-- A problem in the subgraph's own record gets the subgraph node's id in front: `("shout", "upper", "text")`. When a subgraph with a problem is used in several places inside one node, the node lists the problem once, at the first of them.
-- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
+again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+```
+
+`run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
+
+- An event's `loc` is the path in parts, so `"/".join(map(str, event.loc))` is its key in `run.results`. A `node_complete` has no values, so read them from a checkpoint's `event.run.results`.
+- To find which node a path names, such as to put a price on each step, follow the record: `registry["shout"].graph.nodes["upper"].node` is `"upper"`.
+- A served run shows only the graph's outputs. [`worker.load`](serving-runs.md#your-own-routes) gives the `Run`, with its `results`.
+
+Everything that happens inside on a run is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
+
 - A failure of `upper` for the second word is at `("shout", 1, "upper")`.
 - `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
-- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four.
+- The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
 In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 

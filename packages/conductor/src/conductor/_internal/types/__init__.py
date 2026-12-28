@@ -22,8 +22,9 @@ The files:
 - ``fields.py``: one field taken out of a value.
 - ``rules.py``: the rules conductor adds to a type's own check, from which ``Type`` builds the check of an argument
   and of an output.
-- ``read.py``: ``read_as_argument``, ``read_as_output``, ``output_as_json`` and ``written_as_json``, and ``GIVEN``, by
-  which a table knows that its rows are given by a caller.
+- ``read.py``: ``read_as_argument``, ``read_as_output``, ``output_as_json`` and ``written_as_json``, and ``GIVEN``
+  and ``FRAMES_INSIDE``, by which a table knows that its rows are given by a caller, and finds a frame that is inside a
+  value.
 - ``tables_inside.py``: whether a table inside a value read from its JSON has a cell that became text.
 - ``kind_by_key.py``: ``KindByKey``.
 
@@ -45,6 +46,7 @@ from .fields import UnreadableFieldError, field_of
 from .fit import fit
 from .hint import (
     a_number,
+    alias_value,
     allows_extra,
     declares_fields,
     field_hints,
@@ -53,21 +55,23 @@ from .hint import (
     is_typed_dict,
     type_fields,
     union_members,
-    union_of,
 )
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
+    FRAMES_INSIDE,
     GIVEN,
+    not_finite,
     output_as_json,
     read_as_argument,
     read_as_output,
     written_as_json,
 )
-from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class
+from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class, made_key
 
 __all__ = [
+    "FRAMES_INSIDE",
     "GIVEN",
     "NAMES",
     "SIZED",
@@ -82,6 +86,7 @@ __all__ = [
     "Type",
     "TypeRefusal",
     "a_number",
+    "alias_value",
     "allows_extra",
     "as_written",
     "check_one_of",
@@ -99,6 +104,8 @@ __all__ = [
     "is_declared",
     "is_typed_dict",
     "json_by_its_class",
+    "made_key",
+    "not_finite",
     "output_as_json",
     "pick_texts",
     "read_as_argument",
@@ -107,6 +114,5 @@ __all__ = [
     "split_hint",
     "type_fields",
     "union_members",
-    "union_of",
     "written_as_json",
 ]

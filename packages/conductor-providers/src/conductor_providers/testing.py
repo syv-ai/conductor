@@ -3,7 +3,7 @@ runs a stored run to rest inside a test.
 
 Put one test like this in your suite, on an empty database of the test's own::
 
-    from conductor_providers.fastapi.testing import check_run_store
+    from conductor_providers.testing import check_run_store
 
     async def test_run_store():
         assert await check_run_store(PostgresRunStore(test_database_url)) == []
@@ -25,7 +25,7 @@ running. So a test whose store never commits, such as one inside a savepoint, ca
 A host that applies ``worker.writes``' ``RunWrite``s itself, in its own transaction, checks that too, with the
 function it applies them with::
 
-    from conductor_providers.fastapi.testing import check_run_writes
+    from conductor_providers.testing import check_run_writes
 
     async def test_run_writes():
         assert await check_run_writes(PostgresRunStore(test_database_url), apply_run_write) == []
@@ -39,6 +39,7 @@ import inspect
 import json
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from conductor import CallCount, Graph, NodeRegistry, Run, make_graph
@@ -46,12 +47,12 @@ from conductor.events import NodeComplete, RunEnd, RunStart
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_json
 
-from conductor_providers.fastapi.state import (
-    RunOutcome,
+from conductor_providers.state import (
     RunState,
     RunView,
+    outcome_of,
 )
-from conductor_providers.fastapi.store import (
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     RunChanges,
@@ -64,7 +65,7 @@ from conductor_providers.fastapi.store import (
     refuse_an_update_without_an_event,
     run_write,
 )
-from conductor_providers.fastapi.worker import Worker
+from conductor_providers.worker import Worker
 
 __all__ = ["check_run_store", "check_run_writes", "resume_here"]
 
@@ -97,25 +98,22 @@ def _echoing(text: str) -> Run[Any]:
 
 
 #: A ``run_start`` event, as a run's stream writes it.
-_RUN_START = RunStart(waiting=()).model_dump_json()
+_RUN_START = RunStart(at=datetime.now(UTC), waiting=()).model_dump_json()
 
 #: A ``run_end`` event of a run that completed, as a run's stream writes it.
-_RUN_END = RunEnd(status="complete").model_dump_json()
+_RUN_END = RunEnd(at=datetime.now(UTC), status="complete").model_dump_json()
 
 
 def _node_complete(node: str) -> str:
     """The ``node_complete`` event of ``node``'s one call, as a run's stream writes it."""
     count = CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1)
-    return NodeComplete(loc=(node,), count=count).model_dump_json()
+    return NodeComplete(
+        at=datetime.now(UTC), loc=(node,), count=count, seconds=0.25
+    ).model_dump_json()
 
 
 #: What the row of a check's run takes once a cancel ends it at once, as ``HostWrites.cancel`` writes one no worker holds.
-_CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None)
-
-#: The ``run_end`` of a run a cancel ended at once, written with the row that says so.
-_CANCELLED_END = RunEnd(
-    status=_CANCELLED.state.status, cause=_CANCELLED.state.cause
-).model_dump_json()
+_CANCELLED = RunState.new(_echoing("").progress).cancelled_at_once(None, "{}")
 
 
 def _cancel(rev: int) -> RunWrite:
@@ -145,7 +143,7 @@ def _new_run(
         0,
         state=state,
         run=run.to_json(),
-        outcome=RunOutcome.of(run, state.status),
+        outcome=outcome_of(run, state.status),
         lease=(owner, lease_until),
     )
     return StoredRun(
@@ -509,13 +507,14 @@ async def _an_update_with_an_event_writes_both_or_neither(
     ):
         return []  # the check of update reports it
     stop = _cancel(run.rev + 1)
+    assert stop.event is not None, "a write that stops a run carries its run_end"
     if not await guarded("update", store.update(run.id, stop.rev, stop.changes, stop.event)):
         return [
             "update: gave False for an update with an event at the run's rev; write the changes, append the event "
             "and give True while the run is at the rev given"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, _RUN_START), (1, _CANCELLED_END)]
+        [(0, _RUN_START), (1, stop.event)]
     ):
         return [
             "update: an update with an event, at the run's rev, did not append the event numbered after the run's "
@@ -585,16 +584,17 @@ async def check_run_store(store: RunStore, *, metadata: object = None) -> list[s
 async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     """Resume a run in this task, as a sweep of a serving worker would, and return it once it stops running.
 
-    The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as ``create``,
-    ``again``, and ``answer`` or ``admit`` with ``resume=False`` leave a run. Then it is resumed through the worker's
-    own resume path, with no background task, no sweep and no lease renewed, on the worker's store. So the row ends
-    as a serving worker leaves it, and a store that never commits, such as one inside a savepoint of the test's own,
-    can run a run end to end. The worker need not serve::
+    The run is taken as the sweep takes it: only when ``expired`` gives it, its lease run out, as the writes of
+    ``worker.writes`` leave a run they start. Then it is resumed through the worker's own resume path, with no
+    background task, no sweep and no lease renewed, on the worker's store. So the row ends as a serving worker leaves
+    it, and a store that never commits, such as one inside a savepoint of the test's own, can run a run end to end.
+    The worker need not serve::
 
-        stored = await worker.create(graph, inputs, metadata, allows=lambda metadata: True)
-        waiting = await resume_here(worker, stored.id)
-        await worker.answer(stored.id, {waiting.waiting[0].id: True}, allows=lambda metadata: True, resume=False)
-        assert (await resume_here(worker, stored.id)).status == "complete"
+        await store.create(worker.writes.create(graph, inputs, metadata, run_id="r1"))
+        waiting = await resume_here(worker, "r1")
+        write = worker.writes.answer(await store.get("r1"), {waiting.waiting[0].id: True})
+        await store.update("r1", write.rev, write.changes, write.event)
+        assert (await resume_here(worker, "r1")).status == "complete"
 
     A run that isn't running is given back as it is. The worker's ``max_runs`` caps only the runs it resumes in the
     background, so it never stops this.
@@ -608,7 +608,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
 
     Raises:
         InvalidCallError: No run has the id (``no_such_run``).
-        RuntimeError: The run is held, stored with ``start=False`` and not admitted. Or it is still running: a
+        RuntimeError: The run is held, stored under ``hold_runs`` and not admitted. Or it is still running: a
             worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.
     """
@@ -616,8 +616,8 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
     view = await worker.read(run_id, allows=lambda metadata: True)
     if not view.admitted:
         raise RuntimeError(
-            f"run {run_id} is held: admit it first, with worker.admit(run_id, ..., resume=False) or "
-            "worker.writes.admit(row); resume_here takes no held run, as no sweep does"
+            f"run {run_id} is held: admit it first, by applying worker.writes.admit(row); resume_here takes no held "
+            "run, as no sweep does"
         )
     if view.status == "running":
         raise RuntimeError(
@@ -708,13 +708,14 @@ async def _an_event_lands_with_its_write(
     if not await guarded("add_event", store.add_event(run.id, "worker-a", _RUN_START)):
         return []  # check_run_store reports it
     stop = _cancel(run.rev)
+    assert stop.event is not None, "a write that stops a run carries its run_end"
     if not await _applied(apply, run.id, stop):
         return [
             "apply: gave False for a write with an event at the run's rev; write the changes, insert the event and "
             "give True while the run is at the write's rev"
         ]
     if _as_events(await guarded("events", store.events(run.id, -1))) != _as_events(
-        [(0, _RUN_START), (1, _CANCELLED_END)]
+        [(0, _RUN_START), (1, stop.event)]
     ):
         return [
             "apply: a write with an event, at the run's rev, did not append the event numbered after the run's "
@@ -736,7 +737,7 @@ async def check_run_writes(
     metadata: object = None,
 ) -> list[str]:
     """Every way ``apply``, how you apply a ``RunWrite`` in your own transaction, differs from what the worker relies
-    on, as plain messages (provisional).
+    on, as plain messages.
 
     It checks that a write lands only at the ``rev`` it was worked out from, and of several sent at once, exactly
     one; that it writes every column it changes, ``None`` included, and moves ``rev`` one on; and that its event is

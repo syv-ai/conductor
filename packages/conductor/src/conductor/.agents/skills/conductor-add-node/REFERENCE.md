@@ -1,4 +1,4 @@
-# add-node reference
+# conductor-add-node reference
 
 One module, one example per kind of node; the rules are in `python -m conductor.about`.
 
@@ -83,10 +83,11 @@ def check[T](value: T, ok: bool) -> Checked[T]:        # a node for any type: T 
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-assert approve.context is not None and approve.context.cls is HostContext and list(approve.inputs) == ["proposal"]
+assert [port.name for port in approve.describe().inputs] == ["proposal"]   # the context is not an input
 ```
 
 - A pydantic model a node returns is one value, not one output per field.
 - Whether a port needs a hook or a type variable: `python -m conductor.about a-node-for-any-type`.
 - `Ask` is a `BaseException`: an `except Exception` in the node lets it through.
-- Only `ExternalError` and `retry_on` classes retry, on the schedule `python -m conductor.about` gives. A timed-out attempt is final.
+- Only `ExternalError`, `retry_on` classes and an attempt past its `attempt_timeout` retry, on the schedule `python -m conductor.about` gives. A timed-out attempt can't be stopped, so it may run beside its retry: a node that pays or sends something guards against doing it twice.
+- A service that says how long to wait: `raise ExternalError("Too many requests.", retry_after=30.0)`. No sleep in the node.

@@ -11,6 +11,7 @@ import ast
 import asyncio
 import copy
 import functools
+import itertools
 import json
 import math
 import pickle
@@ -30,6 +31,7 @@ import conductor
 import polars as pl
 import pytest
 from conductor import (
+    PROBLEMS,
     SKIPPED,
     Ask,
     CallCount,
@@ -65,9 +67,15 @@ from conductor.events import (
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from tests.test_core.nodes import registry_of
+from tests.test_core.sentences import filled
 
 PACKAGES = Path(__file__).resolve().parents[2] / "packages"
 LIBRARY = Path(conductor.__file__).parent
+
+
+@node("raised", title="Raise", description="For a test.")
+def raised(text: str) -> str:
+    return text.upper()
 
 
 def _registry() -> NodeRegistry:
@@ -201,7 +209,7 @@ def test_a_problem_dumps_to_json_and_reads_back():
         "type": "unknown_input",
         "loc": ["s", "facter"],
         "msg": told.msg,
-        "ctx": {"node_id": "s", "input": "facter", "inputs": ["value", "factor"]},
+        "ctx": {"node_id": "s", "input": "facter", "version": 1},
     }
     assert Problem.model_validate(dumped) == told
 
@@ -238,10 +246,11 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
     assert {problem.type for problem in graph.problems} == {"unknown_output", "unknown_input"}
     for problem in graph.problems:
         assert "{" not in problem.msg
-        assert all(value in problem.msg for value in problem.ctx.values() if isinstance(value, str))
+        (kind,) = (kind for kind in PROBLEMS if kind.code == problem.type)
+        assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
-def test_an_edge_to_a_missing_output_says_what_the_node_has():
+def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     graph = Graph.compile(
         {
             "nodes": {
@@ -256,10 +265,10 @@ def test_an_edge_to_a_missing_output_says_what_the_node_has():
     )
 
     (found,) = graph.problems
-    assert (
-        found.type == "unknown_output"
-        and found.ctx["outputs"] == ["a.result"]
-        and "That node has a.result" in found.msg
+    assert (found.type, found.ctx, found.msg) == (
+        "unknown_output",
+        {"node_id": "b", "input": "value", "source": "a.reslt"},
+        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
     )
 
 
@@ -289,7 +298,7 @@ def test_a_refused_run_lists_each_problem_with_its_place_and_code():
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' has no input 'facter'. Its inputs are value, factor."
+        == "1 problem(s):\n  s.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
     )
 
 
@@ -432,6 +441,49 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
             assert (copied.problems, str(copied)) == (error.problems, str(error))
 
 
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        lambda run, text: run.with_decline(text),
+        lambda run, text: run.with_answers(text, True),
+        lambda run, text: run.with_answers({text: True}),
+        lambda run, text: run.graph.answers_as_json({text: text}),
+        lambda run, text: run.graph.run({text: 1}),
+        lambda run, text: run.again({text: 1}),
+        lambda run, text: run.again(forget=[text]),
+        lambda run, text: run.resume(up_to=[text]),
+        lambda run, text: make_graph(raised, outputs={"out": text}),
+        lambda run, text: make_graph(raised, edges=[(text, "raised.text")]),
+    ],
+    ids=[
+        "with_decline",
+        "with_answers",
+        "with_answers-many",
+        "answers_as_json",
+        "run",
+        "again",
+        "forget",
+        "up_to",
+        "make_graph-outputs",
+        "make_graph-edges",
+    ],
+)
+def test_a_refusal_that_names_half_an_emoji_can_be_read_and_written_as_json(refuse):
+    """JSON can't write a lone surrogate, half of an emoji's pair. A name with one is refused as any wrong name is,
+    and the problem names it by its escape."""
+    run = Graph.compile(make_graph(raised), registry_of(raised)).run({"text": "a"})
+
+    with pytest.raises(InvalidCallError) as refused:
+        refuse(run, "ida\ud83d")
+
+    (problem, *_) = refused.value.problems
+    written = problem.model_dump_json()
+    assert Problem.model_validate_json(written) == problem
+    # the escape's own backslash is written as two
+    assert r"ida\\ud83d" in written
+    assert str(refused.value) and refused.value.json()
+
+
 def test_an_external_failure_is_a_node_error_and_there_is_no_retry_flag():
     """A failure is retried because of its class, not because of a flag on it.
 
@@ -550,6 +602,8 @@ def _every_event() -> list[Any]:
     waiting = Waiting(
         id="n",
         loc=("n",),
+        node="n",
+        version=1,
         prompt="Q?",
         questions=[
             {
@@ -590,7 +644,10 @@ def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_s
         event.loc[0]: event for event in _streamed_events() if isinstance(event, NodeComplete)
     }
 
-    assert _strict(by_node["f"].model_dump_json()) == {
+    completed = by_node["f"].model_copy(update={"at": None, "seconds": 1.5})
+    assert _strict(completed.model_dump_json()) == {
+        "at": None,
+        "seconds": 1.5,
         "type": "node_complete",
         "loc": ["f"],
         "count": {
@@ -623,9 +680,9 @@ def test_an_event_that_hands_over_the_run_equals_one_with_the_same_record_and_no
     checkpoint = next(event for event in streamed if isinstance(event, RunCheckpoint))
 
     assert checkpoint.run.status == "running" and streamed[-1].run.status == "complete"
-    assert checkpoint == RunCheckpoint()
-    assert streamed[-1] == RunEnd(status="complete")
-    assert len({streamed[-1], RunEnd(status="complete")}) == 1
+    assert checkpoint == RunCheckpoint(at=checkpoint.at)
+    by_hand = RunEnd(at=streamed[-1].at, status="complete")
+    assert streamed[-1] == by_hand and len({streamed[-1], by_hand}) == 1
 
 
 def test_every_streamed_event_equals_mock_any():
@@ -814,11 +871,21 @@ def _declared(pyproject: Path) -> set[str]:
     }
 
 
-def _installed_with(package: str) -> set[str]:
-    """The distributions installing ``package`` installs: its runtime ``dependencies``, and each distribution one of
-    them pins to one version (``==``), as pydantic pins pydantic-core. A pinned one is the declared one's own part:
-    its version is the declared one's to choose, so declaring it again could only add a second pin."""
-    declared = {_requirement_name(requirement) for requirement in _project(package)["dependencies"]}
+def _installed_with(package: str, module: Path) -> set[str]:
+    """The distributions a host has installed when it imports ``module`` of ``package``.
+
+    They are the package's runtime ``dependencies``, and those of the extra a folder of its source is named after, as
+    ``conductor_providers/fastapi/`` is after the extra ``fastapi``. Then each distribution one of them pins to one
+    version (``==``), as pydantic pins pydantic-core. A pinned one is the declared one's own part: its version is the
+    declared one's to choose, so declaring it again could only add a second pin.
+    """
+    project = _project(package)
+    extras = project.get("optional-dependencies", {})
+    needed = [extras[folder] for folder in module.parent.parts if folder in extras]
+    declared = {
+        _requirement_name(requirement)
+        for requirement in [*project["dependencies"], *itertools.chain(*needed)]
+    }
     pinned = {
         _requirement_name(requirement)
         for name in declared
@@ -864,18 +931,19 @@ def test_each_package_declares_no_dependency_but_those_allowed_here(package):
 @pytest.mark.parametrize("package", IMPORTS)
 def test_each_package_installs_every_distribution_its_source_imports(package):
     """What a package's source imports is read from the source itself, so a dependency dropped from its
-    ``pyproject.toml`` while the code still imports it fails here. Beside the check above, a dependency is both
+    ``pyproject.toml`` while the code still imports it fails here. An extra's is declared for the folder named after
+    it alone, so the rest of the package imports without it. Beside the check above, a dependency is both
     allowed and needed: declared within what is allowed, and every import declared."""
-    modules = {
-        name.split(".")[0]
-        for source in sorted((PACKAGES / package / "src").rglob("*.py"))
-        for name in _imported(source.read_text(encoding="utf-8"))
-    } - sys.stdlib_module_names
-    imported = {_distribution_of(module) for module in modules} - {
-        _requirement_name(_project(package)["name"])
-    }
+    own = _requirement_name(_project(package)["name"])
+    root = PACKAGES / package / "src"
+    undeclared = set()
+    for source in sorted(root.rglob("*.py")):
+        module = source.relative_to(root)
+        names = {name.split(".")[0] for name in _imported(source.read_text(encoding="utf-8"))}
+        imported = {_distribution_of(name) for name in names - sys.stdlib_module_names} - {own}
+        undeclared |= {f"{module}: {one}" for one in imported - _installed_with(package, module)}
 
-    assert sorted(imported - _installed_with(package)) == []
+    assert sorted(undeclared) == []
 
 
 @pytest.mark.parametrize("line", ["import fastapi", "import yaml", "from app.models import Flow"])
@@ -945,13 +1013,15 @@ def test_english_and_other_libraries_words_are_not_a_host_word(line):
 
 
 def test_a_problems_ctx_keeps_lists_as_lists_and_its_message_writes_them():
-    from conductor import NodeRegistry
+    @node("count", title="Count", description="For a test.")
+    def counted(text: str) -> int:
+        return len(text)
 
-    empty = Graph.compile({"nodes": {"x": {"node": "read"}}}, NodeRegistry()).problems[0]
-    assert (empty.ctx["choices"], empty.msg) == (
-        [],
-        "The registry has no node 'read'. Add it to the registry, or use one the registry has: none.",
-    )
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(counted, ("next", counted), constants={"next.text": "x"})
+    (empty,) = refused.value.problems
+    assert (empty.ctx["inputs"], empty.ctx["outputs"]) == ([], ["result"])
+    assert "(it has none)" in empty.msg and "(it has result)" in empty.msg
 
 
 def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():

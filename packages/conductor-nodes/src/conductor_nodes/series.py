@@ -19,14 +19,44 @@ import typing
 from typing import Any
 
 import polars as pl
-from conductor import NodeRegistry, Policy, ProblemCatalogue, Series, Table
+from conductor import NodeError, NodeRegistry, Policy, ProblemCatalogue, Series, Table
 
 from conductor_nodes._cells import table_of
 
 registry = NodeRegistry(category="series")
 
-#: The kinds of problem the nodes that start and end a loop fail with: none.
+#: The kind of problem ``series-stack`` fails with. The other nodes here have none of their own.
 PROBLEMS = ProblemCatalogue()
+
+#: How many column names ``columns_differ`` lists of each sort, and how much of each name. A table may have thousands of
+#: columns, and a problem is stored, streamed and shown to a person.
+_NAMES_SHOWN, _NAME_SHOWN = 5, 40
+
+
+@PROBLEMS.problem
+def columns_differ(
+    *, table: int, missing_count: int, missing: list[str], extra_count: int, extra: list[str]
+) -> str:
+    """The tables ``series-stack`` is given don't have the same columns in the same order.
+
+    A stacked table has one list of columns, so each table needs them all. The problem compares the first table that
+    differs with the first table.
+
+    To fix it, make the node that returns the tables give each the same columns in the same order. A cell may be
+    ``None``. When both counts are 0, only the order differs.
+
+    Args:
+        table: Which table it is, counted from 1.
+        missing_count: How many of the first table's columns it doesn't have.
+        missing: The names of those columns: the first 5, each cut after 40 characters.
+        extra_count: How many columns it has that the first table doesn't.
+        extra: The names of those columns, cut in the same way.
+    """
+    return (
+        f"Table {table} doesn't have the first table's columns in the same order. It lacks {missing_count} of them "
+        f"({', '.join(missing) or 'none'}) and has {extra_count} of its own ({', '.join(extra) or 'none'}). "
+        "Give every table the same columns in the same order."
+    )
 
 
 @registry.node(
@@ -78,29 +108,56 @@ def stack[R](tables: Series[Table[R]]) -> Table[R]:
     One that is ``[1]`` and ``["x"]`` has no type a table can keep it as, and fails the call with ``invalid_output``.
 
     With no tables at all, it returns an empty table with no columns.
+
+    Raises:
+        NodeError: ``columns_differ`` if a table doesn't have the first one's columns in the same order.
     """
     if not tables:
         return pl.DataFrame()
     schema = tables[0].schema
     names = schema.names()
-    alike = all(table.schema == schema for table in tables)
-    if alike or any(table.columns != names for table in tables):
-        # no cell changes where the tables are alike, and polars refuses tables of different columns
-        return pl.concat(tables, how="vertical_relaxed")
+    if all(table.schema == schema for table in tables):
+        return pl.concat(tables)
+    for number, table in enumerate(tables, 1):
+        columns = table.schema
+        if columns.names() != names:
+            missing = [name for name in names if name not in columns]
+            extra = [name for name in columns if name not in schema]
+            raise NodeError.from_problem(
+                columns_differ(
+                    table=number,
+                    missing_count=len(missing),
+                    missing=_shown(missing),
+                    extra_count=len(extra),
+                    extra=_shown(extra),
+                )
+            )
     return typing.cast(
         "Table[R]",
         table_of({name: _joined([table[name] for table in tables]) for name in names}),
     )
 
 
+def _shown(names: list[str]) -> list[str]:
+    """Returns the first few of ``names``, each cut to a length a message can have."""
+    return [
+        name if len(name) <= _NAME_SHOWN else f"{name[:_NAME_SHOWN]}..."
+        for name in names[:_NAMES_SHOWN]
+    ]
+
+
 def _joined(parts: list[pl.Series]) -> pl.Series | list[Any]:
     """Joins the parts of one column, one from each table.
 
-    Polars joins parts of one type, and parts of several types where none has a value, so no cell can change. A part of
-    only ``None`` may have no type (``Null``), and goes with any. Any other parts are given as their cells, since polars
-    would change a cell to join them: ``1`` over ``"x"`` becomes ``"1"``.
+    Polars joins parts of one type, so no cell can change. A part of only ``None`` may have no type (``Null``), and is
+    cast to that of the others. Parts of several types are given as their cells, since polars would change a cell to
+    join them: ``1`` over ``"x"`` becomes ``"1"``. Where none of those parts has a value, the column gets the first
+    one's type.
     """
-    dtypes = {part.dtype for part in parts} - {pl.Null}
-    if len(dtypes) > 1 and any(part.null_count() < len(part) for part in parts):
-        return [cell for part in parts for cell in part.to_list()]
-    return pl.concat([part.to_frame() for part in parts], how="vertical_relaxed").to_series()
+    typed = [part for part in parts if part.dtype != pl.Null]
+    dtypes = {part.dtype for part in typed}
+    if len(dtypes) > 1:
+        if any(part.null_count() < len(part) for part in typed):
+            return [cell for part in parts for cell in part.to_list()]
+        return typed[0].clear(sum(map(len, parts)))
+    return pl.concat([part.cast(dtype) for dtype in dtypes or {pl.Null()} for part in parts])

@@ -6,9 +6,8 @@ node and the edges wired into it:
 - the type each edge must carry: the input's own type, or one item or row of it when the input collects
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
-- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the union of the types
-  several edges carry (``union``), and the problem for a variable bound to a union JSON can't tell apart
-  (``alike_unions``);
+- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the problem for a
+  variable bound to a union JSON can't tell apart (``alike_unions``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
 
@@ -18,14 +17,12 @@ Every function here is given what it judges and returns its answer. None of them
 from __future__ import annotations
 
 import dataclasses
-import functools
-import operator
 import typing
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Literal, TypeVar
 
-from conductor._internal.base import REQUIRED
+from conductor._internal.base import REQUIRED, union_of
 from conductor._internal.port import BoundDefaultValidator, Port
 from conductor._internal.problem import (
     InvalidCallError,
@@ -92,7 +89,8 @@ def bound_by_edges(
 ) -> dict[TypeVar, Any]:
     """Returns the type each type variable of a node's inputs gets from the edges into them.
 
-    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``.
+    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``. The
+    members come in the order of the inputs, and of the edges into each.
 
     Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
     binds becomes its bound, or else ``Any``, when the ports are bound.
@@ -106,13 +104,7 @@ def bound_by_edges(
         for source in edge_sources:
             for variable, hint in (expected.fits(source.type) or {}).items():
                 arriving.setdefault(variable, []).append(hint)
-    return {variable: union(hints) for variable, hints in arriving.items()}
-
-
-def union(hints: Iterable[Any]) -> Any:
-    """Returns the union of ``hints``, in order, such as ``int | str`` for ``int`` and ``str``, or the one hint when
-    there is one. It's the type a value has when it may come from any of several edges."""
-    return functools.reduce(operator.or_, hints)
+    return {variable: union_of(hints) for variable, hints in arriving.items()}
 
 
 def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
@@ -184,20 +176,14 @@ def field_type(value_type: Type, name: str) -> Type | None:
     return Type(value_type.fields[name]) if name in value_type.fields else None
 
 
-def taken_apart(whole: Type) -> tuple[Literal["table", "list"], list[str]] | None:
-    """Returns what a value of ``whole`` gives when a node takes it apart into a ``Series`` of its rows or items.
+def taken_apart(whole: Type) -> Literal["table", "list"] | None:
+    """Returns ``"table"`` or ``"list"`` for a type a node can take apart into a ``Series`` of its rows or items.
 
-    A problem uses this to suggest such a node.
-
-    Returns:
-        ``"table"`` or ``"list"``, and the fields of each row or item it gives. There are none for a table whose
-        columns aren't known, or for a list whose items declare no fields. ``None`` for a type that's neither a table
-        nor a list.
+    A problem uses this to suggest such a node. ``None`` for a type that's neither a table nor a list.
     """
     if whole.row is not None:
-        return "table", list(whole.fields)
-    item = _list_item(whole)
-    return None if item is None else ("list", list(item.fields))
+        return "table"
+    return None if _list_item(whole) is None else "list"
 
 
 def type_in_message(value_type: Type, text: str) -> str:
@@ -245,7 +231,7 @@ def _mismatch(node_id: str, port: Port, edge: Edge) -> Problem:
     if got == expected:
         # two types that read alike differ below the top, like tables whose columns differ only in their choices
         expected = f"{expected} with other choices or limits"
-    parts = taken_apart(edge.type)
+    kind = taken_apart(edge.type)
     if port.whole.row is not None:
         has = (edge.type.row or edge.type).fields
         missing = [column for column in port.whole.fields if column not in has]
@@ -259,17 +245,15 @@ def _mismatch(node_id: str, port: Port, edge: Edge) -> Problem:
                 expected=expected,
                 column=missing[0],
                 column_type=column_type,
-                has=list(has),
             )
-    elif parts and not port.is_series and port.whole.refuses_as_a_list([]):
+    elif kind and not port.is_series and port.whole.refuses_as_a_list([]):
         return compile_problems.type_mismatch_whole_table_or_list(
             node_id,
             port.name,
             source=written,
             got=got,
             expected=expected,
-            kind=parts[0],
-            fields=parts[1],
+            kind=kind,
         )
     item = _list_item(port.whole) if edge.per_item else None
     if item is not None and item.fits(edge.type) is not None:

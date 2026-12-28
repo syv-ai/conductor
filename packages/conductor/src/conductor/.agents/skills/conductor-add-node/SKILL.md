@@ -1,5 +1,5 @@
 ---
-name: add-node
+name: conductor-add-node
 description: Writes a conductor node, a Python function under @node. Use when adding or changing a syv-conductor node, or choosing its widgets, types, outputs, branches, versions, retries, Context values or questions to a person; or on "add a node", "register a node", "expose X as a node".
 ---
 
@@ -7,7 +7,7 @@ description: Writes a conductor node, a Python function under @node. Use when ad
 
 A node is a plain Python function. Its type hints are its interface: each parameter is an input, and the return type is its output. So `def greet(name: str) -> str` under `@node("greet", title="Greet", description="Greets a person.")` is already a node. `Annotated[..., Param(...)]` adds what a person sees in an editor.
 
-To wire nodes into a graph and run it, use the **create-graph** skill. The installed library is the authority on every rule: `python -m conductor.about node` (or `versions`, `hooks`, `types`).
+To wire nodes into a graph and run it, use the **conductor-create-graph** skill. The installed library is the authority on every rule: `python -m conductor.about node` (or `versions`, `hooks`, `types`).
 
 ```python
 from typing import Annotated
@@ -64,19 +64,20 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | Several outputs | a dataclass with no `@host_type` as the return type. Put `Annotated[str, Param(title=...)]` on a field to say more. A dataclass declared with `@host_type` is one value, the output `result` |
 | To run once per item | return `Series[X]`. A node that takes one `X` from it runs once per item, and so does everything after it |
 | Every item in one call | a `Series[X]` input. It collects the items, in order |
-| A whole table in or out | `Table[Contact]` (a `TypedDict` names the columns, and the table has exactly those) or a bare `Table`. It's a `polars.DataFrame` and counts as one value. The node may return it as a list of rows. A `Table` input wired to records collects them |
+| A whole table in or out | `Table[Contact]` (a `TypedDict` names the columns, and the table has exactly those) or a bare `Table`. It's a `polars.DataFrame` and counts as one value. The node may return it as a list of rows. A cell has at most 20 lists and objects inside one another. A `Table` input wired to records collects them |
 | A branch | give each output the default `SKIPPED`, and return a value on at most one of them. Two independent ways to go are two nodes |
 | To take `None` | `email: str \| None`. Otherwise the node isn't called for that item, and its outputs are `None` there |
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
 | A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume(context=HostContext(...))` |
 | To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; `run.resume()` and a direct call drop it. Emit milestones, not tokens |
 | Retries, a timeout, a concurrency limit | `@node("x", title="X", description="...", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
+| One failed item mustn't end the run | `policy=Policy(on_failure="skip")`; the host reads `run.failed_calls`, since the run is `complete` though calls failed |
 | A second version | `replaces=node("x", title="X", description="...")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |
 | A type that follows what arrives | a type variable: `def keep[T](value: T) -> T`, `def split[T](value: Table[T] \| list[T]) -> Series[T]`, or a generic dataclass of outputs. `T` becomes the type on the edge when the graph is compiled |
 | Inputs or outputs named by a constant | `compute_added_inputs=` / `compute_outputs=`: plain functions whose parameters name the inputs they read, and that return `{name: type hint}`. Added inputs arrive in `**values`. A parameter annotated `type` gets the arriving type; `type_fields(t)` gives its fields. A class of your own that only a hook names isn't in `registry.types`: name it with `NodeRegistry(types=[...])` |
 | An email, a web address, a path, an IP address | pydantic's own types and the standard library's need no declaration: `EmailStr`, `HttpUrl`, `AwareDatetime`, `pathlib.Path`, `ipaddress.IPv4Address` |
 | A text or number class of your own | `@host_type("invoice-number", title="Invoice number")` above `class InvoiceNumber(str)` |
-| A model or dataclass of your own | `@host_type("address", title="Address")` above a frozen class: `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, or it is refused (`type_not_frozen`). A node never changes a value it is given; it makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
+| A model or dataclass of your own | `@host_type("address", title="Address")` above a frozen class: `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, or it is refused (`invalid_declaration_argument`, with `type_not_frozen` in `ctx.errors`). A node never changes a value it is given; it makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
 
 ### Asking a person
 
@@ -89,7 +90,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 - `@registry.node` takes the same arguments as `@node`, and adds the node to the registry.
 - Plain `@node` registers nothing. Add such nodes later with `registry.add(node_a, node_b)`.
-- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `danish = registry.with_titles(nodes={"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices, instead of declaring them again; the original is left as it was. `with_titles(categories={"logic": "Logik"})` titles the nodes' categories and `with_titles(types={"str": "Tekst"})` the types, which `describe().categories` and `describe().types` show.
+- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `danish = registry.with_titles(nodes={"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices, instead of declaring them again; the original is left as it was. `with_titles(categories={"logic": "Logik"})` titles the nodes' categories and `with_titles(types={"str": "Tekst"})` the types, which `describe().categories` and `describe().types` show. `PROBLEMS.with_sentences({"missing_input": "'{name}' mangler."})` does the same for the messages of problems, and `danish.words(problem)` writes one.
 - Two definitions under one id raise. `replace` and `remove` change one. `registry.filter(predicate)` gives a narrower registry.
 - `extra=` is your own JSON about a node: JSON values only, no tuple, date or `inf`. Conductor keeps it and never reads it. `registry[id].extra` is the newest version's; for a record's node or a waiting call, read `registry[id].versions[version].extra`. Every argument of `@node` is held to its signature's type where the node is declared (`invalid_declaration_argument`), so `tags=["text"]`, never `tags="text"`.
 
@@ -109,14 +110,13 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - `context=HostContext(...)` gives the examples the run's context, the same way `graph.run` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
-- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in `docs/writing-nodes.md`.
+- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md).
 
 ## Common mistakes
 
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
-| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in `docs/writing-nodes.md`) |
-| "flow" in a docstring or message | conductor's word is graph |
+| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md)) |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |

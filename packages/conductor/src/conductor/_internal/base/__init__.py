@@ -9,7 +9,10 @@ validator. Every package may use them, so this one imports nothing from conducto
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
+- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
+- ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
+  doesn't keep.
 - ``json.py``: how any value is written as JSON, compared by its JSON, and checked as if it came in as JSON, and
   the one walk over a value and everything inside it.
 - ``hashing.py``: short hashes, of bytes and of a value's JSON text.
@@ -19,6 +22,7 @@ validator. Every package may use them, so this one imports nothing from conducto
 
 from .core_schema import (
     HOSTS_OWN_CLASSES,
+    enum_members,
     looked_up,
     parts_of,
     schemas_in,
@@ -44,7 +48,9 @@ from .json import (
     validate_as_json,
     value_parts,
     without_root,
+    writable_text,
 )
+from .json_schema import JsonSchemaOfParts, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -63,12 +69,16 @@ from .place import (
     write_waiting_id,
 )
 from .pydantic_private import (
+    checks_only_a_limit,
     guessed_limit,
     limit_pydantic_compares,
+    pydantic_error_keys,
     validated_field_by_field,
+    with_described_classes,
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
+from .typing_private import annotated, forget_built_hints, union_of, with_arguments
 from .validator import Validator
 
 __all__ = [
@@ -83,15 +93,20 @@ __all__ = [
     "SKIPPED",
     "ConductorModel",
     "ItemIndexes",
+    "JsonSchemaOfParts",
     "Loc",
     "Name",
     "NodePath",
     "Source",
     "Validator",
     "WRITE_BY_NAME",
+    "annotated",
     "canonical_json",
+    "checks_only_a_limit",
+    "enum_members",
     "fields_of",
     "finite_json_text",
+    "forget_built_hints",
     "guessed_limit",
     "holds_a_set",
     "is_json_data",
@@ -107,16 +122,22 @@ __all__ = [
     "parse_waiting_id",
     "parts_of",
     "place_text",
+    "writable_text",
     "write_waiting_id",
     "plain_json",
     "schemas_in",
     "short_hash",
     "under_definitions",
+    "union_of",
     "validate_as_json",
     "validated_field_by_field",
     "value_parts",
     "without_root",
+    "with_arguments",
     "with_definitions",
     "with_schemas_in",
+    "pydantic_error_keys",
+    "with_described_classes",
+    "with_keys",
     "without_guessed_key",
 ]

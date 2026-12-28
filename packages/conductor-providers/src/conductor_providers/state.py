@@ -4,10 +4,11 @@ A row's ``state`` is ``RunState``: where the run is, how far it is, the replies 
 asked of it, with its reason. It grows with the graph's nodes, since the progress has one count per node, and not with
 the run's calls or their values. So queuing an answer or asking a cancel writes only it and the row's ``status``,
 though the read before the write fetches the whole row. A row's ``outcome`` is ``RunOutcome``: what waits for a
-person, and the outputs. It can be megabytes, so it is written only when what waits may have changed, and when the run
-stops. A checkpoint that finds no new question writes ``state``, with the new progress, and leaves ``outcome`` as it
-is. A store keeps both as text. It never reads ``state``, which is the worker's own and may change in any release; it
-may read ``outcome``, as a ``RunOutcome``, which is public.
+person, the failed calls the run went on without, and the outputs. It can be megabytes, so it is written only when what
+it lists may have changed, and when the run stops. A checkpoint that finds no new question or failure writes
+``state``, with the new progress, and leaves ``outcome`` as it is. A store keeps both as text. It never reads
+``state``, which is the worker's own and may change in any release; it may read ``outcome``, as a ``RunOutcome``, which
+is public.
 
 The two columns describe one run, the one in the row's ``run``. So whatever writes a new ``outcome`` writes the
 progress of the same run into ``state``, in the same ``update``.
@@ -40,62 +41,76 @@ from conductor.events import RunEnd
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import raised_outside_a_node
+from conductor_providers.log import log
+from conductor_providers.problems import raised_outside_a_node
 
 if TYPE_CHECKING:
     # the row's module reads this one's types, so the row is named here for the type checker alone
-    from conductor_providers.fastapi.store import StoredRun
+    from conductor_providers.store import StoredRun
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
 
 
+def reason_in(cancelled: Problem | None) -> str | None:
+    """The reason a cancelled run's cause keeps in ``ctx.reason``; ``None`` when it has none.
+
+    Args:
+        cancelled: The run's ``cause``, a ``run_cancelled``.
+    """
+    reason = None if cancelled is None else cancelled.ctx.get("reason")
+    return None if reason is None else str(reason)
+
+
 class RunOutcome(BaseModel):
-    """What waits in a run and what it gave, read without loading the run: a row's ``outcome``, as JSON.
+    """What waits in a run, what failed in it and what it gave, read without loading the run: a row's ``outcome``, as
+    JSON.
 
     A host's store may read it, as ``RunOutcome.model_validate_json(changes["outcome"])`` in its ``update``, such as
     to note when each question started waiting. An ``update`` that gives no ``outcome`` leaves it as it is, so read it
     only when ``changes`` has it.
 
     It is written when the run is stored, when the run stops, when it takes an answer, by the first checkpoint of each
-    resume call, and by a later checkpoint only when a call has asked since. So while the run is running, the row's
-    ``outcome`` is what waits in the run's last checkpoint, whichever write it came with. How far the run is changes
-    with every call, so it isn't here: ``RunView.of_row(row).progress`` gives it.
+    resume call, and by a later checkpoint only when a call has asked, or failed and been skipped, since. So while the
+    run is running, the row's ``outcome`` is what waits in the run's last checkpoint, whichever write it came with. How
+    far the run is changes with every call, so it isn't here: ``RunView.of_row(row).progress`` gives it.
 
     Attributes:
         waiting: What waits for a person.
         outputs: The graph's outputs by name once the row's status is ``complete``; ``None`` until then.
+        failed_calls: Why each call failed that the run went on without, as ``run.failed_calls`` lists them: those of
+            nodes whose ``Policy`` says ``on_failure="skip"``. A ``complete`` run may have some. A row whose outcome has
+            no such key reads as ``[]``.
     """
 
     waiting: list[Waiting]
     outputs: dict[str, object] | None
-
-    @classmethod
-    def of(cls, run: Run[Any], status: RunStatus) -> RunOutcome:
-        """The outcome of a run: what waits in it and, once its row says it is complete, its outputs.
-
-        A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
-        ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
-        resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
-        sees outputs beside another status.
-
-        Args:
-            run: The run.
-            status: The status of the row the outcome is written with.
-
-        Returns:
-            Its outcome, each output written by its type as the run writes it.
-
-        Raises:
-            InvalidCallError: An output can't be written as JSON (``run_unwritable``).
-        """
-        outputs = from_json(run.outputs_to_json()) if status == "complete" else None
-        return cls(waiting=run.waiting, outputs=outputs)
+    failed_calls: list[Problem] = Field(default_factory=list[Problem])
 
 
-#: The outcome of a run that ends with nothing waiting and isn't loaded: one a cancel ends at once, and one whose saved
-#: run can't be loaded. Neither is complete, so it has no outputs.
+def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
+    """Returns the outcome of a run: what waits in it and, once its row says it is complete, its outputs.
+
+    A row's status can differ from its run's: a run that completes or waits after a cancel was asked ends
+    ``cancelled``, as does a run no worker holds that a cancel ends at once, and one given its queue as its
+    resume call fails ends ``failed``. Its outputs show only once the row says ``complete``, so a reader never
+    sees outputs beside another status.
+
+    Args:
+        run: The run.
+        status: The status of the row the outcome is written with.
+
+    Returns:
+        Its outcome, each output written by its type as the run writes it.
+
+    Raises:
+        InvalidCallError: An output can't be written as JSON (``run_unwritable``).
+    """
+    outputs = from_json(run.outputs_to_json()) if status == "complete" else None
+    return RunOutcome(waiting=run.waiting, outputs=outputs, failed_calls=run.failed_calls)
+
+
+#: The outcome of a run that ends as its saved run can't be loaded. It isn't complete, so it has no outputs.
 _NOTHING_WAITING = RunOutcome(waiting=[], outputs=None)
 
 
@@ -114,6 +129,12 @@ class _WaitingId(BaseModel):
     """One entry of an outcome's ``waiting``, of which only the id is read."""
 
     id: str
+
+
+class _ListedFailures(BaseModel):
+    """An outcome's ``failed_calls``, read without the rest of the outcome."""
+
+    failed_calls: list[Problem] = Field(default_factory=list[Problem])
 
 
 class _ListedWaiting(BaseModel):
@@ -257,12 +278,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.declines_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons as ``run.with_decline`` keeps them. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, as ``Run.declines_as_json`` returns them.
+            declines: Reasons by waiting id, each as text, or ``None``.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),
@@ -283,18 +304,22 @@ class RunState(BaseModel):
         """This state with a cancel asked, for ``reason``.
 
         Args:
-            reason: Why the cancel is asked, as ``Run.reason_as_json`` returns it; ``None`` for none.
+            reason: Why the cancel is asked, as text; ``None`` for none.
         """
         return self.model_copy(
             update={"cancel_asked": True, "cancel_reason": self._first_reason(reason)}
         )
 
-    def cancelled_at_once(self, reason: str | None) -> Stopped:
+    def cancelled_at_once(self, reason: str | None, outcome: str) -> Stopped:
         """This state once a run that no worker holds, with nothing queued, is cancelled: ``cancelled`` at once,
         with conductor's ``run_cancelled``, which keeps ``reason`` in ``ctx.reason``.
 
-        That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
-        to take. There is no resume call to stop, and none is made.
+        That is a waiting run, one that ended early, a held one, which the host stored to start later, or a running
+        one free for any worker to take. There is no resume call to stop, and none is made.
+
+        Args:
+            reason: Why the run is cancelled; ``None`` for none.
+            outcome: The row's ``outcome``, as JSON. The run isn't loaded, so its failed calls are read from here.
 
         Returns:
             What the row takes: its ``run`` is left as it is, and nothing waits in its outcome.
@@ -310,7 +335,10 @@ class RunState(BaseModel):
                 "progress": _with_nothing_waiting(self.progress),
             }
         )
-        return Stopped(state, None, _NOTHING_WAITING, None)
+        failed_calls = _ListedFailures.model_validate_json(outcome).failed_calls
+        return Stopped(
+            state, None, RunOutcome(waiting=[], outputs=None, failed_calls=failed_calls), None
+        )
 
     def _first_reason(self, reason: str | None) -> str | None:
         """The reason a cancel for ``reason`` is kept with: the pending cancel's, when one is pending.
@@ -398,7 +426,7 @@ class RunState(BaseModel):
         """This state once the run has stopped, given what was queued meanwhile, in the order it came.
 
         ``python -m conductor.about answers-and-declines`` has the queue's rules. A reply whose check raises
-        something other than a refusal (a fault in a host's type) is logged and refused as ``raised_outside_a_node``.
+        something other than a refusal is logged and refused as ``raised_outside_a_node``.
         So a row that stops never holds a queue, and never a cancel asked.
 
         A run that takes a decline has ended for good: it is ``declined``, and a reply queued after the decline is
@@ -451,7 +479,7 @@ class RunState(BaseModel):
             outcome, progress = _NOTHING_WAITING, _with_nothing_waiting(self.progress)
         else:
             shown = given.with_cancel() if status == "cancelled" else given
-            outcome, progress = RunOutcome.of(shown, status), shown.progress
+            outcome, progress = outcome_of(shown, status), shown.progress
             saved = given.to_json() if taken else saved
         state = self.model_copy(
             update={
@@ -474,8 +502,8 @@ class Stopped(NamedTuple):
         state: The row's new state.
         run: The row's new ``run``, as JSON; ``None`` to keep the row's.
         outcome: The row's new outcome; ``None`` to keep the row's, as for a run handed back.
-        call_end: The ``run_end`` of the resume call that ended, which the write appends when the run goes on; a
-            run that stops gets its state's own. ``None`` for no call, a call that failed, and one the worker
+        call_end: The ``run_end`` of the resume call that ended, which the write appends when the run goes on, or
+            stops as the call ended; a run that stops otherwise gets its state's own. ``None`` for no call, a call that failed, and one the worker
             stopped.
     """
 
@@ -543,10 +571,11 @@ class RunView(RunOutcome):
             worker raised while resuming the run, what waits in the run's last checkpoint.
         outputs: The graph's outputs by name once the run is complete, each as its type writes it (a table as its
             columns); ``None`` until then.
+        failed_calls: Why each call failed that the run went on without, as of the same run as ``waiting``.
         refused: By waiting id, the problems of the last answer or decline sent to that question while the run
             was running, when the run refused it once it stopped.
-        admitted: ``False`` for a held run: one the host stored with ``start=False``, which no worker takes until
-            the host admits it. ``True`` for every other run (provisional).
+        admitted: ``False`` for a held run: one stored under the worker's ``hold_runs``, which no worker takes
+            until the host admits it. ``True`` for every other run.
     """
 
     progress: RunProgress | None
@@ -559,7 +588,7 @@ class RunView(RunOutcome):
 
     @classmethod
     def of_row(cls, stored: StoredRun) -> RunView:
-        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata (provisional).
+        """The run in the row ``stored`` as a reader sees it, from its state, its outcome and its metadata.
 
         It is plain, sync Python and does no I/O. ``Worker.read`` and every action of the worker answer with it, so a
         host that reads a row from its own table, such as in a sync route, gets the same view, with the run's
@@ -587,6 +616,7 @@ class RunView(RunOutcome):
             cause=state.cause,
             waiting=outcome.waiting,
             outputs=outcome.outputs,
+            failed_calls=outcome.failed_calls,
             progress=state.progress,
             refused=state.refused,
             admitted=not state.is_held(stored.lease_until),

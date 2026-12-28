@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import operator
 import typing
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
 from ipaddress import (
     IPv4Address,
@@ -54,6 +53,7 @@ from pydantic import (
 )
 from typing_extensions import ReadOnly
 
+from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 
 #: The qualifiers a ``TypedDict``'s field may be written in. They say whether a value may leave the field out, or
@@ -93,11 +93,6 @@ READ_AS: dict[Any, Any] = {
 def union_members(hint: Any) -> tuple[Any, ...]:
     """Returns the members of a union. Any other hint is returned as a union of one member."""
     return get_args(hint) if get_origin(hint) in (Union, UnionType) else (hint,)
-
-
-def union_of(options: Iterable[Any]) -> Any:
-    """Returns the union of ``options``. With a single option, it returns that option."""
-    return functools.reduce(operator.or_, options)
 
 
 def literal_classes(hint: Any) -> Any:
@@ -166,6 +161,25 @@ def revalidates_instances(cls: Any) -> bool:
     return _own_config(cls).get("revalidate_instances", "never") != "never"
 
 
+def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:
+    """Returns the refusal of a type with a part written as text that can't be read.
+
+    Python reads such a text as code, so it may raise anything: a ``NameError`` for a name that isn't defined, or a
+    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type.
+
+    Args:
+        type_name: The type, as the refusal names it.
+        error: What reading the text raised. Its own text may quote anything, so only its class is said.
+    """
+    if isinstance(error, NameError) and error.name:
+        reason = f"it names '{error.name}', which isn't defined there"
+    else:
+        reason = f"a part of it is written as text, and reading that raised {type(error).__name__}"
+    return NodeDeclarationError(
+        declaration_problems.type_not_supported(type=type_name, reason=reason)
+    )
+
+
 def field_hints(hint: Any) -> dict[str, Any]:
     """Returns the type hint of each field ``hint`` declares, by name. It is empty for a hint that declares none.
 
@@ -190,20 +204,21 @@ def field_hints(hint: Any) -> dict[str, Any]:
     are left out, and a dataclass's ``field(init=False)``, which every value has, is kept.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that names nothing Python can
-            find.
+        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
+            read, such as one that names nothing.
     """
     origin, arguments = get_origin(hint) or hint, get_args(hint)
     if not declares_fields(origin):
         return {}
+    # a field written as text is built here, in the order it is written
+    forget_built_hints()
     if issubclass(origin, BaseModel):
         # pydantic finds a field written as text when the model is first used, so it is asked to do that now, in
-        # the namespaces of the model's own module and of where it was defined, never this function's; it
-        # returns False when a name can't be found
-        if origin.model_rebuild(raise_errors=False, _parent_namespace_depth=0) is False:
-            raise NodeDeclarationError(
-                declaration_problems.type_not_supported(type=origin.__qualname__)
-            )
+        # the namespaces of the model's own module and of where it was defined, never this function's
+        try:
+            origin.model_rebuild(_parent_namespace_depth=0)
+        except (NameError, TypeError, AttributeError) as error:
+            raise unreadable_type(origin.__qualname__, error) from None
         # pydantic keeps a field's Annotated metadata apart from its type, and its discriminator apart from both,
         # so they are put back together
         fields = {}
@@ -213,15 +228,12 @@ def field_hints(hint: Any) -> dict[str, Any]:
                 metadata.append(Discriminator(field.discriminator))
             elif field.discriminator is not None:
                 metadata.append(field.discriminator)
-            read = Annotated[(field.annotation, *metadata)] if metadata else field.annotation
-            fields[name] = substituted(read, {})
+            fields[name] = substituted(annotated(field.annotation, *metadata), {})
         return fields
     try:
         written = typing.get_type_hints(origin, include_extras=True)
-    except NameError:
-        raise NodeDeclarationError(
-            declaration_problems.type_not_supported(type=origin.__qualname__)
-        ) from None
+    except Exception as error:  # noqa: BLE001  a text is read as code, which may raise anything
+        raise unreadable_type(origin.__qualname__, error) from None
     bound = dict(zip(getattr(origin, "__parameters__", ()), arguments, strict=False))
     # a TypedDict says which of its keys must be there, but not for a qualifier written as text, which only the
     # resolved hint shows
@@ -244,7 +256,7 @@ def field_hints(hint: Any) -> dict[str, Any]:
         left_out = NotRequired in qualifiers or (
             Required not in qualifiers and name not in required_keys
         )
-        fields[name] = NotRequired[field] if left_out else field
+        fields[name] = with_arguments(NotRequired[field], (field,)) if left_out else field
     return fields
 
 
@@ -264,7 +276,7 @@ def type_fields(hint: object) -> dict[str, object]:
 
     It is empty for any other type, such as ``str`` or ``dict[str, int]``. A ``compute_outputs`` hook calls it on a
     type arriving on an input: ``type_fields(Contact)`` is ``{"name": str, "email": str | None}``. Conductor reads a
-    type's fields the same way. It is provisional.
+    type's fields the same way.
 
     A model's field is what its ``model_fields`` holds, the type pydantic checks it as: a generic model has its
     type arguments filled in, in ``Box[int]`` and in a subclass such as ``class IntBox(Box[int])``, and a
@@ -279,8 +291,8 @@ def type_fields(hint: object) -> dict[str, object]:
     every value has it.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that names nothing Python can
-            find.
+        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
+            read, such as one that names nothing.
     """
     return {name: field for name, (field, _) in types_and_left_out(field_hints(hint)).items()}
 
@@ -295,6 +307,18 @@ def a_number(cls: type) -> bool:
     return issubclass(cls, (int, float)) and not issubclass(cls, bool)
 
 
+def alias_value(alias: TypeAliasType) -> Any:
+    """Returns the hint a named type alias was written as, with a name written as text left as it is.
+
+    Python builds it the first time it is asked for, so ``typing``'s caches are emptied first.
+    """
+    forget_built_hints()
+    try:
+        return alias.__value__
+    except Exception as error:  # noqa: BLE001  the alias's own code, first run here
+        raise unreadable_type(alias.__name__, error) from None
+
+
 @functools.cache
 def aliased(alias: Any) -> Any:
     """Returns what a named type alias stands for.
@@ -302,9 +326,13 @@ def aliased(alias: Any) -> Any:
     Names written as strings inside the alias are resolved in the module where the alias was written.
     """
     holder = type(
-        "_", (), {"__annotations__": {"value": alias.__value__}, "__module__": alias.__module__}
+        "_", (), {"__annotations__": {"value": alias_value(alias)}, "__module__": alias.__module__}
     )
-    return typing.get_type_hints(holder, include_extras=True)["value"]
+    forget_built_hints()
+    try:
+        return typing.get_type_hints(holder, include_extras=True)["value"]
+    except Exception as error:  # noqa: BLE001  a text is read as code, which may raise anything
+        raise unreadable_type(alias.__name__, error) from None
 
 
 def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
@@ -319,12 +347,38 @@ def substituted(hint: Any, bound: Mapping[TypeVar, Any]) -> Any:
         if hint.__bound__ is not None:
             return hint.__bound__
         return Any
-    if isinstance(hint, type):
+    # typing sets __parameters__ on every generic hint
+    if isinstance(hint, type) or not getattr(hint, "__parameters__", ()):
         return hint
-    variables = getattr(hint, "__parameters__", ())  # typing sets this on every generic hint
-    return (
-        hint[tuple(substituted(variable, bound) for variable in variables)] if variables else hint
-    )
+    return _with_each_part(hint, lambda part: substituted(part, bound))
+
+
+def union_of_types(members: Iterable[Any]) -> Any:
+    """Returns the union of ``members``, as ``union_of`` does, where one of them may be no type.
+
+    ``typing.Optional`` takes any value, such as a node, and Python joins only types.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported`` for such a member.
+    """
+    members = tuple(members)
+    try:
+        return union_of(members)
+    except TypeError:
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(
+                type=" | ".join(map(repr, members)), reason="a member of it is no type"
+            )
+        ) from None
+
+
+def _with_each_part(hint: Any, changed: Callable[[Any], Any]) -> Any:
+    """Returns ``hint`` with ``changed`` called on each member of a union, or on each argument of a generic."""
+    members = union_members(hint)
+    if len(members) > 1:
+        return union_of_types(changed(member) for member in members)
+    arguments = () if get_origin(hint) is Literal else getattr(hint, "__args__", ())
+    return with_arguments(hint, tuple(map(changed, arguments))) if arguments else hint
 
 
 def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]:
@@ -353,7 +407,7 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
     if (is_alias(hint) or is_typed_dict(hint)) and id(origin) not in walked:
         walked |= {id(origin)}
         if is_alias(hint):
-            parts.append(hint.__value__)
+            parts.append(alias_value(hint))
         else:
             parts += field_hints(hint).values()
     for part in parts:

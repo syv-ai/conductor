@@ -26,7 +26,7 @@ So nothing is declared twice.
 - gives a node written for any type (a type variable) the type that arrives on its edge;
 - calls the hooks that work out a node's inputs and outputs.
 
-Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run. `graph.describe()` says how often each node will run.
+Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run. `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
 `graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
@@ -34,7 +34,7 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 |---|---|
 | `complete` | Every call is done. |
 | `waiting` | A node is waiting for a person to answer. |
-| `failed` | A node raised. |
+| `failed` | A call failed, and its node's policy doesn't skip failed calls. |
 | `stopped` | A series had more items than the limit you set with `max_items=`. |
 | `cancelled` | You cancelled the run, so it ended for good. |
 | `timed_out` | The `timeout=` you gave ran out. |
@@ -42,9 +42,9 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 | `ready` | There's a call left to make, as before the first call or once the last question is answered. |
 | `running` | Only in a checkpoint taken while nodes were still being called, or in a run handed on to another process. |
 
-`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
+`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. Each event says when it happened, as `event.at`, and a `node_complete` how long the node's calls took, as `event.seconds`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
 
-A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run (provisional). How each status is worked out, and when it changes, is in `python -m conductor.about running`.
+A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds between two copies of the run handed to you to save. A copy comes once a call has finished since the last one and those seconds have passed. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
 ## One or many
 
@@ -54,7 +54,7 @@ A node's types say how many values it deals with. `text: str` is one value, and 
   split ──> clean (item 0, 1, 2 …) ──> summarise (item 0, 1, 2 …) ──> join (once)
 ```
 
-- `split` returns a `Series`, and `clean` takes one value. So `clean` is called once per item. That's a loop.
+- `split` returns a `Series`, and `clean` takes one value. So `clean` is called once per item, [one at a time](writing-nodes.md#several-calls-at-once) unless its `Policy` says otherwise. That's a loop.
 - `summarise` is wired to `clean`, so it's in the loop too. A call starts as soon as its arguments exist, so item 0 can go all the way through while item 9 is still being cleaned.
 - `join` takes a `Series`, so it collects the loop. It waits for every item, then it's called once with all of them as a list, in order. A `Table` input collects rows into a table the same way.
 - A value from outside the loop, returned by a node before `split`, is the same on every call inside it.
@@ -79,16 +79,182 @@ A node raises `Ask` when a person has to answer. That call waits, and so does ev
 
 `run.again(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
 
-A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`.
+Reuse reaches one run back. If you change a setting from A to B and then back to A, the last run calls the node again: once the node is done in the run with B, that run drops what it didn't use. To use a run further back, give that one as `previous=`.
 
-This works after you edit the graph too. `edited_graph.with_inputs(..., previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node.
+A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
+
+`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream` and `graph.run` take `up_to=` too.
+
+This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
 ## When something fails
 
-Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes and translates by `type`.
+Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes by `type`, and may [word it itself](#in-your-own-words).
 
 - Compiling puts its problems in `graph.problems`.
 - A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
+- A node with `Policy(on_failure="skip")` leaves a failed call out instead, and the run goes on. Read `run.failed_calls` after such a run: it can be `complete` though calls failed ([writing nodes](writing-nodes.md#when-one-item-may-fail)).
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed.
 
 Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.
+
+## In your own words
+
+The titles your nodes declare and the messages conductor writes are for whoever builds the graph, and conductor's are in English. A server whose users read several languages keeps a registry and a catalogue of problems for each. `registry.with_titles` and `PROBLEMS.with_sentences` return new ones and change nothing, so the languages don't touch each other:
+
+```python
+from typing import Annotated
+
+import conductor_nodes
+from conductor import PROBLEMS, Graph, InvalidCallError, NodeRegistry, Param, ProblemCatalogue, make_graph
+
+registry = NodeRegistry()
+
+
+@registry.node("discount", title="Discount", description="Takes some percent off a price.")
+def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, le=50)]) -> float:
+    return price * (100 - percent) / 100
+
+
+every_problem = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS)  # and SERVING_PROBLEMS, and your own
+DANISH = {"missing_input": "'{name}' mangler.", "invalid_input": "'{name}' er forkert: {reason}."}
+DANISH_NODES = {"division_by_zero": "Man kan ikke dele med 0."}  # refused without conductor_nodes.PROBLEMS above
+
+REGISTRIES = {
+    "en": registry,
+    "da": registry.with_titles(nodes={"discount": {"title": "Rabat", "inputs": {"percent": {"title": "Procent"}}}}),
+}
+WORDS = {
+    "en": every_problem,
+    "da": every_problem.with_sentences(DANISH | DANISH_NODES, errors={"less_than_equal": "det må højst være {le}"}),
+}
+
+record = make_graph(discount)
+
+
+def start(inputs: dict[str, object], language: str) -> list[str]:
+    graph = Graph.compile(record, REGISTRIES[language])
+    try:
+        graph.run(inputs)
+    except InvalidCallError as refused:
+        return [WORDS[language].words(problem) for problem in refused.problems]
+    return []
+
+
+print(REGISTRIES["da"].describe().nodes[0].title)  # Rabat
+print(start({"percent": 80}, "da"))  # ["'price' mangler.", "'percent' er forkert: det må højst være 50."]
+print(start({"price": 200.0, "percent": 80}, "en")[0])
+# The value given for 'percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
+```
+
+`with_titles` titles types and categories too, by id: `registry.with_titles(types={"str": "Tekst"}, categories={"logic": "Logik"})`. A node and its ports also take a `description`, and a port `choices`, a title per choice id. What you leave out keeps the node's words, and so do a `Deprecation`'s message and the ports a hook makes. The palette, a graph's description and a waiting call's questions show the titles. They never change a fingerprint, a result or a saved run. Add the nodes first: a key that names nothing in the registry is refused. The rest is in `python -m conductor.about types`.
+
+`words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A `{name}` or an `{input}` is the name in the graph, not its title: an editor that marks the field a problem's `loc` names can say "this field" instead. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
+
+The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
+
+Each code belongs to one of three groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph". What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
+
+A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
+
+```python
+LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input", "division_by_zero"}  # yours: a list of codes
+
+
+def test_every_problem_has_danish_words() -> None:
+    assert every_problem.codes - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
+```
+
+## Who may read what
+
+Say your nodes open documents, and not everyone may read each one. **The node that opens a document checks who asks.** However a document reaches it, each call checks, and the run's [context](writing-nodes.md#what-the-host-gives-the-run) says who the run is for:
+
+```python
+from dataclasses import dataclass
+
+from conductor import Context, NodeError, Policy, host_type
+
+
+@dataclass(frozen=True)
+class Reader:
+    may_read: frozenset[str]
+
+
+@host_type("document", title="Document")
+@dataclass(frozen=True)
+class Document:
+    id: str
+
+
+TEXTS = {"pay": "What everyone is paid"}  # stands in for your storage
+reading = NodeRegistry(context_type=Reader)
+
+
+@reading.node(
+    "open", title="Open", description="Opens a document.", policy=Policy(reuse_when_inputs_match=False)
+)
+def open_document(ctx: Context[Reader], document: Document) -> str:
+    if document.id not in ctx.may_read:
+        raise NodeError("You may not read this document.", code="may_not_read")
+    return TEXTS[document.id]
+
+
+opening = Graph.compile(make_graph(open_document, constants={"open.document": {"id": "pay"}}), reading)
+ida, bo = Reader(frozenset({"pay"})), Reader(frozenset())
+run = opening.run(context=ida)
+print(run.outputs)  # {'result': 'What everyone is paid'}
+refused = run.again(context=bo)
+print(refused.status, refused.cause)  # failed type='may_not_read' loc=('open',) msg='You may not read this document.'
+```
+
+Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened for Ida, since reuse doesn't look at the context. Give the same policy to every node whose own function calls `open_document`, or runs a graph with it.
+
+**The check is for the person the context names, when the call is made.** Whoever may see the run sees what it opened, and a finished call isn't checked again when someone else goes on with the run. In a [served run](serving-runs.md#who-sees-which-run), the context is made from the metadata of the one who started it. So whoever may answer its questions can choose what it opens, with that person's rights. Your `run_filter` decides who may see and answer it.
+
+**Keep a run's JSON to the host.** A run made from another person's keeps what the other nodes gave, such as a summary made from the document, though not the text of the node that is never reused. `run.results` doesn't show them, but `run.to_json()` has them.
+
+### Finding your values in a graph
+
+To tell a person already while they edit, look for the documents the graph sets. `graph.values_of(Document)` yields each one with its place:
+
+```python
+print(list(opening.values_of(Document)))  # [(('open', 'document'), Document(id='pay'))]
+```
+
+It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once.
+
+A constant on an input that takes any value, such as `Any`, stays the plain JSON the record holds, and a later node may read it as a `Document`. This walk reads every value that way:
+
+```python
+from collections.abc import Iterator, Mapping
+
+import polars as pl
+from pydantic import TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
+
+from conductor import JSON_CONFIG
+
+
+def documents_found(graph: Graph, inputs: Mapping[str, object] | None = None) -> Iterator[Document]:
+    """Documents the graph sets, or that `inputs` gives it. A run may open others too."""
+    for _, value in graph.values_of(object, inputs=inputs):
+        if isinstance(value, Document):
+            yield value
+        elif not isinstance(value, pl.DataFrame):
+            try:
+                written = TypeAdapter(object, config=JSON_CONFIG).dump_json(value)
+                found = TypeAdapter(Document).validate_json(written)
+            except (PydanticSerializationError, ValidationError):
+                continue  # it holds a table, or can't be read as a document
+            yield found
+```
+
+**It is an early answer, and never the check that guards.** It misses:
+
+- a document inside a table, or in a dict's keys, and a value of another class that holds a table;
+- one a node makes while the graph runs, such as by reading it from a text, and one a person answers with;
+- a default that a node's own function declares;
+- one on a node that didn't compile;
+- a value of another class that yours [`accepts`](writing-nodes.md#a-type-that-takes-another), if yours can't be read from the other's JSON, such as with other field names or `extra="forbid"`.
+
+It may also find a value that only looks like a document.

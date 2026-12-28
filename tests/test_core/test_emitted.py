@@ -7,11 +7,12 @@ values its nodes emitted.
 
 import asyncio
 import contextvars
+import logging
 import warnings
 from asyncio import Event as AsyncioEvent
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event as ThreadEvent
-from threading import Lock, Thread
+from threading import RLock, Thread
 from typing import Annotated, Any, Literal
 
 import polars as pl
@@ -32,6 +33,7 @@ from conductor.events import Event, EventOf, NodeEmitted
 from conductor.testing import emitted
 from pydantic import BaseModel, Field, PlainSerializer, TypeAdapter
 from pydantic_core import core_schema
+from pytest import LogCaptureFixture
 
 
 class PageRead(BaseModel):
@@ -289,7 +291,7 @@ class Money:
 
 @pytest.mark.parametrize(
     "event_type",
-    [Lock, Money, pl.DataFrame, "Undefined"],
+    [RLock, Money, pl.DataFrame, "Undefined"],
     ids=["lock", "no_json_form", "frame", "forward_ref"],
 )
 def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_registry_is_declared(
@@ -310,14 +312,23 @@ def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
     assert read("abc") == "abc"
 
 
-def test_a_registry_with_no_event_type_drops_what_a_node_emits_in_a_stream():
-    registry, lines, read = _reading(event_type=None)
-    events, ended = _streamed(
-        Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab"})
-    )
+@pytest.mark.parametrize("policy", [Policy(), Policy(concurrency=4)])
+def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs_it_once(
+    policy: Policy, caplog: LogCaptureFixture
+):
+    """Each stream logs one line, however many calls emit. ``run.resume()`` has no stream, so it logs none."""
+    caplog.set_level(logging.INFO, "conductor")
+    registry, lines, read = _reading(policy, event_type=None)
+    run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab cd ef"})
+    assert run.resume().status == "complete" and caplog.records == []
 
-    assert ended.status == "complete"
-    assert [event for event in events if isinstance(event, NodeEmitted)] == []
+    for streams in (1, 2):
+        events, ended = _streamed(run)
+
+        assert ended.status == "complete"
+        assert [event for event in events if isinstance(event, NodeEmitted)] == []
+        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * streams
+    assert "PageRead" in caplog.text and "event_type" in caplog.text
 
 
 def test_a_graph_a_node_runs_inside_its_call_keeps_its_nodes_values_out_of_the_outer_stream():
@@ -419,7 +430,7 @@ def test_an_emitted_value_reads_back_as_json_through_event_and_typed_through_eve
     typed = TypeAdapter(EventOf[ReadEvent]).validate_json(body)
 
     assert as_json == NodeEmitted(
-        loc=("read",), call=("read", 0), event={"type": "page_read", "page": 1}
+        at=sent.at, loc=("read",), call=("read", 0), event={"type": "page_read", "page": 1}
     )
     assert typed == sent and isinstance(typed, NodeEmitted) and typed.event == PageRead(page=1)
 

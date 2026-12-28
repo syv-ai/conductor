@@ -48,11 +48,15 @@ from conductor._internal.problem import (
     OWN_MESSAGE,
     NodeDeclarationError,
     cell_not_kept,
+    cell_type_not_kept,
     conductor_error,
     declaration_problems,
+    in_conductors_words,
     raised_again,
+    shape_error,
 )
 from conductor._internal.types import (
+    FRAMES_INSIDE,
     GIVEN,
     SIZED,
     TABLE_ROW,
@@ -60,6 +64,7 @@ from conductor._internal.types import (
     field_hints,
     is_typed_dict,
     json_by_its_class,
+    not_finite,
     type_fields,
 )
 
@@ -71,6 +76,7 @@ from .cells import (
     column_dtype,
     column_of,
     object_column,
+    refuse_nested_too_deep,
     rows_of,
 )
 from .write import CELLS, JSON_WORD, WORDS, WRITTEN_CELLS, WRITTEN_TABLE, word_of, written_table
@@ -90,14 +96,17 @@ def column_missing(column: str) -> PydanticCustomError:
 
 
 def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
-    """Makes a frame from its columns, whose cells polars already holds.
+    """Makes a frame from its columns, whose cells polars already holds, each under its own name.
+
+    The columns are selected, since ``pl.DataFrame`` given a list of them renames one named ``""`` to ``column_0``. An
+    index column of a CSV has no name, so its name is ``""``.
 
     Raises:
         PydanticCustomError: ``not_a_table`` if polars can't make a frame of the columns. That happens for a name
             used twice, or columns of different lengths.
     """
     try:
-        return pl.DataFrame(list(columns))
+        return pl.select(list(columns))
     except PolarsError:
         raise conductor_error(
             "not_a_table",
@@ -489,8 +498,11 @@ def as_saved(frame: pl.DataFrame, typed: frozenset[str] = frozenset()) -> pl.Dat
 
 
 def _table_form(value: Any) -> str | None:
-    """Says which of a table's three forms ``value`` is in: a frame, a list of rows, or conductor's JSON."""
+    """Says which of a table's three forms ``value`` is in: a frame, a list of rows, or conductor's JSON. The key that
+    stands for a frame inside a value read from its JSON is a frame (``FramesInside``)."""
     if isinstance(value, pl.DataFrame):
+        return "frame"
+    if (frames := FRAMES_INSIDE.get()) is not None and frames.is_key(value):
         return "frame"
     if isinstance(value, Mapping) and "columns" in value:
         return "written"  # a dict without it, such as one row, is no table
@@ -533,13 +545,15 @@ def check_table_row(row: Any) -> None:
     if is_typed_dict(row):
         for name, hint in type_fields(row).items():
             if (refusal := cell_type(hint).refusal) is not None:
-                cell, reason = refusal
+                cell, fault = refusal
+                error = shape_error(cell_type_not_kept(name, cell, fault))
                 raise NodeDeclarationError(
                     declaration_problems.table_cell_not_kept(
                         row=(get_origin(row) or row).__qualname__,
                         column=name,
                         cell=cell,
-                        reason=reason,
+                        reason=error["msg"],
+                        errors=[error],
                     )
                 )
         return
@@ -610,7 +624,7 @@ def _read(
                 continue
             dtype, kept = dtypes[column]
             said = fault["msg"].replace("{", "{{").replace("}", "}}")
-            named = conductor_error(
+            named = in_conductors_words(
                 fault["type"],
                 said
                 + " (the column is {column_type}, where a {kept_type} column is taken as it is)",
@@ -788,8 +802,8 @@ def _table_schemas(
 
     def refuse_not_kept() -> None:
         if not_kept:
-            name, (cell, reason) = next(iter(not_kept.items()))
-            raise cell_not_kept(name, cell, reason)
+            name, (cell, fault) = next(iter(not_kept.items()))
+            raise cell_not_kept(name, cell, fault)
 
     def from_rows(rows: list[dict[str, Any]]) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         refuse_not_kept()
@@ -866,22 +880,25 @@ def _table_schemas(
     def from_frame(
         frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        for name, dtype in frame.schema.items():
+            if not declared or name in columns:
+                refuse_nested_too_deep(name, dtype, cell_types.get(name, cell_type(Any)))
+        if not declared:
+            return frame, {}
         # a table with no rows still has every column, each of its declared type: a column of no rows has no value
         # to lose, so one missing, Null or of another type, such as a String column of an int, is made empty of it. One
         # whose type says no polars type keeps its own, but for Python objects, which a table never holds
         if not frame.height:
-            return pl.DataFrame(
-                [
-                    frame[name]
-                    if name in frame.columns
-                    and (
-                        _converts_exactly(frame.schema[name], kept_schema[name])
-                        if name in typed
-                        else frame.schema[name] != pl.Object
-                    )
-                    else pl.Series(name, [], dtype=kept_schema[name])
-                    for name in columns
-                ]
+            return _frame_of(
+                frame[name]
+                if name in frame.columns
+                and (
+                    _converts_exactly(frame.schema[name], kept_schema[name])
+                    if name in typed
+                    else frame.schema[name] != pl.Object
+                )
+                else pl.Series(name, [], dtype=kept_schema[name])
+                for name in columns
             ), {}
         refuse_not_kept()
         for name, column in columns.items():
@@ -943,6 +960,16 @@ def _table_schemas(
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
+    def from_frame_form(value: Any) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        frames = FRAMES_INSIDE.get()
+        if isinstance(value, pl.DataFrame) or frames is None:
+            return from_frame(value, given=True)
+        read = from_frame(frames.frame_at(value), given=True)
+        # a frame given alone is held to it by its reader, which sees no frame inside a value
+        if (refused := not_finite(read[0])) is not None:
+            raise refused
+        return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
+
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
         # of its choices; calling ``write`` itself would write only the bare type
@@ -981,12 +1008,6 @@ def _table_schemas(
         else core_schema.dict_schema(core_schema.str_schema())
     )
 
-    def as_frame(given: bool) -> CoreSchema:
-        return core_schema.no_info_after_validator_function(
-            functools.partial(from_frame, given=given) if declared else lambda frame: (frame, {}),
-            core_schema.is_instance_schema(pl.DataFrame),
-        )
-
     rows = core_schema.list_schema(one_row)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
@@ -995,9 +1016,11 @@ def _table_schemas(
         )
         any_form = core_schema.tagged_union_schema(
             {
-                "frame": as_frame(given=True),
+                "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
-                "written": core_schema.chain_schema([written, as_frame(given=False)]),
+                "written": core_schema.no_info_after_validator_function(
+                    functools.partial(from_frame, given=False), written
+                ),
             },
             discriminator=_table_form,
             custom_error_type="not_a_table",

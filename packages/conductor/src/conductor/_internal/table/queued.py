@@ -8,7 +8,7 @@ from typing import Any
 import polars as pl
 
 from conductor._internal.base import fields_of
-from conductor._internal.problem import cell_not_kept, no_json_form
+from conductor._internal.problem import CellFault, cell_not_kept, no_json_form
 
 from .cells import CellType, cell_type, cells_given, column_of, rows_of
 from .read import as_saved
@@ -48,7 +48,7 @@ def given_as_json(value: Any, columns: Mapping[str, CellType]) -> Any:
 def _written(name: str, word: str, kept_as: CellType, cells: list[Any]) -> dict[str, Any]:
     """Writes one column ``_columns_given`` yields, by the type polars picks where no type says what its cells are."""
     if word == JSON_WORD and kept_as.bare is Any:
-        frame = as_saved(pl.DataFrame([column_of(name, cells, kept_as)]))
+        frame = as_saved(column_of(name, cells, kept_as).to_frame())
         (column,) = written_table(frame)["columns"]
         return dict(column)
     return {"name": name, "type": word, "values": cells_given(name, cells, kept_as)}
@@ -61,7 +61,7 @@ def _columns_given(
     is ``json`` for rows, the type its cells are read by, and the cells. It is ``None`` for a value that is neither.
 
     Raises:
-        PydanticCustomError: ``table_cell_not_kept`` for a row's key that isn't text.
+        PydanticCustomError: ``cell_key_not_text`` for a row's key that isn't text.
     """
     unknown = cell_type(Any)
     if isinstance(value, Mapping):
@@ -82,9 +82,10 @@ def _columns_given(
     names = columns or dict.fromkeys(key for row in rows for key in row)
     for name in names:
         if not isinstance(name, str):
-            raise cell_not_kept(
-                type(name).__name__, "Any", "a row has a key that isn't text, which names no column"
+            fault = CellFault(
+                "cell_key_not_text", "a row has a key that isn't text, which names no column"
             )
+            raise cell_not_kept(type(name).__name__, "Any", fault)
     return [
         (name, JSON_WORD, columns.get(name, unknown), [row.get(name) for row in rows])
         for name in names

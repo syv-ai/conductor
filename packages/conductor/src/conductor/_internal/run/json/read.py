@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from conductor._internal.base import READ_BY_NAME, SKIPPED, NodePath, parse_node_path, place_text
+from conductor._internal.base import SKIPPED, NodePath, parse_node_path, place_text
 from conductor._internal.graph import CompiledFunctionNode, Graph
 from conductor._internal.problem import (
     InvalidCallError,
@@ -27,7 +27,7 @@ from conductor._internal.problem import (
     value_free_errors,
 )
 
-from ..outcome import Done, NoneInput, Outcome, Skipped
+from ..outcome import Done, Failed, NoneInput, Outcome, Skipped
 from ..outcomes import RunOutcomes
 from ..reuse import ReusableOutcomes
 from ..state import EndedEarly
@@ -71,8 +71,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
     """
     blueprint, codec = graph._blueprint, graph._codec
     try:
-        # a field is saved under its name, never an alias (the codec's _SavedValue), so it is read by its name
-        read = codec.model_validate_json(saved, **READ_BY_NAME)
+        read = codec.read(saved)
     except ValidationError as error:
         first = error.errors()[0]
         # a fault in "format" is reported before any fault of another key: a whole number there that isn't this
@@ -103,12 +102,12 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
                     )
                 ]
             ) from None
-        refused = value_free_errors(error)[0]
+        refused = value_free_errors(error.errors())[0]
         raise InvalidCallError(
             [
                 call_problems.saved_run_unreadable(
                     "saved_run",
-                    where=where_in(codec, first["loc"]),
+                    where=where_in(first["loc"]),
                     reason=refused["msg"],
                     errors=[refused],
                 )
@@ -241,4 +240,6 @@ def outcomes_from_saved(node: CompiledFunctionNode, saved: SavedOutcomes) -> lis
         )
     for call_number, input_name in saved.none_inputs.items():
         outcomes[call_number] = NoneInput(node.outputs_when_none_input, input_name)
+    for call_number, cause in saved.failed.items():
+        outcomes[call_number] = Failed(node.outputs_when_skipped, cause)
     return outcomes

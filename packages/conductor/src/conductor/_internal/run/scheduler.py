@@ -35,6 +35,10 @@ The scheduler has five jobs, described below. Its methods come in the same order
    like every call. After that, ``_release_collectors`` puts it back on ``ready`` when no call upstream of it in its
    loop is running.
 
+   With ``run.resume(up_to=...)`` or ``only_costs_nothing=True``, some nodes are never called (``not_called``). Their
+   calls are tried like any other, so they reuse what holds and are skipped after a branch not taken. They are left
+   untried where the function would be called, and inside a series over the item limit (job 4).
+
 2. **Threads, retries and timeouts.** Every call is made as an ``_Attempt``. An attempt waits in
    ``waiting_to_start`` until fewer than ``most_at_once`` calls of its node are running (``_count_of``).
 
@@ -46,27 +50,50 @@ The scheduler has five jobs, described below. Its methods come in the same order
    While an attempt waits, the scheduler goes on calling other nodes. When a counted call ends, in this run or in
    another, ``None`` is put on the ``returned`` queue of every run waiting for that node. Each of those runs then
    tries again, and asks ``stop`` before each call it starts. The first to ask is the one that starts. A run that
-   has just made a call on its own thread lets the runs it woke ask first, if they were parked (waiting in
-   ``_wait``). It doesn't wait for a run that is busy with something else.
+   has just made a call on its call thread lets the runs it woke ask first, if they were parked (waiting in
+   ``_wait`` with nothing on their call thread). It doesn't wait for a run that wasn't parked. A run it woke may
+   first make a ready call of another node on its call thread, and is waited for meanwhile.
 
-   An attempt runs on a pool thread when its node has ``concurrency`` above 1 or an ``attempt_timeout``, and comes
-   back through ``returned``. Any other attempt is made on the scheduler's own thread. A call counts as running
-   until its function returns, whatever thread it runs on. An attempt on a pool thread runs in a copy of the
-   scheduler thread's context variables, so every call sees the ones the host set.
+   An attempt runs on a pool thread when its node has ``concurrency`` above 1 or an ``attempt_timeout``. Every other
+   attempt is made on the *call thread*, one at a time. In ``run.resume()`` that is the scheduler's own thread, the
+   caller's. In ``run.stream()`` it is one helper thread, the same for the whole stream. So the scheduler can send
+   events and checkpoints while the call runs. It starts no other call for the call thread meanwhile, takes no call
+   off ``ready``, and doesn't ask ``stop`` for the call's sake. So the calls come in the same order in both, and a
+   run that is asked to stop ends the same way in both.
+
+   An attempt on a pool thread or on the helper thread comes back through ``returned``. A call counts as running until
+   its function returns, whatever thread it runs on.
+
+   Every call sees the context variables the host set. The calls on the call thread share one context, so one sees
+   what those before it set. An attempt on a pool thread runs in a copy of that context, as the last call to return
+   on the call thread left it (``variables``).
 
    When an attempt fails and the policy retries the error, the attempt is made again after ``retry_delay`` seconds,
-   doubled for each attempt before it. It doesn't count as running while it waits.
+   doubled for each attempt before it, or after the ``retry_after`` of an ``ExternalError``. It doesn't count as
+   running while it waits.
 
-   An attempt that is still on its thread after ``attempt_timeout`` seconds fails the run. Python can't stop a
-   thread, so the call keeps its place in the count until its function returns. With ``concurrency`` set, every run
-   in the process counts it against that limit. Without it, only this ``resume()`` counts it, at that place in the
-   graph.
+   An attempt that is still on its thread after ``attempt_timeout`` seconds is given up. The call is retried like any
+   other that failed, and fails once its retries are used up (``_time_out``). Python can't stop a thread, so the
+   function runs on. With ``concurrency`` set, it keeps its place in the count until it returns, so the retry may have
+   to wait for it. Without it, there is no limit to keep, and it is counted out at once.
 
-   Only node functions run on pool threads. Outcomes are always written on the scheduler's thread. Between any two
-   calls it makes, the scheduler takes in the attempts back from their threads and the timers that are due
-   (``_take_news``), so a slot on a thread is filled, a retry is made and a deadline is kept while it makes calls
-   of its own. An attempt it sees back only after its deadline, because it was busy with such a call, is timed
-   out by when its function returned.
+   When attempts past their ``attempt_timeout`` hold every place of a node, whichever runs made them, no call of it can
+   start, and nobody knows for how long. So once a call has waited ``attempt_timeout`` seconds for a place while that is
+   so, the run ends ``failed`` with ``timeout`` (``_end_if_waiting_too_long``). It does with ``on_failure="skip"`` too:
+   the calls that wait have not failed at their work, and a later ``resume()`` makes them.
+
+   What the given-up attempt still emits and returns counts until the next attempt begins. If its function returns
+   before that, the call has its outcome, and the retry is dropped. From then on it is ignored.
+
+   Only node functions run on other threads. Outcomes are always read and written on the scheduler's thread. Between
+   any two calls on the call thread, the scheduler takes in the attempts back from their threads and the timers that
+   are due (``_take_news``), so a slot on a thread is filled and a deadline is kept. In ``run.resume()`` it may see an
+   attempt back only after its deadline, because it was busy with a call of its own. That attempt is timed out by when
+   its function returned.
+
+   A call for the call thread that couldn't be made when it was ready, or that is due again, waits its turn there
+   (``_make_waiting_call``). One such call is made after each ready call made there, and one whenever no call is ready.
+   The nodes with such calls take turns.
 
 3. **Reusing in item order.** A run made with ``graph.with_inputs(previous=run)`` reuses an outcome of the earlier
    run in place of a call with the same arguments (``run/reuse.py``). For a node that may ask a person, each of its
@@ -78,34 +105,39 @@ The scheduler has five jobs, described below. Its methods come in the same order
    (``_put_every_call_on_ready``) once nothing is ready, nothing is running, and an outcome was recorded since it
    was left. If a call before it waits on a person's answer upstream, it waits for that answer too.
 
-4. **Stopping, the item limit and checkpoints.** The first call that fails ends the run as ``failed``. The
-   exception is a run the host has asked to stop by the time the failure comes back. A run handed back stays handed
-   back, and the call is made again when the run goes on. A cancelled run ends ``cancelled``, unless the call ran past
-   its ``attempt_timeout`` (``_fail`` says why).
+4. **Stopping, the item limit and checkpoints.** The first call that fails ends the run as ``failed``. There are two
+   exceptions. The first is a run the host has asked to stop by the time the failure comes back. A run handed back
+   stays handed back, and the call is made again when the run goes on. A cancelled run ends ``cancelled``. The second is
+   a node whose ``Policy`` says ``on_failure="skip"``. Its failed call gets an outcome of its own, ``Failed``, and the
+   run goes on without it (``_write_outcome``).
 
    ``stop`` reports a cancel, a hand back, or the run's ``timeout``. The first time it says to stop, the run ends
    with the state it gives, even if it says otherwise later. A series with more items than ``max_items`` ends the
-   run as ``stopped``.
+   run as ``stopped``, if a node that may be called returned it or runs per item of it. Any other such series is
+   kept, and no call for its items is tried, so the next ``resume()`` stops at it.
 
    In each case ``end`` is called, and no more calls start. The attempts already on threads are waited for, and
-   their outcomes are kept, so a later ``resume()`` never makes those calls again. With ``checkpoint_every``, the
-   host is handed a copy of the run at most that often, and with ``0`` after every outcome recorded. Until the
-   run stops, no copy is made while the last one waits for the host to take it. One that falls due meanwhile is
-   owed, and is made at the next outcome recorded or while the scheduler waits, once the host has taken the last.
+   their outcomes are kept, so a later ``resume()`` never makes those calls again.
+
+   With ``checkpoint_every``, the host is handed a copy of the run at most that often. An outcome recorded owes the
+   host a copy. The copy is made then, after an attempt that is made again, or as the scheduler waits for a call, once
+   that many seconds have passed since the last one (``_checkpoint_if_due``). Until the run stops, no copy is made
+   while the last one waits for the host to take it.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
-   an outcome is recorded, a call is retried or fails, or nothing is ready. ``NodeEvents`` makes the events from
-   that (``node_events.py``).
+   an attempt took some time, an outcome is recorded, a call is retried or fails, a call is waited for, or nothing is
+   ready. ``NodeEvents`` makes the events from that (``node_events.py``).
 
    When the registry names an ``event_type``, each attempt in a stream also gets a ``CallScope``, where the values
    its function hands to ``emit`` go (``emitted.py``). They go straight to the listener, from whatever thread the
-   function runs on. The scope closes when the function returns or raises. The scheduler closes it itself when the
-   attempt's ``attempt_timeout`` runs out, before the call's ``NodeFailed``, so a thread it gave up on adds nothing
-   after it.
+   function runs on. The scope closes when the function returns or raises. The scheduler closes that of an attempt it
+   gave up on when the next attempt begins, or before the call's ``NodeFailed`` when there is none, so the thread adds
+   nothing after it.
 
    With or without a listener, a node with calls this scheduler didn't make because an input got ``None`` is
    logged as one line at ``INFO`` once ``run`` is over, for all those calls (``_log_none_inputs``). A ``NoneInput`` written
-   by an earlier ``resume()`` isn't logged again.
+   by an earlier ``resume()`` isn't logged again. A node with calls that failed and were skipped is logged the same way,
+   as a ``WARNING`` (``_log_failed_calls``).
 """
 
 from __future__ import annotations
@@ -115,17 +147,19 @@ import functools
 import heapq
 import itertools
 import logging
+import math
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from queue import Empty, SimpleQueue
+from threading import Thread
 from typing import Any, Literal
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import ItemIndexes, place_text
-from conductor._internal.node import LONGEST_WAIT, RunningCalls
+from conductor._internal.base import ItemIndexes, NodePath, place_text
+from conductor._internal.node import LONGEST_WAIT, RunningCalls, shared_running_calls
 from conductor._internal.problem import (
     LOGGER,
     ExternalError,
@@ -134,15 +168,16 @@ from conductor._internal.problem import (
     Problem,
     author_code_problem,
     run_problems,
+    seconds_to_wait,
 )
 from conductor._internal.utils import comma_separated, plural
 
 from .blueprint import BlueprintFunctionNode, all_upstream, outcome_loc
 from .call import call, jsonable
-from .emitted import CallScope
+from .emitted import CallScope, DroppedEvents
 from .events import NodeEmitted
 from .node_events import NodeEvents
-from .outcome import Done, NoneInput, NotReady, Outcome, Skipped, Unanswered
+from .outcome import Done, Failed, NoneInput, NotReady, Outcome, Unanswered
 from .outcomes import RunOutcomes, length
 from .reuse import ReusableOutcomes, call_fingerprint
 from .state import EndedEarly, LastResume
@@ -172,7 +207,7 @@ def _each[T](items: list[T], action: Callable[[T], object]) -> None:
 
 @dataclass(
     slots=True, eq=False
-)  # compared and hashed by identity, since ``on_threads`` uses the attempt as a key
+)  # compared and hashed by identity, since ``counted`` uses the attempt as a key
 class _Attempt:
     """One attempt at one call: the first try, or a retry.
 
@@ -185,13 +220,20 @@ class _Attempt:
         fingerprint: The call's fingerprint (``call_fingerprint``), which its ``Done`` or ``Unanswered`` keeps.
         number: 0 for the first attempt at the call, 1 for its first retry, and so on.
         future: The pool's handle on the attempt, once it is handed to a thread. It lets an attempt still in the
-            pool's queue be cancelled. It is ``None`` before that, and for an attempt made on the scheduler's thread.
+            pool's queue be cancelled. It is ``None`` before that, and for an attempt made on the call thread.
         deadline: The timer for its ``attempt_timeout``, for an attempt on a thread whose node has one. ``None``
             otherwise. It is taken off the timers when the attempt comes back.
-        returned_at: The ``time.monotonic()`` at which its function returned or raised on its thread. The
-            scheduler may see the attempt back later than that, while it makes a call of its own.
+        waiting_since: The ``time.monotonic()`` at which it began to wait for a place among its node's running calls.
+        counted_to: The ``time.monotonic()`` up to which its time is counted (``_count_time``): when its function
+            began, and later when it was given up. ``None`` before it begins.
+        returned_at: The ``time.monotonic()`` at which its function returned or raised. The scheduler may see the
+            attempt back later than that, while it makes a call of its own.
         scope: Where the values its function emits go, from when the attempt starts. ``None`` before that, and
             when nobody listens for them.
+        after: For a retry that hasn't begun, the attempt before it, if that one was given up at its
+            ``attempt_timeout`` and may still give the call its outcome. ``None`` otherwise.
+        ignored: Whether what its function returns no longer counts. That is so once the next attempt has begun, or
+            when the function returned too late and the call has failed for it.
     """
 
     node: BlueprintFunctionNode
@@ -201,8 +243,12 @@ class _Attempt:
     number: int
     future: Future[None] | None = None
     deadline: _Timer | None = None
+    waiting_since: float = 0.0
+    counted_to: float | None = None
     returned_at: float | None = None
-    scope: CallScope | None = None
+    scope: CallScope | DroppedEvents | None = None
+    after: _Attempt | None = None
+    ignored: bool = False
 
 
 @dataclass(slots=True, order=True)
@@ -244,17 +290,19 @@ class _ItemOrder:
 
 @dataclass(slots=True)
 class _Checkpoints:
-    """Hands the host a copy of the run as outcomes are recorded, at most every ``every`` seconds.
+    """When the host is handed a copy of the run.
+
+    A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since that copy
+    or since the scheduler was made. One more is made as the run stops with calls on pool threads, however short a
+    time has passed.
 
     Attributes:
         save: Copies the run and hands the copy to the host. It is called with why the scheduler stopped, if it did.
             It returns whether it made a copy: while the host hasn't taken the last one, it makes none, unless the
             scheduler has stopped.
-        every: The fewest seconds between two checkpoints.
-        next_at: The ``time.monotonic()`` from which the next recorded outcome brings a checkpoint.
-        owed: Whether a checkpoint was due but not made, because the host hadn't taken the last one. The scheduler
-            tries it again each time it wakes while it waits, so an outcome recorded before a long call is saved
-            once the host takes the last checkpoint, not when that call is back.
+        every: The fewest seconds between two checkpoints, but for the one made as the run stops.
+        next_at: The ``time.monotonic()`` from which the next checkpoint may be made, but for that one.
+        owed: Whether an outcome was recorded since the last checkpoint.
     """
 
     save: Callable[[LastResume], bool]
@@ -276,7 +324,7 @@ class Scheduler:
         outcomes: RunOutcomes,
         reusable: ReusableOutcomes,
         max_items: int | None,
-        only_costs_nothing: bool,
+        not_called: frozenset[BlueprintFunctionNode],
         node_events: NodeEvents | None,
         stop: Callable[[], LastResume] | None,
         context: Any,
@@ -290,10 +338,12 @@ class Scheduler:
             reusable: The outcomes of the previous run that a call may reuse. Some can only be reused once, and the
                 scheduler takes those out as it reuses them.
             max_items: The item limit: the most items a series that a loop runs over may have. ``None`` for no limit.
-            only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``. A call of any
-                other node is left untried, as if it weren't ready (``run.resume(only_costs_nothing=True)``).
+            not_called: The nodes this ``resume()`` never calls, for its ``up_to`` and ``only_costs_nothing``. A call of
+                theirs may still reuse an outcome or be skipped, and is left untried otherwise. Empty when every node
+                may be called.
             node_events: Makes the events about each node, for the listener of ``run.stream()``. ``None`` for
-                ``run.resume()``, which has no listener.
+                ``run.resume()``, which has no listener. With a listener, the call thread is a helper thread. Without
+                one, it is the scheduler's own.
             stop: Asked before each call, and every so often while waiting for threads. It returns ``None`` to go
                 on. To stop, it returns an ``EndedEarly`` (cancelled, or timed out), or ``"running"`` when the host
                 takes the run back to go on with it somewhere else.
@@ -308,7 +358,7 @@ class Scheduler:
         #: How many pool threads the graph needs (``RunBlueprint.threads``).
         self.threads = outcomes.blueprint.threads
         self.outcomes, self.max_items = outcomes, max_items
-        self.only_costs_nothing = only_costs_nothing
+        self.not_called = not_called
         self.stop, self.context = stop, context
 
         # 1. Choosing the next call.
@@ -332,36 +382,52 @@ class Scheduler:
         self.running: dict[tuple[BlueprintFunctionNode, ItemIndexes], _Attempt] = {}
 
         # 2. Threads, retries and timeouts.
-        #: The thread pool the attempts run on. It is only made when the first attempt goes to a thread.
+        #: The thread pool the attempts run on. It is only made when an attempt goes to a thread. An attempt that is
+        #: given up keeps its thread, so the next one to start gets a new pool.
         self.pool: ThreadPoolExecutor | None = None
         #: Each node's attempts that wait to start until fewer than ``concurrency`` calls of the node run. First in,
-        #: first out.
-        self.waiting_to_start: defaultdict[BlueprintFunctionNode, deque[_Attempt]] = defaultdict(
-            deque
-        )
-        #: What the pool threads hand back. Usually it's an attempt with what ``call`` returned for it: the node's
+        #: first out. A node is here only while it has one, and goes to the back each time one starts.
+        self.waiting_to_start: dict[BlueprintFunctionNode, deque[_Attempt]] = {}
+        #: Whether the last call made on the call thread was a ready one, so a waiting one is next.
+        self.waiting_next = False
+        #: What the helper thread that is a stream's call thread is given: each attempt to make, and ``None`` when
+        #: there are no more. The queue and its thread are only made for the first such attempt.
+        self.for_call_thread: SimpleQueue[_Attempt | None] | None = None
+        #: Whether an attempt is on that helper thread. It is until the scheduler takes it off ``returned``.
+        self.call_thread_busy = False
+        #: The context variables an attempt on a pool thread gets a copy of: those of the run's thread, with what the
+        #: calls on the call thread set.
+        self.variables = contextvars.copy_context()
+        #: What the threads hand back. Usually it's an attempt with what ``call`` returned for it: the node's
         #: outputs, and what the function raised or the problem a validator refused the call with. It can also be
         #: an exception that ``call`` itself raised. Any thread puts ``None`` here when a call ends of a node whose
         #: attempts wait here.
         self.returned: SimpleQueue[
             tuple[_Attempt, Any, BaseException | Problem | None] | BaseException | None
         ] = SimpleQueue()
-        #: Whether this run's thread is waiting on ``returned`` right now. A node's ``RunningCalls`` lets a parked
-        #: run have the next turn.
+        #: Whether this run waits on ``returned`` right now, and could make a call on its call thread. A node's
+        #: ``RunningCalls`` lets a parked run have the next turn.
         self.parked = False
-        #: The attempts handed to the pool that still count among their node's running calls, each with the
-        #: ``RunningCalls`` that counts it. Three places can take an attempt out: ``_on_thread``, ``_cancel_queued``,
-        #: and an exception in ``_start_waiting_calls``. Whichever comes first counts it out (``_count_out``), so it
-        #: is counted out only once.
-        self.on_threads: dict[_Attempt, RunningCalls] = {}
+        #: The attempts that count among their node's running calls, each with the ``RunningCalls`` that counts it.
+        #: Three places can take an attempt out: ``_make_call``, ``_cancel_queued``, and an exception in
+        #: ``_start_waiting_calls``. Whichever comes first counts it out (``_count_out``), so it is counted out only
+        #: once.
+        self.counted: dict[_Attempt, RunningCalls] = {}
         #: The running calls of each node that sets no ``concurrency``. This run counts them on its own, and lets
         #: one run at a time.
         self.counted_in_this_run: defaultdict[BlueprintFunctionNode, RunningCalls] = defaultdict(
             RunningCalls
         )
-        #: The retries to make, and the deadlines of the attempts on threads. A heap, so the one due first comes
-        #: off first.
-        self.timers: list[_Timer] = []
+        #: The deadlines of the attempts on threads. A heap, so the one due first comes off first. There is one per
+        #: running attempt at most, so taking one out is quick, however many retries wait.
+        self.deadlines: list[_Timer] = []
+        #: The retries to make, a heap too.
+        self.retries: list[_Timer] = []
+        #: The ``time.monotonic()`` before which no call can have waited too long for a place, and ``inf`` when none
+        #: waits. ``_end_if_waiting_too_long`` looks then, and moves it on.
+        self.wait_ends_at = math.inf
+        #: The classes of ``ExternalError`` whose ``retry_after`` this run has logged as wrong, each once.
+        self.wrong_retry_after: set[type[BaseException]] = set()
         #: Gives each timer its ``order``.
         self.timer_order = itertools.count()
 
@@ -374,8 +440,20 @@ class Scheduler:
         self.out_of_turn = False
         #: Whether an outcome was recorded since ``_put_every_call_on_ready`` last ran.
         self.recorded_since_last_pass = False
+        #: The calls of the nodes in ``not_called`` that found nothing to reuse. They have been tried, so the calls
+        #: after them in item order are in turn.
+        self.left_uncalled: set[tuple[BlueprintFunctionNode, ItemIndexes]] = set()
 
         # 4. Stopping, the item limit and checkpoints.
+        #: The series that end the run when they are over the item limit, each as a node's path and its output: those a
+        #: loop runs over that a node this ``resume()`` may call returned, or runs per item of.
+        self.limited_series: set[tuple[NodePath, str]] = set()
+        for node in self.nodes:
+            if node not in not_called:
+                self.limited_series.update(
+                    (node.node_path, output) for output in node.looped_outputs
+                )
+                self.limited_series.update(node.loops)
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         self.checkpoints = (
             _Checkpoints(checkpoint, checkpoint_every, time.monotonic() + checkpoint_every)
@@ -387,7 +465,7 @@ class Scheduler:
         #: Makes the events about each node. ``None`` when nobody listens.
         self.node_events = node_events
         #: Checks what a node emits, when the registry names an ``event_type`` and a stream listens. ``None``
-        #: otherwise, and then no attempt gets a ``CallScope``.
+        #: otherwise, and then no attempt gets a ``CallScope``. In a stream each gets ``dropped_events`` instead.
         self.event_validator = (
             outcomes.blueprint.event_validator if node_events is not None else None
         )
@@ -397,9 +475,12 @@ class Scheduler:
         if self.event_validator is not None:
             # a type known only at run time, which a type checker can't read as a type argument
             self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
+        self.dropped_events = DroppedEvents()
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
         #: call that wasn't made. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
+        #: How many ``Failed`` outcomes this scheduler wrote for each node. ``_log_failed_calls`` logs them.
+        self.failed_calls: Counter[BlueprintFunctionNode] = Counter()
 
     def run(self) -> LastResume:
         """Calls every node that is ready, until nothing more can be called or ``end`` is called.
@@ -418,40 +499,47 @@ class Scheduler:
                 # Between two calls, so a call back from its thread or a timer that fell due is seen at once. It can
                 # end the run, so stop is asked after it.
                 self._take_news()
+                if self.call_thread_busy and self.going:
+                    self._wait_for_call_thread()
+                    continue
                 if self._stop_if_asked():
                     break
-                if self.ready:
+                # One step per turn, so stop is asked before each.
+                if self.waiting_next:
+                    self.waiting_next = False
+                    self._make_waiting_call()
+                elif self.ready:
                     position, item_indexes = heapq.heappop(self.ready)
                     self._start_if_ready(self.nodes[position], item_indexes)
+                elif self._make_waiting_call():
+                    pass
                 elif self.changed:
                     self.changed = False
                     if not self._when_nothing_is_ready():
                         break
                 else:
+                    self._checkpoint_if_due()
                     self._wait()
-                    # only while the run goes on: once it stops, the checkpoint below is the one made
-                    if (
-                        self.going
-                        and (checkpoints := self.checkpoints) is not None
-                        and checkpoints.owed
-                    ):
-                        self._checkpoint(checkpoints)
-            # Checkpoint now, since the process may die before the attempts on threads are back.
+            # Checkpoint now, since the process may die before the running attempts are back.
             if self.checkpoints is not None and self.running:
                 self._checkpoint(self.checkpoints)
             while self.running:  # a call that was made is never made again, so wait for its outcome
+                self._checkpoint_if_due()
                 self._wait()
         finally:
             # Attempts are only left here when run ends by an exception. Each step runs even if another one raises.
             # A node's RunningCalls should only keep this run while an attempt of the node waits to start here.
             _each(list(self.running.values()), self._cancel_queued)
             _each(list(self.running.values()), self._close_scope)
-            _each(self._nodes_waiting(), lambda node: self._count_of(node).stop_waiting(self))
+            _each(list(self.waiting_to_start), lambda node: self._count_of(node).stop_waiting(self))
+            if self.for_call_thread is not None:
+                self.for_call_thread.put(None)
             if self.pool is not None:
                 self.pool.shutdown(wait=False, cancel_futures=True)
         if self.node_events is not None:
             self.node_events.scheduler_ended()
         self._log_none_inputs()
+        self._log_failed_calls()
         return self.stopped
 
     def end(self, stopped: EndedEarly | Literal["running"]) -> None:
@@ -468,11 +556,13 @@ class Scheduler:
             # This comes first. If it raises, the attempts are still waiting, so run's finally tells the node again.
             self._count_of(node).stop_waiting(self)
             for attempt in waiting:
+                self._close_scope(attempt)
                 self.running.pop((node, attempt.item_indexes), None)
             waiting.clear()
-        for timer in self.timers:
-            if timer.kind == "retry":
-                self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
+        self.waiting_to_start.clear()
+        for timer in self.retries:
+            self._close_scope(timer.attempt)
+            self.running.pop((timer.attempt.node, timer.attempt.item_indexes), None)
 
     def _end_early(self, ending: EndedEarly) -> None:
         """Ends the run as ``ending``, for what a call did, unless the host asked the run to stop by then. Then it stops
@@ -481,10 +571,15 @@ class Scheduler:
         So a run whose cancel is set never ends in a way a ``resume()`` goes on from. The run's own ``timeout`` doesn't
         count as asked: no node is told that it passed, so what a call did then stands.
         """
+        self.end(self._host_asked() or ending)
+
+    def _host_asked(self) -> EndedEarly | Literal["running"] | None:
+        """Returns how the host has asked the run to stop: ``cancelled``, or ``"running"`` for a hand back.
+
+        ``None`` when it hasn't, also once the run's own ``timeout`` has passed.
+        """
         asked = self.stop() if self.stop is not None else None
-        if asked is None or (asked != "running" and not asked.for_good):
-            asked = ending
-        self.end(asked)
+        return asked if asked == "running" or (asked is not None and asked.for_good) else None
 
     @property
     def going(self) -> bool:
@@ -515,29 +610,33 @@ class Scheduler:
         One of four things happens:
 
         - Nothing, if the call already has an outcome, is running, isn't ready, or is out of turn for an answer it
-          could reuse. With ``only_costs_nothing``, nothing either for a node whose ``Policy`` doesn't say
-          ``costs_nothing``.
+          could reuse.
         - If the call is skipped or has a ``None`` input, ``arguments_for`` returns that outcome, and it is recorded.
         - If an earlier run has an outcome for these arguments, that outcome is recorded, and the node isn't called.
           The call's fingerprint is taken here, once, to find that outcome, and the outcome the call gets keeps it.
         - Otherwise an ``_Attempt`` is made, and the outcome is recorded once the node has returned.
 
+        A node this ``resume()`` never calls (``not_called``) goes the same way up to the last step, where the call is
+        left untried instead. It is left untried in two more cases. A call that would fail before it is made would end
+        the run. And a call for an item of a series over the item limit could make the run complete, by a reuse or a
+        skip, where a plain ``resume()`` stops at the limit.
+
         Args:
             node: The node to call.
             item_indexes: Which call of the node.
         """
-        if (
-            item_indexes in self.outcomes.of(node.node_path)
-            or (node, item_indexes) in self.running
-            or (self.only_costs_nothing and not node.policy.costs_nothing)
-        ):
+        if item_indexes in self.outcomes.of(node.node_path) or (node, item_indexes) in self.running:
+            return
+        may_call = node not in self.not_called
+        if not may_call and self._in_series_over_item_limit(node, item_indexes):
             return
         try:
             arguments = self.outcomes.arguments_for(node, item_indexes)
         # An edge reads a field that the value it reads from doesn't have.
         except InvalidCallError as missing:
-            (problem,) = missing.problems
-            self._write_outcome(node, item_indexes, self._failure(node, item_indexes, problem))
+            if may_call:
+                (problem,) = missing.problems
+                self._write_outcome(node, item_indexes, self._failure(node, item_indexes, problem))
             return
         if arguments is NotReady.NOT_READY:
             return
@@ -545,6 +644,9 @@ class Scheduler:
             if isinstance(arguments, NoneInput):
                 self.none_inputs[node].append(arguments.input)
             self._write_outcome(node, item_indexes, arguments)
+            return
+        # An estimate of a new run hashes no argument: the fingerprint is only for reusing here, and nothing can be.
+        if not may_call and not self.reusable.any_for(node):
             return
         fingerprint = call_fingerprint(node, item_indexes, arguments, self.outcomes)
         if (
@@ -558,6 +660,8 @@ class Scheduler:
             if self.node_events is not None:
                 self.node_events.outcome_reused(node)
             self._write_outcome(node, item_indexes, previous)
+        elif not may_call:
+            self.left_uncalled.add((node, item_indexes))
         else:
             self._make_attempt(_Attempt(node, item_indexes, arguments, fingerprint, 0))
 
@@ -571,8 +675,12 @@ class Scheduler:
 
         What follows comes in this order: a checkpoint if one is due, the listener, the item limit check, and the
         downstream calls. The listener hears of every outcome written, so a reused one over the item limit still
-        starts its node. A ``Problem`` instead of an outcome means the call failed. Then nothing is written, and
-        the run ends as ``failed``.
+        starts its node.
+
+        A ``Problem`` instead of an outcome means the call failed. Then nothing is written, and the run ends as
+        ``failed``. If the node's ``Policy`` says ``on_failure="skip"``, a ``Failed`` is written instead and the run goes
+        on. But a failure once the run is ending, or once the host asked it to stop, is never written: the function may
+        have raised because it was told to stop, so a later ``resume()`` makes the call again.
 
         Args:
             node: The node of the call.
@@ -581,24 +689,26 @@ class Scheduler:
         """
         # Only for speed: isinstance on a pydantic model costs four times as much, and no class derives from Problem.
         if type(outcome) is Problem:
-            self._fail(node, outcome)
-            return
+            if node.policy.on_failure == "fail" or not self.going or self._host_asked():
+                self._fail(node, outcome)
+                return
+            self.failed_calls[node] += 1
+            cause = outcome.model_copy(update={"loc": ()})
+            outcome = Failed(node.compiled_node.outputs_when_skipped, cause)
         self.outcomes.record(node, item_indexes, outcome)
         self.recorded_since_last_pass = self.changed = True
-        if (
-            checkpoints := self.checkpoints
-        ) is not None and time.monotonic() >= checkpoints.next_at:
-            self._checkpoint(checkpoints)
+        if self.checkpoints is not None:
+            self.checkpoints.owed = True
+            self._checkpoint_if_due()
         if self.node_events is not None:
             self.node_events.outcome_recorded(node, item_indexes, outcome)
-        if self.max_items is not None and node.looped_outputs and outcome.has_outputs:
-            if self._stop_if_over_item_limit(node, item_indexes, outcome, self.max_items):
-                return
+        if self._stop_if_over_item_limit(node, item_indexes, outcome):
+            return
         if self.going and outcome.has_outputs:  # a call that reads a waiting outcome isn't ready
             self._make_downstream_ready(node, item_indexes)
 
     def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
-        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``.
+        """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``, and gets no outcome.
 
         The first failure ends the run as ``failed``, unless the host asked it to stop by then (``_end_early``). How a
         run ended stands, so a failure after it changes nothing.
@@ -638,7 +748,9 @@ class Scheduler:
                     heapq.heappush(self.ready, (downstream.position, downstream_indexes))
 
     def _when_nothing_is_ready(self) -> bool:
-        """Called when ``ready`` is empty. Finds more to try, and says whether ``run`` goes on.
+        """Called when ``ready`` is empty and no waiting call can be made. Finds more to try.
+
+        It says whether ``run`` goes on.
 
         It goes through these steps in order:
 
@@ -691,51 +803,88 @@ class Scheduler:
     # -- 2. Threads, retries and timeouts -------------------------------------------------------------------------
 
     def _make_attempt(self, attempt: _Attempt) -> None:
-        """Makes one attempt at a call.
+        """Makes the first attempt at a call that is ready.
 
-        The attempt joins the node's attempts that wait to start. It starts at once if fewer than ``most_at_once``
-        calls of the node are running.
+        The attempt joins the node's attempts that wait to start. The first of them starts at once if fewer than
+        ``most_at_once`` calls of the node are running.
         """
-        self.running[(attempt.node, attempt.item_indexes)] = attempt
-        self.waiting_to_start[attempt.node].append(attempt)
-        self._start_waiting_calls(attempt.node)
+        self._add_to_waiting(attempt)
+        self.waiting_next = self._start_waiting_calls(attempt.node)
 
-    def _start_waiting_calls(self, node: BlueprintFunctionNode) -> None:
+    def _add_to_waiting(self, attempt: _Attempt) -> None:
+        """Adds ``attempt`` to its node's attempts that wait to start, unless ``end`` was called.
+
+        Every attempt joins here. ``end`` drops the attempts that wait, so nothing would start one that joined after
+        it, and ``run`` would wait for it forever.
+        """
+        if self.going:
+            attempt.waiting_since = time.monotonic()
+            if attempt.node.policy.attempt_timeout is not None:
+                self.wait_ends_at = min(
+                    self.wait_ends_at, attempt.waiting_since + attempt.node.policy.attempt_timeout
+                )
+            self.running[(attempt.node, attempt.item_indexes)] = attempt
+            self.waiting_to_start.setdefault(attempt.node, deque()).append(attempt)
+
+    def _make_waiting_call(self) -> bool:
+        """Makes one of the calls that wait for the call thread, if one can start now.
+
+        Returns:
+            Whether a call was made.
+        """
+        return any(
+            self._start_waiting_calls(node)
+            for node in list(self.waiting_to_start)
+            if not node.threaded
+        )
+
+    def _start_waiting_calls(self, node: BlueprintFunctionNode) -> bool:
         """Starts the attempts of ``node`` that are waiting to start, while fewer than ``most_at_once`` calls of the
         node are running. First in, first out.
 
         ``stop`` is asked before each attempt, just as before each call, and the run ends if it says to stop.
 
         An attempt of a node that is called on threads goes to a pool thread. If the node has an
-        ``attempt_timeout``, the attempt gets its deadline timer here. Any other attempt is made right here, on the
-        scheduler's thread, and its outcome is recorded unless it is retried. Only one is made per call of this
-        method: if more wait, the run wakes itself, so the run loop takes in what came back and fell due before it
-        makes the next. If other runs are waiting for the
-        node, the ones that were parked (waiting for news) get to ask before this run asks again. While no attempt
-        can start, the node's ``RunningCalls`` keeps hold of this run, so it can ``wake`` it.
+        ``attempt_timeout``, the attempt gets its deadline timer here. Any other attempt goes to the call thread: in a
+        stream it is handed to the helper thread, and otherwise it is made right here. Only one is made per call of
+        this method, so the run loop takes in what came back and fell due before the next. If other runs are waiting
+        for the node, the ones that were parked (waiting for news) get to ask before this run asks again. While no
+        attempt can start, the node's ``RunningCalls`` keeps hold of this run, so it can ``wake`` it.
 
-        Each attempt that ``try_start`` counted in is counted out exactly once, however it ends:
+        Each attempt that ``try_start`` counted in is counted out exactly once (``counted``), however it ends:
 
-        - here, when the function returns or raises;
-        - on its pool thread, by ``_on_thread``;
-        - or by whoever cancels it (``_cancel_queued``), if it is still queued for a thread when its deadline passes
-          or ``run`` ends.
+        - by ``_make_call``, on whatever thread, when the function returns or raises;
+        - by whoever cancels it (``_cancel_queued``), if it is still queued for a thread when its deadline passes
+          or ``run`` ends;
+        - or here, if it can't be handed over.
+
+        Returns:
+            Whether an attempt went to the call thread.
         """
         waiting, policy, running_calls = (
-            self.waiting_to_start[node],
+            self.waiting_to_start.get(node),
             node.policy,
             self._count_of(node),
         )
-        while (
-            waiting
-            and not self._stop_if_asked()
-            and running_calls.try_start(policy.most_at_once, self)
-        ):
-            counted_here: RunningCalls | None = (
-                running_calls  # who counts the attempt out if this raises: here, or ``on_threads``
-            )
-            try:  # nothing is called between try_start and here, so nothing can raise before this try
-                attempt = waiting.popleft()
+        while waiting and not self._stop_if_asked():
+            attempt = waiting[0]
+            # The attempt given up before it has returned after all. ``_call_returned`` takes it, and comes back here.
+            if attempt.after is not None and attempt.after.returned_at is not None:
+                break
+            if not running_calls.try_start(attempt, node.most_at_once, self):
+                break
+            # nothing is called between try_start and the try, so nothing can raise before it
+            self.counted[attempt] = running_calls
+            try:
+                waiting.popleft()
+                # to the back, or gone if no attempt is left
+                del self.waiting_to_start[node]
+                if waiting:
+                    self.waiting_to_start[node] = waiting
+                if attempt.after is not None:
+                    attempt.after.ignored = True
+                    self._close_scope(attempt.after)
+                    attempt.after = None
                 if self.node_events is not None:
                     self.node_events.call_starts(node)
                     if self.event_validator is not None and self.emitted_as is not None:
@@ -748,37 +897,91 @@ class Scheduler:
                                 outcome_loc(node, attempt.item_indexes),
                             ),
                         )
-                if policy.threaded:
-                    if self.pool is None:
-                        self.pool = ThreadPoolExecutor(self.threads, "conductor")
-                    self.on_threads[attempt] = running_calls
-                    counted_here = None
-                    # a copy for each attempt: a node's call sees the context variables of the run's thread
-                    attempt.future = self.pool.submit(
-                        contextvars.copy_context().run, self._on_thread, attempt
-                    )
-                else:
-                    outputs, error = call(node, attempt.arguments, self.context, attempt.scope)
+                    else:
+                        attempt.scope = self.dropped_events
+                if not node.threaded:
+                    if self.node_events is not None:
+                        self._hand_to_call_thread(attempt)
+                    else:
+                        self._call_returned(self._make_call(attempt))
+                    return True
+                if self.pool is None:
+                    self.pool = ThreadPoolExecutor(self.threads, "conductor")
+                # a copy for each attempt, since two threads can't run in one context at once
+                attempt.future = self.pool.submit(
+                    self.variables.copy().run, self._on_thread, attempt
+                )
             except BaseException:
-                if counted_here is not None:
-                    counted_here.finish()
-                else:
-                    self._count_out(attempt)
+                self._count_out(attempt)
                 raise
-            if policy.threaded:
-                if policy.attempt_timeout is not None:
-                    attempt.deadline = self._set_timer(policy.attempt_timeout, "deadline", attempt)
-                continue
-            running_calls.finish(give_parked_runs_a_turn=True)
-            self._attempt_over(attempt, outputs, error)
-            # An exception kept in a local of this frame makes a reference cycle through its traceback. That keeps
-            # the call's frames and their values alive until the garbage collector runs.
-            del error
-            if waiting:
-                # One call on this thread at a time: the run loop takes in what came meanwhile, then this wake
-                # brings it back for the next.
-                self.wake()
+            if policy.attempt_timeout is not None:
+                attempt.deadline = self._set_timer(policy.attempt_timeout, "deadline", attempt)
+        return False
+
+    def _end_if_waiting_too_long(self) -> None:
+        """Ends the run as ``failed`` if a call has waited too long for a place (``_waits_until``).
+
+        It does whatever the node's ``Policy`` says. The call never began, so it didn't fail at its work, and it isn't
+        skipped. Nor is it, or any other that waits, lost: none has an outcome, so a later ``resume()`` makes them.
+
+        The nodes with waiting calls may be many, so they are only looked at from ``wait_ends_at`` on.
+        """
+        now = time.monotonic()
+        if now < self.wait_ends_at:
+            return
+        self.wait_ends_at = math.inf
+        for node, waiting in self.waiting_to_start.items():
+            waits_until = self._waits_until(node, now)
+            if waits_until <= now:
+                self._fail(node, self._timeout(waiting[0]))
                 return
+            self.wait_ends_at = min(self.wait_ends_at, waits_until)
+
+    def _waits_until(self, node: BlueprintFunctionNode, now: float) -> float:
+        """Returns the earliest ``time.monotonic()`` at which the first call of ``node`` that waits for a place can have
+        waited too long.
+
+        That is ``attempt_timeout`` seconds after every attempt that holds a place has passed its own
+        ``attempt_timeout``, or after the call began to wait, if that was later. Any attempt that starts or returns only
+        makes it later, so a wait behind attempts that are still wanted never ends this way. While a place is free, it is
+        at least ``attempt_timeout`` from ``now``. It is ``inf`` for a node that sets no ``attempt_timeout`` or no
+        ``concurrency``.
+
+        It goes by when the attempts started, not by whether their runs gave up on them. A run that ended, or is busy
+        with a call of its own, gives up on nothing.
+        """
+        attempt_timeout, concurrency = node.policy.attempt_timeout, node.policy.concurrency
+        if attempt_timeout is None or concurrency is None:
+            return math.inf
+        full_since = self._count_of(node).full_since(concurrency)
+        if full_since is None:
+            return now + attempt_timeout
+        waiting_since = self.waiting_to_start[node][0].waiting_since
+        return max(full_since + attempt_timeout, waiting_since) + attempt_timeout
+
+    def _hand_to_call_thread(self, attempt: _Attempt) -> None:
+        """Hands ``attempt`` to the helper thread that makes a stream's calls one at a time, and starts the thread for
+        the first of them.
+
+        It is a daemon thread, as the stream's own is: a process that exits doesn't wait for the call it is making.
+        """
+        if self.for_call_thread is None:
+            self.for_call_thread = SimpleQueue()
+            Thread(
+                target=contextvars.copy_context().run,
+                args=(self._make_calls, self.for_call_thread),
+                name="conductor-calls",
+                daemon=True,
+            ).start()
+        self.call_thread_busy = True
+        self.for_call_thread.put(attempt)
+
+    def _make_calls(self, attempts: SimpleQueue[_Attempt | None]) -> None:
+        """Runs on the helper thread. Makes each of ``attempts`` as it comes, until it gets ``None``."""
+        while (attempt := attempts.get()) is not None:
+            self._on_thread(attempt)
+            # so the call's arguments aren't kept until the next attempt comes
+            del attempt
 
     def _cancel_queued(self, attempt: _Attempt) -> None:
         """Takes ``attempt`` off the pool's queue if no thread has started it yet, and counts it out, since it will
@@ -787,17 +990,20 @@ class Scheduler:
             self._count_out(attempt)
 
     def _close_scope(self, attempt: _Attempt) -> None:
-        """Closes the scope of ``attempt``, if it has one, so nothing its function emits from now on counts."""
-        if attempt.scope is not None:
-            attempt.scope.close()
+        """Closes the scope of ``attempt``, if it has one, so nothing its function emits from now on counts. A retry
+        that hasn't begun has none, and closes that of the attempt given up before it."""
+        for each in (attempt, attempt.after):
+            if each is not None and each.scope is not None:
+                each.scope.close()
 
-    def _count_out(self, attempt: _Attempt) -> None:
+    def _count_out(self, attempt: _Attempt, give_parked_runs_a_turn: bool = False) -> None:
         """Counts ``attempt`` out of its node's running calls, unless that was done already.
 
-        It is for an attempt handed to the pool that is over, or will never run.
+        It is for an attempt that is over, or will never run. ``RunningCalls.finish`` says what
+        ``give_parked_runs_a_turn`` does.
         """
-        if (running_calls := self.on_threads.pop(attempt, None)) is not None:
-            running_calls.finish()
+        if (running_calls := self.counted.pop(attempt, None)) is not None:
+            running_calls.finish(attempt, give_parked_runs_a_turn)
 
     def _stop_if_asked(self) -> bool:
         """Asks ``stop`` whether to stop starting calls, and if it says so, ends the run here.
@@ -824,14 +1030,12 @@ class Scheduler:
         """
         self.returned.put(None)
 
-    def _nodes_waiting(self) -> list[BlueprintFunctionNode]:
-        """Returns the nodes that have attempts waiting to start."""
-        return [node for node, waiting in self.waiting_to_start.items() if waiting]
-
-    def _start_every_waiting_call(self) -> None:
-        """A call ended of a node whose attempts wait here, in this run or another. Starts what can start now."""
-        for node in self._nodes_waiting():
-            self._start_waiting_calls(node)
+    def _start_on_threads(self) -> None:
+        """Starts the waiting attempts that can start on a pool thread now. One for the call thread is made by the run
+        loop, in its turn (``_make_waiting_call``)."""
+        for node in list(self.waiting_to_start):
+            if node.threaded:
+                self._start_waiting_calls(node)
 
     def _count_of(self, node: BlueprintFunctionNode) -> RunningCalls:
         """Returns what counts the running calls of ``node``.
@@ -839,51 +1043,91 @@ class Scheduler:
         If the node's policy sets ``concurrency``, that's its definition's ``RunningCalls``, shared by every run in
         the process. Otherwise it is this run's own count, for this place in the graph.
         """
-        if node.policy.concurrency is not None:
-            return node.compiled_node.definition.running_calls
-        return self.counted_in_this_run[node]
+        shared = shared_running_calls(node.compiled_node.definition)
+        return self.counted_in_this_run[node] if shared is None else shared
 
     def _attempt_over(
         self, attempt: _Attempt, outputs: Any, error: BaseException | Problem | None
     ) -> None:
         """``attempt`` is over. Records its outcome, unless it is retried.
 
-        The attempt may have run on the scheduler's thread or come back from its own. It is still the call's attempt
-        in ``running``.
+        A retried one records nothing, but a checkpoint may have fallen due while it ran.
+
+        The attempt is still the call's attempt in ``running``.
         """
         node, item_indexes = attempt.node, attempt.item_indexes
-        if not self._retry(attempt, error):
+        if self._retry(attempt, error):
+            self._checkpoint_if_due()
+        else:
             del self.running[(node, item_indexes)]
             self._write_outcome(node, item_indexes, self._outcome(attempt, outputs, error))
 
-    def _on_thread(self, attempt: _Attempt) -> None:
-        """Runs on a pool thread. Calls the node, counts the call out, and puts what came back on ``returned``.
+    def _make_call(self, attempt: _Attempt) -> tuple[_Attempt, Any, BaseException | Problem | None]:
+        """Calls the node for ``attempt``, counts the call out, and returns the attempt with what ``call`` returned.
 
-        ``call`` returns a node's own exception as ``error``. But ``call`` itself can raise, with a ``SystemExit``
-        say, or a bug in a type's own validation. That exception is put on ``returned`` as it is, and ``_wait``
-        raises it on the scheduler's thread, just as it would be raised for a node called there.
+        It runs on whatever thread the call is made on. ``call`` returns a node's own exception. But ``call`` itself
+        can raise, with a ``SystemExit`` say, or a bug in a type's own validation, and so does this.
+        """
+        attempt.counted_to = time.monotonic()
+        try:
+            return (attempt, *call(attempt.node, attempt.arguments, self.context, attempt.scope))
+        except BaseException:
+            # This ends the run, on a Ctrl-C say, so it doesn't wait for another run to take its turn.
+            self._count_out(attempt)
+            raise
+        finally:
+            attempt.returned_at = time.monotonic()
+            if not attempt.node.threaded:
+                self.variables = contextvars.copy_context()
+            self._count_out(attempt, give_parked_runs_a_turn=not attempt.node.threaded)
+
+    def _on_thread(self, attempt: _Attempt) -> None:
+        """Runs on a pool thread or on a stream's helper thread. Makes the call, and puts what came back on
+        ``returned``.
+
+        What ``_make_call`` raises is put there as it is, and ``_returned`` raises it on the scheduler's thread, just
+        as it would be raised for a call made there. Otherwise the scheduler would wait for the attempt forever.
 
         The call is counted out before anything is put on ``returned``. So when the scheduler reads what came back,
         the node's next waiting attempt can start.
         """
-        returned: tuple[_Attempt, Any, BaseException | Problem | None] | BaseException
+        # What came back isn't kept in a local. An exception in a local of this frame makes a reference cycle through
+        # its traceback. That keeps the call's frames and their values alive until the garbage collector runs.
         try:
-            outputs, error = call(attempt.node, attempt.arguments, self.context, attempt.scope)
-        except BaseException as raised:  # noqa: BLE001  the pool would swallow it, and the scheduler would wait for the attempt forever
-            returned = raised
-        else:
-            returned = (attempt, outputs, error)
-        finally:
-            attempt.returned_at = time.monotonic()
-            self._count_out(attempt)
-        self.returned.put(returned)
+            self.returned.put(self._make_call(attempt))
+        except BaseException as raised:  # noqa: BLE001  the scheduler raises it
+            self.returned.put(raised)
+
+    def _wait_for_call_thread(self) -> None:
+        """Waits a moment for the call on a stream's helper thread, after telling the host what it can hear by now.
+
+        That's a checkpoint, if one is due, and the nodes that are complete. The run loop calls it again until the
+        call is back.
+        """
+        self._checkpoint_if_due()
+        if self.node_events is not None:
+            self.node_events.call_waited_for(
+                itertools.chain(
+                    self.running,
+                    self.collectors,
+                    ((self.nodes[position], indexes) for position, indexes in self.ready),
+                )
+            )
+        self._wait()
 
     def _wait(self) -> None:
         """Waits until an attempt is back from its thread, a timer is due, or it is time to ask ``stop`` again.
 
         Then it takes in everything that came meanwhile (``_take_news``).
         """
-        timeout = self.timers[0].when - time.monotonic() if self.timers else None
+        due = min(
+            [
+                self.wait_ends_at,
+                *(timers[0].when for timers in (self.deadlines, self.retries) if timers),
+            ]
+        )
+        # Two attempt_timeouts together may be more than a thread can wait. It then only looks again too early.
+        timeout = None if due == math.inf else min(due - time.monotonic(), LONGEST_WAIT)
         if self.stop is not None:
             timeout = (
                 _SECONDS_BETWEEN_STOP_CHECKS
@@ -891,7 +1135,7 @@ class Scheduler:
                 else min(timeout, _SECONDS_BETWEEN_STOP_CHECKS)
             )
         try:
-            self.parked = True
+            self.parked = not self.call_thread_busy
             try:
                 if timeout is None:
                     returned = self.returned.get()
@@ -915,17 +1159,22 @@ class Scheduler:
         self._take_news()
 
     def _take_news(self) -> None:
-        """Takes in, without waiting, every attempt back from its thread, then every timer that is due.
+        """Takes in, without waiting, every attempt that is back from its thread by now, then every timer that is due.
+
+        It makes no call on the call thread, and leaves what comes back meanwhile for the next turn. So the
+        run loop soon gets on to the ready calls.
 
         The attempts come first. One that came back before its deadline is then out of ``running``, so its deadline
         timer finds nothing to time out, however late the scheduler sees it. One that came back after its deadline
         is timed out by ``_call_returned``.
         """
-        while not self.returned.empty():
+        for _ in range(self.returned.qsize()):
             self._returned(self.returned.get(block=False))
         now = time.monotonic()
-        while self.timers and self.timers[0].when <= now:
-            self._due(heapq.heappop(self.timers))
+        for timers in (self.deadlines, self.retries):
+            while timers and timers[0].when <= now:
+                self._due(heapq.heappop(timers))
+        self._end_if_waiting_too_long()
 
     def _returned(
         self, returned: tuple[_Attempt, Any, BaseException | Problem | None] | BaseException | None
@@ -933,11 +1182,10 @@ class Scheduler:
         """Handles one thing from ``returned``: ``None`` for a call that ended of a node whose attempts wait here,
         an attempt back from its thread, or what ``call`` raised on a thread, which is raised here."""
         if returned is None:
-            self._start_every_waiting_call()
+            self._start_on_threads()
             return
-        for node in (
-            self._nodes_waiting()
-        ):  # busy with other news, so a run that woke it doesn't wait for its turn
+        # busy with other news, so a run that woke it doesn't wait for its turn
+        for node in list(self.waiting_to_start):
             self._count_of(node).turned_away(self)
         if isinstance(returned, BaseException):
             raise returned
@@ -946,68 +1194,111 @@ class Scheduler:
     def _call_returned(
         self, returned: tuple[_Attempt, Any, BaseException | Problem | None]
     ) -> None:
-        """An attempt is back from its thread. Starts the node's next waiting attempt, then retries this one or
-        records its outcome.
+        """An attempt's function is over. Starts the node's next waiting attempt if the node is called on pool threads,
+        then retries this one or records its outcome.
 
         Its deadline timer, if it has one, is taken off the timers, so the timer doesn't keep the attempt and its
         arguments until it falls due. An attempt that came back after its deadline, while the scheduler was busy
-        with a call of its own, is timed out as its deadline timer would have done in time, and its outcome is
-        dropped. Otherwise its outcome is dropped if its deadline has passed, since the run has already failed with
-        ``timeout`` for it. It is also dropped if ``end`` dropped the call. There's one exception: the deadline has passed, the function returned without an error, and the run is
-        ending. The call was made, so its outcome is recorded, and a later ``resume()`` doesn't make it again.
+        with a call of its own, is timed out first, as its deadline timer would have done in time.
+
+        An attempt that was given up still gives the call its outcome if its function returned without an error and
+        its retry hasn't begun. The retry is then dropped. The same goes for one that comes back while the run is
+        ending: the call was made, so a later ``resume()`` doesn't make it again. Anything else a given-up attempt
+        gives is ignored, and so is what comes back for a call ``end`` dropped.
         """
         attempt, outputs, error = returned
-        node, item_indexes = attempt.node, attempt.item_indexes
+        node, call = attempt.node, (attempt.node, attempt.item_indexes)
         if (deadline := attempt.deadline) is not None:
             self._drop_timer(deadline)
             if (
                 attempt.returned_at is not None
                 and attempt.returned_at > deadline.when
-                and self.running.get((node, item_indexes)) is attempt
+                and self.running.get(call) is attempt
             ):
                 self._time_out(attempt)
-                return
-        self._start_waiting_calls(node)
-        if (
-            self.running.get((node, item_indexes)) is not attempt
-        ):  # only a deadline that passed takes an attempt on a thread out of ``running``
-            if (
-                error is None
-                and not self.going
-                and item_indexes not in self.outcomes.of(node.node_path)
-            ):
-                self._write_outcome(node, item_indexes, self._outcome(attempt, outputs, None))
+                # with no retry to come, the call has failed for being late
+                attempt.ignored = call not in self.running
+        retry = self.running.get(call)
+        if retry is not None and retry.after is attempt:
+            retry.after = None
+            if error is None:
+                self._drop_retry(retry)
+                self.running[call] = attempt
+        if node.threaded:
+            self._start_waiting_calls(node)
+        else:  # the run loop makes the next one, in its turn
+            self.call_thread_busy = False
+        if self.running.get(call) is attempt:
+            self._count_time(attempt)
+            self._attempt_over(attempt, outputs, error)
+        elif (
+            error is None
+            and not attempt.ignored
+            and not self.going
+            and attempt.item_indexes not in self.outcomes.of(node.node_path)
+        ):
+            self._count_time(attempt)
+            self._write_outcome(node, attempt.item_indexes, self._outcome(attempt, outputs, None))
+
+    def _count_time(self, attempt: _Attempt) -> None:
+        """Tells the listener how long the function of ``attempt`` has run since it began, or since this was last
+        called for it.
+
+        It is called when the attempt is given up, and when what its function gave is used. So an attempt given up
+        whose function still returns in time counts in full, and one that goes on for nothing counts until it was
+        given up.
+        """
+        if self.node_events is None or attempt.counted_to is None:
             return
-        self._attempt_over(attempt, outputs, error)
+        until = time.monotonic() if attempt.returned_at is None else attempt.returned_at
+        self.node_events.call_took(attempt.node, until - attempt.counted_to)
+        attempt.counted_to = until
 
     def _retry(self, attempt: _Attempt, error: BaseException | Problem | None) -> bool:
         """Sets a timer to make the call again, if ``attempt`` failed and its node's ``Policy`` retries the error.
 
         The rules for which errors are retried are in the reference: ``python -m conductor.about
-        retries-and-timeouts``. The delay is ``retry_delay`` seconds, doubled for each attempt before this one, up
-        to ``LONGEST_WAIT``.
+        retries-and-timeouts``.
 
         Returns:
             Whether the call will be made again. If not, the caller records the outcome of ``attempt``.
         """
-        node, item_indexes = attempt.node, attempt.item_indexes
-        policy = node.policy
-        if (
-            error is None
-            or isinstance(error, Problem)
-            or attempt.number >= policy.retries
-            or not self.going
-        ):
+        if error is None or isinstance(error, Problem):
             return False
         if not isinstance(error, ExternalError) and (
-            isinstance(error, _NEVER_RETRIED) or not isinstance(error, policy.retry_on)
+            isinstance(error, _NEVER_RETRIED) or not isinstance(error, attempt.node.policy.retry_on)
         ):
             return False
-        # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap brings down.
-        delay = min(policy.retry_delay * 2.0 ** min(attempt.number, 1023), LONGEST_WAIT)
+        return self._make_again(attempt, error)
+
+    def _make_again(self, attempt: _Attempt, error: BaseException | Problem) -> bool:
+        """Sets a timer to make the call of ``attempt`` again, if its node has retries left and the run goes on.
+
+        The delay is ``retry_delay`` seconds, doubled for each attempt before this one, or the ``retry_after`` of an
+        ``ExternalError`` that has one. It is never longer than ``LONGEST_WAIT``.
+
+        Args:
+            attempt: The attempt that failed.
+            error: Why: what its function raised, or the problem ``timeout`` when it was given up.
+
+        Returns:
+            Whether the call will be made again.
+        """
+        node, item_indexes, policy = attempt.node, attempt.item_indexes, attempt.node.policy
+        if attempt.number >= policy.retries or not self.going:
+            return False
+        delay = (
+            None if isinstance(error, Problem) else seconds_to_wait(error, self.wrong_retry_after)
+        )
+        if delay is None:
+            # 2.0 ** 1024 is past what a float holds. A product past it is inf, which the cap below brings down.
+            delay = policy.retry_delay * 2.0 ** min(attempt.number, 1023)
+        delay = min(delay, LONGEST_WAIT)
         retry = _Attempt(
             node, item_indexes, attempt.arguments, attempt.fingerprint, attempt.number + 1
         )
+        if isinstance(error, Problem):  # given up, so its function may still return
+            retry.after = attempt
         self.running[(node, item_indexes)] = retry
         self._set_timer(delay, "retry", retry)
         # Made with or without a listener, since making it logs the error.
@@ -1015,6 +1306,18 @@ class Scheduler:
         if self.node_events is not None:
             self.node_events.call_retries(node, attempt.number + 1, delay, failure)
         return True
+
+    def _drop_retry(self, retry: _Attempt) -> None:
+        """Takes ``retry``, which hasn't begun, off the timers or out of its node's attempts that wait to start."""
+        for timer in self.retries:
+            if timer.attempt is retry:
+                self._drop_timer(timer)
+                return
+        waiting = self.waiting_to_start[retry.node]
+        waiting.remove(retry)
+        if not waiting:
+            del self.waiting_to_start[retry.node]
+            self._count_of(retry.node).stop_waiting(self)
 
     def _set_timer(
         self, seconds: float, kind: Literal["retry", "deadline"], attempt: _Attempt
@@ -1025,47 +1328,70 @@ class Scheduler:
         of ``attempt``, which starts on a thread now.
         """
         timer = _Timer(time.monotonic() + seconds, next(self.timer_order), kind, attempt)
-        heapq.heappush(self.timers, timer)
+        heapq.heappush(self._timers_of(timer), timer)
         return timer
+
+    def _timers_of(self, timer: _Timer) -> list[_Timer]:
+        """Returns the heap ``timer`` belongs in."""
+        return self.deadlines if timer.kind == "deadline" else self.retries
 
     def _drop_timer(self, timer: _Timer) -> None:
         """Takes ``timer`` off the timers, if it is still there. Timers sort by ``when`` and ``order``, and no two
         have the same ``order``, so the one taken off is this one."""
-        if timer in self.timers:
-            self.timers.remove(timer)
-            heapq.heapify(self.timers)
+        timers = self._timers_of(timer)
+        if timer in timers:
+            timers.remove(timer)
+            heapq.heapify(timers)
 
     def _due(self, timer: _Timer) -> None:
         """Handles a timer that is due.
 
-        For a retry, it makes the attempt, unless ``end`` was called. For a deadline, if the attempt is still on its
-        thread, the call fails with the problem ``timeout``, which ends the run. An attempt whose function returned
-        by then is left alone: it is on its way back, and ``_call_returned`` takes it.
+        For a retry, the attempt joins the node's attempts that wait to start. For a deadline, if the attempt is still
+        on its thread, it is given up (``_time_out``). An attempt whose function returned by then is left alone: it is on
+        its way back, and ``_call_returned`` takes it.
         """
         attempt = timer.attempt
         if timer.kind == "retry":
-            if self.going:
-                self._make_attempt(attempt)
+            self._add_to_waiting(attempt)
+            if attempt.node.threaded:
+                self._start_waiting_calls(attempt.node)
         elif attempt.returned_at is None or attempt.returned_at > timer.when:
             self._time_out(attempt)
 
     def _time_out(self, attempt: _Attempt) -> None:
-        """The ``attempt_timeout`` of ``attempt`` has run out. If the attempt is still the call's, the call fails
-        with the problem ``timeout``, and ``_fail`` says how that ends the run.
+        """The ``attempt_timeout`` of ``attempt`` has run out. If the attempt is still the call's, it is given up: the
+        call is made again if its node has retries left, and fails with the problem ``timeout`` if not.
+
+        Its function may run on, on a thread nothing can stop. So the pool is let go: what runs or is queued there
+        goes on, and the next attempt to start makes a pool with every thread free. The attempt goes on counting
+        towards its node's ``concurrency``. A node that sets none has no limit to keep, so there it is
+        counted out, and the retry can start beside it.
         """
         node, item_indexes = attempt.node, attempt.item_indexes
         if self.running.get((node, item_indexes)) is not attempt:
             return
-        del self.running[(node, item_indexes)]
         self._cancel_queued(attempt)
+        self._count_time(attempt)
+        if node.policy.concurrency is None:
+            self._count_out(attempt)
+        if self.pool is not None:
+            self.pool.shutdown(wait=False)
+            self.pool = None
+        if self._make_again(attempt, self._timeout(attempt)):
+            self._checkpoint_if_due()
+            return
+        del self.running[(node, item_indexes)]
         # before NodeFailed, so the thread given up on adds no event after it
         self._close_scope(attempt)
-        seconds = node.policy.attempt_timeout
-        assert seconds is not None, (
-            "only an attempt whose node has an attempt_timeout has a deadline"
+        self._write_outcome(node, item_indexes, self._timeout(attempt))
+
+    def _timeout(self, attempt: _Attempt) -> Problem:
+        """Returns the problem ``timeout`` for the call of ``attempt``."""
+        seconds = attempt.node.policy.attempt_timeout
+        assert seconds is not None, "only a node with an attempt_timeout has a call that times out"
+        return run_problems.timeout(
+            *outcome_loc(attempt.node, attempt.item_indexes), seconds=seconds
         )
-        cause = run_problems.timeout(*outcome_loc(node, item_indexes), seconds=seconds)
-        self._fail(node, cause)
 
     def _outcome(
         self, attempt: _Attempt, outputs: Any, error: BaseException | Problem | None
@@ -1152,9 +1478,10 @@ class Scheduler:
         and at ``(2,)``. The answer belongs to ``approve (0,)``. If ``approve (2,)`` is tried first, because its
         upstream call came back from a thread first, it isn't in turn, and takes nothing.
 
-        A call counts as tried when it has an outcome or is running. A call that isn't ready, because an upstream
-        call waits for a person, isn't tried in this ``resume()``. So no call after it is in turn, and the run waits
-        for that person too.
+        A call counts as tried when it has an outcome, is running, or found nothing to reuse and may not be called
+        (``left_uncalled``). A call that isn't ready, because an upstream call waits for a person, isn't tried in this
+        ``resume()``. So no call after it is in turn, and the run waits for that person too. Nor is a call for an item
+        of a series over the item limit tried, so the calls after it leave it the answer it may reuse.
 
         No call is in turn either while a series the node loops over is still to come, since an earlier call may be
         inside it. With two pages, say, page 1's lines wait until page 0's lines are known.
@@ -1170,7 +1497,11 @@ class Scheduler:
         order, outcomes, reached = turn.order, self.outcomes.of(node.node_path), turn.reached
         while reached < len(order):
             next_indexes = order[reached]
-            if not (next_indexes in outcomes or (node, next_indexes) in self.running):
+            if not (
+                next_indexes in outcomes
+                or (node, next_indexes) in self.running
+                or (node, next_indexes) in self.left_uncalled
+            ):
                 break
             reached += 1
         turn.reached = reached
@@ -1179,33 +1510,29 @@ class Scheduler:
     # -- 4. Stopping, the item limit and checkpoints --------------------------------------------------------------
 
     def _check_item_limit(self) -> None:
-        """At the start, ends the run as ``stopped`` if a series that a loop runs over already has too many items.
+        """At the start, ends the run as ``stopped`` if a series in it is already over the item limit.
 
-        Too many is more than ``max_items``. So a run that stopped at the limit, and is resumed with the same
-        limit, stops again here.
+        So a run that stopped at the limit, and is resumed with the same limit, stops again here.
+        ``_stop_if_over_item_limit`` says which series count.
         """
-        item_limit = self.max_items
-        if item_limit is None:
+        if self.max_items is None:
             return
         for node in self.nodes:
-            if node.looped_outputs:
-                for item_indexes, outcome in self.outcomes.of(node.node_path).items():
-                    if outcome.has_outputs and self._stop_if_over_item_limit(
-                        node, item_indexes, outcome, item_limit
-                    ):
-                        return
+            if not node.looped_outputs:
+                continue
+            for item_indexes, outcome in self.outcomes.of(node.node_path).items():
+                if self._stop_if_over_item_limit(node, item_indexes, outcome):
+                    return
 
     def _stop_if_over_item_limit(
-        self,
-        node: BlueprintFunctionNode,
-        item_indexes: ItemIndexes,
-        outcome: Done | Skipped | NoneInput,
-        item_limit: int,
+        self, node: BlueprintFunctionNode, item_indexes: ItemIndexes, outcome: Outcome
     ) -> bool:
-        """Ends the run as ``stopped`` if a series in ``outcome`` that a loop runs over has too many items.
+        """Ends the run as ``stopped`` if a series in ``outcome`` has more than ``max_items`` items.
 
-        Too many is more than ``item_limit``. The run ends with the problem ``item_limit``, unless the host asked it to
-        stop by then (``_end_early``). If ``end`` was called before, the first cause stays.
+        Only a series in ``limited_series`` counts. Nothing is called for the items of any other in this ``resume()``.
+
+        The run ends with the problem ``item_limit``, unless the host asked it to stop by then (``_end_early``). If
+        ``end`` was called before, the first cause stays.
 
         The problem names the series the way the graph that has the loop names it. ``node.looped_outputs[output]``
         gives that name. It's usually the node and output themselves. But if the loop is outside a subgraph the
@@ -1213,33 +1540,57 @@ class Scheduler:
         series, the loc a failure of that call would have.
 
         Returns:
-            Whether a series has too many items.
+            Whether a series that counts has too many items.
         """
+        if self.max_items is None or not outcome.has_outputs:
+            return False
         for output, series in node.looped_outputs.items():
             items = length(outcome.outputs[output])
-            if items > item_limit:
+            if items > self.max_items and (node.node_path, output) in self.limited_series:
                 if self.going:
-                    loc = outcome_loc(node, item_indexes)
                     self._end_early(
                         EndedEarly(
                             status="stopped",
                             cause=run_problems.item_limit(
-                                *loc,
+                                *outcome_loc(node, item_indexes),
                                 series=place_text((series.node,), series.output),
                                 items=items,
-                                max_items=item_limit,
+                                max_items=self.max_items,
                             ),
                         )
                     )
                 return True
         return False
 
+    def _in_series_over_item_limit(
+        self, node: BlueprintFunctionNode, item_indexes: ItemIndexes
+    ) -> bool:
+        """Returns whether the call of ``node`` at ``item_indexes`` is for an item of a series over the item limit.
+
+        Every loop around the call counts. With pages and their lines, say, a call for a line isn't tried when there
+        are too many pages, or when its own page has too many lines.
+        """
+        return self.max_items is not None and any(
+            length(self.outcomes.of(series)[item_indexes[:depth]].outputs[output]) > self.max_items  # type: ignore[union-attr]
+            for depth, (series, output) in enumerate(node.loops)
+        )
+
+    def _checkpoint_if_due(self) -> None:
+        """Hands the host a copy of the run if one is owed and may be made by now.
+
+        It is called at each outcome recorded, after an attempt that is retried, and each time before the scheduler
+        waits. Only a stream has checkpoints, and a stream always gives ``stop``, so ``_wait`` returns every
+        ``_SECONDS_BETWEEN_STOP_CHECKS`` and a checkpoint needs no timer.
+        """
+        checkpoints = self.checkpoints
+        if checkpoints is not None and checkpoints.owed and time.monotonic() >= checkpoints.next_at:
+            self._checkpoint(checkpoints)
+
     def _checkpoint(self, checkpoints: _Checkpoints) -> None:
-        """Hands the host a copy of the run now, and sets when the next is due. A copy not made, because the host
-        hasn't taken the last one, is owed: it is tried again at the next outcome recorded, or as the scheduler
-        waits."""
-        checkpoints.owed = not checkpoints.save(self.stopped)
-        if not checkpoints.owed:
+        """Hands the host a copy of the run now, and sets when the next may be made. If no copy is made, because the
+        host hasn't taken the last one, it stays owed."""
+        if checkpoints.save(self.stopped):
+            checkpoints.owed = False
             checkpoints.next_at = time.monotonic() + checkpoints.every
 
     def _log_none_inputs(self) -> None:
@@ -1259,4 +1610,18 @@ class Scheduler:
                 "its input" if len(names) == 1 else "its inputs",
                 comma_separated(map(repr, names)),
                 "its type doesn't" if len(names) == 1 else "their types don't",
+            )
+
+    def _log_failed_calls(self) -> None:
+        """Logs one line for each node with calls that failed and that the run went on without.
+
+        The run may be ``complete`` all the same, so the line is a ``WARNING``. For two failed calls of ``fetch`` inside
+        a loop, it is "fetch failed for 2 items, and the run went on without them. See run.failed_calls."
+        """
+        for node, calls in self.failed_calls.items():
+            LOGGER.warning(
+                "%s failed%s, and the run went on without %s. See run.failed_calls.",
+                place_text(node.node_path),
+                f" for {plural(calls, 'item')}" if node.loops else "",
+                "it" if calls == 1 else "them",
             )

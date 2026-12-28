@@ -13,7 +13,7 @@ from contextvars import ContextVar
 from logging import LogRecord
 
 #: The logger every module of the worker writes to.
-log = logging.getLogger("conductor_providers.fastapi")
+log = logging.getLogger("conductor_providers")
 
 #: The id of the run being resumed. ``HeldRun`` sets it in the task that resumes the run, so only that task, and
 #: what it starts, sees it.

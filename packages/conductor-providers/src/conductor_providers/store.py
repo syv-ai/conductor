@@ -29,6 +29,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cached_property
 from types import MethodType
 from typing import Generic, Protocol, TypedDict
@@ -38,9 +39,9 @@ from conductor.events import RunEnd
 from pydantic import TypeAdapter, ValidationError
 from typing_extensions import TypeVar
 
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import no_such_run
-from conductor_providers.fastapi.state import RunOutcome, RunState
+from conductor_providers.log import log
+from conductor_providers.problems import no_such_run
+from conductor_providers.state import RunOutcome, RunState
 
 #: The type of a run's metadata: what the host keeps on it. ``dict[str, str]`` unless the host names a model.
 M = TypeVar("M", default=dict[str, str])
@@ -183,7 +184,7 @@ class RunChanges(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class RunWrite:
-    """One change to a run's row, for the host to apply in a transaction of its own (provisional).
+    """One change to a run's row, for the host to apply in a transaction of its own.
 
     ``worker.writes`` gives one for an answer, a decline, a cancel or an admit. The host applies it as
     ``RunStore.update`` would: it writes ``changes`` and moves ``rev`` one on, only while the row is still at ``rev``,
@@ -237,7 +238,8 @@ def run_write(
     ``status`` is written with ``state``, from it. A state that stops the run writes no ``owner`` and no
     ``lease_until``, whatever ``lease`` says: a stopped row holds no lease, or every sweep would take it again. It also
     appends a ``run_end`` that says what the state says, so a row that stops always carries a matching ``run_end``.
-    A write that leaves the run running appends ``call_end``, if it is given.
+    That is ``call_end`` when it says so, with the time the call ended, and one made here when it doesn't. A write
+    that leaves the run running appends ``call_end``, if it is given.
 
     Args:
         rev: The ``rev`` of the row as read.
@@ -246,8 +248,7 @@ def run_write(
         outcome: The row's new outcome; ``None`` to leave it.
         lease: The row's new ``owner`` and ``lease_until``: a take's id and until when it holds the run,
             ``ANY_WORKER`` or ``HELD``; ``None`` to leave both.
-        call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None`` for
-            none.
+        call_end: The ``run_end`` of the resume call this write ends; ``None`` for none.
     """
     changes: RunChanges = {}
     if state is not None:
@@ -257,7 +258,9 @@ def run_write(
     if outcome is not None:
         changes["outcome"] = outcome.model_dump_json()
     if state is not None and not state.is_running:
-        lease, call_end = (None, None), RunEnd(status=state.status, cause=state.cause)
+        lease = (None, None)
+        if call_end is None or (call_end.status, call_end.cause) != (state.status, state.cause):
+            call_end = RunEnd(at=datetime.now(UTC), status=state.status, cause=state.cause)
     if lease is not None:
         changes["owner"], changes["lease_until"] = lease
     event = None if call_end is None else call_end.model_dump_json()
@@ -278,7 +281,7 @@ class RunStore(Protocol):
     take it to be there. Removing runs that stopped running, such as old ones, is the host's own.
 
     A method raises only when the database fails: the router takes an exception for an outage and waits for the
-    run's lease to run out. ``conductor_providers.fastapi.testing.check_run_store(store)`` checks a store against
+    run's lease to run out. ``conductor_providers.testing.check_run_store(store)`` checks a store against
     everything written here that can be seen from outside: not the isolation level, but that calls sent at once, as
     racing workers send them, don't raise.
     """
@@ -366,9 +369,9 @@ class RunStore(Protocol):
 class StoreFailedError(Exception):
     """A method of the host's store raised, which the worker reads as an outage and never as the run's fault.
 
-    A ``Worker`` method that reads or writes the store raises it, so a host's own route can answer it, such as with
-    a 503. A run the worker is resuming when the store fails is given up and its lease left to run out, so another
-    worker takes it; the run doesn't fail.
+    A ``Worker`` method raises it when the store fails before it has confirmed the method's own change, so a host's own
+    route can answer it, such as with a 503. A run the worker is resuming when the store fails is given up
+    and its lease left to run out, so another worker takes it; the run doesn't fail.
 
     Attributes:
         method: The method that raised, such as ``"update"``.
@@ -535,8 +538,7 @@ class GuardedStore(Generic[M]):
             run: The row's new ``run``, as JSON; ``None`` to leave it.
             outcome: The row's new outcome; ``None`` to leave it. It can be megabytes, so the write is worked out on
                 a thread.
-            call_end: The ``run_end`` of the resume call this write ends, appended when the run goes on; ``None``
-                for none.
+            call_end: The ``run_end`` of the resume call this write ends; ``None`` for none.
 
         Returns:
             The row as written; ``None`` when another writer moved its ``rev`` on first, and nothing was written.

@@ -28,7 +28,7 @@ from conductor import (
     Series,
     make_graph,
 )
-from conductor_providers.fastapi import RunChanges, RunView, RunWrite, StoredRun
+from conductor_providers import RunChanges, RunView, RunWrite, StoredRun
 
 #: The ``state`` column of a run that has just created, written out by hand as a host's database stores it. Tests that
 #: write a row the way an earlier worker left it use this text. If the stored form changes in a way that would break
@@ -85,6 +85,20 @@ class MemoryStore:
             if write.event is not None:
                 self.written[run_id].append(write.event)
             return True
+
+    async def commit(
+        self, run_id: str, work_out: Callable[[StoredRun], RunWrite | None]
+    ) -> StoredRun:
+        """Makes a host's write to the run in a transaction of its own, and returns the row it leaves.
+
+        Args:
+            run_id: The run's id.
+            work_out: One of ``worker.writes``' methods, given all its arguments but the row.
+        """
+        write = work_out(self.rows[run_id])
+        assert write is not None
+        assert await self.update(run_id, write.rev, write.changes, write.event)
+        return self.rows[run_id]
 
     async def expired(self, now: float) -> list[StoredRun]:
         self.swept.set()

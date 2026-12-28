@@ -18,13 +18,17 @@ import sys
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
 from subprocess import Popen
+from types import ModuleType
 from typing import Any
 
 import pytest
-from conductor import Graph, Run
+from conductor import Context, Graph, Run, make_graph
+from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
 from tests.test_providers.served_nodes import served as served_nodes
 
@@ -62,7 +66,9 @@ app.dependency_overrides[current_user] = header_user
 def _app_source() -> str:
     blocks = re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S)
     source = "\n".join(blocks)
-    settings = 'lease=0.6, checkpoint_every=0.05, resume_timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    settings = (
+        'lease=0.6, checkpoint_every=0.05, timeout=float(os.environ.get("RESUME_TIMEOUT", "300")),'
+    )
     worker = '\nworker = Worker(\n    SqliteRunStore("runs.db"),\n'
     assert source.count(worker) == 1
     return "import os\n" + source.replace(worker, f"{worker}    {settings}\n", 1) + _TEST_SETTINGS
@@ -259,6 +265,29 @@ def served(tmp_path: Path) -> Served:
     return Served(tmp_path)
 
 
+def test_the_pages_curl_steps_take_its_node_to_a_complete_run(served: Served) -> None:
+    """Each body is the one the page shows, the waiting id in it included, so a reader can paste every step."""
+    steps = PAGE.read_text().partition("RUN=")
+    (start,) = re.findall(r"localhost:8000/runs -H .* -d '(.*)'", steps[0])
+    (answer,) = re.findall(r"/runs/\$RUN/answers -H .* -d '(.*)'", steps[2])
+
+    async def scenario() -> None:
+        async with _workers(served, count=1) as (a,):
+            as_json = {"content-type": "application/json"}
+            started = await a.client.post("/runs", content=start, headers=as_json)
+            assert (started.status_code, started.json()["status"]) == (202, "running")
+            run_id = started.json()["id"]
+            waiting = await a.until_status(run_id, "waiting")
+            assert waiting["waiting"][0]["prompt"] == "Approve A-17?"
+            answered = await a.client.post(
+                f"/runs/{run_id}/answers", content=answer, headers=as_json
+            )
+            assert answered.status_code == 202, answered.text
+            assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": True}
+
+    _run(scenario)
+
+
 def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
     served: Served,
 ) -> None:
@@ -270,13 +299,21 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
             served.open_the_gate()
             seen = await following
 
+            # each frame says when it happened, as text in UTC
+            assert all(
+                datetime.fromisoformat(frame["at"]).utcoffset() == timedelta(0) for frame in seen
+            )
             assert seen[0]["type"] == "run_start" and seen[-1] == {
+                "at": seen[-1]["at"],
                 "type": "run_end",
                 "status": "waiting",
                 "cause": None,
             }
             completed = next(frame for frame in seen if frame["type"] == "node_complete")
+            assert completed["seconds"] > 0
             assert completed == {
+                "at": completed["at"],
+                "seconds": completed["seconds"],
                 "type": "node_complete",
                 "loc": ["gate"],
                 "count": {
@@ -293,7 +330,9 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
 
             (waiting_call,) = (await b.read(run_id))["waiting"]
             assert (
-                await b.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: True})
+                await b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+                )
             ).json()["status"] == "running"
             done = await a.until_status(run_id, "complete")
             assert done["outputs"] == {"result": True}
@@ -310,8 +349,12 @@ def test_two_workers_answering_one_run_at_once_start_one_resume_call(served: Ser
             (waiting_call,) = (await a.until_status(run_id, "waiting"))["waiting"]
 
             first, second = await asyncio.gather(
-                a.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: True}),
-                b.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: False}),
+                a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+                ),
+                b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: False}}
+                ),
             )
             # The worker whose answer lost reads the run again. If the run is still running, the answer is queued and
             # refused when the run stops. If the run has already completed, the answer is refused at once.
@@ -380,7 +423,8 @@ def test_a_cancel_sent_to_either_worker_stops_the_run_for_good_and_a_new_run_reu
             served.open_the_gate()  # a cancel waits for the node call already started, and keeps its outcome
             await a.until_status(run_id, "cancelled")
 
-            assert (await b.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            resumed = await b.client.post(f"/runs/{run_id}/resume", json={})
+            assert (resumed.status_code, resumed.json()["status"]) == (202, "cancelled")
             again = await b.client.post(f"/runs/{run_id}/again", json={})
             await b.until_status(again.json()["id"], "waiting")
             assert served.calls == ["gate"]
@@ -406,7 +450,8 @@ def test_a_cancel_sent_to_one_worker_while_the_other_answers_the_run_ends_it_can
                 waiting = await a.until_status(run_id, "waiting")
                 answered, cancelled = await asyncio.gather(
                     a.client.post(
-                        f"/runs/{run_id}/answers", json={waiting["waiting"][0]["id"]: True}
+                        f"/runs/{run_id}/answers",
+                        json={"answers": {waiting["waiting"][0]["id"]: True}},
                     ),
                     b.client.post(f"/runs/{run_id}/cancel"),
                 )
@@ -432,7 +477,7 @@ def test_a_run_that_timed_out_is_resumed_by_its_route_until_it_completes(served:
             assert sorted(served.calls) == sorted(
                 f"work {i}" for i in range(30)
             )  # a resume call that timed out keeps the calls it made
-            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 202
 
     _run(scenario)
 
@@ -443,11 +488,15 @@ def test_answers_sent_while_a_resume_call_runs_are_applied_when_it_ends(served: 
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             assert (
-                await b.client.post(f"/runs/{run_id}/answers", json={second["id"]: False})
+                await b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {second["id"]: False}}
+                )
             ).json()["status"] == "running"
             served.open_the_gate()
             done = await b.until_status(run_id, "complete")
@@ -464,12 +513,14 @@ def test_a_wrong_answer_sent_while_a_resume_call_runs_is_refused_alone_and_the_o
             run_id = await a.start(_APPROVE, {"n": 3})
             first, second, third = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             queued = await b.client.post(
                 f"/runs/{run_id}/answers",
-                json={second["id"]: False, third["id"]: "not a yes or no"},
+                json={"answers": {second["id"]: False, third["id"]: "not a yes or no"}},
             )
             assert queued.json()["status"] == "running"
             served.open_the_gate()
@@ -495,12 +546,14 @@ def test_an_answer_sent_while_a_resume_call_runs_to_an_id_nothing_waits_on_is_re
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
-            assert (await b.client.post(f"/runs/{run_id}/answers", json={"nobody": True})).json()[
-                "status"
-            ] == "running"
+            assert (
+                await b.client.post(f"/runs/{run_id}/answers", json={"answers": {"nobody": True}})
+            ).json()["status"] == "running"
             served.open_the_gate()
             row = await b.until_refused(run_id)
             assert row["status"] == "waiting" and [
@@ -519,12 +572,16 @@ def test_a_second_answer_to_a_call_answered_while_a_resume_call_runs_is_refused_
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             for worker, answer in ((a, False), (b, True)):
                 assert (
-                    await worker.client.post(f"/runs/{run_id}/answers", json={second["id"]: answer})
+                    await worker.client.post(
+                        f"/runs/{run_id}/answers", json={"answers": {second["id"]: answer}}
+                    )
                 ).json()["status"] == "running"
             served.open_the_gate()
             assert (await b.until_status(run_id, "complete"))["outputs"] == {
@@ -543,9 +600,9 @@ def test_an_answer_sent_while_the_last_resume_call_runs_is_refused_when_the_run_
         async with _workers(served) as (a, b):
             run_id = await a.start(_graph({"gate": {}}))
             await served.until_calls(1)
-            assert (await b.client.post(f"/runs/{run_id}/answers", json={"nobody": True})).json()[
-                "status"
-            ] == "running"
+            assert (
+                await b.client.post(f"/runs/{run_id}/answers", json={"answers": {"nobody": True}})
+            ).json()["status"] == "running"
             served.open_the_gate()
             row = await a.until_refused(run_id)
             assert row["status"] == "complete"
@@ -604,7 +661,9 @@ def test_a_run_is_seen_only_by_the_user_who_started_it(served: Served) -> None:
                     await a.client.get(f"/runs/{run_id}{route}", headers={"X-User": "bo"})
                 ).status_code == 404
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={}, headers={"X-User": "bo"})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {}}, headers={"X-User": "bo"}
+                )
             ).status_code == 404
 
     _run(scenario)
@@ -634,7 +693,7 @@ def test_an_edited_input_runs_again_calling_only_the_items_that_changed(served: 
         async with _workers(served, count=1) as (a,):
             run_id = await a.start(_WORK, {"n": 3})
             await a.until_status(run_id, "complete")
-            again = await a.client.post(f"/runs/{run_id}/again", json={"n": 4})
+            again = await a.client.post(f"/runs/{run_id}/again", json={"inputs": {"n": 4}})
             assert again.status_code == 202
             assert (await a.until_status(again.json()["id"], "complete"))["outputs"] == {
                 "result": [0, 1, 2, 3]
@@ -684,7 +743,7 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
                 await b.client.get(f"/runs/{run_id}", headers={"x-user": "bob"})
             ).status_code == 404
             answered = await b.client.post(
-                f"/runs/{run_id}/answers", json={waiting_call["id"]: True}
+                f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
             )
             assert answered.json()["status"] == "running"
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}
@@ -720,3 +779,62 @@ def test_a_run_started_from_the_work_of_a_previous_one_calls_only_what_changed(
             assert hidden.status_code == 404
 
     _run(scenario)
+
+
+def _page(directory: Path, monkeypatch: MonkeyPatch) -> ModuleType:
+    """The page's Python, run as one module, with the files it makes in ``directory``."""
+    monkeypatch.chdir(directory)
+    page = ModuleType("serving_runs")
+    monkeypatch.setitem(sys.modules, page.__name__, page)
+    source = "\n".join(re.findall(r"```python\n(.*?)```", PAGE.read_text(), re.S))
+    exec(compile(source, "serving runs", "exec"), page.__dict__)  # noqa: S102
+    return page
+
+
+@pytest.mark.parametrize(("may_steer", "changes"), [(False, [403, 403]), (True, [404, 202])])
+def test_the_pages_guard_lets_a_member_read_a_run_and_steers_only_one_who_may(
+    may_steer: bool, changes: list[int], tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The run ``gone`` is not there, so a request the guard lets through is a 404. The host's own route is guarded as
+    the router's are."""
+    page = _page(tmp_path, monkeypatch)
+    page.saved_graphs["approve"] = page.make_graph(page.approve)
+    app = page.FastAPI()
+    guard = [page.Depends(page.only_reads_or_steers)]
+    router = page.run_router(page.worker, metadata=page.run_metadata, run_filter=page.own_runs)
+    app.include_router(router, dependencies=guard)
+    app.include_router(page.own_routes)
+    someone = page.Colleague(user="bo", team="sales", may_steer=may_steer)
+    app.dependency_overrides[page.current_colleague] = lambda: someone
+
+    with TestClient(app) as client:
+        assert client.get("/runs/gone").status_code == 404
+        assert [
+            client.post("/runs/gone/cancel").status_code,
+            client.post("/saved/approve/runs", json={"invoice": "A-17"}).status_code,
+        ] == changes
+
+
+def test_the_pages_lifespan_gives_a_node_the_apps_event_loop(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    page = _page(tmp_path, monkeypatch)
+
+    def shout(ctx: Any, text: str) -> str:
+        async def client() -> str:
+            assert asyncio.get_running_loop() is ctx.loop
+            return text.upper()
+
+        return asyncio.run_coroutine_threadsafe(client(), ctx.loop).result(10)
+
+    shout.__annotations__["ctx"] = Context[page.Services]
+    node = page.async_nodes.node("shout", title="Shout", description="For a test.")(shout)
+    body = {"graph": make_graph(node).model_dump(mode="json"), "inputs": {"text": "hi"}}
+    with TestClient(page.async_app) as client:
+        run_id = client.post("/runs", json=body).json()["id"]
+        for _ in range(500):
+            view = client.get(f"/runs/{run_id}").json()
+            if view["status"] != "running":
+                break
+            time.sleep(0.02)
+    assert view["outputs"] == {"result": "HI"}, view

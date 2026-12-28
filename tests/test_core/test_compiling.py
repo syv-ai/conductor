@@ -567,6 +567,64 @@ def test_graph_inputs_come_in_the_order_of_the_nodes_by_id_and_never_by_name():
     assert list(graph.inputs) == ["zed", "mode", "alpha"]
 
 
+def _in_every_order() -> Graph[None]:
+    """A graph whose outputs come in another order by name, by the record and by the ids of their nodes.
+
+    ``a`` reads from ``z``, so ``z`` runs first. ``z`` declares its outputs as its hook gives them.
+    """
+    return Graph.compile(
+        {
+            "inputs": {"text": {}},
+            "nodes": {
+                "a": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "z", "output": "vat"}]}},
+                },
+                "z": {
+                    "node": "columns",
+                    "inputs": {
+                        "names": {"constant": ["vat", "net"]},
+                        "text": {"graph_input": "text"},
+                    },
+                },
+            },
+            "outputs": {
+                "after": {"node": "a", "output": "result"},
+                "again": {"node": "z", "output": "net"},
+                "net": {"node": "z", "output": "net"},
+                "vat": {"node": "z", "output": "vat"},
+            },
+        },
+        REGISTRY,
+    )
+
+
+def test_graph_outputs_come_in_the_order_of_the_nodes_and_of_each_nodes_own_outputs():
+    """Two that read the same output go by name, since nothing else tells them apart."""
+    graph = _in_every_order()
+    run = graph.run({"text": "x"})
+
+    order = ["vat", "again", "net", "after"]
+    assert list(graph.outputs) == order
+    assert list(graph.describe().outputs) == order
+    assert list(run.outputs) == order
+    assert list(json.loads(run.outputs_to_json())) == order
+
+
+def test_a_subgraph_nodes_outputs_come_in_the_order_of_its_graphs_outputs():
+    inner = subgraph("box", title="Box", description="For a test.")(_in_every_order().record)
+    registry = NodeRegistry()
+    registry.add_subregistry(REGISTRY)
+    registry.add(inner)
+    graph = Graph.compile(make_graph(inner), registry)
+    (listed,) = (each for each in registry.describe().nodes if each.id == "box")
+
+    order = ["vat", "again", "net", "after"]
+    assert [output.name for output in graph.describe().nodes["box"].outputs] == order
+    assert [output.name for output in listed.outputs] == order
+    assert list(graph.outputs) == order
+
+
 def test_the_graph_outputs_are_the_outputs_the_record_declares_and_no_other():
     graph = Graph.compile(
         {
@@ -714,7 +772,7 @@ def _refused_run(graph: Any) -> list[Problem]:
     return refused.value.problems
 
 
-def test_an_unknown_node_is_one_problem_naming_the_nodes_there_are_and_adds_no_inputs_or_outputs():
+def test_an_unknown_node_is_one_problem_and_adds_no_inputs_or_outputs():
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -728,7 +786,7 @@ def test_an_unknown_node_is_one_problem_naming_the_nodes_there_are_and_adds_no_i
     )
     [problem] = graph.problems
     assert (problem.type, problem.loc) == ("unknown_node", ("x",))
-    assert problem.ctx == {"node": "uper", "choices": ["tail", "upper"]}
+    assert problem.ctx == {"node": "uper"}
     assert list(graph.inputs) == ["text"] and list(graph.outputs) == ["result"]
 
 
@@ -1009,28 +1067,23 @@ def test_an_edge_from_another_nodes_input_is_not_a_source():
     ]
 
 
-def test_an_edge_naming_a_field_a_record_lacks_lists_every_field_whatever_its_name():
-    Hidden = TypedDict("Hidden", {".hidden": str, "b": str})
-
-    @node("give_hidden", title="Give", description="For a test.")
-    def give_hidden() -> Hidden:
-        return {".hidden": "x", "b": "y"}
-
+def test_an_edge_naming_a_field_of_an_output_that_has_none_is_told_to_wire_the_whole_output():
+    """The node has the output, so the message mustn't say that it has none."""
     record = {
         "nodes": {
-            "g": {"node": "give_hidden"},
+            "a": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
             "u": {
                 "node": "upper",
-                "inputs": {"text": {"sources": [{"node": "g", "output": "result", "field": "zz"}]}},
+                "inputs": {"text": {"sources": [{"node": "a", "output": "result", "field": "zz"}]}},
             },
-        },
-        "outputs": {"result": {"node": "u", "output": "result"}},
+        }
     }
-    (found,) = Graph.compile(record, registry_of(give_hidden, upper)).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
-        ("u", "text"),
-        ["g.result..hidden", "g.result.b"],
+    (found,) = Graph.compile(record, REGISTRY).problems
+    assert (found.type, found.ctx, found.msg) == (
+        "unknown_output_field",
+        {"node_id": "u", "input": "text", "source": "a.result.zz", "field": "zz"},
+        "'a.result.zz' reads the field 'zz', which that output's value doesn't have. "
+        "Read a field its type declares, or wire the whole output.",
     )
 
 
@@ -1062,14 +1115,14 @@ def give_crate() -> Crate:
 @pytest.mark.parametrize(
     ("source", "field", "fields"),
     [
-        ("give_vault", "_key", ["g.result.code"]),
-        ("give_crate", "scale", ["g.result.size", "g.result.label"]),
+        ("give_vault", "_key", ["code"]),
+        ("give_crate", "scale", ["size", "label"]),
     ],
     ids=["private attribute", "InitVar"],
 )
 def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
     """A model's private attribute and a dataclass's ``InitVar`` aren't fields of a value, so an edge to one is
-    ``unknown_output``. A dataclass's ``field(init=False)`` is one, since every value has it."""
+    ``unknown_output_field``. A dataclass's ``field(init=False)`` is one, since every value has it."""
     registry = registry_of(give_vault, give_crate, upper)
 
     def edge_to(name: str) -> GraphRecord:
@@ -1089,13 +1142,10 @@ def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
         )
 
     (found,) = Graph.compile(edge_to(field), registry).problems
-    assert (found.type, found.loc, found.ctx["outputs"]) == (
-        "unknown_output",
-        ("u", "text"),
-        fields,
-    )
-    kept = Graph.compile(edge_to(fields[-1].rsplit(".", 1)[1]), registry)
-    assert kept.problems == []
+    assert (found.type, found.loc) == ("unknown_output_field", ("u", "text"))
+    assert [Graph.compile(edge_to(name), registry).problems for name in fields] == [
+        [] for _ in fields
+    ]
 
 
 def test_a_broken_edge_is_one_problem_not_repeated_on_the_nodes_downstream():
@@ -1350,7 +1400,7 @@ def test_two_inputs_of_one_graph_input_with_other_labels_agree_and_it_shows_only
     assert (graph.inputs["x"].title, graph.inputs["x"].description) == shown
 
 
-def test_with_inputs_refuses_every_problem_at_once_listing_what_it_offers():
+def test_with_inputs_refuses_every_problem_at_once():
     graph = Graph.compile(
         {
             "inputs": {"mode": {}},
@@ -1374,9 +1424,9 @@ def test_with_inputs_refuses_every_problem_at_once_listing_what_it_offers():
         ("unknown_graph_input", ("inputs", "text")),
         ("unknown_graph_input", ("inputs", "typo")),
     ]
-    assert [p.ctx["inputs"] for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        ["mode"],
-        ["mode"],
+    assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
+        f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
+        for name in ("text", "typo")
     ]
 
 
@@ -1510,7 +1560,8 @@ def test_a_subgraph_inside_a_subgraph_is_one_node_from_outside():
         },
         REGISTRY,
     ).run({"text": "hi"})
-    assert run.outputs == {"result": "HI"} and run.results == {"t": {"result": "HI"}}
+    assert run.outputs == run.results["t"] == {"result": "HI"}
+    assert list(run.graph.describe().nodes) == ["t"]
 
 
 def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():
@@ -1631,9 +1682,6 @@ def formula(formula: str, **values: float) -> float:
 gone_inside = subgraph("gone_inside", title="Gone inside", description="For a test.")(
     GraphRecord.model_validate({"nodes": {"x": {"node": "gone"}}, "outputs": {}})
 )
-around = subgraph("around", title="Around", description="For a test.")(
-    GraphRecord.model_validate({"nodes": {"b": {"node": "gone_inside"}}, "outputs": {}})
-)
 invalid_inside = subgraph("invalid_inside", title="Invalid inside", description="For a test.")(
     GraphRecord.model_validate(
         {
@@ -1657,9 +1705,7 @@ unfed_inside = subgraph("unfed_inside", title="Unfed inside", description="For a
         }
     )
 )
-BROKEN = registry_of(
-    upper, pair, nonempty, formula, gone_inside, around, invalid_inside, unfed_inside
-)
+BROKEN = registry_of(upper, pair, nonempty, formula, gone_inside, invalid_inside, unfed_inside)
 
 
 def test_a_hook_is_not_called_without_a_required_input_and_the_problem_says_it_needs_a_constant():
@@ -1728,36 +1774,19 @@ def test_an_input_a_hook_reads_is_a_constant_of_the_graph_never_a_graph_input():
     )
 
 
-def test_a_problem_inside_a_subgraph_is_reported_at_its_node_path():
-    graph = Graph.compile({"nodes": {"g": {"node": "gone_inside"}}, "outputs": {}}, BROKEN)
-    assert [(p.type, p.loc) for p in graph.problems] == [("unknown_node", ("g", "x"))]
-    assert not graph.is_runnable and graph.inputs == {}
-
-
-def test_a_problem_two_subgraphs_down_is_reported_at_its_full_node_path():
-    [problem] = Graph.compile({"nodes": {"a": {"node": "around"}}, "outputs": {}}, BROKEN).problems
-    assert (problem.type, problem.loc) == ("unknown_node", ("a", "b", "x"))
-
-
 def test_an_invalid_constant_inside_a_subgraph_makes_the_outer_graph_not_runnable():
     graph = Graph.compile(
         {"nodes": {"i": {"node": "invalid_inside"}}, "outputs": {}},
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("i", "n", "text"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("i",))]
     with pytest.raises(InvalidCallError):
         graph.run()
 
 
 def test_a_subgraph_whose_inner_node_has_a_required_input_with_no_entry_is_input_has_no_value():
-    [problem] = Graph.compile(
-        {
-            "nodes": {"u": {"node": "unfed_inside", "inputs": {"text": {"constant": "x"}}}},
-            "outputs": {},
-        },
-        BROKEN,
-    ).problems
-    assert (problem.type, problem.loc) == ("input_has_no_value", ("u", "pair", "b"))
+    [problem] = Graph.compile(unfed_inside.graph, BROKEN).problems
+    assert (problem.type, problem.loc) == ("input_has_no_value", ("pair", "b"))
 
 
 def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
@@ -1768,7 +1797,7 @@ def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
         },
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("unknown_node", ("g", "x"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("g",))]
 
 
 @node("both_halves", title="Both halves", description="For a test.")
@@ -1909,6 +1938,54 @@ def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_n
     old, new = graph.describe().nodes["f"], graph.describe().nodes["g"]
     assert (old.found, old.deprecation) == (False, Deprecation(header="Newer"))
     assert (new.found, new.deprecation) == (True, None)
+
+
+def test_described_nodes_come_in_the_order_a_run_counts_them():
+    """So a host shows a graph and its progress side by side without sorting either."""
+    graph = Graph.compile(
+        {
+            "nodes": {
+                "a-last": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "m-loud", "output": "result"}]}},
+                },
+                "m-loud": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "z-first", "output": "result"}]}},
+                },
+                "z-first": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
+            },
+        },
+        REGISTRY,
+    )
+
+    described = graph.describe()
+    assert list(described.nodes) == ["z-first", "m-loud", "a-last"]
+    assert list(described.nodes) == list(graph.run().progress.nodes)
+    assert list(json.loads(described.model_dump_json())["nodes"]) == list(described.nodes)
+
+
+def test_a_node_that_did_not_compile_is_described_in_its_place():
+    graph = Graph.compile(
+        {
+            "nodes": {
+                "a-last": {
+                    "node": "upper",
+                    "inputs": {"text": {"sources": [{"node": "m-gone", "output": "result"}]}},
+                },
+                "m-gone": {
+                    "node": "nobody",
+                    "inputs": {"text": {"sources": [{"node": "z-first", "output": "result"}]}},
+                },
+                "z-first": {"node": "upper", "inputs": {"text": {"constant": "x"}}},
+            },
+        },
+        REGISTRY,
+    )
+
+    nodes = graph.describe().nodes
+    assert list(nodes) == ["z-first", "m-gone", "a-last"]
+    assert [each.found for each in nodes.values()] == [True, False, True]
 
 
 def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record_is_described():
@@ -2237,11 +2314,7 @@ def test_an_inner_input_a_hook_reads_is_not_offered_so_a_constant_for_it_on_the_
         },
         OUTSIDE,
     ).problems
-    assert (problem.type, problem.loc, problem.ctx["inputs"]) == (
-        "unknown_input",
-        ("p", "mode"),
-        [],
-    )
+    assert (problem.type, problem.loc) == ("unknown_input", ("p", "mode"))
 
 
 def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_names():

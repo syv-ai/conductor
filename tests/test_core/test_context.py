@@ -93,9 +93,7 @@ def problems_of(graph: Graph[Any]) -> list[tuple[str, tuple[str | int, ...]]]:
 
 def test_a_node_takes_the_context_as_its_first_parameter_and_a_test_calls_it_with_the_object_first():
     assert sign(IDA, "Done") == "Done, Ida"
-    assert list(sign.inputs) == ["text"]
-    assert sign.context is not None and (sign.context.name, sign.context.cls) == ("ctx", AppContext)
-    assert upper.context is None
+    assert [port.name for port in sign.describe().inputs] == ["text"]
 
 
 def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_called():
@@ -103,11 +101,7 @@ def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_cal
     def signed(app: Context[AppContext], /, text: str) -> str:
         return f"{text}, {app.caller.name}"
 
-    assert (
-        signed.context is not None
-        and signed.context.name == "app"
-        and list(signed.inputs) == ["text"]
-    )
+    assert [port.name for port in signed.describe().inputs] == ["text"]
     assert Graph.compile(make_graph(signed), app_registry(signed)).run(
         {"text": "Done"}, context=IDA
     ).outputs == {"result": "Done, Ida"}
@@ -204,6 +198,24 @@ def test_a_subregistry_naming_another_class_or_one_a_registry_with_none_lacks_is
     assert raised.value.problems[0].type == "context_type_on_subregistry_only"
 
 
+def test_a_registrys_context_type_is_a_class():
+    """A generic class given its arguments is no class: nothing is an instance of ``Session[str]``."""
+
+    class Session[T]:
+        user: T
+
+    not_a_class: Any
+    for not_a_class in (Session[str], AppContext | None, "AppContext"):
+        with pytest.raises(NodeDeclarationError) as raised:
+            NodeRegistry(context_type=not_a_class)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.loc) == ("invalid_declaration_argument", ())
+        assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [
+            ("is_type", ["context_type"])
+        ]
+    assert NodeRegistry(context_type=Session).context_type is Session
+
+
 # -- compiling checks that the class has what each node asks for ---------------------------------
 
 
@@ -296,7 +308,7 @@ def test_a_node_that_takes_a_context_on_a_registry_that_names_no_class_is_a_prob
     assert "NodeRegistry(context_type=" in problem.msg
 
 
-def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_at_the_subgraph_node():
+def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in_the_subgraphs_own_graph():
     class HasDatabase(Protocol):
         @property
         def database(self) -> str: ...
@@ -306,8 +318,12 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_at
         return len(text)
 
     counted = subgraph("counted", title="Counted", description="For a test.")(make_graph(count))
-    assert problems_of(Graph.compile(make_graph(counted), app_registry(count, counted))) == [
-        ("context_does_not_fit_missing_member", ("counted", "count", "ctx"))
+    registry = app_registry(count, counted)
+    assert problems_of(Graph.compile(make_graph(counted), registry)) == [
+        ("subgraph_has_problems", ("counted",))
+    ]
+    assert problems_of(Graph.compile(counted.graph, registry)) == [
+        ("context_does_not_fit_missing_member", ("count", "ctx"))
     ]
 
 

@@ -506,7 +506,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">A node's <b>Policy</b> says where it runs.</p>
-      <p class="muted">A node is called on the scheduler's own thread unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried.</p>
+      <p class="muted">In <code>run.resume()</code>, a node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
     </div>
     <div>
       <p class="term">A run you hold <b>stays put</b>.</p>
@@ -645,6 +645,7 @@ complete {'result': 'A!+B!+C!'}
       <p class="muted">Before any call, <code>shout</code>'s total is <code>None</code>. How many lines there are isn't known until <code>lines</code> returns.</p>
       <p class="muted"><code>resume(only_costs_nothing=True)</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. Afterwards the run is still <code>ready</code>, and the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
       <p class="muted">The next <code>resume()</code> doesn't call <code>lines</code> again, since its call has an outcome. It calls the rest.</p>
+      <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way.</p>
     </div>
   </div>
 </section>
@@ -823,16 +824,16 @@ declined []</pre>
     <div class="section-head">
     <p class="eyebrow">Where and how often a call is made</p>
     <h2 id="policy-h">A node's <code>Policy</code> decides its thread, its limit and its retries</h2>
-    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called on the scheduler's own thread, one call at a time. Any other node is called on a pool of threads.</p>
+    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume()</code>, and on one helper thread in <code>stream()</code>, so events and checkpoints come while a call runs. Any other node is called on a pool of threads.</p>
   </div>
 
-    <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">Policy.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
+    <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">BlueprintFunctionNode.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
     <p class="small">Every box is internal, so all are dashed. Two arrows name the <a href="nodes-and-types.html#policy"><code>Policy</code></a> fields you set, <code>retry_delay</code> and <code>attempt_timeout</code>.</p>
   <p class="muted" id="retried">Which failures are retried, how long each retry waits, and who counts the running calls are rules of the reference: <code>python -m conductor.about retries-and-timeouts</code> and <code>python -m conductor.about versions-and-policies</code>. The samples below show them at work. In each, <code>chain(...)</code> stands for <code>Graph.compile(make_graph(...), registry)</code> with a registry of those nodes.</p>
 
     </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the scheduler's thread or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout fails with timeout.">
+      <svg viewBox="0 0 900 300" role="img" aria-label="An attempt waits to start until fewer than most_at_once calls of its node run. It runs on the thread for calls in order or a pool thread. A retried error sets a retry timer that doubles each time. An attempt past its attempt_timeout is given up, and is made again if it has retries left.">
         <defs>
           <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="pak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -848,7 +849,7 @@ declined []</pre>
         <text class="d-arrow" x="200" y="222" text-anchor="middle">threaded</text>
 
         <rect class="d-box int" x="274" y="42" width="190" height="58" rx="8"/>
-        <text class="d-label" x="369" y="66" text-anchor="middle">scheduler's thread</text>
+        <text class="d-label" x="369" y="66" text-anchor="middle">one thread, in order</text>
         <text class="d-sub" x="369" y="83" text-anchor="middle">call(node, arguments, context)</text>
         <rect class="d-box warm int" x="274" y="202" width="190" height="58" rx="8"/>
         <text class="d-label" x="369" y="226" text-anchor="middle">pool thread</text>
@@ -892,7 +893,7 @@ declined []</pre>
         <p class="eyebrow">The policy at work</p>
         <h2 id="policy-at-work-h">Threads, retries and a timeout</h2>
       </div>
-      <p class="label">A sample and what it prints &middot; the second value printed, <code class="int" title="Internal">policy.threaded</code> <span class="lvl int">Internal</span></p>
+      <p class="label">A sample and what it prints</p>
 <script type="text/x-python">
 def chain(*definitions):
     nodes = NodeRegistry()
@@ -910,11 +911,11 @@ def chain(*definitions):
         return line
 
     run = chain(lines, slow).run({"text": "\n".join("abcdefgh")})
-    print(policy.concurrency, policy.threaded, run.status,
+    print(policy.concurrency, run.status,
           "one thread" if len(seen) == 1 else "several threads",
           "main" if seen == {threading.main_thread().name} else "pool")</pre>
-<pre class="out">None False complete one thread main
-4 True complete several threads pool</pre>
+<pre class="out">None complete one thread main
+4 complete several threads pool</pre>
     </div>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
@@ -931,8 +932,8 @@ def fetch(line: str) -> str:
 
 async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
     if event.type in ("node_retry", "run_end"):
-        print(event.model_dump(mode="json", exclude={"cause": {"msg", "ctx"}}))</pre>
-      <p class="small">The <code>exclude</code> leaves out each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
+        print(event.model_dump(mode="json", exclude={"at": True, "cause": {"msg", "ctx"}}))</pre>
+      <p class="small">The <code>exclude</code> leaves out when each event happened, and each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
 <pre class="out">{'loc': ['fetch'], 'type': 'node_retry', 'attempt': 1, 'retries': 2, 'delay': 0.01, 'cause': {'type': 'external_failed', 'loc': ['fetch', 0]}}
 {'loc': ['fetch'], 'type': 'node_retry', 'attempt': 2, 'retries': 2, 'delay': 0.02, 'cause': {'type': 'external_failed', 'loc': ['fetch', 0]}}
 {'type': 'run_end', 'status': 'complete', 'cause': None}</pre>
@@ -940,15 +941,15 @@ async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
     <div class="sample">
     <p class="label">A sample and what it prints</p>
 <pre data-lang="py">@node("stuck", title="Stuck", description="...",
-      policy=Policy(attempt_timeout=0.05, retries=3))
+      policy=Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01))
 def stuck(line: str) -> str:
     time.sleep(0.3)
     return line
 
 run = chain(lines, stuck).run({"text": "a"})
 print(run.status, run.cause.model_dump(mode="json"))</pre>
-<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds, and a timed-out call isn't retried. Its Policy(attempt_timeout=) sets how long it may take.", 'ctx': {'seconds': 0.05}}</pre>
-    <p class="small">Three retries are allowed, and none is made. <code>python -m conductor.about retries-and-timeouts</code> says why.</p>
+<pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds, or this call couldn't begin in that time, since calls that had timed out still held every place its Policy(concurrency=) allows. Its Policy(attempt_timeout=) sets how long an attempt may take, and Policy(retries=) how many more are made.", 'ctx': {'seconds': 0.05}}</pre>
+    <p class="small">The call is made three times, and each attempt is given up after 0.05 seconds. Its function runs on, beside the next one: <code>python -m conductor.about retries-and-timeouts</code> says what that means for a node that pays or sends something.</p>
   </div>
   </div>
 </section>
@@ -962,7 +963,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
       <div class="section-head">
         <p class="eyebrow">When a node raises</p>
         <h2 id="failures-h">A failure is a <code>Problem</code>, and the run stops starting calls <span class="lvl pub">Public</span></h2>
-        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. The failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
+        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. A node with <code>Policy(on_failure="skip")</code> is the exception: its failed call is left out, the run goes on, and <code>run.failed_calls</code> has the problem. Any other failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
       </div>
       <p class="muted">The third line of <code>parse</code> was never called. With <code>parse</code>'s default policy its calls go in item order on one thread, and the failure of item 1 stopped the run before item 2.</p>
     </div>
@@ -1022,7 +1023,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
   <p class="muted">The events are the classes of <code>conductor.events</code>, in the order a run reports them. What each one carries, and when it comes, is in the reference: <code>python -m conductor.about events</code>. <code>run_end</code> and <code>run_checkpoint</code> also hand the host the run itself as <code>event.run</code>, which isn't part of the event's JSON.</p>
     </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 230" role="img" aria-label="The host's event loop reads events from an asyncio queue. The scheduler runs on its own thread, asks stop before each call, and tells NodeEvents what happens. Threaded nodes run on pool threads.">
+      <svg viewBox="0 0 900 230" role="img" aria-label="The host's event loop reads events from an asyncio queue. The scheduler runs on its own thread, asks stop before each call, and tells NodeEvents what happens. Threaded nodes run on pool threads, and all others on one helper thread.">
         <defs>
           <marker id="sa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="sak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -1060,6 +1061,10 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
         <text class="d-sub" x="833" y="101" text-anchor="middle">threaded nodes</text>
         <path class="d-line" d="M720 80 L776 80" marker-end="url(#sa)"/>
         <path class="d-line" d="M780 98 L724 98" marker-end="url(#sa)"/>
+        <rect class="d-box warm int" x="780" y="140" width="106" height="50" rx="8"/>
+        <text class="d-label" x="833" y="162" text-anchor="middle">one thread</text>
+        <text class="d-sub" x="833" y="178" text-anchor="middle">other nodes</text>
+        <path class="d-line" d="M720 110 L778 146" marker-end="url(#sa)"/>
       </svg>
     </div>
   </figure>
@@ -1075,9 +1080,9 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
         <p class="eyebrow">run.stream(), event by event</p>
         <h2 id="stream-order-h">Why the events come in that order</h2>
       </div>
-      <p class="muted"><code>lines</code> completes only after <code>join</code> has started. The listener looks for complete nodes when no call is ready, and in this run that first happens after <code>join</code> is called. It's the last step of the walk above.</p>
+      <p class="muted"><code>lines</code> completes only after <code>join</code> has started. The listener looks for complete nodes when no call is ready, and in this run that first happens after <code>join</code> is called. It's the last step of the walk above. While it waits for a longer call, it looks about four times a second, so with a <code>shout</code> that takes a second <code>lines</code> completes during the first one.</p>
       <p class="muted"><code>node_progress</code> comes at most four times a second for each node, plus one last count before the node's <code>node_complete</code> if the count changed. So <code>finished=2</code> shows up only at the end.</p>
-      <p class="muted">A node can add events of its own: <code>emit(value)</code> puts a <code>node_emitted</code> straight on the queue, from whichever thread the call runs on, when the registry names an <code>event_type</code>. It counts only while its call is open, so it lands after the node's <code>node_start</code> and before that call's outcome. <code>resume()</code>, with no stream, drops it.</p>
+      <p class="muted">A node can add events of its own: <code>emit(value)</code> puts a <code>node_emitted</code> straight on the queue, from whichever thread the call runs on, when the registry names an <code>event_type</code>. It counts only while its call is open, so it lands after the node's <code>node_start</code> and before that call's outcome. <code>resume()</code>, with no stream, drops it. A stream whose registry names no <code>event_type</code> drops it too, and logs one line at <code>INFO</code>: to get the events, name one.</p>
     </div>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
@@ -1086,9 +1091,10 @@ graph = chain(lines, shout, join)
 </script>
 <pre data-lang="py">async def follow():
     async for event in graph.with_inputs({"text": "a\nb"}).stream():
-        print(event.model_dump(mode="json"))
+        print(event.model_dump(mode="json", exclude={"at", "seconds"}))
 
 asyncio.run(follow())</pre>
+      <p class="small">The <code>exclude</code> leaves out the times, which differ from run to run: <code>at</code>, when each event happened, and the <code>seconds</code> of a <code>node_complete</code>, how long the node's calls took.</p>
 <pre class="out">{'type': 'run_start', 'waiting': []}
 {'loc': ['lines'], 'type': 'node_start'}
 {'loc': ['shout'], 'type': 'node_start'}
@@ -1171,7 +1177,7 @@ complete</pre>
     </div>
     <div class="stack">
       <h3 id="checkpoint">What a checkpoint is</h3>
-      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run after an outcome is recorded, once at least that many seconds have passed since the stream started or since the last copy; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on threads, before those calls are back.</p>
+      <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run once an outcome was recorded since the last copy and at least that many seconds have passed since it, or since the stream started, also while a long call runs; with <code>0</code>, after every outcome. One more copy comes when the run stops with calls still on pool threads, before those calls are back.</p>
       <p class="muted">Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):
@@ -1216,7 +1222,7 @@ complete</pre>
     </article>
     <article class="choice">
       <h3>A run you hold doesn't change.<span class="lvl pub">Public</span></h3>
-      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_forgotten</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
+      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
       <p class="cost"><b>Cost:</b> each <code>resume()</code> copies the run's outcome dicts, one per node.</p>
     </article>
   </div>

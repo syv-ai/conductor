@@ -8,8 +8,12 @@ installed pydantic, and fails naming the one that changed.
 - ``validated_field_by_field`` marks a model's own ``__init__`` with pydantic's private ``__pydantic_base_init__``.
 - ``limit_pydantic_compares`` recognises the check pydantic's private ``_known_annotated_metadata`` adds for a limit,
   like ``ge=0``, that a schema has no key of its own for.
+- ``checks_only_a_limit`` recognises the functions pydantic's private ``_validators`` checks a limit with.
 - ``guessed_limit`` and ``without_guessed_key`` read the key pydantic guesses for such a limit in a JSON schema, from
   its private ``pydantic_js_updates``.
+- ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
+  in a schema's private ``pydantic_js_functions``.
+- ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
 from __future__ import annotations
@@ -18,8 +22,16 @@ import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
+from pydantic._internal import _validators
+from pydantic_core import _pydantic_core
+
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
 _TEXTS = ("str", "url", "multi-host-url")
+
+#: Pydantic's own functions for a limit. The module's others make a value, and one of them calls a host's class.
+_LIMIT_CHECKS = frozenset(
+    {*_validators.NUMERIC_VALIDATOR_LOOKUP.values(), _validators.forbid_inf_nan_check}
+)
 
 _Init = TypeVar("_Init", bound=Callable[..., None])
 
@@ -56,6 +68,19 @@ def limit_pydantic_compares(schema: Mapping[str, Any]) -> str | None:
     return None
 
 
+def checks_only_a_limit(schema: Mapping[str, Any]) -> bool:
+    """Says whether the function of ``schema`` is pydantic's own check of a limit, which measures or compares a value and
+    hands it on as it is.
+
+    It goes by the function itself, so a ``functools.partial`` of a host's is never taken for one.
+    """
+    if schema["type"] != "function-after":
+        return False
+    function = schema["function"]["function"]
+    checked_by = function.func if isinstance(function, functools.partial) else function
+    return any(checked_by is check for check in _LIMIT_CHECKS)
+
+
 def guessed_limit(schema: Mapping[str, Any]) -> dict[str, Any]:
     """Returns the limit of ``schema`` whose key in its JSON schema pydantic guesses wrong, as ``{"ge": 1}``, or ``{}``.
 
@@ -77,6 +102,37 @@ def without_guessed_key(schema: Any) -> Any:
     metadata = schema["metadata"]
     updates = {k: v for k, v in metadata["pydantic_js_updates"].items() if k != guessed}
     return {**schema, "metadata": {**metadata, "pydantic_js_updates": updates}}
+
+
+def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
+    """Returns ``schema`` so that ``change`` is called with each JSON schema a class in it writes of itself.
+
+    That is what a class's ``__get_pydantic_json_schema__`` returns. Pydantic looks a ``$ref`` in it up at once, so it
+    can only be changed there, not once pydantic has written the whole.
+    """
+    metadata = schema.get("metadata", {})
+    if not (functions := metadata.get("pydantic_js_functions")):
+        return schema
+
+    def changed(function: Callable[..., Any]) -> Callable[..., Any]:
+        return lambda described, handler: change(function(described, handler))
+
+    return {
+        **schema,
+        "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
+    }
+
+
+@functools.cache
+def pydantic_error_keys() -> Mapping[str, tuple[str, ...]]:
+    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's code.
+
+    ``greater_than_equal`` has ``ge``, and ``missing`` has none.
+    """
+    return {
+        error["type"]: tuple(error["example_context"] or ())
+        for error in _pydantic_core.list_all_errors()
+    }
 
 
 def _wrong_guess(schema: Mapping[str, Any]) -> str | None:

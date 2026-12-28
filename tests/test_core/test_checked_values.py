@@ -15,16 +15,20 @@ import asyncio
 import datetime
 import json
 import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from threading import Event
-from typing import Annotated, Any, Literal, TypeAliasType, TypedDict, TypeVar
+from typing import Annotated, Any, Literal, NamedTuple, TypeAliasType, TypedDict, TypeVar
 
 import polars as pl
 import pytest
 from conductor import (
+    JSON_CONFIG,
     SKIPPED,
     Ask,
     Graph,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeRecord,
@@ -43,12 +47,24 @@ from conductor import (
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
+    JsonValue,
+    OnErrorOmit,
+    PlainSerializer,
+    PlainValidator,
+    RootModel,
+    Tag,
     ValidationError,
+    WrapValidator,
+    computed_field,
     field_validator,
+    model_validator,
 )
+from pydantic.dataclasses import dataclass as pydantic_dataclass
+from pydantic.experimental.pipeline import validate_as
 from pydantic_core import PydanticCustomError, core_schema
 
 from tests.test_core.nodes import input_entry, registry_of
@@ -63,7 +79,7 @@ def _returning(returned: Any, return_type: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    outputs = {name: Source("g", name) for name in definition.outputs}
+    outputs = {name: GraphOutputRecord(node="g", output=name) for name in definition.outputs}
     return Graph.compile(
         GraphRecord(nodes={"g": NodeRecord(node="give")}, outputs=outputs), registry_of(definition)
     ).run()
@@ -76,7 +92,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    (name,) = sink.inputs
+    (name,) = (port.name for port in sink.describe().inputs)
     return Graph.compile(
         GraphRecord(
             nodes={
@@ -85,7 +101,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
                     node=sink.id, inputs={name: input_entry({"sources": [Source("a", "result")]})}
                 ),
             },
-            outputs={output: Source("b", output) for output in sink.outputs},
+            outputs={output: GraphOutputRecord(node="b", output=output) for output in sink.outputs},
         ),
         registry_of(definition, sink),
     ).run()
@@ -1181,9 +1197,9 @@ def _fails_with(graph: Any) -> tuple[Any, ...]:
 @pytest.mark.parametrize(
     ("declared", "returned", "reader", "input_name", "loc"),
     [
-        (dict, {"other": 1}, _anything_in, "x", ("anything-in",)),
+        (dict, {"other": "a"}, _anything_in, "x", ("anything-in",)),
         (Any, 5, _anything_in, "x", ("anything-in",)),
-        (Any, {"other": 1}, _anything_in, "x", ("anything-in",)),
+        (Any, {"other": "a"}, _anything_in, "x", ("anything-in",)),
         (Series[dict], [{"name": "a"}, {"other": "b"}], _anything_in, "x", ("anything-in", 1)),
         (Series[dict], [{"name": "a"}, {"other": "b"}], _all_of, "values", ("all-of",)),
         (Series[Any], pl.DataFrame({"other": ["a", "b"]}), _anything_in, "x", ("anything-in", 0)),
@@ -1204,8 +1220,8 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
 ):
     """An edge may read a field of a record whose type declares no fields. The field is only checked at run time.
 
-    When the field is missing, the node the edge goes into fails with ``invalid_edge_value``: at the item that lacks
-    it, or, for a node that collects the items, the call as a whole.
+    When the field is missing, the node the edge goes into fails with ``invalid_edge_value_no_such_field``: at the
+    item that lacks it, or, for a node that collects the items, the call as a whole.
     """
     give = _giving(returned, declared)
     graph = Graph.compile(
@@ -1213,7 +1229,14 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
         registry_of(give, reader),
     )
     assert graph.is_runnable
-    assert _fails_with(graph) == ("failed", "invalid_edge_value", loc, input_name, "name")
+    assert _fails_with(graph) == (
+        "failed",
+        "invalid_edge_value_no_such_field",
+        loc,
+        input_name,
+        "name",
+    )
+    assert graph.run().cause.ctx.keys() == {"input", "field"}
     assert SECRET not in graph.run().cause.msg and "no field 'name'" in graph.run().cause.msg
 
 
@@ -1251,13 +1274,12 @@ def test_a_field_an_edge_reads_that_is_skipped_fails_the_reader_instead_of_skipp
     ).run()
 
     cause = run.cause
-    assert (run.status, cause.type, cause.loc, cause.ctx["field"]) == (
+    assert (run.status, cause.type, cause.loc, cause.ctx) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_field_skipped",
         loc,
-        edge.rsplit(".", 1)[1],
+        {"input": into.rsplit(".", 1)[1], "field": edge.rsplit(".", 1)[1]},
     )
-    assert [error["type"] for error in cause.ctx["errors"]] == ["skipped_inside"]
 
 
 @dataclass(frozen=True)
@@ -1317,7 +1339,7 @@ def test_the_first_fault_in_the_signature_fails_a_call_that_no_skip_settles():
     run = graph.run()
     assert (run.status, run.cause.type, run.cause.ctx["input"], run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "first",
         "email",
     )
@@ -1341,7 +1363,7 @@ def _with_them(word: str, values: Series[Any]) -> str:
 @pytest.mark.parametrize(
     ("returned", "declared", "reader", "input_name"),
     [
-        ({"other": 1}, dict, _with_it, "x"),
+        ({"other": "a"}, dict, _with_it, "x"),
         ([{"name": "a"}, {"other": "b"}], Series[dict], _with_them, "values"),
         (pl.DataFrame({"other": ["a"]}), Series[Any], _with_them, "values"),
     ],
@@ -1369,7 +1391,7 @@ def test_a_run_failed_on_a_field_a_record_lacks_shows_none_for_each_item_never_c
     run = graph.run({"text": "a b"})
     assert (run.status, run.cause.type, run.cause.ctx["field"]) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         "name",
     )
     for read in (run, Run.from_json(run.to_json(), graph)):
@@ -2010,6 +2032,50 @@ def test_a_frame_where_the_type_is_no_table_or_a_value_that_holds_itself_is_refu
     )
 
 
+def _lists_inside_one_another(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("door", _DOORS)
+@pytest.mark.parametrize("input_type", [Any, JsonValue], ids=["any", "json-value"])
+@pytest.mark.parametrize(
+    "depth", [230, 1_100, 50_000], ids=["not-read-back", "past-pythons-limit", "far-past-it"]
+)
+def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is_given(
+    depth: int, input_type: Any, door: str
+):
+    """Pydantic writes 230 lists inside one another as JSON, and reads only 200 of them back."""
+    with pytest.raises(InvalidCallError) as refused:
+        _given(_lists_inside_one_another(depth), input_type, door)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
+        _DOORS[door],
+        ["no_json_form"],
+    )
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [_lists_inside_one_another(230), _lists_inside_one_another(1_100), _holding_itself()],
+    ids=["not-read-back", "not-written", "holds-itself"],
+)
+@pytest.mark.parametrize("write", [Run.outputs_to_json, Run.results_to_json])
+def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
+    run = _returning(returned, Any)
+
+    with pytest.raises(InvalidCallError) as refused:
+        write(run)
+
+    assert (run.status, [problem.type for problem in refused.value.problems]) == (
+        "complete",
+        ["run_unwritable"],
+    )
+
+
 def test_a_frame_given_for_a_table_keeps_only_its_columns_so_one_a_saved_run_cant_keep_is_dropped():
     frame = pl.DataFrame(
         {
@@ -2372,3 +2438,667 @@ def test_an_enum_of_numbers_is_a_type_and_refuses_true_alone_and_in_a_list():
     )
     for hint, value in ((Level, True), (list[Level], [True])):
         assert _refused_reasons(hint, value) == ["bool_is_not_a_number"], hint
+
+
+# -- a number written as text is never taken as a date -----------------------------------------------------------
+
+
+class Dated(TypedDict):
+    day: datetime.date
+
+
+Day = TypeAliasType("Day", datetime.date)
+
+#: Texts pydantic takes as a count of seconds or milliseconds since 1970, for a date or a datetime.
+NUMBERS_AS_TEXT = [
+    *("0", "20260102", "1767312000000", "-86400", "+5", "1.5", ".5", "5.", " 5", "5 ", "    -5"),
+    *("5e3", "1E+5", "-1.e3", "1e-3", "12e-5"),
+    # a dash after four characters, as a date's year has
+    *("1.5e-3", "1.0E-5", "+.9e-9", "-12e-5", "123e-3"),
+]
+
+
+def _through_an_any_output(hint: Any, value: Any) -> Run[None]:
+    """Gives ``value`` to an input of the type ``hint`` by an edge from an output that says nothing of it."""
+
+    def take(value: Any) -> str:
+        return repr(value)
+
+    take.__annotations__["value"] = hint
+    return _feeding(value, Any, node("take", title="Take", description="For a test.")(take))
+
+
+def _answering(hint: Any, value: Any) -> Run[None]:
+    def ask() -> Any:
+        raise Ask("When?")
+
+    ask.__annotations__["return"] = hint
+    asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run()
+    return run.with_answers(run.waiting[0].id, value)
+
+
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+@pytest.mark.parametrize("hint", [datetime.date, datetime.datetime], ids=["date", "datetime"])
+def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str):
+    """Pydantic would read ``"20260102"`` for a ``datetime`` as 1970-08-23."""
+    _, local_registry = _taking(hint)
+    entry = {"take": {"node": "take", "inputs": {"value": {"constant": text}}}}
+    declared = {"take": {"node": "take", "inputs": {"value": {"graph_input": "value"}}}}
+    problems = [
+        *Graph.compile({"nodes": entry}, local_registry).problems,
+        *Graph.compile(
+            {"inputs": {"value": {"default": text}}, "nodes": declared}, local_registry
+        ).problems,
+        _through_an_any_output(hint, text).cause,
+    ]
+    for given_by in (_taken, _answering):
+        with pytest.raises(InvalidCallError) as refused:
+            given_by(hint, text)
+        problems += refused.value.problems
+
+    assert [problem.type for problem in problems if problem is not None] == [
+        "invalid_value",
+        "invalid_value",
+        "invalid_edge_value",
+        "invalid_input",
+        "invalid_answer",
+    ]
+    for problem in problems:
+        assert problem is not None and problem.ctx["errors"] == [
+            {
+                "type": "number_is_not_a_date",
+                "loc": [],
+                "msg": "a number written as text is not a date",
+            }
+        ]
+
+
+@pytest.mark.parametrize(
+    ("hint", "value", "loc"),
+    [
+        (datetime.date | None, "0", []),
+        (Day, "0", []),
+        (list[Day], ["2026-01-02", "0"], [1]),
+        (Series[datetime.date], ["0"], [0]),
+        (tuple[datetime.date, ...], ["0"], [0]),
+        (dict[str, datetime.date], {"a": "0"}, []),
+        (dict[datetime.date, int], {"0": 1}, []),
+        (dict[Day, int], {"0": 1}, []),
+        (dict[datetime.datetime, int], {"1.5e-3": 1}, []),
+        (Dated, {"day": "0"}, ["day"]),
+        (Table[Dated], [{"day": "2026-01-02"}, {"day": "0"}], [1, "day"]),
+        (Table[Dated], [{"day": "1.0e-5"}], [0, "day"]),
+        (
+            Table[Dated],
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+        (
+            Table,
+            {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
+            [0],
+        ),
+    ],
+    ids=str,
+)
+def test_a_number_written_as_text_is_not_a_date_at_any_depth(hint: Any, value: Any, loc: Any):
+    graph, _ = _taking(hint)
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({"value": value})
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "number_is_not_a_date"
+    assert error["loc"] == loc
+
+
+@pytest.mark.parametrize(
+    ("hint", "text", "read"),
+    [
+        (datetime.date, "2026-01-02", datetime.date(2026, 1, 2)),
+        (datetime.date, "0001-01-01", datetime.date(1, 1, 1)),
+        (datetime.datetime, "2026-01-02T03:04", datetime.datetime(2026, 1, 2, 3, 4)),
+        (datetime.datetime, "2026-01-02 03:04:05", datetime.datetime(2026, 1, 2, 3, 4, 5)),
+        (
+            datetime.datetime,
+            "2026-01-02T03:04:05Z",
+            datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+        ),
+        (dict[datetime.date, int], {"2026-01-02": 1}, {datetime.date(2026, 1, 2): 1}),
+    ],
+    ids=str,
+)
+def test_a_dates_own_text_is_taken_and_a_saved_run_of_it_reads_back(
+    hint: Any, text: Any, read: Any
+):
+    graph, _ = _taking(hint)
+    run = graph.run({"value": text})
+
+    assert run.outputs == {"result": read}
+    saved = run.to_json()
+    assert Run.from_json(saved, graph).outputs == run.outputs
+    assert Run.from_json(saved, graph).to_json() == saved
+
+
+def test_a_number_written_as_text_is_read_as_the_number_of_a_union_with_one():
+    assert _through_an_any_output(datetime.date | int, "0").outputs == {"result": "0"}
+    with pytest.raises(InvalidCallError):
+        _taken(datetime.date | int, "0")
+
+
+def test_a_saved_run_with_a_number_as_the_text_of_a_date_is_refused():
+    graph, _ = _taking(datetime.date)
+    saved = graph.run({"value": "2026-01-02"}).to_json().replace("2026-01-02", "0")
+
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json(saved, graph)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "saved_run_unreadable"
+    assert problem.ctx["errors"][0]["type"] == "number_is_not_a_date"
+
+
+@pytest.mark.parametrize("hint", [datetime.time, datetime.timedelta], ids=["time", "timedelta"])
+@pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
+def test_a_number_written_as_text_is_no_time_and_no_duration(hint: Any, text: str):
+    with pytest.raises(InvalidCallError):
+        _taken(hint, text)
+    assert _through_an_any_output(hint, text).status == "failed"
+
+
+def test_a_field_of_a_hosts_own_model_reads_a_number_as_a_date_by_its_own_rule():
+    @host_type("stamped", title="Stamped")
+    class Stamped(BaseModel, frozen=True):
+        at: datetime.date
+
+    assert _taken(Stamped, {"at": "0"}).at == datetime.date(1970, 1, 1)
+
+
+# -- a frame inside a value whose type has a table there -------------------------------------------------------------
+
+
+class Dated(TypedDict):
+    day: datetime.date
+    size: int
+
+
+def _deep(levels: int) -> Any:
+    cell: Any = 1
+    for _ in range(levels):
+        cell = [cell]
+    return cell
+
+
+_FRAMES = {
+    "as-declared": pl.DataFrame({"day": [datetime.date(2026, 1, 2)], "size": [1]}),
+    "other-order-and-one-more": pl.DataFrame(
+        {"more": [math.nan], "size": [1], "day": [datetime.date(2026, 1, 2)]}
+    ),
+    "narrower": pl.DataFrame({"day": [datetime.date(2026, 1, 2)], "size": [1]}).cast(
+        {"size": pl.Int8}
+    ),
+    "no-rows": pl.DataFrame({"size": []}),
+    "column-missing": pl.DataFrame({"day": [datetime.date(2026, 1, 2)]}),
+    "wrong-type": pl.DataFrame({"day": ["2026-01-02"], "size": [1]}),
+    "blank": pl.DataFrame({"day": [None], "size": [1]}),
+    "not-finite": pl.DataFrame({"size": [math.inf]}),
+    "too-deep": pl.DataFrame({"size": [_deep(21)]}),
+    "dates-in-a-list": pl.DataFrame({"size": [[datetime.date(2026, 1, 2)]]}),
+    "objects": pl.DataFrame({"size": pl.Series([object()], dtype=pl.Object)}),
+}
+
+
+@pytest.mark.parametrize("row", [Any, Dated], ids=["bare", "declared"])
+@pytest.mark.parametrize("frame", _FRAMES.values(), ids=_FRAMES)
+@pytest.mark.parametrize("many", [list, Series], ids=["list", "series"])
+def test_a_frame_in_a_list_of_tables_is_checked_as_one_given_alone(
+    frame: pl.DataFrame, row: Any, many: Any
+):
+    def outcome(value: Any, input_type: Any) -> Any:
+        try:
+            return _given(value, input_type)
+        except InvalidCallError as refused:
+            errors = refused.problems[0].ctx["errors"]
+            return [(error["type"], error["msg"], error.get("ctx")) for error in errors]
+
+    alone = outcome(frame, Table[row])
+    inside = outcome([frame, frame], many[Table[row]])
+    if isinstance(alone, pl.DataFrame):
+        assert [each.equals(alone) and each.schema == alone.schema for each in inside] == [True] * 2
+    else:
+        assert inside == alone * 2
+
+
+def test_a_frame_stands_for_a_table_at_any_depth_and_beside_rows():
+    frame = pl.DataFrame({"a": [1]})
+    given = {"x": [frame, [{"a": 1}]], "y": []}
+    taken = _given(given, dict[str, list[Table]])
+    assert [each.equals(frame) for each in taken["x"]] == [True, True]
+    assert taken["y"] == []
+
+
+@pytest.mark.parametrize(
+    ("given", "input_type"),
+    [
+        ([pl.DataFrame({"a": [1]}), 1], tuple[Any, Table]),
+        ((pl.DataFrame({"a": [1]}), [{"a": 1}]), tuple[Any, Table]),
+        ((pl.DataFrame({"a": [1]}), [{"a": 1}]), tuple[str, Table]),
+        ((pl.DataFrame({"a": [1]}), pl.DataFrame({"a": [1]})), tuple[dict[str, Any], Table]),
+        ([pl.DataFrame({"a": [1]})], list[Priced]),
+    ],
+    ids=["any-and-another-fault", "any", "str", "dict", "rows-of-a-list"],
+)
+def test_a_frame_where_the_type_has_no_table_is_refused_though_it_has_one_elsewhere(
+    given: Any, input_type: Any
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given(given, input_type)
+
+    (problem,) = refused.value.problems
+    errors = [(error["type"], error["loc"]) for error in problem.ctx["errors"]]
+    assert (problem.type, errors) == ("invalid_input", [("no_json_form", [])])
+
+
+@host_type("checked_box", title="Checked box")
+class CheckedBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check(cls, value: Any) -> Any:
+        _CHECKED.append(value)
+        return value
+
+
+@host_type("built_box", title="Built box")
+class BuiltBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table
+
+    def __init__(self, **fields: Any) -> None:
+        _CHECKED.append(fields)
+        super().__init__(**fields)
+
+
+@host_type("branch_box", title="Branch box")
+class BranchBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    table: Table | None = None
+    inside: "list[BranchBox]" = []
+
+
+class TableField(TypedDict):
+    table: Table
+
+
+@host_type("items_box", title="Items box")
+class ItemsBox(RootModel[list[Table]], frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+
+    def __iter__(self) -> Any:
+        return iter(self.root)
+
+
+@host_type("finished_box", title="Finished box")
+@dataclass(frozen=True)
+class FinishedBox:
+    table: Table
+    other: Any = None
+
+    def __post_init__(self) -> None:
+        _CHECKED.append(self.other)
+
+
+@host_type("pydantic_finished_box", title="Finished box")
+@pydantic_dataclass(frozen=True, config=ConfigDict(**JSON_CONFIG))
+class PydanticFinishedBox:
+    table: Table
+
+    def __post_init__(self) -> None:
+        _CHECKED.append(self.table)
+
+
+@host_type("derived_box", title="Derived box")
+class DerivedBox(BaseModel, frozen=True):
+    model_config = ConfigDict(**JSON_CONFIG)
+    other: Any = None
+    seen: str = Field(default_factory=lambda fields: _check(fields, str))
+    table: Table
+
+
+@host_type("grade_or_low", title="Grade")
+class Grade(Enum):
+    LOW = "low"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "Grade":
+        return _check(value, lambda _: cls.LOW)
+
+
+@host_type("computed_box", title="Computed box")
+class ComputedBox(BaseModel, frozen=True):
+    other: Any = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def shown(self) -> str:
+        return _check(self.other, str)
+
+
+@host_type("leaving_out_box", title="Leaving out box")
+class LeavingOutBox(BaseModel, frozen=True):
+    other: Any = Field(default=None, exclude_if=lambda value: _check(value, lambda _: False))
+
+
+class PairFields(NamedTuple):
+    table: Table
+    other: Any
+
+
+@host_type("own_new", title="Own new")
+class OwnNew(PairFields):
+    def __new__(cls, table: Any, other: Any) -> "OwnNew":
+        _CHECKED.append(other)
+        return super().__new__(cls, table, other)
+
+
+class Sized(TypedDict):
+    size: int
+
+
+#: What the functions below were given.
+_CHECKED: list[Any] = []
+
+
+def _check(value: Any, read: Callable[[Any], Any] = lambda value: value) -> Any:
+    _CHECKED.append(value)
+    return read(value)
+
+
+_ROWS = [{"a": 1}]
+_FRAME = pl.DataFrame(_ROWS)
+_AS_TEXT = lambda value: _check(value, str)  # noqa: E731
+
+#: Types that run a function outside their tables, each with a value that has a frame in it.
+_WITH_A_FUNCTION = {
+    "before": (list[Annotated[Table, BeforeValidator(_check)]], [_FRAME]),
+    "wrap": (
+        list[Annotated[Table, WrapValidator(lambda value, read: _check(value, read))]],
+        [_FRAME],
+    ),
+    "after": (Annotated[list[Table], AfterValidator(_check)], [_FRAME]),
+    "series": (Series[Annotated[Table, BeforeValidator(_check)]], [_FRAME]),
+    "around-a-tree": (
+        Annotated[BranchBox, BeforeValidator(_check)],
+        {"inside": [{"table": _FRAME}]},
+    ),
+    "model": (CheckedBox, {"table": _FRAME}),
+    "own-init": (BuiltBox, {"table": _FRAME}),
+    "post-init": (FinishedBox, {"table": _FRAME, "other": _FRAME}),
+    "default-from-fields": (DerivedBox, {"table": _FRAME, "other": _FRAME}),
+    "own-new": (OwnNew, (_FRAME, _FRAME)),
+    "missing-enum-member": (tuple[Grade, Table], (_FRAME, _FRAME)),
+    "picks-a-member": (
+        Annotated[
+            Annotated[TableField, Tag("table")] | Annotated[int, Tag("int")],
+            Discriminator(lambda value: _check(value, lambda _: "table")),
+        ],
+        {"table": _FRAME},
+    ),
+    "pipeline": (
+        list[Annotated[Table, validate_as(Any).transform(_check).validate_as(Table)]],
+        [_FRAME],
+    ),
+    "other-member": (list[Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]], [_FRAME]),
+    "other-member-plain": (list[Table[Sized] | Annotated[str, PlainValidator(_AS_TEXT)]], [_FRAME]),
+    "other-member-of-series": (
+        Series[Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]],
+        [_FRAME],
+    ),
+    "other-member-of-dict": (
+        dict[str, Table[Sized] | Annotated[str, BeforeValidator(_AS_TEXT)]],
+        {"x": _FRAME},
+    ),
+    "beside-the-list": (
+        list[Table[Sized]] | Annotated[str, BeforeValidator(_AS_TEXT)],
+        [_FRAME],
+    ),
+    "beside-before": (tuple[Annotated[Any, BeforeValidator(_check)], Table], (_FRAME, _FRAME)),
+    "written-for-its-choices": (
+        tuple[Annotated[str, PlainSerializer(_check), Param(choices=["a"])], Table],
+        ("a", _FRAME),
+    ),
+    "computed-for-its-choices": (
+        tuple[Annotated[ComputedBox, Param(choices=[{"other": "a"}])], Table],
+        ({"other": "a"}, _FRAME),
+    ),
+    "left-out-for-its-choices": (
+        tuple[Annotated[LeavingOutBox, Param(choices=[{"other": "a"}])], Table],
+        ({"other": "a"}, _FRAME),
+    ),
+    "beside-after": (tuple[Annotated[Any, AfterValidator(_check)], Table], (_FRAME, _FRAME)),
+}
+
+
+@pytest.mark.parametrize(
+    ("input_type", "given"), _WITH_A_FUNCTION.values(), ids=_WITH_A_FUNCTION.keys()
+)
+def test_a_type_that_runs_a_function_outside_its_tables_takes_no_frame_inside_a_value(
+    input_type: Any, given: Any
+):
+    """The function would be given what stands for the frame in the value's JSON."""
+    graph = _asking(input_type)
+    waiting = (run := graph.run({"text": "x"})).waiting[0]
+    _CHECKED.clear()
+    for refuse in (
+        lambda: _given(given, input_type),
+        lambda: run.with_answers(waiting, given),
+        lambda: graph.answers_as_json({waiting.id: given}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        errors = refused.value.problems[0].ctx["errors"]
+        assert [error["type"] for error in errors] == ["no_json_form"]
+    # a refusal's advice may be worked out by checking a frame alone, which is given as it is
+    assert all(isinstance(value, pl.DataFrame | str) for value in _CHECKED)
+
+
+def _asking(output_type: Any) -> Graph[None]:
+    """A graph of one node that asks for its output, of ``output_type``."""
+
+    def ask(text: str) -> output_type:  # type: ignore[valid-type]
+        raise Ask("Which?")
+
+    definition = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    return Graph.compile(make_graph(definition), registry_of(definition))
+
+
+@pytest.mark.parametrize(
+    ("input_type", "given"),
+    [
+        (list[Table[Sized] | Any], [_FRAME]),
+        (list[OnErrorOmit[Table[Sized]]], [_FRAME]),
+        (list[OnErrorOmit[Table[Sized]]], [pl.DataFrame({"size": [1]}), _FRAME]),
+        (TableField, {"table": _FRAME, "left_out": _FRAME}),
+    ],
+    ids=["any-takes-it", "left-out", "one-left-out", "extra-key"],
+)
+def test_a_frame_that_is_not_in_the_value_as_a_table_refuses_the_value(input_type: Any, given: Any):
+    graph = _asking(input_type)
+    waiting = graph.run({"text": "x"}).waiting[0]
+    for refuse in (
+        lambda: _given(given, input_type),
+        lambda: graph.answers_as_json({waiting.id: given}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        errors = refused.value.problems[0].ctx["errors"]
+        assert [error["type"] for error in errors] == ["no_json_form"]
+
+
+class _OrAnyObject:
+    """Reads an object with the type it is on and a ``size``, or else any object, with none of its fields."""
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+        exact = core_schema.typed_dict_schema(
+            {
+                "table": core_schema.typed_dict_field(handler(source)),
+                "size": core_schema.typed_dict_field(core_schema.int_schema(), required=True),
+            }
+        )
+        loose = core_schema.typed_dict_schema({}, extra_behavior="ignore")
+        return core_schema.union_schema([exact, loose], mode="left_to_right")
+
+
+def test_a_frame_a_table_read_in_a_member_of_a_union_that_lost_refuses_the_value():
+    with pytest.raises(InvalidCallError) as refused:
+        _given([{"table": _FRAME}], list[Annotated[Table, _OrAnyObject()]])
+    assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
+
+
+@pytest.mark.parametrize(
+    ("input_type", "around"),
+    [
+        (Sequence[Table], lambda t: [t]),
+        (Mapping[str, Table], lambda t: {"x": t}),
+        (tuple[Annotated[int, Param(choices=[1])], Table | None], lambda t: (1, t)),
+        (BranchBox, lambda t: {"inside": [{"table": t}]}),
+        (ItemsBox, lambda t: [t]),
+        (Annotated[Series[Table], Param(min_length=1)], lambda t: [t]),
+        (list[Annotated[Table, Param(min_length=1)]], lambda t: [t]),
+    ],
+    ids=["sequence", "mapping", "tuple", "tree", "root-model-of-items", "limit", "limit-inside"],
+)
+def test_a_frame_inside_a_value_is_taken_where_the_type_runs_no_function_outside_its_tables(
+    input_type: Any, around: Any
+):
+    assert "i64" in repr(_given(around(_FRAME), input_type))
+
+
+@pytest.mark.parametrize("input_type", [CheckedBox, BuiltBox, PydanticFinishedBox])
+def test_a_run_given_a_pydantic_model_or_dataclass_with_a_function_of_its_own_runs_again(
+    input_type: Any,
+):
+    """The run holds the object itself, and conductor writes it, its table too, by its own class."""
+
+    @node("height", title="Height", description="For a test.")
+    def height(box: input_type) -> int:  # type: ignore[valid-type]
+        return box.table.height
+
+    run = Graph.compile(make_graph(height), registry_of(height)).run({"box": {"table": _ROWS}})
+    assert run.again(forget=["height"]).outputs == {"result": 1}
+
+
+def test_a_run_given_rows_under_a_function_outside_their_table_runs_again_only_with_the_rows_given_anew():
+    """The run holds the table as a frame, which the type takes no more inside a value."""
+
+    @node("heights", title="Heights", description="For a test.")
+    def heights(tables: list[Annotated[Table, BeforeValidator(_check)]]) -> int:
+        return sum(each.height for each in tables)
+
+    run = Graph.compile(make_graph(heights), registry_of(heights)).run({"tables": [_ROWS]})
+
+    with pytest.raises(InvalidCallError) as refused:
+        run.again()
+    assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
+    assert run.again({"tables": [_ROWS]}).outputs == {"result": 1}
+
+
+@pytest.mark.parametrize(
+    ("input_type", "around", "code"),
+    [
+        (Annotated[list[Table], Param(max_length=1)], lambda t: [t, t, t], "too_long"),
+        (list[Table], lambda t: {"table": t}, "list_type"),
+        (tuple[int, Table], lambda t: ("x", t), "int_type"),
+        (tuple[int, Table], lambda t: (t, t), "no_json_form"),
+    ],
+    ids=["too-long", "no-list", "beside-it", "in-place-of-a-number"],
+)
+def test_a_value_refused_before_its_table_is_read_says_what_was_wrong(
+    input_type: Any, around: Any, code: str
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given(around(_FRAME), input_type)
+
+    assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == [code]
+
+
+def test_a_frame_inside_a_constant_or_a_default_of_a_record_is_refused_as_one_alone_is():
+    """A record holds JSON, and ``make_graph`` writes it before any type is known."""
+    frame = pl.DataFrame({"a": [1]})
+    for door in ("constant", "default"):
+        for given, input_type in ((frame, Table), ([frame], list[Table])):
+            with pytest.raises(InvalidCallError) as refused:
+                _given(given, input_type, door)
+            assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
+
+
+def test_a_list_of_frames_answers_a_question_at_once_and_queued():
+    @node("tables", title="Tables", description="For a test.", asks=True)
+    def tables(text: str) -> Series[Table[Dated]]:
+        raise Ask("Which tables?")
+
+    @node("sizes", title="Sizes", description="For a test.")
+    def sizes(rows: Table[Dated]) -> int:
+        return int(rows["size"].sum())
+
+    graph = Graph.compile(make_graph(tables, sizes), registry_of(tables, sizes))
+    run = graph.run({"text": "x"})
+    (waiting,) = run.waiting
+    day = datetime.date(2026, 1, 2)
+    answer = [pl.DataFrame({"day": [day, day], "size": [1, 2]}), pl.DataFrame({"size": []})]
+
+    assert run.with_answers(waiting, answer).resume().outputs == {"result": [3, 0]}
+    queued = json.loads(json.dumps(graph.answers_as_json({waiting.id: answer})))
+    assert run.with_answers(queued).resume().results["tables"]["result"][0].equals(answer[0])
+    wrong = [answer[0].drop("day")]
+    codes = []
+    for refuse in (
+        lambda: run.with_answers(waiting, wrong),
+        lambda: graph.answers_as_json({waiting.id: wrong}),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            refuse()
+        codes.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
+    assert codes == [["column_missing"]] * 2
+
+
+def test_a_list_of_frames_is_a_nodes_own_default():
+    frame = pl.DataFrame({"a": [1]})
+
+    def count(tables: list[Table] = [frame]) -> int:  # noqa: B006
+        return sum(each.height for each in tables)
+
+    definition = node("count", title="Count", description="For a test.")(count)
+    graph = Graph.compile(make_graph(definition), registry_of(definition))
+    assert graph.run().outputs == {"result": 1}
+
+
+def test_a_run_given_tables_under_a_limit_runs_again():
+    @node("many", title="Many", description="For a test.")
+    def many(tables: Annotated[Series[Table], Param(min_length=1)]) -> int:
+        return len(tables)
+
+    run = Graph.compile(make_graph(many), registry_of(many)).run({"tables": [_ROWS]})
+    assert run.again().outputs == {"result": 1}
+
+
+def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():
+    @node("heights", title="Heights", description="For a test.")
+    def heights(tables: Series[Table], mark: str = "!") -> str:
+        return f"{[each.height for each in tables]}{mark}"
+
+    def graph(mark: str) -> Graph[None]:
+        return Graph.compile(
+            make_graph(heights, defaults={"heights.tables": [[{"a": 1}]], "heights.mark": mark}),
+            registry_of(heights),
+        )
+
+    for given, shown in (({}, "[1]"), ({"tables": [[{"a": 1}], [{"b": 1}, {"b": 2}]]}, "[1, 2]")):
+        run = graph("!").run(given)
+        for kept in (run, Run.from_json(run.to_json(), run.graph)):
+            assert kept.again({"mark": "?"}).outputs == {"result": f"{shown}?"}
+            moved = graph("#").with_inputs(kept.inputs, previous=kept)
+            assert moved.resume().outputs == {"result": f"{shown}#"}

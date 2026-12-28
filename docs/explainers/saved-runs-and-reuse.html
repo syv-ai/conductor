@@ -637,7 +637,7 @@ print(dumps(json.loads(blanks.to_json())["outcomes"]["up"]))</pre>
 
             <text class="d-title" x="340" y="24">this graph's codec</text>
             <rect class="d-box int" x="340" y="36" width="500" height="96" rx="8"/>
-            <text class="d-label" x="356" y="60">SavedRun_834e65c8c11714cd</text>
+            <text class="d-label" x="356" y="60">RunCodec</text>
             <text class="d-sub" x="356" y="80">graph: Literal["834e65c8c11714cd"]</text>
             <text class="d-sub" x="356" y="96">inputs: exactly {"text": str}</text>
             <text class="d-sub" x="356" y="112">outcomes: only lines, shout, join · shout's "result": list[str | None]</text>
@@ -956,7 +956,7 @@ complete ['A!', 'B!', 'C!']
       <ul class="plain muted">
         <li>It keeps the calls that were made: their results, and a <a href="asking-a-person.html#questions">question</a> still waiting. A skipped call, or one not made because an input got <code>None</code>, has nothing to reuse.</li>
         <li>It also carries on what the previous run could have reused and didn't, for each node that isn't complete. When a node is complete, its unused reusable outcomes are dropped.</li>
-        <li><code>run.with_forgotten("node")</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. A node downstream that then gets the same arguments is reused.</li>
+        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again()</code> take <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
       </ul>
     </div>
   </div>
@@ -1021,8 +1021,8 @@ print(calls)</pre>
   <div class="choices">
     <article class="choice">
       <h3>Each graph gets its own codec.<span class="lvl int">Internal</span></h3>
-      <p>The node names, output names and value types are fields of one pydantic model, so a single pass checks every key and value, and an error comes with the place it is in. What you see of it is the place a <code>saved_run_unreadable</code> names.</p>
-      <p class="cost"><b>Cost:</b> the codec is built the first time a run of the graph is saved or loaded. Nodes whose outputs have the same names and types share one class, which keeps a large graph's codec small.</p>
+      <p>The node names, output names and value types are written into one pydantic schema, so a single pass checks every key and value, and an error comes with the place it is in. What you see of it is the place a <code>saved_run_unreadable</code> names.</p>
+      <p class="cost"><b>Cost:</b> the codec is built the first time a run of the graph is saved or loaded. Nodes whose outputs have the same names and types share one part of it, which keeps a large graph's codec small, and what is the same for every graph is built once.</p>
     </article>
     <article class="choice">
       <h3>Loading checks the graph and reuse checks the node.<span class="lvl pub">Public</span></h3>

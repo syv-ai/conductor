@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from threading import Event
 
 from conductor import NodeRegistry
-from conductor_providers.fastapi import RunStore, Worker, run_router
+from conductor_providers import RunStore, Worker
+from conductor_providers.fastapi import run_router
 from fastapi import FastAPI
 from pydantic import BaseModel
 

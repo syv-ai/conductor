@@ -523,16 +523,20 @@ def test_an_output_of_any_type_wired_to_a_table_input_is_one_value_or_collected_
     assert items.is_runnable and input_sources(items, "h") == {"table": ("collected", "u.result")}
 
 
-def test_an_edge_may_name_one_field_of_a_record_and_an_unknown_field_lists_the_ones_there_are():
+def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fields_there_are():
     graph = compile_graph(
         {"c": "contacts", "r": "rows", "s": "send"},
         [("c.result", "r.table"), ("r.result.phone", "s.email")],
     )
-    assert problems(graph) == [("unknown_output", ("s", "email"))]
-    assert (
-        graph.problems[0].ctx["outputs"] == ["r.result.name", "r.result.email"]
-        and graph.problems[0].ctx["field"] == "phone"
-    )
+    assert problems(graph) == [("unknown_output_field", ("s", "email"))]
+    assert graph.problems[0].ctx == {
+        "node_id": "s",
+        "input": "email",
+        "source": "r.result.phone",
+        "field": "phone",
+    }
+    (described,) = graph.describe().nodes["r"].outputs
+    assert list(described.json_schema["properties"]) == ["name", "email"]
 
 
 # -- several edges into one input ------------------------------------------------------------------
@@ -704,7 +708,7 @@ def test_the_inputs_a_subgraph_declares_are_given_by_the_outer_graphs_inputs_as_
     assert list(graph.inputs) == ["first", "second"] and graph.inputs["first"].type == "str"
 
 
-def test_a_subgraphs_problems_are_the_outer_graphs_with_the_subgraph_nodes_id_in_front():
+def test_an_input_with_no_value_inside_a_subgraph_is_a_problem_of_the_subgraphs_own_graph():
     registry = NodeRegistry()
     registry.add_subregistry(REGISTRY)
     inner = {
@@ -726,8 +730,9 @@ def test_a_subgraphs_problems_are_the_outer_graphs_with_the_subgraph_nodes_id_in
         )
     )
     assert problems(compile_graph({"e": "inner"}, [], registry)) == [
-        ("input_has_no_value", ("e", "p", "b"))
+        ("subgraph_has_problems", ("e",))
     ]
+    assert problems(Graph.compile(inner, registry)) == [("input_has_no_value", ("p", "b"))]
 
 
 def test_the_graph_fingerprint_changes_with_its_subgraphs():

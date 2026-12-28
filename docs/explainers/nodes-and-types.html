@@ -573,7 +573,7 @@ from conductor import (
 )
 from conductor.widgets import Dropdown, Textarea, TextInput
 </script>
-      <p class="label">The node above, declared and called. <code class="int" title="Internal">repeat.inputs</code> and <code class="int" title="Internal">.outputs</code> are internal <span class="lvl int">Internal</span></p>
+      <p class="label">The node above, declared and called</p>
 <pre data-lang="py">@node("repeat", title="Repeat", description="Repeats a text.")
 def repeat(
     text: str,
@@ -584,7 +584,8 @@ def repeat(
 
 
 print(type(repeat).__name__, repr(repeat("ab", 3)))
-print(list(repeat.inputs), list(repeat.outputs))
+described = repeat.describe()
+print([port.name for port in described.inputs], [port.name for port in described.outputs])
 registry = NodeRegistry()
 print("repeat" in registry)
 registry.add(repeat)
@@ -1049,14 +1050,14 @@ def lookup(ctx: Context[HasDatabase], key: str) -&gt; str: ...
 
 
 print(sign(HostContext("Ida"), "Done"))
-print(list(sign.inputs), sign.context.name)
+print([port.name for port in sign.describe().inputs])
 for problem in Graph.compile(make_graph(lookup), registry).problems:
     print(problem.type, problem.loc, problem.msg)</pre>
     </div>
     <div class="s3-out">
-      <p class="label">printed &middot; the second line, <code class="int" title="Internal">sign.inputs</code> and <code class="int" title="Internal">sign.context.name</code> <span class="lvl int">Internal</span></p>
+      <p class="label">printed</p>
       <pre class="out">Done, Ida
-['text'] ctx
+['text']
 context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
     </div>
   </div>
@@ -1074,20 +1075,20 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">The engine reads a node's <code>Policy</code> when it calls the node, as <a href="running-and-streaming.html">Running and streaming</a> shows. A <a href="subgraphs.html#open">subgraph</a> has none, since its inner nodes run by their own.</p>
       <p class="muted">Each field and its default:</p>
       <pre data-lang="py">print(Policy())</pre>
-<pre class="out">Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), reuse_when_inputs_match=True, costs_nothing=False)</pre>
+<pre class="out">Policy(concurrency=None, retries=0, retry_delay=1.0, attempt_timeout=None, retry_on=(), reuse_when_inputs_match=True, costs_nothing=False, on_failure='fail')</pre>
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>
-      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on threads. Any other is called on the scheduler's own thread, retries included. <code class="int" title="Internal">Policy.threaded</code> says which.</p>
+      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume()</code>, and a helper thread in <code>stream()</code>.</p>
       <pre data-lang="py">p = Policy(concurrency=4, retries=2)
-print(p.threaded, Policy().threaded, Policy(attempt_timeout=5).threaded)
+print(p.concurrency, p.retries, p.attempt_timeout)
 for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2}):
     try:
         Policy(**bad)
     except ValidationError as error:
         print(bad, "->", error.errors()[0]["type"])</pre>
-      <p class="label">printed &middot; <code class="int" title="Internal">threaded</code> in the first line <span class="lvl int">Internal</span></p>
-      <pre class="out">True False True
+      <p class="label">printed</p>
+      <pre class="out">4 2 None
 {'retries': '2'} -> int_type
 {'concurrency': 0} -> greater_than_equal
 {'retries': True} -> int_type
@@ -1383,7 +1384,7 @@ except NodeDeclarationError as error:
     print(error)</pre>
       <p class="label">raised at import</p>
       <pre class="out">invalid_declaration_argument
-@node can't take its arguments: id: 'a.b' isn't a valid name. A name can't be empty, and can't contain any of '.', '/', '@', '~', since those mean something in sources and waiting ids. Fix each argument as its fault says.</pre>
+@node can't take its arguments: id: 'a.b' isn't a valid name. A name can't be empty, and can't contain any of '.', '/', '@', '~', since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write. Fix each argument as its fault says.</pre>
     </div>
     </div>
   </div>

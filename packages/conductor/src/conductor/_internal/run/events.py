@@ -22,7 +22,8 @@ Take the first graph in conductor's README. It has three nodes::
     NodeComplete(loc=("join",), count=CallCount(finished=1, known=1, total=1, ...))
     RunEnd(status="complete")
 
-The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here.
+The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here. Left out as well are
+``at``, when the event happened, which every event has, and the ``seconds`` a node's calls took.
 
 ``RunStart`` always comes first and ``RunEnd`` last. The one exception is a stream stopped with ``hand_back``,
 which ends with ``RunCheckpoint`` instead. A node's ``NodeStart``, if it has one, comes before every other event
@@ -45,7 +46,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import ConfigDict, Field, PrivateAttr, SerializeAsAny
+from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr, SerializeAsAny
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -64,9 +65,17 @@ class EventBase(ConductorModel):
     The JSON schema of an event marks every field as required, even ``type`` and the fields that have a default.
     That's true to what it writes, since ``model_dump`` always writes every field. So a client generated from the
     schema can count on each field being there.
+
+    Attributes:
+        at: When the event was made, in UTC, by the computer's clock. A host that reads its events late, or stores
+            them first, still gets the time it happened. That clock can be set back, so two times never say which
+            event came first: the order of the stream does. It is ``None`` only for an event that conductor 3.0
+            wrote, or one made by hand without it.
     """
 
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+    at: AwareDatetime | None = None
 
 
 class _NodeEvent(EventBase):
@@ -192,19 +201,31 @@ class NodeComplete(_NodeEvent):
             finished, so ``finished``, ``known`` and ``total`` are equal, and ``waiting`` is 0.
         reused: How many of the finished calls this stream reused from the previous run instead of making the
             call. For a subgraph node, it's the sum of the nodes inside it.
+        seconds: How long the calls this stream made took, added up. Every attempt at a call counts, and a wait
+            doesn't: neither the delay before a retry nor the wait for a place among the node's running calls. Calls
+            that run at once each count in full, so the sum can be more than the time that passed. An attempt given
+            up at its ``attempt_timeout`` counts until then, and until its function returned if what it returned was
+            used. A reused outcome counts 0, and so does a call an earlier stream made. For a subgraph node, it's
+            the sum of the nodes inside it. It is ``None`` only for an event that conductor 3.0 wrote, or one made by
+            hand without it.
     """
 
     type: Literal["node_complete"] = "node_complete"
     count: CallCount
     reused: int = 0
+    seconds: float | None = None
 
 
 class NodeFailed(_NodeEvent):
-    """A call of the node failed and won't be retried, so the run ends.
+    """A call of the node failed and won't be retried. The run ends, unless the node's ``Policy`` skips failed calls.
 
     The function raised an exception that the node's ``Policy`` doesn't retry, or it ran out of retries. After this
     event, the stream still sends ``NodeComplete`` for the nodes that are complete. A node that isn't complete gets
     no more events. The stream ends with ``RunEnd(status="failed")``, with this event's ``cause``.
+
+    With ``Policy(on_failure="skip")``, the event comes once for each call that failed, and the run goes on without
+    that call. The node's ``NodeProgress`` and ``NodeComplete`` follow as they do for any node, with the call among the
+    ``skipped`` ones of their ``count``. ``run.failed_calls`` lists the same problems.
 
     If the stream's ``cancel`` was set by then, the stream ends with ``RunEnd(status="cancelled")`` instead, whatever
     the call failed with. A stream whose ``hand_back`` was set by then hands the run back, and the call is made again
@@ -335,28 +356,29 @@ class RunCheckpoint(_EventWithRun):
     A host that saves each copy loses little if its process dies. ``Run.from_json`` loads the copy back, and
     ``run.resume()`` makes only the calls that have no outcome in it.
 
-    It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes after a call's
-    outcome is written, once at least that many seconds have passed since the stream started or since the last
-    copy. Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"``
-    gives ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on. With
-    ``checkpoint_every=0``, a copy comes after every outcome recorded.
+    It comes in two cases. The first is ``stream(checkpoint_every=seconds)``. Then a copy comes once a call's outcome
+    was written since the last copy, and at least that many seconds have passed since that copy or since the stream
+    started. So an outcome written sooner is in the copy that comes when the seconds have passed, also while a long
+    call runs. With ``checkpoint_every=0``, a copy comes after every outcome recorded.
+
+    Say a node ``slow`` takes 20 milliseconds per line, and ``checkpoint_every=0.01``. Then ``text="a\\nb"`` gives
+    ``NodeStart(slow)``, ``RunCheckpoint``, ``NodeProgress(slow)``, ``RunCheckpoint``, and so on.
 
     A copy costs the whole run, so while the run goes on, none is made while the last one waits to be taken. A copy
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
-    until the save is done. One that fell due meanwhile comes as soon as the host has taken the last, with the run
-    as it is then: at the next outcome, or within a moment while the run waits for a call.
+    until the save is done. One that fell due meanwhile comes once the host has taken the last, with the run as it is
+    then.
 
-    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on threads. The
-    run may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes
-    before those calls are back. If the process dies while it waits for them, the host has everything but them.
+    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
+    Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run
+    may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes before
+    those calls are back. If the process dies while it waits for them, the host has everything but them. During a call
+    of any other node, the run stops for ``cancel``, ``hand_back`` or ``timeout`` only once the call is back.
     Once the run has stopped, every copy is made, whether or not the last one was taken.
 
     The second case is ``stream(hand_back=event)``, once ``event`` is set. The stream makes no more calls, waits
     for the calls on threads, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
     copy has the outcomes of those calls, and another process can go on with it.
-
-    Calls only run on threads for a node whose ``Policy`` has a ``concurrency`` above 1 or an ``attempt_timeout``.
-    Every other call is made one at a time, on the stream's own thread.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.
 

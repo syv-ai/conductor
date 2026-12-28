@@ -22,7 +22,7 @@ import polars as pl
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
 
-from conductor._internal.base import SKIPPED
+from conductor._internal.base import SKIPPED, with_arguments
 from conductor._internal.table import Table, table_and_cells_schema, written_columns
 from conductor._internal.types import UnreadableFieldError, field_of
 
@@ -157,7 +157,7 @@ class SeriesRows[T]:
         """
         # a frame of a Series[Any] or a Series[dict] may not have the field the edge names
         if name not in self.frame.columns:
-            raise UnreadableFieldError.missing(name)
+            raise UnreadableFieldError(name)
         return self._columns[name][index]
 
     def as_list(self) -> list[dict[str, Any]]:
@@ -185,7 +185,7 @@ class SeriesRows[T]:
         if not self.frame.height:
             return []
         if name not in self.frame.columns:
-            raise UnreadableFieldError.missing(name)
+            raise UnreadableFieldError(name)
         return list(self._columns[name])
 
     def for_saving(self) -> tuple[SeriesRows[T], list[int]]:
@@ -203,7 +203,8 @@ class SeriesRows[T]:
         table: Any = Table
         return core_schema.json_or_python_schema(
             json_schema=core_schema.no_info_after_validator_function(
-                lambda read: cls(*read), table_and_cells_schema(table[get_args(source)[0]], handler)
+                lambda read: cls(*read),
+                table_and_cells_schema(with_arguments(table, get_args(source)), handler),
             ),
             python_schema=core_schema.is_instance_schema(cls),
             serialization=core_schema.plain_serializer_function_ser_schema(SeriesRows._as_json),

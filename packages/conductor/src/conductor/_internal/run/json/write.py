@@ -2,9 +2,9 @@
 node's outputs so far as JSON (``results_to_json``), and the outputs a person's answer gave one call
 (``answer_to_json``).
 
-``saved_run`` turns the run into an instance of its graph's codec, the subclass of ``SavedRun`` made for the
-graph. That instance then writes itself as text. This package is the run's own JSON form, so it reads every field
-of the ``Run``, the private ones too, as ``read.py`` builds a ``Run`` from them.
+``saved_run`` turns the run into a ``SavedRun``, which the graph's codec then writes as text. This package is the
+run's own JSON form, so it reads every field of the ``Run``, the private ones too, as ``read.py`` builds a ``Run`` from
+them.
 """
 
 from __future__ import annotations
@@ -19,14 +19,14 @@ from pydantic_core import PydanticSerializationError
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath, place_text
 from conductor._internal.graph import Edge
 from conductor._internal.port import Port
-from conductor._internal.problem import InvalidCallError, call_problems
+from conductor._internal.problem import InvalidCallError, Problem, call_problems
 from conductor._internal.types import Type
 
 from ..blueprint import BlueprintFunctionNode
-from ..outcome import Done, NoneInput, Outcome, Skipped, Unanswered
+from ..outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
 from ..results import result_edges
-from .codec import saved_type
+from .codec import RunCodec, saved_type
 from .type import (
     SAVED_DONE,
     SAVED_RUN_FORMAT,
@@ -50,19 +50,19 @@ def run_to_json(run: Run) -> str:
 
     Raises:
         InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
+            ``run_unwritable_message`` if they all can, so what a node said in an ``Ask`` can't.
     """
-    saved = saved_run(run)
+    saved, codec = saved_run(run), run.graph._codec
     try:
-        return saved.model_dump_json(exclude_defaults=True)
+        return codec.write(saved)
     except PydanticSerializationError:
-        where = first_unwritable_value(saved, run.graph._blueprint.function_nodes)
-        raise InvalidCallError(
-            [
-                call_problems.run_unwritable(
-                    "saved_run", where, where=where, reason="a value has no JSON form"
-                )
-            ]
-        ) from None
+        where = first_unwritable_value(codec, saved, run.graph._blueprint.function_nodes)
+        problem = (
+            call_problems.run_unwritable_message("saved_run")
+            if where is None
+            else call_problems.run_unwritable("saved_run", where, where=where)
+        )
+        raise InvalidCallError([problem]) from None
 
 
 def outputs_to_json(run: Run) -> str:
@@ -85,7 +85,7 @@ def outputs_to_json(run: Run) -> str:
 
 
 def results_to_json(run: Run) -> str:
-    """Returns every node's outputs so far (``run.results``) as JSON text, by node id and output name.
+    """Returns every node's outputs so far (``run.results``) as JSON text, by the node's path and output name.
 
     For the README run, it starts ``{"lines":{"result":["a","b","c"]},"shout":{"result":["A!","B!","C!"]},``. Each
     value is written by its output's type, as ``outputs_to_json`` writes a graph output. A value ``run.results``
@@ -96,17 +96,17 @@ def results_to_json(run: Run) -> str:
     """
     results = run.results
     written = {
-        node_id: {
+        node: {
             output: _shown_as_json(
                 run,
                 edge,
-                results[node_id][output],
-                ("results", node_id, output),
-                place_text((node_id,), output),
+                results[node][output],
+                ("results", node, output),
+                place_text((node,), output),
             )
             for output, edge in edges.items()
         }
-        for node_id, edges in result_edges(run.graph)
+        for node, edges in result_edges(run.graph._blueprint)
     }
     return pydantic_core.to_json(written).decode()
 
@@ -135,27 +135,24 @@ def _shown_as_json(run: Run, edge: Edge, value: Any, loc: tuple[str, ...], where
     try:
         return Type(hint).to_json(value)
     except PydanticSerializationError:
-        raise InvalidCallError(
-            [call_problems.run_unwritable(*loc, where=where, reason="a value has no JSON form")]
-        ) from None
+        raise InvalidCallError([call_problems.run_unwritable(*loc, where=where)]) from None
 
 
 def saved_run(run: Run) -> SavedRun:
-    """Returns ``run`` as an instance of its graph's codec, ready to write itself as JSON.
+    """Returns ``run`` as a ``SavedRun``, ready for its graph's codec to write as JSON.
 
     For the README run, ``saved_run(run).outcomes["shout"]`` has ``states=["done", "done", "done"]`` and
-    ``outputs={"result": ["A!", "B!", "C!"]}``. Every part is an instance of the codec's own class for it, so this is
-    the same object the codec would read back from the JSON.
+    ``outputs={"result": ["A!", "B!", "C!"]}``. It is equal to what the codec would read back from the JSON.
 
     Only function nodes are saved, since only they are called. A node inside a subgraph is saved like any other,
     under its node path as text (``"loud/shout"``). A node with no outcome and nothing to reuse has no key at all.
     """
-    codec, outcomes, reusable = run.graph._codec, run._outcomes, run._reusable
+    outcomes, reusable = run._outcomes, run._reusable
     function_nodes = outcomes.blueprint.function_nodes
     names = {path: place_text(path) for path in function_nodes}
     saved = {
         names[path]: saved_outcomes(
-            codec.outcomes_classes[names[path]],
+            SavedOutcomes,
             node.compiled_node.outputs,
             _outcomes_by_call_number(outcomes, node),
         )
@@ -165,39 +162,34 @@ def saved_run(run: Run) -> SavedRun:
     saved_reusables = {}
     for path, node in function_nodes.items():
         if entries := reusable.entries(path):
-            saved_reusables[names[path]] = saved_reusable(
-                codec.reusable_classes[names[path]], node.compiled_node.outputs, entries
-            )
-    return codec.model_construct(
+            saved_reusables[names[path]] = saved_reusable(node.compiled_node.outputs, entries)
+    return SavedRun.model_construct(
         format=SAVED_RUN_FORMAT,
         graph=run.graph.fingerprint,
         # a resume still going is never saved
         ended_early=None if run._last_resume == "running" else run._last_resume,
         max_items=run.max_items,
-        inputs=dict(run.inputs),
+        # every graph input, those with their default too, so that a run reads back with the values it was called with
+        inputs=dict(outcomes.graph_inputs),
         outcomes=saved,
         reusable=saved_reusables,
         complete=[names[path] for path in function_nodes if path in run._complete_nodes],
     )
 
 
-def answer_to_json(
-    codec: type[SavedRun], node: BlueprintFunctionNode, answered: Done
-) -> dict[str, Any]:
+def answer_to_json(codec: RunCodec, node: BlueprintFunctionNode, answered: Done) -> dict[str, Any]:
     """Returns the outputs a person's answer gave one call, by output name, as JSON data.
 
-    Each value is written as a saved run writes the call's outputs, by the node's list for the output in the graph's
-    codec. A branch the answer left out, ``SKIPPED``, is left out here too. ``Done({"result": True})`` gives
-    ``{"result": True}``.
+    Each value is written as a saved run writes the call's outputs, by the graph's codec. A branch the answer
+    left out, ``SKIPPED``, is left out here too. ``Done({"result": True})`` gives ``{"result": True}``.
 
     Args:
         codec: The graph's codec.
         node: The node that asked.
         answered: The call's outcome.
     """
-    outputs = node.compiled_node.outputs
-    saved = saved_outcomes(codec.outcomes_classes[place_text(node.node_path)], outputs, [answered])
-    written: dict[str, list[Any]] = saved.model_dump(mode="json", include={"outputs"})["outputs"]
+    saved = saved_outcomes(SavedOutcomes, node.compiled_node.outputs, [answered])
+    written = codec.outputs_as_json(place_text(node.node_path), saved)
     return {name: values[0] for name, values in written.items() if name not in saved.skipped}
 
 
@@ -223,7 +215,7 @@ def saved_outcomes[S: SavedOutcomes](
     fp_c], none_inputs={1: "line"})``.
 
     Args:
-        saved_class: The codec's class for the node's outcomes.
+        saved_class: ``SavedOutcomes``, or ``SavedReusable`` for the outcomes a run may reuse.
         outputs: The node's outputs, by name.
         outcomes: The outcomes in call-number order, with ``None`` for a call with no outcome.
     """
@@ -232,6 +224,7 @@ def saved_outcomes[S: SavedOutcomes](
     values_by_output: dict[str, list[Any]] = {name: [] for name in outputs}
     questions: dict[int, Unanswered] = {}
     none_inputs: dict[int, str] = {}
+    failed: dict[int, Problem] = {}
     for call_number, outcome in enumerate(outcomes):
         match outcome:
             case Done():
@@ -253,6 +246,10 @@ def saved_outcomes[S: SavedOutcomes](
                 states.append(None)
                 fingerprints.append(None)
                 none_inputs[call_number] = outcome.input
+            case Failed():
+                states.append(None)
+                fingerprints.append(None)
+                failed[call_number] = outcome.cause
             case None:
                 states.append(None)
                 fingerprints.append(None)
@@ -283,13 +280,13 @@ def saved_outcomes[S: SavedOutcomes](
         fingerprints=fingerprints,
         questions=questions,
         none_inputs=none_inputs,
+        failed=failed,
         skipped=skipped,
         skipped_items=skipped_items,
     )
 
 
 def saved_reusable(
-    saved_class: type[SavedReusable],
     outputs: Mapping[str, Port],
     entries: list[tuple[ItemIndexes, Done | Unanswered]],
 ) -> SavedReusable:
@@ -299,31 +296,33 @@ def saved_reusable(
     them, each with the item indexes its call had.
 
     Args:
-        saved_class: The codec's class for the node's reusable outcomes.
         outputs: The node's outputs, by name.
         entries: The outcomes, each with its call's item indexes.
     """
     outcomes: list[Outcome | None] = [outcome for _, outcome in entries]
-    return saved_outcomes(saved_class, outputs, outcomes).model_copy(
+    return saved_outcomes(SavedReusable, outputs, outcomes).model_copy(
         update={"item_indexes": [item_indexes for item_indexes, _ in entries]}
     )
 
 
-def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) -> str:
+def first_unwritable_value(
+    codec: RunCodec, saved: SavedRun, function_nodes: Iterable[NodePath]
+) -> str | None:
     """Returns where a run that couldn't be written has a value that can't be written as JSON.
 
     The result looks like ``"text"`` for a graph input, or ``"loud/shout.result"`` for an output. It writes each
-    graph input and each output's list on its own through the graph's codec (``include=`` picks the one value), and
+    graph input and each output's list on its own (``include`` picks the one value), and
     returns the first that fails. It is only called after pydantic refused the whole run, so a run that can be
     written pays nothing for it.
 
     Args:
+        codec: The codec of the run's graph.
         saved: The run as ``saved_run`` returned it.
         function_nodes: The path of every function node of the run's graph, in the order they are saved.
 
     Returns:
-        The name of the graph input, or the output as ``place_text`` writes it. ``"the run"`` when each value
-        writes fine on its own.
+        The name of the graph input, or the output as ``place_text`` writes it. ``None`` when each value writes fine
+        on its own, so the fault is in what a node said: a ``NodeError`` the run keeps, or an ``Ask``.
     """
     alone: list[tuple[str, Any]] = [(name, {"inputs": {name}}) for name in saved.inputs]
     for path in function_nodes:
@@ -343,7 +342,7 @@ def first_unwritable_value(saved: SavedRun, function_nodes: Iterable[NodePath]) 
             )
     for where, include in alone:
         try:
-            saved.model_dump_json(include=include)
+            codec.write(saved, include)
         except PydanticSerializationError:
             return where
-    return "the run"
+    return None

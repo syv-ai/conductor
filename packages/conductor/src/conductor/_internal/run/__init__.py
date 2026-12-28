@@ -1,6 +1,6 @@
 """Running a graph: calling its nodes, storing what each call gave, and going on later.
 
-A ``Run`` is one run of a compiled graph. It has the graph inputs the caller gave and an outcome for every call
+A ``Run`` is one run of a compiled graph. It has the value of every graph input and an outcome for every call
 made so far. ``run.resume()`` calls every node that is ready, and stops when the run is complete, waits for a
 person, fails, or hits a limit. A run can be saved with ``run.to_json()`` and read back with ``Run.from_json``,
 even in another process, and it goes on from there.
@@ -25,7 +25,8 @@ The files, roughly in the order a run uses them:
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
-  and ``ForgetValidator``, which checks the node ids a host gives ``run.with_forgotten``.
+  ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``; and
+  ``YesOrNoValidator``, which checks ``only_costs_nothing=``.
 - ``json/``: saving a run as JSON and reading it back.
 
 Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's
@@ -49,7 +50,7 @@ from .events import (
     RunEnd,
     RunStart,
 )
-from .json import SavedRun, codec_of
+from .json import RunCodec, codec_of
 from .progress import CallCount, RunProgress
 from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
 from .type import (
@@ -57,7 +58,7 @@ from .type import (
     Run,
     make_run,
 )
-from .validator import WaitingIdValidator
+from .validator import NodeIdsValidator, WaitingIdValidator
 from .waiting import Question, Waiting
 
 __all__ = [
@@ -73,6 +74,7 @@ __all__ = [
     "NodeComplete",
     "NodeEmitted",
     "NodeFailed",
+    "NodeIdsValidator",
     "NodeProgress",
     "NodeRetry",
     "NodeStart",
@@ -81,12 +83,12 @@ __all__ = [
     "Question",
     "Run",
     "RunBlueprint",
+    "RunCodec",
     "RunCheckpoint",
     "RunEnd",
     "RunProgress",
     "RunStart",
     "RunStatus",
-    "SavedRun",
     "Waiting",
     "WaitingIdValidator",
     "codec_of",

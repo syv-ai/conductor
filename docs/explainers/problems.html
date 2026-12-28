@@ -742,9 +742,9 @@ except InvalidCallError as error:
     for p in error.problems:
         print(repr(p))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True True
 2 problem(s):
-  inputs.m — unknown_graph_input: The graph has no input 'm'. Its inputs are n.
+  inputs.m — unknown_graph_input: The graph has no input 'm'. Use a name graph.inputs has, or remove 'm' from the call.
   inputs.n — invalid_input: The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.
-Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Its inputs are n.", ctx={'name': 'm', 'inputs': ['n']})
+Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use a name graph.inputs has, or remove 'm' from the call.", ctx={'name': 'm'})
 Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'name': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", code="unreadable", ctx={"pages": 0})
@@ -760,7 +760,7 @@ def fetch_always(url: str) -&gt; str:
 started = Graph.compile(make_graph(fetch_always), registry).with_inputs({"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
-        print(json.dumps(event.model_dump(mode="json", exclude={"run"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch_always"], "type": "node_retry", "attempt": 1, "retries": 1, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
+        print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch_always"], "type": "node_retry", "attempt": 1, "retries": 1, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"loc": ["fetch_always"], "type": "node_failed", "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"type": "run_end", "status": "failed", "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}</pre></div></div></div>
     </div>
@@ -867,7 +867,7 @@ def unknown_shelf(room: str, shelf: str, /) -> str:
   <div class="stack">
     <p class="eyebrow">How a kind of problem is declared</p>
     <h2 id="messages-h">A host that writes its own messages</h2>
-    <p class="muted">The message is in English. A host that shows another language looks up the kind by <code>type</code>, and fills its own sentence from <code>ctx</code>. The kind's <code>sentence</code> is the English template, with a slot for each <code>ctx</code> value it reads. Filled from <code>ctx</code> it gives the message: a list is its items joined by commas, and a text before a full stop drops its own, as the reference's "How a sentence is filled" says. <code>type_mismatch</code> has only texts in its <code>ctx</code>, so <code>str.format</code> fills it. A problem saved by an earlier version may say something else than its kind does now: the reference's "When to show <code>msg</code> as it is" says how to tell.</p>
+    <p class="muted">The message is in English, for whoever builds the graph. A host that shows people another language gives its own sentences by code, with a slot for each <code>ctx</code> value it wants. <code>with_sentences</code> returns a new catalogue, so a server has one for each language, and <code>words</code> writes a problem in it. A code the host leaves out keeps conductor's own <code>sentence</code>. A problem saved by an earlier version, which may say something else than its kind does now, and a message a node wrote itself, are shown as they are.</p>
   </div>
   <div class="stack">
     <pre data-lang="py">(problem,) = Graph.compile(record, registry).problems
@@ -876,8 +876,10 @@ kind = kinds[problem.type]
 print(kind.section)
 print(kind.sentence)
 
-DANISH = {"type_mismatch": "'{source}' giver {got}, men '{node_id}.{input}' tager {expected}."}
-print(DANISH[problem.type].format(**problem.ctx))</pre>
+danish = PROBLEMS.with_sentences(
+    {"type_mismatch": "'{source}' giver {got}, men '{node_id}.{input}' tager {expected}."}
+)
+print(danish.words(problem))</pre>
     <pre class="out">Compiling a graph
 '{source}' gives {got}, but '{node_id}.{input}' takes {expected}. Wire an output that gives {expected}, or convert the value in a node in between.
 'c.result' giver int, men 'u.text' tager str.</pre>
@@ -922,14 +924,15 @@ print(DANISH[problem.type].format(**problem.ctx))</pre>
     <figcaption>A kind is one function with one code. The declaration and <code>check_registry</code> catalogues stay apart from <code>PROBLEMS</code>, since neither is a problem of a graph, a call or a run.</figcaption>
   </figure>
   <div class="stack">
-    <h3>A test keeps a host's translations complete <span class="lvl pub">Public</span></h3>
-    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a> or the ready-made nodes' <code>not_json</code>, each declared on the companion's own catalogue: <code>SERVING_PROBLEMS</code>, <code>conductor_nodes.PROBLEMS</code>. <a href="overview.html#choices">The reference</a> suggests a test that keeps a host's translations complete when conductor adds a code. It asks for a translation of every code in <code>PROBLEMS</code>, and lets a host also translate the declaration and <code>check_registry</code> codes.</p>
+    <h3>A test finds what a host hasn't worded <span class="lvl pub">Public</span></h3>
+    <p class="muted"><code>PROBLEMS.codes</code> is every code conductor's core reports for a graph, a call or a run. Any other code there is a node's own, from <code>NodeError(code=...)</code>, or a companion's, like the worker's <a href="serving-runs.html#routes"><code>raised_outside_a_node</code></a> or the ready-made nodes' <code>not_json</code>, each declared on the companion's own catalogue: <code>SERVING_PROBLEMS</code>, <code>conductor_nodes.PROBLEMS</code>. A host joins those it uses into one catalogue, and gives its sentences to that. The codes it hasn't worded are the difference of two sets, so a test names them when conductor adds one.</p>
   </div>
   <div class="stack">
-    <pre data-lang="py">def test_translations_match_the_codes(translations: dict[str, str], own_codes: set[str]) -> None:
-    assert PROBLEMS.codes &lt;= translations.keys()  # every code conductor writes is translated
-    known = PROBLEMS.codes | DECLARATION_PROBLEMS.codes | REGISTRY_CHECK_PROBLEMS.codes
-    assert translations.keys() - own_codes &lt;= known  # every other translation names a real code</pre>
+    <pre data-lang="py">DANISH = {"cycle": "Trinnene går i ring."}
+LEFT_IN_ENGLISH = PROBLEMS.codes - {"cycle"}  # yours: a list of codes
+
+def test_every_problem_has_danish_words() -> None:
+    assert PROBLEMS.codes - DANISH.keys() == LEFT_IN_ENGLISH</pre>
     <pre data-lang="py">print("unreadable" in PROBLEMS.codes, "type_mismatch" in PROBLEMS.codes)</pre>
     <pre class="out">False True</pre>
   </div>
@@ -1009,7 +1012,7 @@ def fetch(url: str) -&gt; str:
 started = Graph.compile(make_graph(fetch), registry).with_inputs({"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
-        print(json.dumps(event.model_dump(mode="json", exclude={"run"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch"], "type": "node_retry", "attempt": 1, "retries": 2, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
+        print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch"], "type": "node_retry", "attempt": 1, "retries": 2, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"loc": ["fetch"], "type": "node_retry", "attempt": 2, "retries": 2, "delay": 0.02, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
 {"type": "run_end", "status": "complete", "cause": null}</pre></div></div><div class="panel" data-i="2" hidden><script type="text/x-python">
 registry = NodeRegistry()
@@ -1038,7 +1041,7 @@ def confirm_quietly(text: str) -&gt; bool:
     return ask_if_sure()
 
 
-print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node asked a person, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
+print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
   </div>
   </div>
 
@@ -1179,9 +1182,9 @@ refused(lambda: Graph.compile(make_graph(who), registry).run())
   </div>
   <div class="two">
     <div class="stack">
-      <p class="muted"><a href="nodes-and-types.html#signature"><code>@node</code></a> checks a node when it is declared. Some faults only show when the node is used, such as a <a href="nodes-and-types.html#hooks">hook</a> that fails on the node's defaults, an older version that doesn't upgrade cleanly, or a node that changes a list it was given. <code>check_registry</code> looks for these and returns every problem it finds, so a node package or a host adds one test to its suite.</p>
+      <p class="muted"><a href="nodes-and-types.html#signature"><code>@node</code></a> checks a node when it is declared. Some faults only show when the node is used, such as a <a href="nodes-and-types.html#hooks">hook</a> that fails on the node's defaults, an older version that doesn't upgrade cleanly, a <a href="nodes-and-types.html#context"><code>Context</code></a> the registry's <code>context_type</code> doesn't fit, or a node that changes a list it was given. <code>check_registry</code> looks for these and returns every problem it finds, so a node package or a host adds one test to its suite.</p>
       <p class="muted">Its problems are <code>Problem</code>s too, with a <a href="subgraphs.html#places"><code>loc</code></a> of <code>(node_id, version)</code>. An example keyed by an id alone that isn't in the registry has <code>(node_id,)</code>, as here. A node's function is called only for a node given an example, since a node might send mail or charge a card. Each example runs through the engine, as a graph of that one node. A check that fails because of a problem conductor reports, like <code>example_run_failed</code>, gives one problem for each problem behind it, with that problem's message in <code>ctx.reason</code>, its code in <code>ctx.problem</code> and its <code>loc</code> in <code>ctx.loc</code>.</p>
-      <p class="muted">Its kinds are the last section of the catalogue above. They are in <code>REGISTRY_CHECK_PROBLEMS.codes</code>, and not in <code>PROBLEMS.codes</code>.</p>
+      <p class="muted">Its kinds are the last section of the catalogue above. They are in <code>REGISTRY_CHECK_PROBLEMS.codes</code>, and not in <code>PROBLEMS.codes</code>. A <code>Context</code> that doesn't fit is the exception: it has the code a graph gets.</p>
     </div>
     <div class="stack">
     <pre data-lang="py">checked = NodeRegistry()
@@ -1345,7 +1348,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { short: "compiling", title: "Compiling lists the faults instead of raising",
       cap: [
         "[Graph.compile](graph-record-and-compiling.html#compiling) never raises for a fault in the graph. It lists each one in [graph.problems](graph-record-and-compiling.html#walls), so an editor can mark it on the node while the graph is still being drawn. A graph with problems has is_runnable false.",
-        "The [loc](subgraphs.html#places) is the node, then the input when the problem is about one. For a node inside a subgraph, the subgraph node's id comes first. A problem with the graph's declared outputs has an empty loc.",
+        "The [loc](subgraphs.html#places) is the node, then the input when the problem is about one. A problem inside a subgraph is in the subgraph's own graph, and the node that uses it has subgraph_has_problems. A problem with the graph's declared outputs has an empty loc.",
         "Running a graph that has problems raises InvalidCallError, listing them. Compiling itself raises for JSON that isn't shaped like a graph record at all, with [invalid_record](graph-record-and-compiling.html#walls).",
       ] },
     { short: "a call", title: "A call is refused before anything runs",
@@ -1392,7 +1395,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { id: "ctx", title: "A keyword-only parameter is a key of ctx.", text: "It has its own type, and it is always given.", show: ["ctx", "ctxbox"] },
     { id: "opt", title: "A key that defaults to None may be left out.", text: "Then it is missing from ctx, not null. No other default is allowed.", show: ["opt", "ctxbox"] },
     { id: "rest", title: "*loc: str | int is the rest of loc.", text: "These are the parts the message doesn't use. They go to loc only. Most of a run's problems use it, since a call's [item indexes](series-and-tables.html#indexes) aren't in the message.", show: ["loc"] },
-    { id: "msg", title: "What it returns is the message, and its sentence is worked out.", text: "The return type must be str. Calling the function once with a {key} slot for each value gives the kind's sentence, which a host can use as a template.", show: ["msg"] },
+    { id: "msg", title: "What it returns is the message, and its sentence is worked out.", text: "The return type must be str. Calling the function once with a {key} slot for each value gives the kind's sentence, which a host can replace with its own.", show: ["msg"] },
   ];
   const sigRules = $("#sig-rules"), sigOut = $("#sig-out"), sigSvg = $("#sig-svg");
   RULES.forEach((r, i) => {
@@ -1421,7 +1424,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { id: "ext", label: "ExternalError", retried: "Yes. It is retried as many times as [Policy](nodes-and-types.html#policy)(retries=) allows. Here it fails twice, and the third try works.", code: "It is external_failed, unless the node gives a code of its own.", told: "They see the node's own message and ctx on each [node_retry](running-and-streaming.html#stream) event." },
     { id: "retryon", label: "ConnectionError in retry_on", retried: "Yes. It is retried as many times as Policy(retries=) allows. This node sets none, so it fails at once.", code: "It is external_failed. The class name is in ctx.error.", told: "They see a general message. The exception's text and traceback go to the [conductor logger](running-and-streaming.html#log)." },
     { id: "other", label: "ZeroDivisionError", retried: "No. An exception of a class the node doesn't name in retry_on fails the call at once.", code: "It is execution_failed. The class name is in ctx.error.", told: "They see only the class name. The text might quote a value, so it goes to the [conductor logger](running-and-streaming.html#log) with the traceback." },
-    { id: "ask", label: "Ask, without asks=True", retried: "No. An Ask is never retried, even when retry_on names it. With asks=True, an Ask is no failure. The call waits for a person, as [Asking a person](asking-a-person.html) shows.", code: "It is [ask_not_declared](asking-a-person.html#host). A function whose own code has a raise Ask(...) is refused before that, where @node declares it, as ask_not_declared_in_source. So this node asks from a helper.", told: "They see a message with the fix, which is to add asks=True to the @node. Then a host knows before a run which graphs can pause. Nothing is logged." },
+    { id: "ask", label: "Ask, without asks=True", retried: "No. An Ask is never retried, even when retry_on names it. With asks=True, an Ask is no failure. The call waits for a person, as [Asking a person](asking-a-person.html) shows.", code: "It is [ask_not_declared](asking-a-person.html#host). A function whose own code has a raise Ask(...) is refused before that, where @node declares it, with the same code. So this node asks from a helper.", told: "They see a message with the fix, which is to add asks=True to the @node. Then a host knows before a run which graphs can pause. Nothing is logged." },
   ];
   const picks = $("#fail-picks"), failOut = $("#fail-out"), failVerdict = $("#fail-verdict"), failSvg = $("#fail-svg");
   FAILS.forEach((f, i) => {

@@ -34,7 +34,7 @@ from typing import assert_never
 from conductor._internal.base import SKIPPED, ConductorModel, place_text
 
 from .blueprint import BlueprintFunctionNode, BlueprintNode, BlueprintSubgraphNode
-from .outcome import Done, NoneInput, Skipped, Unanswered
+from .outcome import Done, Failed, NoneInput, Skipped, Unanswered
 from .outcomes import RunOutcomes
 
 
@@ -48,7 +48,8 @@ class CallCount(ConductorModel):
         finished: How many calls have an outcome other than waiting: done, answered, skipped or a ``None`` input.
         waiting: How many calls wait for a person.
         skipped: How many of the finished calls were skipped: the node is downstream of a branch that wasn't
-            chosen, or its function returned ``SKIPPED`` for every output. A node was skipped when ``finished`` is
+            chosen, its function returned ``SKIPPED`` for every output, or the call failed and the node's
+            ``Policy`` says ``on_failure="skip"`` (``run.failed_calls`` lists those). A node was skipped when ``finished`` is
             more than 0 and ``skipped`` equals it.
         none_input: How many of the finished calls weren't made because an argument was ``None`` and its input
             doesn't take ``None``.
@@ -110,7 +111,7 @@ def call_count(outcomes: RunOutcomes, node: BlueprintNode) -> CallCount:
                 waiting += 1
             case NoneInput():
                 none_input += 1
-            case Skipped():
+            case Skipped() | Failed():
                 skipped += 1
             case Done():
                 skipped += bool(outcome.outputs) and all(

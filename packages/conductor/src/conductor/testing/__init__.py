@@ -19,20 +19,27 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
 
 - ``hook_failed``: a ``compute_added_inputs`` or ``compute_outputs`` hook fails when it is called with the node's
   defaults and made-up values. ``example_hook_failed``: it fails on an example.
+- ``context_does_not_fit``: the node asks for a ``Context[X]`` that the registry's ``context_type`` isn't.
+  ``context_does_not_fit_missing_member``: ``X`` is a ``Protocol``, and the class lacks some of its members. No graph
+  on the registry can use the node. A registry that names no ``context_type`` isn't checked for this, since it may be
+  meant for another one that names it, as a package of nodes is. To check such nodes, add them to a registry that
+  names a class.
 - ``needs_example``: a check that needs no example, of the node's hooks or of an older version's upgrade, can't
   make up a value for a required input that takes only a constant.
 - ``subgraph_broken``: a subgraph's own graph doesn't compile on the registry's nodes, so ``registry.describe()``
   leaves it out.
 - ``upgrade_broken``: ``registry.upgrade`` refuses to move a graph saved with an older version of the node to the
-  newest, or the graph it returns doesn't compile.
+  newest, or the graph it returns doesn't compile. A newest version that no graph can use is told at that version
+  alone, by ``subgraph_broken`` or the codes about the context.
 - ``changed_its_inputs``: the node changed a value it was given.
 - ``example_run_failed``: an example didn't run to the end, or to a pause for a person. ``example_not_compiled``: its graph
   of one node doesn't compile. ``example_refused``: running it is refused, as for a missing context.
 - ``example_for_no_node``: an example names a node or a version that isn't in the registry. Its ``loc`` is
   ``(node_id,)`` when the example gives no version.
 
-These codes are ``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees
-them when a test fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
+The two about the context are the codes a graph with such a node gets, in ``PROBLEMS``. The others are
+``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees them when a test
+fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
 
 A node that calls ``emit`` hands its values to a stream. Called directly, as in a unit test, it has no stream, so
 ``emit`` drops them. ``emitted(registry)`` collects them instead::
@@ -56,6 +63,7 @@ import polars as pl
 from pydantic import BaseModel, ValidationError
 from typing_extensions import sentinel
 
+from conductor._internal.context import ContextParameter
 from conductor._internal.graph import Graph
 from conductor._internal.node import (
     EventValidator,
@@ -63,6 +71,10 @@ from conductor._internal.node import (
     Hook,
     NodeDefinition,
     SubgraphDefinition,
+    context_parameter,
+    input_ports,
+    required_constants,
+    required_inputs,
 )
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem
@@ -197,8 +209,8 @@ def _problems_of(
             values = dict(given[0])
         else:
             match older:
-                case FunctionDefinition(inputs=inputs):
-                    made = _made_up_values(inputs)
+                case FunctionDefinition():
+                    made = _made_up_values(input_ports(older))
                 case SubgraphDefinition():  # its inputs' types aren't known until a graph that uses it is compiled
                     made = {}
             if isinstance(made, list):
@@ -218,19 +230,21 @@ def _version_problems(
 ) -> list[Problem]:
     """Checks one version of a node.
 
-    A subgraph's own graph is compiled first, as it is. One with problems is ``subgraph_broken``, and its examples
-    aren't run, since each would fail on the same problems. Then, with no examples, only a function's hooks are
-    checked. With examples, each one is run.
+    A subgraph's own graph is compiled first (``_own_graph_problems``). One with problems is ``subgraph_broken``, and
+    its examples aren't run, since each would fail on the same problems. Nor are those of a node whose ``Context``
+    doesn't fit (``_context_problem``). Then, with no examples, only a function's hooks are checked. With examples,
+    each one is run.
     """
     if isinstance(version, SubgraphDefinition):
-        graph_problems = Graph.compile(version.graph, registry).problems
-        if graph_problems:
+        if graph_problems := _own_graph_problems(version, registry):
             return [
                 problems.subgraph_broken(
                     version.id, version.version, reason=_reason(p), problem=p.type, loc=list(p.loc)
                 )
                 for p in graph_problems
             ]
+    elif (unfit := _context_problem(version, registry)) is not None:
+        return [unfit, *([] if given else _hook_problems(version, registry))]
     if not given:
         return _hook_problems(version, registry)
     return [
@@ -238,6 +252,38 @@ def _version_problems(
         for example in given
         for problem in _run_problems(version, registry, example, context)
     ]
+
+
+def _own_graph_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list[Problem]:
+    """Returns the problems of a subgraph's own graph on the registry's nodes.
+
+    With any, no graph can use the subgraph. A function has no graph of its own, so it has none.
+    """
+    match version:
+        case SubgraphDefinition():
+            return Graph.compile(version.graph, registry).problems
+        case FunctionDefinition():
+            return []
+
+
+def _context_problem(
+    version: FunctionDefinition[..., Any], registry: NodeRegistry[Any]
+) -> Problem | None:
+    """Checks that a node's ``Context[X]`` fits the registry's ``context_type``, as compiling a graph with it does.
+
+    A registry that names no class is let be: nothing says whether its nodes are meant for another registry, which
+    names one.
+
+    Returns:
+        ``None`` when it fits. Otherwise the problem a graph would get, at the node and its version.
+    """
+    context = context_parameter(version)
+    if context is None or registry.context_type is None:
+        return None
+    unfit = context.fit(version.id, registry.context_type)
+    if unfit is None:
+        return None
+    return unfit.model_copy(update={"loc": (version.id, version.version)})
 
 
 def _one_node_graph(
@@ -274,7 +320,9 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     """
     if version.compute_added_inputs is None and version.compute_outputs is None:
         return []
-    values = _made_up_values({name: version.inputs[name] for name in version.required_constants})
+    values = _made_up_values(
+        {name: input_ports(version)[name] for name in required_constants(version)}
+    )
     if isinstance(values, list):
         return [problems.needs_example(version.id, version.version, inputs=values)]
     failed = [
@@ -298,10 +346,14 @@ def _upgrade_problems(
     The node is put in a graph at the older version, with ``values``, an example's or made-up ones, as constants.
     Each required input that gets no value, such as one of type ``T`` that no value can be made up for, is a graph
     input. Then ``registry.upgrade`` moves it to the newest version, and the result is compiled.
+
+    A newest version that no graph can use is no fault of the upgrade, and ``_version_problems`` tells it. So the
+    result isn't compiled when the newest is a subgraph whose own graph has problems, and a ``Context`` that doesn't
+    fit is left out.
     """
-    newest = registry[older.id].version
+    newest = registry[older.id]
     try:
-        record = _one_node_graph(older, values, older.required_inputs)
+        record = _one_node_graph(older, values, required_inputs(older))
     except InvalidCallError:
         return []  # the example's own run reports the values that can't be typed in
     try:
@@ -309,28 +361,34 @@ def _upgrade_problems(
     except InvalidCallError as refused:
         behind = refused.problems
     else:
+        if _own_graph_problems(newest, registry):
+            return []
         behind = Graph.compile(upgraded, registry).problems
     return [
         problems.upgrade_broken(
             older.id,
             older.version,
-            newest=newest,
+            newest=newest.version,
             reason=_reason(p),
             problem=p.type,
             loc=list(p.loc),
         )
         for p in behind
+        if p.type not in ContextParameter.unfit_codes
     ]
 
 
 def _run_problems(
     version: NodeDefinition, registry: NodeRegistry[Any], example: Mapping[str, Any], context: Any
 ) -> list[Problem]:
-    """Runs one example of a node through the engine, and returns what went wrong."""
+    """Runs one example of a node through the engine, and returns what went wrong.
+
+    The example's graph names the version, so a subgraph runs on the registry itself. Its graph may use any node there,
+    at any version, a newer one of the subgraph itself too.
+    """
     match version:
-        case SubgraphDefinition():  # a subgraph needs the registry's other nodes to run
-            definitions, changed = registry.filter(lambda held: held.id != version.id), list[str]()
-            definitions.add(version)
+        case SubgraphDefinition():
+            definitions, changed = registry, list[str]()
         case FunctionDefinition():
             watched, changed = _watched(version)
             definitions = registry.filter(lambda held: held.id == version.id)
@@ -437,17 +495,30 @@ def _watched(
 def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     """Makes up a value for each port that one can be made up for.
 
+    A list is made up only where a constant has to give it. Any other list input may be a graph input, so a hook or an
+    ``Upgrade`` that wants certain items isn't failed for not getting them.
+
     Returns:
         The values, by name. Or, when a required port that takes only a constant gets none, the names of every
         such port, sorted: only a constant can give it a value, so the node needs an example.
     """
-    values = {name: made for name, port in ports.items() if (made := _made_up(port)) is not _CANNOT}
+    values = {
+        name: made
+        for name, port in ports.items()
+        if (port.needs_a_constant or not _is_a_list(port))
+        and (made := _made_up(port)) is not _CANNOT
+    }
     missing = sorted(
         name for name, port in ports.items() if name not in values and port.needs_a_constant
     )
     if missing:
         return missing
     return values
+
+
+def _is_a_list(port: Port) -> bool:
+    """Whether a port's type is ``list[X]``, or ``list[X] | None``."""
+    return [typing.get_origin(option) for option in port.type.options] == [list]
 
 
 def _made_up(port: Port) -> Any:
@@ -471,10 +542,15 @@ def _made_up(port: Port) -> Any:
 def _candidates(hint: Any, param: Param) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
-    The port's own type checks each one, and the first it accepts is used.
+    The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
+    allow, and at least one, since a hook that reads an empty list may have nothing to do.
     """
-    if typing.get_origin(hint) is Literal:
+    origin = typing.get_origin(hint)
+    if origin is Literal:
         return [typing.get_args(hint)[0]]
+    if origin is list:
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
     if not isinstance(hint, type):
         return []
     if issubclass(hint, bool):

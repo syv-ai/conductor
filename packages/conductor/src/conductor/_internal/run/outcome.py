@@ -18,7 +18,7 @@ indexes::
      ("join",):  {():   Done({"result": "A!+B!+C!"})}}
 
 A call has at most one outcome. Once stored, it changes only when a person answers: the answer replaces
-``Unanswered`` with ``Done``, which keeps the question, its fingerprint included. There are four kinds, one class each:
+``Unanswered`` with ``Done``, which keeps the question, its fingerprint included. There are five kinds, one class each:
 
 - ``Done``: the call has its outputs. Either the function returned them, or it asked a person and the person
   answered.
@@ -26,9 +26,10 @@ A call has at most one outcome. Once stored, it changes only when a person answe
 - ``Skipped``: the function wasn't called, because the node is downstream of a skipped branch.
 - ``NoneInput``: the function wasn't called, because an argument was ``None`` and its parameter doesn't take
   ``None``.
+- ``Failed``: the call failed, and its node's ``Policy`` says ``on_failure="skip"``.
 
-A call with no outcome yet hasn't been made, or it failed. A failed call stores nothing, so ``resume()`` calls
-the function again.
+A call with no outcome yet hasn't been made, or it failed and ended the run. Such a call stores nothing, so
+``resume()`` calls the function again.
 
 A node is complete when every call it will have has an outcome and none of them is ``Unanswered``. A run is
 complete when every node is.
@@ -37,7 +38,7 @@ complete when every node is.
 once when the call was made (``reuse.call_fingerprint``). A later run reuses an outcome by it, and a waiting call's
 id is made from it.
 
-``Done``, ``Skipped`` and ``NoneInput`` have ``outputs``. ``Unanswered`` has none yet. Each class says which with
+``Done``, ``Skipped``, ``NoneInput`` and ``Failed`` have ``outputs``. ``Unanswered`` has none yet. Each class says which with
 ``has_outputs``, so code that wants an output checks ``outcome.has_outputs`` and then reads
 ``outcome.outputs[name]``, whatever kind of outcome it has.
 """
@@ -53,6 +54,8 @@ from typing import Annotated, Any, ClassVar, Literal, final
 from pydantic import Field as PydanticField
 from pydantic import JsonValue
 
+from conductor._internal.base import Loc
+from conductor._internal.problem import Problem
 from conductor._internal.types import Choices
 
 
@@ -152,6 +155,32 @@ class NoneInput:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Failed:
+    """A call that failed for good, of a node whose ``Policy`` says ``on_failure="skip"``. The run goes on without it.
+
+    What reads its outputs gets ``SKIPPED``, as from a branch not taken. Say ``shout`` has that policy and raises
+    ``NodeError("No sound.")`` for the second line. Then its call ``(1,)`` is
+    ``Failed({"result": SKIPPED}, Problem(type="node_error", msg="No sound.", ...))``, and ``join`` gets two texts.
+
+    A later run never reuses it, so the call is made again there.
+
+    Attributes:
+        outputs: The call's outputs by name, each ``SKIPPED``.
+        cause: Why the call failed, with an empty ``loc``. ``cause_at`` fills it in.
+        has_outputs: ``True``.
+    """
+
+    outputs: dict[str, Any]
+    cause: Problem
+    has_outputs: ClassVar[Literal[True]] = True
+
+    def cause_at(self, loc: Loc) -> Problem:
+        """Returns why the call failed, as a host is shown it: with ``loc``, which says which call it was."""
+        return self.cause.model_copy(update={"loc": loc})
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Unanswered:
     """The function raised ``Ask`` to ask a person, and no answer has come yet.
 
@@ -186,5 +215,5 @@ class Unanswered:
     has_outputs: ClassVar[Literal[False]] = False
 
 
-#: What happened to one call: one of the four kinds of outcome.
-Outcome = Done | Skipped | NoneInput | Unanswered
+#: What happened to one call: one of the five kinds of outcome.
+Outcome = Done | Skipped | NoneInput | Failed | Unanswered

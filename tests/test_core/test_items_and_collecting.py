@@ -1176,8 +1176,8 @@ def _rank(word: str, everyone: Series[str]) -> int:
 
 
 def _one_value_problems(graph: Graph[Any]) -> list[tuple[Any, ...]]:
-    """Returns each problem's code, ``loc`` and message, the ``loc`` without the subgraph nodes before it."""
-    return [(p.type, p.loc[-2:], p.msg) for p in graph.problems]
+    """Returns each problem's code, ``loc`` and message."""
+    return [(p.type, p.loc, p.msg) for p in graph.problems]
 
 
 def test_one_value_per_word_into_a_series_input_is_a_type_mismatch_and_collecting_first_runs():
@@ -1227,7 +1227,7 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
     def both_declared_one(a: str, b: Series[str]) -> str:
         return f"{a}:{''.join(b)}"
 
-    def drawn(both_node: Any) -> tuple[Any, Any]:
+    def drawn(both_node: Any) -> tuple[Any, Any, Any]:
         flat = make_graph(
             _words,
             upper,
@@ -1250,15 +1250,17 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
             )
         )
         in_subgraph = make_graph(_words, per_word, edges=[("words.result", "per-word.text")])
-        return registry_of(_words, upper, _letters, both_node, per_word), (flat, in_subgraph)
+        registry = registry_of(_words, upper, _letters, both_node, per_word)
+        return registry, (flat, in_subgraph), per_word.graph
 
-    registry, (flat, in_subgraph) = drawn(both)
+    registry, (flat, in_subgraph), inside = drawn(both)
     refused = _one_value_problems(Graph.compile(flat, registry))
     assert [problem[:2] for problem in refused] == [
         ("type_mismatch_series_given_one_value", ("both", "a"))
     ]
-    assert _one_value_problems(Graph.compile(in_subgraph, registry)) == refused
-    registry, (flat, in_subgraph) = drawn(both_declared_one)
+    assert _one_value_problems(Graph.compile(inside, registry)) == refused
+    assert not Graph.compile(in_subgraph, registry).is_runnable
+    registry, (flat, in_subgraph), _ = drawn(both_declared_one)
     for record in (flat, in_subgraph):
         assert Graph.compile(record, registry).run({"text": "ab c"}).outputs == {
             "result": ["AB:ab", "C:c"]
@@ -1280,8 +1282,9 @@ def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refus
     registry = registry_of(_words, upper, _gather, _rank, rank_one, rank_among)
     per_word = make_graph(_words, rank_one, edges=[("words.result", "rank-one.word")])
     refused = Graph.compile(per_word, registry).problems
-    assert [(p.type, p.loc) for p in refused] == [
-        ("type_mismatch_series_given_one_value", ("rank-one", "rank", "everyone"))
+    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("rank-one",))]
+    assert [(p.type, p.loc) for p in Graph.compile(rank_one.graph, registry).problems] == [
+        ("type_mismatch_series_given_one_value", ("rank", "everyone"))
     ]
     takes_the_series = make_graph(
         _words,
@@ -1380,13 +1383,10 @@ def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_pe
     )
 
     def refused(record: Any) -> list[tuple[Any, ...]]:
-        return [(p.type, p.loc[-2:]) for p in Graph.compile(record, registry).problems]
+        return [(p.type, p.loc) for p in Graph.compile(record, registry).problems]
 
-    assert (
-        refused(own_record)
-        == refused(per_word)
-        == [("type_mismatch_series_given_one_value", ("join", "texts"))]
-    )
+    assert refused(own_record) == [("type_mismatch_series_given_one_value", ("join", "texts"))]
+    assert refused(per_word) == [("subgraph_has_problems", ("shout-all",))]
     assert Graph.compile(flat, registry).run({"text": "a b"}).outputs == {"result": "A+B"}
 
 
@@ -2308,7 +2308,7 @@ def test_a_table_s_json_of_only_null_cells_has_each_column_of_its_declared_type(
 
 def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
     """A ``datetime`` with a time zone beside one without, at any depth, and a ``Decimal`` of more than 38 digits
-    have no one polars column type, so a table of them is refused with ``table_cell_not_kept``."""
+    have no one polars column type, so a table of them is refused with ``cells_without_one_type``."""
 
     @host_type("Stamped", title="Stamped")
     @dataclass(frozen=True)
@@ -2328,7 +2328,7 @@ def test_cells_polars_has_no_one_column_type_for_are_refused_as_not_kept():
         with pytest.raises(ValidationError) as raised:
             adapter.validate_python([{"c": cell} for cell in cells])
         (error,) = raised.value.errors()
-        assert error["type"] == "table_cell_not_kept", hint
+        assert error["type"] == "cells_without_one_type", hint
         assert "Give its cells values polars holds in one column type" in error["msg"]
 
 
@@ -2576,6 +2576,22 @@ def test_collecting_inputs_downstream_of_opposite_branches_per_item_are_a_proble
         ),
         registry=registry_of(split, parity, upper, two_series),
     ) == ["series_from_different_branches"]
+
+
+def test_series_from_different_branches_names_the_node_they_go_into():
+    """The problem is at the node itself, so only ``ctx`` tells a host's own sentence which one it is."""
+    registry = registry_of(split, parity, two_series)
+    record = make_graph(
+        ("n", split),
+        ("r", parity),
+        ("c", two_series),
+        edges=[("n.result", "r.n"), ("r.yes", "c.a"), ("r.no", "c.b")],
+    )
+
+    (problem,) = Graph.compile(record, registry).problems
+
+    assert (problem.type, problem.loc) == ("series_from_different_branches", ("c",))
+    assert (problem.ctx["node_id"], problem.ctx["inputs"]) == ("c", ["a", "b"])
 
 
 @node("item-and-two-series", title="Item and two series", description="For a test.")
@@ -3109,21 +3125,19 @@ def test_with_max_items_is_the_same_run_with_a_higher_item_limit_and_calls_nothi
     with pytest.raises(InvalidCallError) as refused:
         stopped.with_max_items(0)
     assert [(p.type, p.loc) for p in refused.value.problems] == [("invalid_limit", ("max_items",))]
-    for method in (
-        stopped.resume,
-        stopped.stream,
-    ):  # the item limit belongs to the run, so resume() and stream() don't take it
+    # the item limit belongs to the run, so only with_max_items changes it
+    for method in (stopped.resume, stopped.stream, stopped.with_inputs, stopped.again):
         with pytest.raises(TypeError):
             method(max_items=3)
 
 
-def test_with_max_items_none_removes_the_item_limit_and_with_inputs_none_keeps_it():
+def test_with_max_items_none_removes_the_item_limit_and_a_run_made_from_a_run_keeps_it():
     compiled = graph(
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )
     stopped = compiled.run({"text": "a,b,c"}, max_items=2)
 
-    assert stopped.with_inputs(max_items=None).max_items == 2
+    assert stopped.with_inputs().max_items == stopped.again().max_items == 2
     unlimited = stopped.with_max_items(None)
     assert unlimited.max_items is None
     assert unlimited.resume().results["u"]["result"] == ["A", "B", "C"]
@@ -3150,8 +3164,6 @@ def test_max_items_is_a_whole_number_of_at_least_one_and_a_bool_is_not_one(
         lambda: compiled.with_inputs({"text": "a"}, max_items=max_items),
         lambda: compiled.run({"text": "a"}, max_items=max_items),
         lambda: compiled.with_inputs({"text": "a"}).with_max_items(max_items),
-        lambda: compiled.with_inputs({"text": "a"}).with_inputs(max_items=max_items),
-        lambda: compiled.with_inputs({"text": "a"}).again(max_items=max_items),
     ]
     for call in calls:
         with pytest.raises(InvalidCallError) as refused:
@@ -3163,7 +3175,7 @@ def test_max_items_is_a_whole_number_of_at_least_one_and_a_bool_is_not_one(
                 ("max_items",),
                 {
                     "limit": "max_items",
-                    "must_be": "a whole number of 1 or more",
+                    "expected": "int >= 1",
                     "errors": [refusal],
                 },
             )

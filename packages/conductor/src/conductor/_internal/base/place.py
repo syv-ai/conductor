@@ -43,6 +43,8 @@ from pydantic_core import PydanticCustomError
 
 from conductor._internal.utils import comma_separated
 
+from .json import writable_text
+
 #: The ids on the way to a node, outermost first: the id of each subgraph node it is inside, then its own id.
 #: ``("loud", "shout")`` is the node ``shout`` inside the subgraph node ``loud``. ``("lines",)`` is a node of the
 #: graph itself. An output of a node is named by its node path and the output's name, side by side.
@@ -90,18 +92,19 @@ _NAME = re.compile(NAME_PATTERN)
 def is_name(text: str) -> bool:
     """Whether ``text`` can be a node id or the name of an input or output.
 
-    A name isn't empty and has none of ``.``, ``/``, ``@`` and ``~``, the characters places are written with.
+    A name isn't empty and has none of ``.``, ``/``, ``@`` and ``~``, the characters places are written with. It is
+    text JSON can write (``writable_text``), since every name is saved and sent in a record.
     """
-    return _NAME.match(text) is not None
+    return _NAME.match(text) is not None and writable_text(text) == text
 
 
 def is_field(text: str) -> bool:
     """Whether ``text`` can be the name of a field of a value that an edge reads.
 
     A field's name isn't empty and doesn't start with a dot. It may have dots elsewhere, as in ``"Amount in USD."``,
-    since a field is the last part of a place's text.
+    since a field is the last part of a place's text. Like a name, it is text JSON can write.
     """
-    return bool(text) and not text.startswith(FIELD_SEPARATOR)
+    return bool(text) and not text.startswith(FIELD_SEPARATOR) and writable_text(text) == text
 
 
 def _a_name(text: str) -> str:
@@ -115,8 +118,8 @@ def _a_name(text: str) -> str:
         raise PydanticCustomError(
             "not_a_name",
             "'{text}' isn't a valid name. A name can't be empty, and can't contain any of {separators}, "
-            "since those mean something in sources and waiting ids",
-            {"text": text, "separators": separators},
+            "since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write",
+            {"text": writable_text(text), "separators": separators},
         )
     return text
 
@@ -166,8 +169,9 @@ class Source:
         if text is not None and not is_field(text):
             raise PydanticCustomError(
                 "not_a_field",
-                "'{text}' isn't a valid field name. A field's name can't be empty or start with '.'",
-                {"text": text},
+                "'{text}' isn't a valid field name. A field's name can't be empty, start with '.' or contain half of an "
+                "emoji's pair, which JSON can't write",
+                {"text": writable_text(text)},
             )
         return text
 

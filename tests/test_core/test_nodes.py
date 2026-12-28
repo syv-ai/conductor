@@ -94,7 +94,7 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.errors import PydanticInvalidForJsonSchema
-from pydantic_core import core_schema
+from pydantic_core import PydanticCustomError, core_schema
 
 from tests.test_core.nodes import input_entry, registry_of
 
@@ -257,6 +257,8 @@ def _faults(
         ({"extra": {1: "a"}}, [("string_type", ["extra", "[key]"])]),
         ({"extra": {"cap": math.inf}}, [("finite_number", ["extra"])]),
         ({"extra": {"cap": [1, {"x": math.nan}]}}, [("finite_number", ["extra"])]),
+        # pydantic writes 230 lists inside one another as JSON, and reads only 200 of them back
+        ({"extra": {"deep": json.loads("[" * 230 + "]" * 230)}}, [("no_json_form", ["extra"])]),
         ({"version": 0}, [("greater_than_equal", ["version"])]),
         ({"version": -3}, [("greater_than_equal", ["version"])]),
         ({"version": True}, [("bool_is_not_a_number", ["version"])]),
@@ -914,6 +916,17 @@ class _Money(BaseModel, frozen=True):
     amount: float
 
 
+#: The code of each reason a table doesn't keep a type, and the key a value of the type may leave out.
+_REFUSED_CELL_TYPES = {
+    "a table has no column type for it": ("cell_type_not_in_tables",),
+    "a value of a union may be of either type": ("cell_type_union",),
+    "a value may leave out its key 'b'": ("cell_type_key_left_out", "b"),
+    "a value may have keys it doesn't declare": ("cell_type_extra_keys",),
+    "its items differ in type": ("cell_type_items_differ",),
+    "its values are of different classes": ("cell_type_values_differ",),
+}
+
+
 @with_config(ConfigDict(extra="allow"))
 class _OpenRow(TypedDict):
     a: int
@@ -993,9 +1006,20 @@ def test_a_table_cell_of_a_type_a_table_does_not_keep_is_refused_where_the_node_
     with pytest.raises(NodeDeclarationError) as raised:
         declared(table_of_rows)
 
-    assert [(one.type, one.ctx["cell"], one.ctx["reason"]) for one in raised.value.problems] == [
-        ("table_cell_not_kept", named, reason)
-    ]
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["cell"], problem.ctx["reason"]) == (
+        "table_cell_not_kept",
+        named,
+        reason,
+    )
+    (error,) = problem.ctx["errors"]
+    code, *key = _REFUSED_CELL_TYPES[reason]
+    assert error == {
+        "type": code,
+        "loc": [],
+        "msg": reason,
+        "ctx": {"column": "cell", "cell": named, **({"key": key[0]} if key else {})},
+    }
     declared(series_of_rows)
 
 
@@ -1111,8 +1135,8 @@ def test_a_series_of_tables_is_accepted_as_many_tables():
     def f(x: Series[Table[Invoice]]) -> int:
         return 1
 
-    port = declared(f).inputs["x"]
-    assert port.is_series is True and port.type.id == "Table[name: str, amount: int]"
+    (port,) = declared(f).describe().inputs
+    assert port.is_series is True and port.type == "Table[name: str, amount: int]"
 
 
 def test_a_definition_is_frozen():
@@ -1692,6 +1716,22 @@ def test_a_version_with_no_policy_gets_the_default_of_one_call_at_a_time():
     assert f.policy == Policy() and f.policy.concurrency is None
 
 
+def test_a_policy_takes_its_fields_by_position_in_the_order_hosts_wrote_them():
+    """A new field goes last, so a policy a host wrote by position keeps its meaning."""
+    by_position = Policy(2, 3, 0.5, 10.0, (KeyError,), False, True, "skip")
+
+    assert by_position == Policy(
+        concurrency=2,
+        retries=3,
+        retry_delay=0.5,
+        attempt_timeout=10.0,
+        retry_on=(KeyError,),
+        reuse_when_inputs_match=False,
+        costs_nothing=True,
+        on_failure="skip",
+    )
+
+
 def test_a_deprecation_is_kept_as_written_and_is_never_a_problem():
     @node("old", title="Old", description="For a test.", deprecation=Deprecation())
     def old(x: str) -> str:
@@ -2262,6 +2302,95 @@ def test_a_port_a_hook_declares_wrong_keeps_the_declarations_code_and_never_its_
     assert "secret-default" not in problem.model_dump_json() and "'count'" in problem.msg
 
 
+@node("a-node", title="A node", description="For a test.")
+def a_node() -> int:
+    return 1
+
+
+class _NamesANode(TypedDict):
+    count: "a_node"  # type: ignore[valid-type]
+
+
+class _AddsToANode(TypedDict):
+    count: "a_node | None"  # type: ignore[valid-type]
+
+
+class _NothingInAModule(TypedDict):
+    count: "typing.Nope"  # type: ignore[name-defined]
+
+
+class _ArgumentsOfAnInt(TypedDict):
+    count: "int[str]"  # type: ignore[type-arg]
+
+
+class _OptionalNode(TypedDict):
+    count: "typing.Optional[a_node]"  # type: ignore[valid-type]
+
+
+@host_type("unfinished", title="Unfinished")
+class _Unfinished(BaseModel, frozen=True):
+    count: "NoSuchType"  # type: ignore[name-defined]  # noqa: F821
+
+
+@pytest.mark.parametrize(
+    "names_no_type",
+    [
+        _NamesANode,
+        Series[_NamesANode],
+        _AddsToANode,
+        _NothingInAModule,
+        _ArgumentsOfAnInt,
+        _OptionalNode,
+        list[_NamesNothing],
+        _Unfinished,
+        Series["NoSuchType"],  # type: ignore[name-defined]  # noqa: F821
+    ],
+    ids=[
+        "a-node",
+        "a-node-in-a-series",
+        "a-node-or-none",
+        "nothing-in-a-module",
+        "arguments-of-an-int",
+        "an-optional-node",
+        "nothing-in-a-list",
+        "nothing-in-a-model",
+        "nothing-in-a-series",
+    ],
+)
+def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(names_no_type: Any):
+    """A type may name another as text. A text that names something else, or nothing, is found when it is read."""
+    [problem] = _computing(lambda: {"count": names_no_type}).problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == (
+        "compute_hook_returned_invalid",
+        "type_not_supported",
+    )
+
+
+def test_a_type_that_names_what_isnt_defined_is_refused_naming_it():
+    """The type is a pydantic model already, so the refusal says which name is missing, not to use another type."""
+
+    def count(given: _Unfinished) -> int:
+        return 1
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        node("count", title="Count", description="For a test.")(count)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "type_not_supported"
+    assert "it names 'NoSuchType', which isn't defined there" in problem.msg
+
+
+def test_a_host_types_field_that_names_no_type_is_refused_where_the_class_is_declared():
+    @dataclass(frozen=True)
+    class Counted:
+        count: "a_node"  # type: ignore[valid-type]
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        host_type("counted", title="Counted")(Counted)
+
+    assert refused.value.problems[0].type == "type_not_supported"
+
+
 @pytest.mark.parametrize(
     "not_a_type",
     [5, "str", object(), [int], {"a": int}, {int}],
@@ -2501,7 +2630,10 @@ def test_a_wrongly_typed_limit_is_refused_as_a_bound():
         declared(f)
     (problem,) = raised.value.problems
     assert problem.type == "param_limit_value_invalid"
-    assert "error" not in problem.ctx and "coercible to an integer" in problem.ctx["reason"]
+    assert "coercible to an integer" in problem.ctx["reason"]
+    assert problem.ctx["errors"] == [
+        {"type": "limit_value_invalid", "loc": [], "msg": problem.ctx["reason"]}
+    ]
 
 
 def test_a_hook_reads_a_whole_table_arriving_with_its_columns():
@@ -2858,6 +2990,7 @@ class _CapKind(Enum):
     ("hint", "code"),
     [
         (Literal[_Hue.RED], "named_value_invalid"),
+        (Literal[_CapKind.TEXT], "named_value_invalid_alike"),
         (list[Literal[_Hue.RED, _Hue.BLUE]], "named_value_invalid"),
         (Series[Literal[_Hue.RED]], "named_value_invalid"),
         (_HueRecord, "named_value_invalid"),
@@ -2871,6 +3004,7 @@ class _CapKind(Enum):
     ],
     ids=[
         "an-enums-member",
+        "a-member-of-an-enum-whose-members-write-one-json",
         "in-a-list",
         "in-a-series",
         "a-records-field",
@@ -2901,6 +3035,54 @@ def test_a_literal_whose_values_arent_plain_json_is_refused_at_any_depth(
     assert problem.type == code
 
 
+def test_an_enum_with_two_names_for_one_member_is_a_type_with_that_member_once() -> None:
+    """Python makes ``CRIMSON`` another name of ``RED``, as many of a library's enums do, so it is no second value."""
+
+    @host_type("paint", title="Paint")
+    class Paint(Enum):
+        RED = "red"
+        CRIMSON = "red"
+        BLUE = "blue"
+
+    @node("mix", title="Mix", description="For a test.")
+    def mix(paint: Paint) -> Paint:
+        return paint
+
+    described = mix.describe().inputs[0]
+    assert [choice.id for choice in described.choices or ()] == ["red", "blue"]
+    assert described.json_schema["enum"] == ["red", "blue"]
+
+    graph = Graph.compile(make_graph(mix), registry_of(mix))
+    run = graph.run({"paint": Paint.CRIMSON})
+    assert Run.from_json(run.to_json(), graph).outputs == {"result": Paint.RED}
+
+
+@pytest.mark.parametrize(
+    ("hint", "value", "instead"),
+    [
+        (Literal[_Hue.RED], "<_Hue.RED: 'red'>", "_Hue"),
+        (Literal[b"a"], "b'a'", "bytes"),
+        (Literal[float("nan")], "nan", "float"),
+    ],
+    ids=["an-enums-member", "bytes", "nan"],
+)
+def test_a_literals_value_that_isnt_plain_json_names_the_type_to_take_instead(
+    hint: Any, value: str, instead: str
+) -> None:
+    def give() -> str:
+        return "x"
+
+    give.__annotations__ = {"return": hint}
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("give", title="Give", description="For a test.")(give)
+
+    (problem,) = raised.value.problems
+    assert problem.ctx == {"value": value, "type": instead}
+    assert problem.msg.endswith(
+        f"Take {instead} as the type, with Param(choices=[...]) for some of its values."
+    )
+
+
 @host_type("pair", title="Pair")
 class _Pair(Enum):
     LOW = (0, 1)
@@ -2910,7 +3092,10 @@ class _PairRecord(TypedDict):
     pair: _Pair
 
 
-@pytest.mark.parametrize("hint", [_Pair, list[_Pair], dict[str, _Pair], Series[_Pair], _PairRecord])
+@pytest.mark.parametrize(
+    "hint",
+    [_Pair, list[_Pair], dict[str, _Pair], Series[_Pair], _PairRecord, Literal[_Pair.LOW]],
+)
 def test_an_enum_that_cant_read_its_members_back_is_refused_at_any_depth_naming_the_enum(
     hint: Any,
 ) -> None:
@@ -2964,24 +3149,6 @@ def test_a_literal_of_a_str_or_int_enums_member_is_declared_and_reads_back(membe
     assert [choice.id for choice in definition.describe().outputs[0].choices or ()] == [
         member.value
     ]
-
-
-def test_a_literal_of_a_plain_enums_member_is_told_to_take_the_enum_or_fix_its_values() -> None:
-    """The advice names the enum as the type only when the enum itself reads its members back."""
-    messages = []
-    for member in (_Hue.RED, _Pair.LOW):
-
-        def give() -> Any:
-            return member
-
-        give.__annotations__ = {"return": Literal[member]}
-        with pytest.raises(NodeDeclarationError) as raised:
-            node("give", title="Give", description="For a test.")(give)
-        messages.append(raised.value.problems[0].msg)
-
-    assert "Take the enum _Hue as the type" in messages[0]
-    assert "Give the values of the enum _Pair as text" in messages[1]
-    assert " a _" not in "".join(messages)
 
 
 @pytest.mark.parametrize(
@@ -3360,11 +3527,38 @@ def test_choices_another_check_on_the_hint_moves_off_are_refused_at_any_depth(
         declared(takes)
     (problem,) = raised.value.problems
     assert (problem.type, problem.ctx["type"], problem.ctx["errors"][0]["type"]) == (
-        "choices_invalid",
+        "choices_invalid_changed_by_a_check",
         where,
         "not_a_choice",
     )
-    assert problem.ctx["instead"].startswith("Give choices that every check on the value keeps")
+    assert problem.ctx.keys() == {"type", "reason", "errors"}
+
+
+def _says_not_a_choice(text: str) -> str:
+    raise PydanticCustomError("not_a_choice", "no text will do")
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[list[Annotated[str, Param(choices=["a"])]], Param(choices=[["b"]])],
+        Annotated[dict[str, Annotated[int, Param(choices=[1])]], Param(choices=[{"a": 2}])],
+        Annotated[str, AfterValidator(_says_not_a_choice), Param(choices=["a"])],
+    ],
+    ids=["an-items-choices", "a-dict-values-choices", "a-hosts-own-not-a-choice"],
+)
+def test_choices_refused_where_no_check_changes_them_are_choices_invalid(hint: Any) -> None:
+    """A choice is refused as ``not_a_choice`` here too, but it isn't changed: the fix is another choice."""
+
+    def takes(x: Any) -> int:
+        return 1
+
+    takes.__annotations__["x"] = hint
+    with pytest.raises(NodeDeclarationError) as raised:
+        declared(takes)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == ("choices_invalid", "not_a_choice")
 
 
 def test_choices_inside_a_type_that_its_checks_keep_are_taken() -> None:
@@ -3634,4 +3828,4 @@ def test_a_reason_a_host_check_gave_is_quoted_with_one_period() -> None:
             return pick
 
     assert raised.value.problems[0].type == "choices_invalid"
-    assert "did not pass its type's own check. Give each choice" in str(raised.value)
+    assert "did not pass its type's own check. Give at least one choice" in str(raised.value)

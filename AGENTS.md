@@ -20,7 +20,7 @@ CI runs ruff, mypy, pytest and the docs build on every PR. A test whose point is
 
 - The public API is what the five public modules list in `__all__`: `conductor`, `conductor.widgets`, `conductor.events`, `conductor.testing` and `conductor.about`. Everything in `conductor._internal` is internal, and so is any name with a leading underscore. A breaking change to the public API needs a major version.
 - Code outside the engine, the two companions and the docs included, imports only those modules.
-- A change a host sees updates `README.md`, `docs/`, the reference (`about/llms.txt`) and `skills/` in the same commit, with a `CHANGELOG.md` line under `[Unreleased]`. Docs say what the code does; where a commit message and the code disagree, the code is right.
+- A change a host sees updates `README.md`, `docs/`, the reference (`about/llms.txt`) and the skills (`packages/conductor/src/conductor/.agents/skills/`) in the same commit, with a `CHANGELOG.md` line under `[Unreleased]`. Docs say what the code does; where a commit message and the code disagree, the code is right.
 - Identifiers are English.
 
 ## Where to read more

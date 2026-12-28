@@ -12,9 +12,8 @@ one could ever pick ``1`` or ``2``. The ``Ask`` is refused with ``invalid_ask``.
 ``AnswerAsJsonValidator`` turns an answer into the JSON data it is read from. A host that keeps an answer to give a
 run later keeps that data.
 
-``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. The one
-``decline_reason_validator`` builds runs when a person declines with ``run.with_decline``, so ``reason=123`` is
-refused with ``invalid_decline_reason``.
+``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. So
+``run.with_decline(waiting, reason=123)`` is refused with ``invalid_argument``.
 
 The answer and the ``Ask``'s choices and default are each checked by one pydantic schema, built from conductor's
 own readers, so every fault is found in one pass. An answer is read strictly, the way its JSON text would be read.
@@ -25,12 +24,13 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import (
     CoreSchema,
+    ErrorDetails,
     InitErrorDetails,
     PydanticCustomError,
     SchemaValidator,
@@ -50,7 +50,6 @@ from conductor._internal.base import (
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
 from conductor._internal.problem import (
     InvalidCallError,
-    Problem,
     call_problems,
     conductor_error,
     raised_again,
@@ -216,7 +215,8 @@ def _ask_faults(
         items: Whether the argument is the choices, a list per output.
     """
     faults: list[dict[str, Any]] = []
-    for place, refusal in _refusals(error, outputs, items=items):
+    for place, at_place in _by_place(error, outputs, items=items).items():
+        refusal = _refusal_at(place, at_place, outputs, items=items)
         named = place if not place or str(place[0]) in outputs else ("[key]",)
         faults += [
             {**fault, "loc": [argument, *named, *fault["loc"]]} for fault in refusal["errors"]
@@ -237,10 +237,11 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
 
     Raises (when called):
         InvalidCallError: Every fault at once. For a node of several questions, one
-            ``invalid_answer_to_question`` per question that is wrong, with ``ctx.question`` naming it, or naming
-            what isn't a question. For a node of one question, and for an answer that is wrong as a whole (no mapping
-            where there are several questions, or more than one branch answered), ``invalid_answer``. Each has
-            ``ctx.errors``, with pydantic's codes and no part of the answer.
+            ``invalid_answer_to_question`` per question whose answer is wrong, one ``missing_answer`` per question left
+            out that has to be answered, and one ``unknown_question`` per name that isn't a question. For a node of one
+            question, and for an answer that is wrong as a whole (no mapping where there are several questions, or
+            more than one branch answered), ``invalid_answer``. A wrong answer has ``ctx.errors``, with pydantic's
+            codes and no part of the answer.
     """
 
     def __init__(
@@ -262,9 +263,9 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
             waiting_id: The id of the waiting call being answered. The problems name it too.
         """
         self._outputs = outputs
-        self._schema = SchemaValidator(
-            outputs_schema(outputs, _answer_schemas(outputs, choices, defaults), "answer")
-        )
+        schemas = _answer_schemas(outputs, choices, defaults)
+        self._required = [name for name, schema in schemas.items() if schema["required"]]
+        self._schema = SchemaValidator(outputs_schema(outputs, schemas, "answer"))
         self._loc = loc
         self._waiting_id = waiting_id
 
@@ -283,30 +284,63 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
         try:
             read: dict[str, Any] = self._schema.validate_python(answer)
         except ValidationError as error:
-            raise _refused_answer(error, self._outputs, self._loc, self._waiting_id) from None
+            given = answer_by_output(self._outputs, answer)
+            raise _refused_answer(
+                error,
+                self._outputs,
+                self._loc,
+                self._waiting_id,
+                # an answer that is no mapping names no question, and is refused as a whole
+                left_out={name for name in self._required if name not in given}
+                if isinstance(given, Mapping)
+                else (),
+            ) from None
         return read
 
 
 def _refused_answer(
-    error: ValidationError, outputs: Mapping[str, Port], loc: Loc, waiting_id: str
+    error: ValidationError,
+    outputs: Mapping[str, Port],
+    loc: Loc,
+    waiting_id: str,
+    *,
+    left_out: Collection[str] = (),
 ) -> InvalidCallError:
     """Turns what an answer's schema refused into one problem per place, as ``AnswerValidator`` raises it.
+
+    Which questions are left out is known from the names in the answer. An error doesn't say it: a type's own check
+    may raise ``missing`` of a value that was given. A place that starts with no output's name is a name in the
+    answer that is no question, since every fault in a value is under its question.
 
     Args:
         error: What the schema raised, each ``loc`` starting with an output's name.
         outputs: The node's outputs, by name.
         loc: Where the waiting call is in the run.
         waiting_id: The id of the waiting call being answered.
+        left_out: The questions that have to be answered and aren't in the answer.
     """
-    several = len(outputs) != 1
-    return InvalidCallError(
-        call_problems.invalid_answer_to_question(
-            *loc, waiting_id=waiting_id, question=str(place[0]), **refusal
-        )
-        if place and several
-        else call_problems.invalid_answer(*loc, waiting_id=waiting_id, **refusal)
-        for place, refusal in _refusals(error, outputs)
-    )
+    problems = []
+    for place, faults in _by_place(error, outputs).items():
+        if place and place[0] not in outputs:
+            problems.append(
+                call_problems.unknown_question(*loc, waiting_id=waiting_id, question=str(place[0]))
+            )
+            continue
+        if place and place[0] in left_out:
+            problems.append(
+                call_problems.missing_answer(*loc, waiting_id=waiting_id, question=str(place[0]))
+            )
+            continue
+        refusal = _refusal_at(place, faults, outputs)
+        if not place or len(outputs) == 1:
+            problems.append(call_problems.invalid_answer(*loc, waiting_id=waiting_id, **refusal))
+        else:
+            problems.append(
+                call_problems.invalid_answer_to_question(
+                    *loc, waiting_id=waiting_id, question=str(place[0]), **refusal
+                )
+            )
+    return InvalidCallError(problems)
 
 
 def _answer_schemas(
@@ -400,15 +434,14 @@ def _check_picks(port: Port, answer: Any, choices: tuple[Choice, ...] | None) ->
         raise conductor_error("picked_twice", "a choice is picked twice")
 
 
-def _refusals(
+def _by_place(
     error: ValidationError, outputs: Mapping[str, Port], *, items: bool = False
-) -> list[tuple[tuple[str | int, ...], TypeRefusal]]:
-    """Splits what a schema of this module refused by the place each fault is at, and says why without the value.
+) -> dict[tuple[str | int, ...], list[ErrorDetails]]:
+    """Groups what a schema of this module refused by the place each fault is at.
 
-    A place is an output's name, and for an ``Ask``'s choices a choice's index after it. Its faults are explained by
-    the output's type (``Type.refusal``), which keeps only the steps inside the value its type declares. A fault at
-    any other place is explained as it is: one of the whole (``()``), one at a name that isn't an output, and one of
-    a list of choices as a whole.
+    A place is an output's name, and for an ``Ask``'s choices a choice's index after it. A fault inside a value is at
+    the value's place. Any other fault is at its own: one of the whole (``()``), one at a name that isn't an output,
+    and one of a list of choices as a whole.
 
     Args:
         error: What the schema raised, each ``loc`` starting with an output's name.
@@ -416,29 +449,38 @@ def _refusals(
         items: Whether the schema read an ``Ask``'s choices, a list per output.
 
     Returns:
-        Each place, in the order of its first fault, with its faults.
+        The faults at each place, the places in the order of their first fault.
     """
-    by_place: dict[tuple[str | int, ...], Type | None] = {}
-    for raw in error.errors():
-        loc = raw["loc"]
-        port = outputs.get(str(loc[0])) if loc else None
-        if port is None:
-            by_place.setdefault(loc, None)
-        elif not items:
-            by_place.setdefault(loc[:1], port.whole)
-        elif len(loc) > 1 and isinstance(loc[1], int):
-            by_place.setdefault(loc[:2], port.type)
-        else:
-            by_place.setdefault(loc, None)
-    return [
-        (
-            place,
-            value_type.refusal(error, under=place)
-            if value_type
-            else UNTYPED.refusal(error, under=place, exactly=True),
-        )
-        for place, value_type in by_place.items()
-    ]
+    by_place: dict[tuple[str | int, ...], list[ErrorDetails]] = {}
+    for fault in error.errors():
+        place = fault["loc"]
+        if place and str(place[0]) in outputs:
+            if not items:
+                place = place[:1]
+            elif len(place) > 1 and isinstance(place[1], int):
+                place = place[:2]
+        by_place.setdefault(place, []).append(fault)
+    return by_place
+
+
+def _refusal_at(
+    place: tuple[str | int, ...],
+    faults: list[ErrorDetails],
+    outputs: Mapping[str, Port],
+    *,
+    items: bool = False,
+) -> TypeRefusal:
+    """Says why the value at a place ``_by_place`` gave was refused, without the value.
+
+    The faults of a value are explained by its output's type (``Type.refusal_of``), which keeps only the steps inside
+    the value its type declares. Those at any other place are explained as they are.
+    """
+    port = outputs.get(str(place[0])) if place else None
+    if port is None or (items and len(place) == 1):
+        value_type = UNTYPED
+    else:
+        value_type = port.type if items else port.whole
+    return value_type.refusal_of(faults, len(place))
 
 
 class AnswerAsJsonValidator(Validator[Any, Any]):
@@ -571,21 +613,20 @@ class ReasonValidator(Validator[Any, str | None]):
     ``bytes`` are taken as their URL-safe base64 text, and a ``str`` enum member as its text. ``123`` is refused, and
     so is a ``str`` JSON can't write, such as one with a lone surrogate.
 
-    Each caller says how a refused reason is reported, as ``WaitingIdValidator`` takes the names it reports: a
-    decline at the call it declines, ``Run.reason_as_json`` as its own argument.
-
     Raises (when called):
-        InvalidCallError: The one problem ``refused`` makes from pydantic's errors, which don't quote the reason.
+        InvalidCallError: One ``invalid_argument`` at ``("reason",)``, naming the function the reason was given to,
+            with pydantic's errors, which don't quote the reason.
     """
 
-    def __init__(self, *, refused: Callable[[list[dict[str, Any]]], Problem]) -> None:
+    def __init__(self, *, function: str, waiting_id: str | None = None) -> None:
         """Builds the validator for the reasons one function is given.
 
         Args:
-            refused: Makes the problem of a refused reason from its errors, each with its ``type``, ``loc`` and
-                ``msg``.
+            function: The function, such as ``run.with_decline``, for the refusal's message.
+            waiting_id: The id a decline was given for, or ``None`` for a reason given for no waiting call.
         """
-        self._refused = refused
+        self._function = function
+        self._waiting_id = waiting_id
 
     def __call__(self, reason: Any) -> str | None:
         """Checks ``reason`` and returns it.
@@ -596,20 +637,15 @@ class ReasonValidator(Validator[Any, str | None]):
         try:
             return cast(str | None, read_as_argument(_REASON, reason))
         except ValidationError as error:
-            raise InvalidCallError([self._refused(_REASON.refusal(error)["errors"])]) from None
-
-
-def decline_reason_validator(*, loc: Loc, waiting_id: str) -> ReasonValidator:
-    """The validator for the reason a person gives when they decline to answer one waiting call.
-
-    It refuses a reason as ``invalid_decline_reason``, at the call, naming the id the decline was given for.
-
-    Args:
-        loc: Where the waiting call is in the run.
-        waiting_id: The id the decline was given for.
-    """
-    return ReasonValidator(
-        refused=lambda errors: call_problems.invalid_decline_reason(
-            *loc, waiting_id=waiting_id, errors=errors
+            errors = _REASON.refusal(error)["errors"]
+        raise InvalidCallError(
+            [
+                call_problems.invalid_argument(
+                    "reason",
+                    function=self._function,
+                    reason=errors[0]["msg"],
+                    errors=errors,
+                    waiting_id=self._waiting_id,
+                )
+            ]
         )
-    )

@@ -16,14 +16,22 @@ from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
 
-from pydantic.json_schema import GenerateJsonSchema, JsonRef, JsonSchemaValue
+from pydantic.json_schema import JsonRef, JsonSchemaValue
 from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
+    EnumSchema,
     StringSchema,
 )
 
-from conductor._internal.base import guessed_limit, plain_json, without_guessed_key
+from conductor._internal.base import (
+    JsonSchemaOfParts,
+    enum_members,
+    guessed_limit,
+    plain_json,
+    with_keys,
+    without_guessed_key,
+)
 
 #: The key of a JSON schema that has the limits JSON Schema has no keyword for, by the name each is set with.
 _LIMITS_KEY = "x-limits"
@@ -63,21 +71,43 @@ _FLAG_LETTERS = {
 }
 
 
-def with_keys(written: JsonSchemaValue, added: Mapping[str, Any]) -> JsonSchemaValue:
-    """Returns the JSON schema ``written`` with the keys ``added``.
+def takes_null(written: JsonSchemaValue) -> bool:
+    """Returns whether the JSON schema ``written`` takes ``null``.
 
-    A schema that is a ``$ref``, like an enum's, is put in an ``allOf`` before anything is added beside it. JSON
-    Schema draft-07 ignores every key beside a ``$ref``, so a form reading ``{"$ref": ..., "enum": ["red"]}`` that
-    way would offer every member; ``{"allOf": [{"$ref": ...}], "enum": ["red"]}`` means the same in every draft.
+    ``{}`` takes any value, ``null`` among them. ``{"anyOf": [{"type": "integer"}, {"type": "null"}]}`` takes it, and
+    ``{"type": "integer"}`` doesn't. For a schema with ``not`` or ``if``, which only a host writes, the answer is no
+    without looking further: saying ``| None`` once more than needed does no harm.
     """
-    if added and "$ref" in written:
-        rest = {key: value for key, value in written.items() if key != "$ref"}
-        written = {"allOf": [{"$ref": written["$ref"]}], **rest}
-    return {**written, **added}
+    definitions = written.get("$defs", {})
+
+    def taken(part: Any, inside: frozenset[str]) -> bool:
+        """Whether ``part`` takes ``null``, read inside the definitions ``inside``. One that leads back to itself, or
+        that isn't there, doesn't say so."""
+        if isinstance(part, bool):
+            return part
+        if "not" in part or "if" in part:
+            return False
+        if "$ref" in part:
+            name = part["$ref"].rpartition("/")[2]
+            if name in inside or name not in definitions:
+                return False
+            if not taken(definitions[name], inside | {name}):
+                return False
+        kinds = part.get("type", "null")
+        return (
+            "null" in ([kinds] if isinstance(kinds, str) else kinds)
+            and None in part.get("enum", [None])
+            and part.get("const") is None
+            and all(taken(each, inside) for each in part.get("allOf", []))
+            and ("anyOf" not in part or any(taken(each, inside) for each in part["anyOf"]))
+            and ("oneOf" not in part or sum(taken(each, inside) for each in part["oneOf"]) == 1)
+        )
+
+    return taken(written, frozenset())
 
 
-class DescribedJsonSchema(GenerateJsonSchema):
-    """Pydantic's JSON schema generator, changed to write the limits JSON Schema has no keyword for.
+class DescribedJsonSchema(JsonSchemaOfParts):
+    """The JSON schema generator of a port's type, which also writes the limits JSON Schema has no keyword for.
 
     It reaches every part of a type, such as a list's item, a table's column and a field of a host's own model, since
     pydantic calls it for each. A host's own check, such as a ``pydantic.AfterValidator``, is a function, and no
@@ -121,6 +151,10 @@ class DescribedJsonSchema(GenerateJsonSchema):
     def bytes_schema(self, schema: BytesSchema) -> JsonSchemaValue:
         # conductor writes bytes as base64 text wherever they are (JSON_CONFIG)
         return {"type": "string", "contentEncoding": "base64url"}
+
+    def enum_schema(self, schema: EnumSchema) -> JsonSchemaValue:
+        # a reader may refuse an "enum" that lists a value twice
+        return super().enum_schema({**schema, "members": enum_members(schema)})
 
     def str_schema(self, schema: StringSchema) -> JsonSchemaValue:
         """Returns the schema of a text, without a pattern that has flags, which goes under ``x-limits``.

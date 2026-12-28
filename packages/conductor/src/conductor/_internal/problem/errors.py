@@ -48,14 +48,17 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, Self, cast
+from typing import Annotated, Any, NamedTuple, Self, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from pydantic import Field as PydanticField
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
-from conductor._internal.base import place_text, plain_json
+from conductor._internal.base import place_text, plain_json, writable_text
+from conductor._internal.utils import comma_separated
 
+from .error_codes import OWN_ERRORS, QUOTING_KEYS
 from .run_problems import external_failed, node_error
 from .type import Problem
 
@@ -67,11 +70,6 @@ LOGGER = logging.getLogger("conductor")
 #: problem's message quotes it as its reason.
 _VALIDATOR_PREFIX = "The value did not pass its type's own check"
 
-#: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
-#: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
-#: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
-_QUOTING_KEYS = frozenset({"error", "tag", "encoding_error", "tz_actual"})
-
 #: The ``ctx`` that marks a pydantic error whose message conductor wrote to quote no value. ``conductor_error`` adds it
 #: to an error conductor raises, and a schema's ``custom_error_context`` gives it to the error the schema reports.
 OWN_MESSAGE: Mapping[str, bool] = MappingProxyType({"conductor": True})
@@ -82,20 +80,37 @@ def conductor_error(
 ) -> PydanticCustomError:
     """Makes a pydantic error whose message conductor wrote.
 
-    Every pydantic error conductor raises is made here, whether it refuses a value, a graph record or what a node returned.
+    Every fault conductor finds itself is made here, whether it refuses a value, a graph record or what a node returned.
     Conductor writes ``message`` to name only what a developer or a host wrote, such as a column of a row type, and
     never a value. So ``value_free_errors`` keeps it, where it replaces the message of an error a host's validator
     raised.
 
     Args:
-        error_type: The error's type, like ``"column_missing"``.
+        error_type: The error's code, one of ``OWN_ERRORS``, like ``"column_missing"``.
         message: The message, a template with ``{key}`` for each key of ``ctx``.
         ctx: The values the message is made from.
 
     Returns:
         The error to raise.
+
+    Raises:
+        LookupError: ``OWN_ERRORS`` doesn't declare the code, or ``ctx`` lacks a key it says the code has.
     """
-    return PydanticCustomError(error_type, message, {**(ctx or {}), **OWN_MESSAGE})
+    given = ctx or {}
+    if missing := set(OWN_ERRORS[error_type]) - given.keys():
+        raise LookupError(f"the ctx of '{error_type}' lacks {comma_separated(sorted(missing))}")
+    return in_conductors_words(error_type, message, given)
+
+
+def in_conductors_words(
+    code: str, message: str, ctx: Mapping[str, Any] = MappingProxyType({})
+) -> PydanticCustomError:
+    """Makes a pydantic error whose message conductor wrote for a fault someone else named, by that fault's code.
+
+    It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
+    faults are made by ``conductor_error``.
+    """
+    return PydanticCustomError(code, message, {**ctx, **OWN_MESSAGE})
 
 
 def is_conductor_error(fault: ErrorDetails) -> bool:
@@ -134,61 +149,77 @@ def no_json_form(reason: str = "the value can't be written as JSON") -> Pydantic
     return conductor_error("no_json_form", reason)
 
 
+class CellFault(NamedTuple):
+    """Why a table can't keep a column.
+
+    Attributes:
+        code: The code of the error that says so, such as ``"cell_nested_too_deep"``.
+        reason: The fault in words, a template with ``{key}`` for each key of ``ctx``.
+        ctx: What a sentence of a host's may name beside the column and the type, such as the key a value may leave out.
+    """
+
+    code: str
+    reason: str
+    ctx: Mapping[str, str] = MappingProxyType({})
+
+
 def cell_not_kept(
-    column: str, cell: str, reason: str, fix: str = "Give the column a type a table keeps"
+    column: str, cell: str, fault: CellFault, fix: str = "Give the column a type a table keeps"
 ) -> PydanticCustomError:
     """The refusal of a table's column of a type a table doesn't keep, or with a cell that wouldn't stay equal.
 
     Args:
         column: The column's name.
         cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
-        reason: Why a table doesn't keep it.
+        fault: Why a table doesn't keep it. Its code is the error's.
         fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' holds {cell}, which a table doesn't keep as it is: {reason}. "
-        + fix
-        + ", or pass the rows as a Series, a list that keeps each value as it is",
-        {"column": column, "cell": cell, "reason": reason},
+        fault.code,
+        f"column '{{column}}' holds {{cell}}, which a table doesn't keep as it is: {fault.reason}. {fix}"
+        ", or pass the rows as a Series, a list that keeps each value as it is",
+        {"column": column, "cell": cell, **fault.ctx},
     )
 
 
-def cell_of_another_type(column: str, cell: str, kind: str) -> PydanticCustomError:
+def cell_type_not_kept(column: str, cell: str, fault: CellFault) -> PydanticCustomError:
+    """The error of a ``table_cell_not_kept`` problem, for a column of a type a table doesn't keep.
+
+    It has the code and the ``ctx`` a run's refusal of the column has (``cell_not_kept``), and says the fault alone,
+    since the problem's message says the rest.
+    """
+    return conductor_error(fault.code, fault.reason, {"column": column, "cell": cell, **fault.ctx})
+
+
+def cell_of_another_type(column: str, cell: str, given: str) -> PydanticCustomError:
     """The refusal of a column of a table someone gives, with a value its type would read as another one.
 
     Args:
         column: The column's name.
         cell: The column's type, such as ``str``.
-        kind: The class of the value, such as ``date``.
+        given: The class of the value, such as ``date``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' of type {cell} has {reason}. Give a value the type takes, or give the value as text",
-        {
-            "column": column,
-            "cell": cell,
-            "reason": f"a value of type {kind}, which isn't what that type takes there",
-        },
+        "cell_of_another_type",
+        "column '{column}' of type {cell} has a value of type {given}, which isn't what that type takes there. Give a"
+        " value the type takes, or give the value as text",
+        {"column": column, "cell": cell, "given": given},
     )
 
 
-def cell_became_text(column: str, kind: str) -> PydanticCustomError:
+def cell_became_text(column: str, given: str) -> PydanticCustomError:
     """The refusal of a column of a table inside another value, with a value that is text in that value's JSON.
 
     Args:
         column: The column's name.
-        kind: The class of the value, such as ``date``.
+        given: The class of the value, such as ``date``.
     """
     return conductor_error(
-        "table_cell_not_kept",
-        "column '{column}' has a value of type {cell}, {reason}. Name that type in the table's row type, give the table"
-        " to an input or an output of its own, or give the value as text",
-        {
-            "column": column,
-            "cell": kind,
-            "reason": "which became text, since a table inside another value is given as JSON",
-        },
+        "cell_became_text",
+        "column '{column}' has a value of type {given}, which became text, since a table inside another value is given"
+        " as JSON. Name that type in the table's row type, give the table to an input or an output of its own, or give"
+        " the value as text",
+        {"column": column, "given": given},
     )
 
 
@@ -206,6 +237,15 @@ def bool_is_not_a_number() -> PydanticCustomError:
     return conductor_error("bool_is_not_a_number", "a yes or no is not a number")
 
 
+def number_is_not_a_date() -> PydanticCustomError:
+    """The refusal of a number written as text, such as ``"20260102"``, where a ``date`` or a ``datetime`` is due.
+
+    Pydantic takes such a text as a count of seconds or milliseconds since 1970, so ``"20260102"`` would be
+    1970-08-23. The rules a type's check is built with refuse it (``with_rules``).
+    """
+    return conductor_error("number_is_not_a_date", "a number written as text is not a date")
+
+
 def set_has_no_order() -> PydanticCustomError:
     """The refusal of a set where a value is read from its JSON form, written into a graph record, or given for a
     ``Series``.
@@ -219,7 +259,7 @@ def set_has_no_order() -> PydanticCustomError:
     )
 
 
-def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
+def value_free_errors(faults: Iterable[ErrorDetails]) -> list[dict[str, Any]]:
     """Returns pydantic's errors with nothing of the refused value left in them.
 
     A problem's ``ctx.errors`` is made from this. Each error keeps its ``type``. Its ``loc`` is emptied, since
@@ -237,12 +277,12 @@ def value_free_errors(error: ValidationError) -> list[dict[str, Any]]:
         [{"type": "greater_than_equal", "loc": [], "msg": "Input should be greater than or equal to 3", "ctx": {"ge": 3}}]
 
     Args:
-        error: The error pydantic raised.
+        faults: The errors, as ``ValidationError.errors()`` gives them.
 
     Returns:
         One dict per error, with the keys ``type``, ``loc`` and ``msg``, and ``ctx`` when it is kept and not empty.
     """
-    return [_value_free(fault) for fault in error.errors()]
+    return [_value_free(fault) for fault in faults]
 
 
 def _value_free(fault: ErrorDetails) -> dict[str, Any]:
@@ -419,7 +459,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     if is_conductor_error(fault):
         return True
     ctx = fault.get("ctx", {})
-    if _QUOTING_KEYS & ctx.keys():
+    if QUOTING_KEYS & ctx.keys():
         return False
     known: InitErrorDetails = {"type": cast(ErrorType, fault["type"]), "loc": (), "input": None}
     if ctx:
@@ -441,6 +481,11 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
 #: Checks the ``ctx`` a node gives its ``NodeError``. It may only have JSON values, since a problem is saved and
 #: sent as JSON.
 _CTX = TypeAdapter(dict[str, JsonValue])
+
+#: Reads the ``retry_after`` of an ``ExternalError`` where the error is made.
+_RETRY_AFTER: TypeAdapter[float | None] = TypeAdapter(
+    Annotated[float | None, PydanticField(ge=0, allow_inf_nan=False, strict=True)]
+)
 
 
 class ConductorError(Exception):
@@ -497,11 +542,16 @@ class NodeDeclarationError(ConductorError, TypeError):
 
     Attributes:
         problems: One problem, whose ``type`` is the code, like ``async_run`` above. The codes are in
-            ``DECLARATION_PROBLEMS``, and ``python -m conductor.about problems`` has each with an example.
+            ``DECLARATION_PROBLEMS``, but for ``ask_not_declared``, which a run can stop on too, so it is in
+            ``PROBLEMS``. ``python -m conductor.about problems`` has each with an example.
     """
 
     def __init__(self, problem: Problem, *place: str, version: int | None = None) -> None:
         """Makes the error from its problem, with ``place`` in front of the problem's ``loc``.
+
+        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
+        whole node then raises it again from the same problem, with the node's id in front and its version:
+        ``("fetch", "url")``, written ``fetch (version 1).url``.
 
         Args:
             problem: The fault, as its kind makes it.
@@ -517,15 +567,6 @@ class NodeDeclarationError(ConductorError, TypeError):
             named = str(node) if version is None else f"{node} (version {version})"
             text = f"{place_text((named,), *map(str, inside))}: {located.msg}"
         super().__init__([located], text)
-
-    def within(self, place: str, version: int | None = None) -> NodeDeclarationError:
-        """Returns this error with ``place`` in front of its problem's ``loc``.
-
-        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
-        whole node then puts the node's id in front, with its version: ``("fetch", "url")``, written
-        ``fetch (version 1).url``.
-        """
-        return NodeDeclarationError(self.problems[0], place, version=version)
 
 
 class InvalidCallError(ValidationError, ConductorError):
@@ -543,10 +584,13 @@ class InvalidCallError(ValidationError, ConductorError):
     value, and its ``input`` is always ``None``. Neither ``NodeDeclarationError`` nor ``NodeError`` is a
     ``ValidationError``: one is a developer's fault and the other a node's failure, not a refused value.
 
+    What it carries can always be written as JSON. A name or an id a caller gives may have half of an emoji's pair in
+    it, a lone surrogate, which JSON can't write. The problem that names it has it as its escape: ``"a\\ud83d"``, a
+    backslash and five characters after the ``a``.
+
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.with_forgotten``, ``run.outputs``,
-    ``Run.from_json``, ``Graph.compile`` (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade``
-    and ``make_graph``.
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
     from a caller, isn't raised. Compiling puts its problems in ``graph.problems``, and a run keeps the problem as
@@ -571,9 +615,11 @@ class InvalidCallError(ValidationError, ConductorError):
                     # pydantic fills an error's message in from its ctx, so a message with braces in it is
                     # kept only as the last ctx value, filled into a template that reads nothing else
                     "type": PydanticCustomError(
-                        problem.type, "{msg}", {**problem.ctx, "msg": problem.msg}
+                        _writable(problem.type),
+                        "{msg}",
+                        _writable({**problem.ctx, "msg": problem.msg}),
                     ),
-                    "loc": problem.loc,
+                    "loc": tuple(_writable(step) for step in problem.loc),
                     "input": None,
                 }
                 for problem in problems
@@ -613,6 +659,20 @@ class InvalidCallError(ValidationError, ConductorError):
         )
 
 
+def _writable(value: Any) -> Any:
+    """Returns a part of a problem with each lone surrogate in its texts written as its escape, such as ``\\ud83d``.
+
+    Neither JSON nor pydantic's errors can hold a lone surrogate. Any other value is returned as it is.
+    """
+    if isinstance(value, str):
+        return writable_text(value)
+    if isinstance(value, Mapping):
+        return {_writable(key): _writable(part) for key, part in value.items()}
+    if isinstance(value, list):
+        return [_writable(part) for part in value]
+    return value
+
+
 class NodeError(ConductorError):
     """Raised by a node when it fails, with a message for people.
 
@@ -626,6 +686,9 @@ class NodeError(ConductorError):
     declares on a ``ProblemCatalogue``, ``NodeError.from_problem(kind(...))`` makes the error from the problem.
 
     A ``NodeError`` is never retried. For a failure of the outside world, raise ``ExternalError``.
+
+    A run is saved with the problem, so all of it can be written as JSON. Half of an emoji's pair in a text, a lone
+    surrogate, is kept as its escape: a backslash and ``ud83d``, for example.
 
     Attributes:
         problems: The one problem, with an empty ``loc``. Its ``type`` is the code, its ``msg`` the message, and its
@@ -643,14 +706,13 @@ class NodeError(ConductorError):
         code: str = node_error.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
     ) -> None:
-        super().__init__(
-            [
-                Problem.model_construct(
-                    type=code, loc=(), msg=message, ctx=_CTX.validate_python(ctx)
-                )
-            ],
-            message,
+        problem = Problem.model_construct(
+            type=_writable(code),
+            loc=(),
+            msg=_writable(message),
+            ctx=_writable(_CTX.validate_python(ctx)),
         )
+        super().__init__([problem], problem.msg)
 
     @classmethod
     def from_problem(cls, problem: Problem) -> Self:
@@ -688,8 +750,27 @@ class ExternalError(NodeError):
     whose class is named in the policy's ``retry_on`` is retried the same way, and fails with ``external_failed``
     and a general message.
 
+    A service that says how long to wait, as with a ``Retry-After`` header, is given that long::
+
+        raise ExternalError("The service asked for a pause.", retry_after=30.0)
+
+    The next attempt then waits 30 seconds, whatever the policy's ``retry_delay`` says. It is one of the policy's
+    ``retries`` like any other, so with none left the call fails at once.
+
     Don't raise it for a bug in the node or for a value it can't use. Trying again would only fail the same way.
+
+    A subclass may set ``retry_after`` itself, or have it as a property. One that isn't a number of seconds of 0 or more
+    is logged as a warning, and the policy's own delay holds.
+
+    Attributes:
+        retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+    Raises:
+        pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or ``ctx`` has a value that
+            isn't JSON. It is raised from the node's own ``raise``, so the call fails with ``execution_failed``.
     """
+
+    retry_after: float | None = None
 
     def __init__(
         self,
@@ -697,8 +778,61 @@ class ExternalError(NodeError):
         *,
         code: str = external_failed.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message, code=code, ctx=ctx)
+        # set only when it is given, so what a subclass set or declares itself stands
+        if retry_after is not None:
+            self.retry_after = _RETRY_AFTER.validate_python(retry_after)
+
+    @classmethod
+    def from_problem(cls, problem: Problem, *, retry_after: float | None = None) -> Self:
+        """Makes the error from a problem of a kind a package declares, as ``NodeError.from_problem`` does.
+
+        Args:
+            problem: The problem, made by calling a kind of problem.
+            retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+        Raises:
+            TypeError: The problem has a ``loc``.
+            pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or the problem's ``ctx``
+                has a value that isn't JSON.
+        """
+        error = super().from_problem(problem)
+        if retry_after is not None:
+            error.retry_after = _RETRY_AFTER.validate_python(retry_after)
+        return error
+
+
+def seconds_to_wait(error: BaseException, logged: set[type[BaseException]]) -> float | None:
+    """Returns how many seconds the next attempt waits after ``error``, or ``None`` for the policy's own delay.
+
+    That is the ``retry_after`` of an ``ExternalError``. A subclass may have set it to anything, or read it from
+    somewhere that raises. That is no reason to fail a call that can be tried again, so it is logged as a warning, and
+    the result is ``None``.
+
+    Args:
+        error: What an attempt raised.
+        logged: The classes a warning was logged for. Each is logged once, and added.
+    """
+    if not isinstance(error, ExternalError):
+        return None
+    raised: Exception | None = None
+    try:
+        return _RETRY_AFTER.validate_python(error.retry_after)
+    except ValidationError:
+        pass
+    # reading it is the host's own code, so its traceback helps
+    except Exception as reading:
+        raised = reading
+    if type(error) not in logged:
+        logged.add(type(error))
+        LOGGER.warning(
+            "the retry_after of %s isn't a number of seconds of 0 or more, so the policy's delay holds",
+            type(error).__name__,
+            exc_info=raised,
+        )
+    return None
 
 
 def author_code_problem(

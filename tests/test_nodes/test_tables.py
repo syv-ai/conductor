@@ -274,7 +274,9 @@ def test_a_table_split_into_rows_is_written_under_both_outputs_and_reads_back_eq
     assert again.equals(table) and again.schema == table.schema
     assert read_back.results["series-split"]["result"] == run.results["series-split"]["result"]
     assert read_back.to_json() == run.to_json() and read_back.outputs == run.outputs
-    assert read_back.with_forgotten("greet").resume().outputs == {"result": ["hi ida", "hi bo"]}
+    assert read_back.with_inputs(forget=["greet"]).resume().outputs == {
+        "result": ["hi ida", "hi bo"]
+    }
 
 
 def test_stack_puts_the_tables_returned_per_item_into_one_table_of_their_row_type():
@@ -778,6 +780,11 @@ NOT_KEPT = {
 }
 
 
+def refused_as(cells: tuple[Any, Any]) -> str:
+    """The code of the fault of two such cells in one column."""
+    return "cell_keys_differ" if isinstance(cells[0], dict) else "cell_changed"
+
+
 class Counted(TypedDict):
     id: int
 
@@ -802,7 +809,7 @@ def test_collect_refuses_a_new_column_whose_cells_a_table_would_change(
     cells: tuple[Any, Any], row: Any
 ):
     assert refused_columns(collected(list(cells), row=row), "table-collect") == [
-        ("table_cell_not_kept", "new")
+        (refused_as(cells), "new")
     ]
 
 
@@ -813,7 +820,7 @@ def test_stack_refuses_a_column_whose_cells_the_stacked_table_would_change(
 ):
     first, second = cells
     assert refused_columns(stacked([first], [second], row=row), "series-stack") == [
-        ("table_cell_not_kept", "cell")
+        (refused_as(cells), "cell")
     ]
 
 
@@ -859,6 +866,11 @@ def test_collect_reads_a_new_column_by_its_declared_type_and_keeps_the_others():
         ((pl.Series([], dtype=pl.String), [1]), pl.Int64, [1]),
         ((pl.Series([None], dtype=pl.String), [None]), pl.String, [None, None]),
         ((pl.Series([], dtype=pl.String), pl.Series([None], dtype=pl.Int64)), pl.String, [None]),
+        (
+            (pl.Series([None], dtype=pl.Int64), pl.Series([None], dtype=pl.List(pl.String))),
+            pl.Int64,
+            [None, None],
+        ),
     ],
     ids=[
         "a whole number and a float",
@@ -867,6 +879,7 @@ def test_collect_reads_a_new_column_by_its_declared_type_and_keeps_the_others():
         "no rows",
         "only blanks",
         "only blanks of two types",
+        "only blanks of two types polars can't join",
     ],
 )
 def test_stack_keeps_cells_that_stay_equal_in_one_type(
@@ -874,6 +887,59 @@ def test_stack_keeps_cells_that_stay_equal_in_one_type(
 ):
     table = stacked(*columns).results["series-stack"]["result"]
     assert table.schema == {"cell": kept} and table["cell"].to_list() == cells
+
+
+def _stacked_tables(*tables: pl.DataFrame) -> Run:
+    """Runs ``series-stack`` on ``tables``, each a bare table."""
+
+    @_node("tables")
+    def given_tables() -> Series[Table]:
+        return list(tables)
+
+    return run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
+
+
+@pytest.mark.parametrize(
+    ("second", "missing", "extra"),
+    [
+        ({"name": ["b"]}, ["amount"], []),
+        ({"name": ["b"], "amount": [2], "vat": [1]}, [], ["vat"]),
+        ({"name": ["b"], "total": [2]}, ["amount"], ["total"]),
+        ({"amount": [2], "name": ["b"]}, [], []),
+    ],
+    ids=["one-less", "one-more", "another-name", "another-order"],
+)
+def test_stack_refuses_tables_of_different_columns_naming_what_differs(
+    second: dict[str, list[Any]], missing: list[str], extra: list[str]
+):
+    first = pl.DataFrame({"name": ["a"], "amount": [1]})
+
+    run = _stacked_tables(first, first, pl.DataFrame(second))
+
+    assert run.cause is not None
+    assert (run.status, run.cause.type, run.cause.loc) == (
+        "failed",
+        "columns_differ",
+        ("series-stack",),
+    )
+    assert run.cause.ctx == {
+        "table": 3,
+        "missing_count": len(missing),
+        "missing": missing,
+        "extra_count": len(extra),
+        "extra": extra,
+    }
+
+
+def test_the_problem_of_different_columns_is_as_small_however_many_columns_differ():
+    """A file read the wrong way may have thousands of columns, or a whole line of text as a column's name."""
+    wide = pl.DataFrame({f"{'long' * 100}{index}": [1] for index in range(3_000)})
+
+    run = _stacked_tables(wide, pl.DataFrame({"a": [1]}))
+
+    assert run.cause is not None and run.cause.type == "columns_differ"
+    assert (run.cause.ctx["missing_count"], run.cause.ctx["extra"]) == (3_000, ["a"])
+    assert len(run.cause.model_dump_json()) < 1_500
 
 
 def test_stack_keeps_the_order_of_columns_when_one_is_of_several_types():
@@ -912,12 +978,22 @@ def test_collect_and_stack_keep_the_name_of_a_column_named_by_no_text():
     ).outputs["result"]
     assert made.to_dict(as_series=False) == {"": [1, 2], "column_1": ["a", "b"], "new": [1, 2]}
 
-    run = run_with(given_tables, series.stack, edges=[("tables.result", "series-stack.tables")])
-    assert run.cause is None, run.cause
-    assert run.results["series-stack"]["result"].to_dict(as_series=False) == {
-        "column_1": ["a", "b"],
-        "": [1.0, 2.5],
-    }
+    Unnamed = TypedDict("Unnamed", {"column_1": str, "": float | None})
+
+    @_node("typed-tables")
+    def given_typed_tables() -> Series[Table[Unnamed]]:
+        return [
+            pl.DataFrame({"column_1": ["a"], "": [None]}),
+            pl.DataFrame({"column_1": ["b"], "": [2.5]}),
+        ]
+
+    for given, unnamed in ((given_tables, [1.0, 2.5]), (given_typed_tables, [None, 2.5])):
+        run = run_with(given, series.stack, edges=[(f"{given.id}.result", "series-stack.tables")])
+        assert run.cause is None, run.cause
+        assert run.results["series-stack"]["result"].to_dict(as_series=False) == {
+            "column_1": ["a", "b"],
+            "": unnamed,
+        }
 
 
 @pytest.mark.parametrize(
@@ -954,7 +1030,8 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
 
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():
-    assert text.split.title == "Split text" and text.split.inputs["separator"].default == "\n"
+    assert text.split.title == "Split text"
+    assert {port.name: port.default for port in text.split.describe().inputs}["separator"] == "\n"
     assert (
         text.split("a\nb") == ["a", "b"]
         and text.split("a,b", separator=",") == ["a", "b"]

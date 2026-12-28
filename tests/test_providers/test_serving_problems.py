@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conductor import Problem
 from conductor.about import fill_placeholders
-from conductor_providers.fastapi import SERVING_PROBLEMS
+from conductor_providers import SERVING_PROBLEMS
 
 from tests.test_core.sentences import wrong_fills
 
@@ -28,8 +28,7 @@ def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
     made: list[Problem] = [
         KINDS["no_such_run"](),
         KINDS["no_such_run"]("previous"),
-        KINDS["run_not_resumable"](status="waiting"),
-        KINDS["new_item_limit_while_running"](),
+        KINDS["new_item_limit_not_taken"](status="running"),
         KINDS["raised_outside_a_node"](error="ValueError"),
     ]
 
@@ -46,6 +45,6 @@ def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:
     filled = fill_placeholders(page)
 
     assert re.findall(r"<!-- problems: ([\w.]+) -->", page) == [
-        "conductor_providers.fastapi.SERVING_PROBLEMS"
+        "conductor_providers.SERVING_PROBLEMS"
     ]
     assert [kind.code for kind in SERVING_PROBLEMS if f"### `{kind.code}`" not in filled] == []
