@@ -59,7 +59,7 @@ def _value_schema(value_type: Type, *, output: bool) -> CoreSchema:
     A saved run is read strictly, as a value that enters a graph is (``read_as_argument``, ``read_as_output``). A
     graph input is checked by its type's argument check (``Type.argument_schema``), and an output's value by its
     output check (``Type.output_schema``), the one a node's return gets. So ``true`` saved for an ``int`` is refused,
-    and so is ``"Yes"`` saved for an output whose type a deploy made a ``bool``. ``_read_strictly`` says how.
+    and so is ``"Yes"`` saved for an output whose type a deploy made a ``bool``. ``_read_back`` says how.
 
     A pydantic model or a dataclass writes its fields by its own config, whatever schema it sits in. By default that
     writes ``inf`` as ``null``, which a ``float`` field can't read back. So a type with a model or dataclass inside is
@@ -72,8 +72,8 @@ def _value_schema(value_type: Type, *, output: bool) -> CoreSchema:
         value_type: The value's type.
         output: Whether it is an output's value on one call. Otherwise it is a graph input.
     """
-    schema: CoreSchema = _read_strictly(
-        value_type.output_schema if output else value_type.argument_schema
+    schema: CoreSchema = _read_back(
+        value_type.output_schema if output else value_type.argument_schema, strict=True
     )
     if not _holds_a_model(schema):
         return schema
@@ -93,7 +93,7 @@ _NOT_FINITE = ["NaN", "Infinity", "-Infinity"]
 _STRICT = ":strict"
 
 
-def _read_strictly(schema: Mapping[str, Any]) -> Any:
+def _read_back(schema: Mapping[str, Any], *, strict: bool) -> Any:
     """Returns a copy of a value's core schema that a saved run reads strictly, and that reads a float that isn't
     finite back from its text.
 
@@ -102,8 +102,9 @@ def _read_strictly(schema: Mapping[str, Any]) -> Any:
     its own config, as conductor's rules leave its fields to it (``with_rules``).
 
     A type that the value uses twice, such as a ``TypedDict``, is defined once beside it, and one definition may be
-    used both inside a host's class and outside. So each is declared twice: as it is, which a host's class refers to,
-    and read strictly, under a name of its own (``_STRICT``), which the rest of the value refers to.
+    used both inside a host's class and outside. So each is declared twice: under its own name, with ``strict=False``,
+    which a host's class refers to, and read strictly, under a name of its own (``_STRICT``), which the rest of the
+    value refers to. Both read a float that isn't finite back.
 
     Read strictly, a ``float`` takes only a number, but the codec writes ``inf`` as ``"Infinity"``. So each
     ``float`` here first reads a number strictly, or one of ``"NaN"``, ``"Infinity"`` and ``"-Infinity"`` laxly, as
@@ -114,6 +115,10 @@ def _read_strictly(schema: Mapping[str, Any]) -> Any:
 
     A table's cells, and a ``Series`` of rows saved as a table, are read by the table's own reader, which reads each
     column strictly too.
+
+    Args:
+        schema: The schema to copy.
+        strict: Whether each ``TypedDict`` in it is read strictly, and not by the config it was declared with.
     """
     kind = schema["type"]
     if kind in HOSTS_OWN_CLASSES:
@@ -138,20 +143,23 @@ def _read_strictly(schema: Mapping[str, Any]) -> Any:
             serialization=schema.get("serialization", core_schema.simple_ser_schema("float")),
         )
     if kind == "definition-ref":
-        return {**schema, "schema_ref": schema["schema_ref"] + _STRICT}
+        return {**schema, "schema_ref": schema["schema_ref"] + _STRICT} if strict else schema
     if kind == "definitions":
         inner, declared = under_definitions(schema)
         # the wrapper is copied, so any other key it has, like its metadata, is kept
         return {
             **schema,
-            "schema": _read_strictly(inner),
+            "schema": _read_back(inner, strict=strict),
             "definitions": [
-                *declared.values(),
-                *({**_read_strictly(one), "ref": ref + _STRICT} for ref, one in declared.items()),
+                *(_read_back(one, strict=False) for one in declared.values()),
+                *(
+                    {**_read_back(one, strict=True), "ref": ref + _STRICT}
+                    for ref, one in declared.items()
+                ),
             ],
         }
-    walked = with_schemas_in(schema, lambda inside, _key: _read_strictly(inside))
-    if "config" in walked:
+    walked = with_schemas_in(schema, lambda inside, _key: _read_back(inside, strict=strict))
+    if strict and "config" in walked:
         walked["config"] = {**walked["config"], "strict": True}
     return walked
 

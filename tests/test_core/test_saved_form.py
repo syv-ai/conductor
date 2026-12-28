@@ -34,7 +34,7 @@ from conductor import (
     node,
     subgraph,
 )
-from pydantic import MISSING, BaseModel, PlainSerializer
+from pydantic import MISSING, BaseModel, ConfigDict, PlainSerializer, with_config
 
 from tests.test_core.nodes import jsonb, registry_of
 
@@ -1534,6 +1534,69 @@ def test_a_class_with_no_validator_of_its_own_reads_a_typed_dict_it_uses_twice_b
     result[0]["net"]["value"] = "eight"
     with pytest.raises(InvalidCallError):
         Run.from_json(json.dumps(saved), graph)
+
+
+type Score = float
+type Scores = list[Scores] | float
+
+
+class Measured(TypedDict):
+    value: float
+
+
+@host_type(id="two-scores", title="Two scores")
+@dataclass(frozen=True)
+class TwoScores:
+    first: Score
+    second: Score
+
+
+@host_type(id="nested-scores", title="Nested scores")
+@dataclass(frozen=True)
+class NestedScores:
+    first: Scores
+    second: Scores
+
+
+@host_type(id="strict-scores", title="Strict scores")
+@with_config(ConfigDict(strict=True))
+@dataclass(frozen=True)
+class StrictScores:
+    first: Measured
+    second: Measured
+
+
+@host_type(id="unbuilt-scores", title="Unbuilt scores")
+class UnbuiltScores(BaseModel, frozen=True, defer_build=True):
+    first: Score
+    second: Score
+
+
+@pytest.mark.parametrize("text", ["Infinity", "-Infinity", "NaN"])
+@pytest.mark.parametrize(
+    ("of", "written"),
+    [
+        (TwoScores, lambda score: score),
+        (NestedScores, lambda score: [score, [score]]),
+        (StrictScores, lambda score: {"value": score}),
+        (UnbuiltScores, lambda score: score),
+    ],
+)
+def test_a_float_that_is_not_finite_reads_back_in_a_type_a_host_s_class_uses_twice(
+    of: Any, written: Callable[[Any], Any], text: str
+) -> None:
+    """Such a type is a shared definition, read by the codec's strict config or a strict class's own. A strict
+    ``float`` takes no text, so each definition has to say itself that these three are floats."""
+    graph = _returning(scores=(of | None, None))
+    saved = json.loads(graph.run().to_json())
+    result = saved["outcomes"]["scores"]["outputs"]["result"]
+    result[0] = {"first": written(1.5), "second": written(text)}
+
+    read = Run.from_json(json.dumps(saved), graph)
+
+    given = read.results["scores"]["result"]
+    assert repr(given) == repr(of(first=written(1.5), second=written(float(text))))
+    assert json.loads(read.to_json()) == saved
 
 
 class Consent(TypedDict):
