@@ -164,8 +164,8 @@ unfinished = Graph.compile("""{
 print(unfinished.is_runnable)  # False
 for problem in unfinished.problems:
     print(problem.loc, problem.type)
-# ('approve', 'amount') input_has_no_value
 # ('mail',) unknown_node
+# ('approve', 'amount') input_has_no_value
 ```
 
 Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by code. Conductor's stand for the rest:
@@ -176,11 +176,12 @@ from conductor import PROBLEMS
 danish = PROBLEMS.with_sentences({"input_has_no_value": "Feltet '{input}' er tomt."})
 for problem in unfinished.problems:
     print(danish.words(problem))
-# Feltet 'amount' er tomt.
 # The registry has no node 'send-mail'. Add it to the registry, or use one that registry.describe() lists.
-```
+# Feltet 'amount' er tomt.
 
-`danish.words(problem, name="Beløb")` shows your own title for the input: `Feltet 'Beløb' er tomt.`
+# with your own title for the input
+print(danish.words(unfinished.problems[1], name="Beløb"))  # Feltet 'Beløb' er tomt.
+```
 
 [How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md#in-your-own-words) shows a server with two languages.
 
