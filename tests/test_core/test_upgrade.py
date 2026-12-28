@@ -1190,7 +1190,7 @@ def test_an_input_rename_onto_an_input_the_replaced_version_keeps_is_refused_whe
         replaces=node("ab", title="Older", description="For a test.")(_gives_a_b),
         upgrade=Upgrade(renamed_outputs={"a": "b"}),
     )(_gives_b_c)
-    assert merged.output_names == ("b", "c")
+    assert [output.name for output in merged.describe().outputs] == ["b", "c"]
 
 
 def test_a_swap_of_two_inputs_and_two_outputs_moves_each_to_the_other():

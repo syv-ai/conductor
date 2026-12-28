@@ -47,6 +47,7 @@ from conductor._internal.node import (
     NodeDescription,
     NodeTitles,
     SubgraphDefinition,
+    description_of,
     node,
     retitled,
     subgraph,
@@ -425,8 +426,8 @@ class NodeRegistry[C]:
                 raise NodeDeclarationError(
                     declaration_problems.duplicate_node_id(
                         id=definition.id,
-                        first=held.where_declared,
-                        second=definition.where_declared,
+                        first=_where_declared(held),
+                        second=_where_declared(definition),
                     ),
                     definition.id,
                     version=definition.version,
@@ -553,7 +554,8 @@ class NodeRegistry[C]:
         graph = self._subgraph_graphs[definition.id]
         if graph.problems:
             return None
-        return definition.described_as(
+        return description_of(
+            definition,
             inputs=list(graph.inputs.values()),
             outputs=list(graph.outputs.values()),
             asks=graph.asks,
@@ -665,6 +667,20 @@ def _by_id(types: Iterable[type], held: Mapping[str, type]) -> dict[str, type]:
         if existing is not given:
             raise _type_clash(type_id, first=existing, second=given)
     return by_id
+
+
+def _where_declared(definition: NodeDefinition) -> str:
+    """Says where a version of a node was written, for a message about it.
+
+    ``def shout`` in the module ``readme`` gives ``readme.shout``. A subgraph has no module, so it gives something
+    like ``the subgraph titled 'Loud lines' (versions 2, 1)``.
+    """
+    match definition:
+        case FunctionDefinition():
+            return qualified_name(definition.function)
+        case SubgraphDefinition():
+            versions = ", ".join(map(str, definition.versions))
+            return f"the subgraph titled {definition.title!r} (versions {versions})"
 
 
 def _type_clash(type_id: str, *, first: type, second: type) -> NodeDeclarationError:

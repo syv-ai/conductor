@@ -25,7 +25,6 @@ from conductor._internal.base import REQUIRED
 from conductor._internal.context import ContextParameter
 from conductor._internal.port import Port, PortDescription, PortTitles, ReturnShape
 from conductor._internal.record import GraphRecord
-from conductor._internal.utils import qualified_name
 
 from .describe import NodeDescription, NodeTitles
 from .policy import Deprecation, Policy
@@ -100,10 +99,9 @@ class Upgrade:
 class _Version:
     """What every version of a node has, whether it is a function or a subgraph.
 
-    It is never made on its own: a version is a ``FunctionDefinition`` or a ``SubgraphDefinition``. Each of them
-    answers ``where_declared``, ``input_names``, ``required_inputs``, ``required_constants``, ``input_default``,
-    ``output_names``, ``compute_added_inputs`` and ``compute_outputs`` in its own way. So a caller never has to ask
-    which kind it has. Only work that differs by kind, such as compiling the node, matches on it.
+    It is never made on its own: a version is a ``FunctionDefinition`` or a ``SubgraphDefinition``. What conductor
+    asks of either kind, such as the names of its inputs, is a function below (``input_names``). So a caller never
+    has to ask which kind it has. Only work that differs by kind, such as compiling the node, matches on it.
 
     Attributes:
         id: The id a graph names the node by. Every saved graph that uses the node stores it, so changing it means
@@ -153,45 +151,6 @@ class _Version:
         older = {} if self.replaces is None else self.replaces.versions
         return MappingProxyType({self.version: self, **older})
 
-    def described_as(
-        self,
-        *,
-        inputs: list[PortDescription],
-        outputs: list[PortDescription],
-        asks: bool,
-        takes_added_inputs: bool,
-        computes_outputs: bool,
-    ) -> NodeDescription:
-        """Describes this version for an editor's palette.
-
-        The parts that differ between a function and a subgraph are passed in, since each kind works them out its
-        own way.
-
-        Args:
-            inputs: The node's inputs.
-            outputs: The node's outputs.
-            asks: Whether a call may wait for a person.
-            takes_added_inputs: Whether the node's constants can add inputs.
-            computes_outputs: Whether the node's outputs depend on its constants and on the types its edges bring.
-        """
-        return NodeDescription(
-            id=self.id,
-            version=self.version,
-            versions=list(self.versions),
-            title=self.title,
-            description=self.description,
-            category=self.category,
-            tags=list(self.tags),
-            extra=dict(self.extra),
-            docs=self.docs,
-            deprecation=self.deprecation,
-            inputs=inputs,
-            outputs=outputs,
-            asks=asks,
-            takes_added_inputs=takes_added_inputs,
-            computes_outputs=computes_outputs,
-        )
-
 
 @dataclass(frozen=True, eq=False, kw_only=True, repr=False)  # the version's own __repr__
 class FunctionDefinition[**P, R](_Version):
@@ -225,77 +184,31 @@ class FunctionDefinition[**P, R](_Version):
         asks: Whether the function may raise ``Ask`` to wait for a person, as ``@node(asks=True)`` says. The answer
             then becomes its outputs. Without it, ``@node`` or the run refuses the ``Ask``
             (``python -m conductor.about asking-a-person``).
-        running_calls: The counter of this node's running calls across the process, which ``policy.concurrency``
-            limits. ``@node`` makes it, and every copy a registry makes of the definition shares it.
-        code_text: The function's code as text that's the same on every Python version and in every process,
-            without its docstrings, followed by the code of the definitions of its own package it uses (see
-            ``read_code`` in ``source.py``). ``@node`` works it out when it declares the function, so a file
-            replaced on disk later, as a deploy does while old processes still run, doesn't change it. A compiled
-            node hashes it into its code fingerprint, which says whether an earlier call can be reused.
     """
 
     function: NodeFunction[P, R]
     inputs: Mapping[str, Port]
     outputs: Mapping[str, Port]
     return_shape: ReturnShape
-    code_text: str
+    #: The function's code as text (``code_text``).
+    _code_text: str
     policy: Policy = Policy()
     compute_added_inputs: Hook | None = None
     compute_outputs: Hook | None = None
     context: ContextParameter | None = None
     asks: bool = False
-    running_calls: RunningCalls = dataclasses.field(default_factory=RunningCalls)
+    #: How many calls of the node are running (``shared_running_calls``). ``@node`` makes it, and every copy a
+    #: registry makes of the definition shares it.
+    _running_calls: RunningCalls = dataclasses.field(default_factory=RunningCalls)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
         """Calls the function, as a test or a host would."""
         return self.function(*args, **kwargs)
 
-    @property
-    def where_declared(self) -> str:
-        """Where the function was written, for messages about the node.
-
-        ``def shout`` in the module ``readme`` gives ``readme.shout``.
-        """
-        return qualified_name(self.function)
-
-    @property
-    def input_names(self) -> tuple[str, ...]:
-        """The names of the inputs its signature declares."""
-        return tuple(self.inputs)
-
-    @property
-    def required_inputs(self) -> tuple[str, ...]:
-        """The names of the inputs an edge or a graph input must give a value.
-
-        That is each input with no default that isn't ``constant_only``.
-        """
-        return tuple(
-            name
-            for name, port in self.inputs.items()
-            if port.default is REQUIRED and not port.param.constant_only
-        )
-
-    @property
-    def required_constants(self) -> tuple[str, ...]:
-        """The names of the inputs a graph must give a constant: each one with no default that is ``constant_only``."""
-        return tuple(name for name, port in self.inputs.items() if port.needs_a_constant)
-
-    def input_default(self, name: str) -> JsonValue | MISSING:
-        """Returns the default the signature gives the input ``name``, as JSON, or ``MISSING`` when it has none.
-
-        An input a hook adds isn't known before the graph is compiled, so it has none here.
-        """
-        port = self.inputs.get(name)
-        return MISSING if port is None else port.default_json
-
-    @property
-    def output_names(self) -> tuple[str, ...]:
-        """The names of the outputs."""
-        return tuple(self.outputs)
-
     def describe(self) -> NodeDescription:
         """Describes the node for an editor's palette."""
-        return self.described_as(
+        return description_of(
+            self,
             inputs=[port.description for port in self.inputs.values()],
             outputs=[port.description for port in self.outputs.values()],
             takes_added_inputs=self.compute_added_inputs is not None,
@@ -324,46 +237,6 @@ class SubgraphDefinition(_Version):
     compute_added_inputs: ClassVar[None] = None
     compute_outputs: ClassVar[None] = None
 
-    @property
-    def where_declared(self) -> str:
-        """The subgraph's title and versions, for messages about the node.
-
-        A subgraph has no module, so this gives something like ``the subgraph titled 'Loud lines' (versions 2, 1)``.
-        """
-        return f"the subgraph titled {self.title!r} (versions {', '.join(map(str, self.versions))})"
-
-    @property
-    def input_names(self) -> tuple[str, ...]:
-        """The names of the graph inputs its record offers (``GraphRecord.inputs_offered``), sorted."""
-        return tuple(sorted(self.graph.inputs_offered))
-
-    @property
-    def required_inputs(self) -> tuple[str, ...]:
-        """The names of the graph inputs its record offers with no default, sorted."""
-        return tuple(
-            sorted(
-                name
-                for name, declared in self.graph.inputs_offered.items()
-                if declared.default is MISSING
-            )
-        )
-
-    @property
-    def required_constants(self) -> tuple[str, ...]:
-        """Always empty: a subgraph's inputs are graph inputs of its record, and a graph input never takes only a
-        constant."""
-        return ()
-
-    def input_default(self, name: str) -> JsonValue | MISSING:
-        """Returns the default the record declares for the graph input ``name``, or ``MISSING`` when it has none."""
-        declared = self.graph.inputs.get(name)
-        return MISSING if declared is None else declared.default
-
-    @property
-    def output_names(self) -> tuple[str, ...]:
-        """The names of the graph outputs its record offers (``GraphRecord.outputs_offered``), sorted."""
-        return tuple(sorted(self.graph.outputs_offered))
-
 
 #: One version of a node: a function, or a subgraph.
 type NodeDefinition = FunctionDefinition[..., object] | SubgraphDefinition
@@ -379,14 +252,146 @@ def version_number(version: int | None, replaces: NodeDefinition | None) -> int:
     return 1
 
 
+def input_names(definition: NodeDefinition) -> tuple[str, ...]:
+    """Returns the names of a version's inputs.
+
+    A function's are those its signature declares, in that order. A subgraph's are the graph inputs its record
+    offers (``GraphRecord.inputs_offered``), sorted.
+    """
+    match definition:
+        case FunctionDefinition():
+            return tuple(definition.inputs)
+        case SubgraphDefinition():
+            return tuple(sorted(definition.graph.inputs_offered))
+
+
+def required_inputs(definition: NodeDefinition) -> tuple[str, ...]:
+    """Returns the names of the inputs an edge or a graph input must give a value, in the order of ``input_names``.
+
+    That is each one with no default that isn't ``constant_only``.
+    """
+    match definition:
+        case FunctionDefinition():
+            return tuple(
+                name
+                for name, port in definition.inputs.items()
+                if port.default is REQUIRED and not port.param.constant_only
+            )
+        case SubgraphDefinition():
+            offered = definition.graph.inputs_offered
+            return tuple(sorted(name for name in offered if offered[name].default is MISSING))
+
+
+def required_constants(definition: NodeDefinition) -> tuple[str, ...]:
+    """Returns the names of the inputs a graph must give a constant: each one with no default that is
+    ``constant_only``.
+
+    A subgraph has none: its inputs are graph inputs, and a graph input never takes only a constant.
+    """
+    match definition:
+        case FunctionDefinition():
+            return tuple(name for name, port in definition.inputs.items() if port.needs_a_constant)
+        case SubgraphDefinition():
+            return ()
+
+
+def input_default(definition: NodeDefinition, name: str) -> JsonValue | MISSING:
+    """Returns the default a version declares for the input ``name``, as JSON, or ``MISSING`` when it has none.
+
+    An input a hook adds isn't known before the graph is compiled, so it has none here.
+    """
+    match definition:
+        case FunctionDefinition():
+            port = definition.inputs.get(name)
+            return MISSING if port is None else port.default_json
+        case SubgraphDefinition():
+            declared = definition.graph.inputs.get(name)
+            return MISSING if declared is None else declared.default
+
+
+def output_names(definition: NodeDefinition) -> tuple[str, ...]:
+    """Returns the names of a version's outputs.
+
+    A function's are in the order it declares them. A subgraph's are the graph outputs its record offers
+    (``GraphRecord.outputs_offered``), sorted.
+    """
+    match definition:
+        case FunctionDefinition():
+            return tuple(definition.outputs)
+        case SubgraphDefinition():
+            return tuple(sorted(definition.graph.outputs_offered))
+
+
+def code_text(definition: FunctionDefinition[..., object]) -> str:
+    """Returns the code of a node's function as text that's the same on every Python version and in every process.
+
+    It leaves out docstrings, and the code of the definitions of the function's own package that it uses comes after
+    it (see ``read_code`` in ``source.py``). ``@node`` works it out when it declares the function, so a file replaced
+    on disk later, as a deploy does while old processes still run, doesn't change it. A compiled node hashes it into
+    its code fingerprint, which says whether an earlier call can be reused.
+    """
+    return definition._code_text
+
+
+def shared_running_calls(definition: FunctionDefinition[..., object]) -> RunningCalls | None:
+    """Returns the counter of a node's running calls across the process, which ``policy.concurrency`` limits.
+
+    It is ``None`` for a node that sets no ``concurrency``, since each run counts the calls of such a node itself.
+    """
+    return None if definition.policy.concurrency is None else definition._running_calls
+
+
+def description_of(
+    definition: NodeDefinition,
+    *,
+    inputs: list[PortDescription],
+    outputs: list[PortDescription],
+    asks: bool,
+    takes_added_inputs: bool,
+    computes_outputs: bool,
+) -> NodeDescription:
+    """Describes a version of a node for an editor's palette.
+
+    The parts that differ between a function and a subgraph are passed in, since each kind works them out its own
+    way: ``FunctionDefinition.describe`` from its signature, and a registry by compiling the subgraph.
+
+    Args:
+        definition: The version.
+        inputs: The node's inputs.
+        outputs: The node's outputs.
+        asks: Whether a call may wait for a person.
+        takes_added_inputs: Whether the node's constants can add inputs.
+        computes_outputs: Whether the node's outputs depend on its constants and on the types its edges bring.
+    """
+    return NodeDescription(
+        id=definition.id,
+        version=definition.version,
+        versions=list(definition.versions),
+        title=definition.title,
+        description=definition.description,
+        category=definition.category,
+        tags=list(definition.tags),
+        extra=dict(definition.extra),
+        docs=definition.docs,
+        deprecation=definition.deprecation,
+        inputs=inputs,
+        outputs=outputs,
+        asks=asks,
+        takes_added_inputs=takes_added_inputs,
+        computes_outputs=computes_outputs,
+    )
+
+
 def gone_inputs(older: NodeDefinition, newer: NodeDefinition) -> set[str]:
     """Returns the inputs of ``older`` that ``newer``, the version replacing it, neither has nor renames."""
-    return set(older.input_names) - set(newer.input_names) - newer.upgrade.renamed_inputs.keys()
+    return set(input_names(older)) - set(input_names(newer)) - newer.upgrade.renamed_inputs.keys()
 
 
 def gone_outputs(older: NodeDefinition, newer: NodeDefinition) -> set[str]:
     """Returns the outputs of ``older`` that ``newer``, the version replacing it, neither has nor renames."""
-    return set(older.output_names) - set(newer.output_names) - newer.upgrade.renamed_outputs.keys()
+    return (
+        set(output_names(older)) - set(output_names(newer)) - newer.upgrade.renamed_outputs.keys()
+    )
 
 
 def with_defaults(

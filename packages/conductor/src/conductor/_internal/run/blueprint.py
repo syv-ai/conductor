@@ -62,7 +62,7 @@ from conductor._internal.graph import (
     loops_in_outer_graph,
     path_in_outer_graph,
 )
-from conductor._internal.node import EventValidator, Policy
+from conductor._internal.node import EventValidator, Policy, shared_running_calls
 
 from .validator import EdgeValidator
 
@@ -157,6 +157,19 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
     def policy(self) -> Policy:
         """The node's policy, as its definition declares it."""
         return self.compiled_node.definition.policy
+
+    @property
+    def most_at_once(self) -> int:
+        """How many calls may run at once: the policy's ``concurrency``, or 1 when it is ``None``.
+
+        With ``None``, the 1 counts within one run and one place in a graph, not across the process.
+        """
+        return 1 if self.policy.concurrency is None else self.policy.concurrency
+
+    @property
+    def threaded(self) -> bool:
+        """Whether calls are made on threads: when several may run at once, or each attempt has a time limit."""
+        return self.most_at_once > 1 or self.policy.attempt_timeout is not None
 
 
 @typing.final
@@ -266,15 +279,13 @@ class RunBlueprint:
     def threads(self) -> int:
         """How many calls may run on threads at once during one ``resume()``.
 
-        It is the sum of ``policy.most_at_once`` over the nodes called on a thread. A node definition that sets
+        It is the sum of ``most_at_once`` over the nodes called on a thread. A node definition that sets
         ``concurrency`` is counted once, however many places use it, since its limit is shared.
         """
         counted = {
-            node.compiled_node.definition.running_calls
-            if node.policy.concurrency is not None
-            else node: node.policy.most_at_once
+            shared_running_calls(node.compiled_node.definition) or node: node.most_at_once
             for node in self.function_nodes.values()
-            if node.policy.threaded
+            if node.threaded
         }
         return sum(counted.values())
 

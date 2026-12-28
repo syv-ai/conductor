@@ -38,6 +38,7 @@ from conductor_providers.fastapi.state import (
     RunState,
     Stopped,
     listed_waiting_ids,
+    outcome_of,
 )
 from conductor_providers.fastapi.store import (
     ANY_WORKER,
@@ -395,7 +396,7 @@ class HeldRun:
             if waiting == progress.waiting:
                 return saved, progress, None
             # the row stays running, so its outcome is the checkpoint's as a running row shows it
-            return saved, progress, RunOutcome.of(checkpoint, "running")
+            return saved, progress, outcome_of(checkpoint, "running")
 
         saved, progress, outcome = await asyncio.to_thread(written)
         await self._write(

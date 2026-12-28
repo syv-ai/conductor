@@ -18,7 +18,7 @@ Conductor needs only pydantic, polars and typing-extensions. It has no web frame
 uv add syv-conductor
 ```
 
-If you work with a coding agent, `uvx library-skills` offers to link conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code, and `--all --yes` to link every skill it finds without being asked). It is enough that the project lists one of conductor's three packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph (provisional).
+If you work with a coding agent, `uvx library-skills` offers to link conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code, and `--all --yes` to link every skill it finds without being asked). It is enough that the project lists one of conductor's three packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph.
 
 ## A first graph
 
@@ -145,7 +145,7 @@ Each input gets one of three things:
 
 `inputs` declares what the graph takes, each with a `default` if it has one, as `{"csv": {"default": "..."}}`, and `outputs` names what the graph returns. A graph's inputs and outputs work like a function's parameters and return value: here it takes `csv` and returns `summary`.
 
-To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set (provisional). A constant on an input whose type takes any value, such as a generic `T` no edge binds, `Any`, `dict[str, Any]` or a model that allows extra fields, stays plain JSON, at least in part, so it isn't a complete access check: check or refuse the constants on inputs whose port in `graph.describe()` has `takes_any` true (provisional).
+To find your own values in a stored graph, such as references to your documents, `graph.values_of(Document)` yields each `Document` the graph sets, in its constants and its inputs' defaults, with the place it is set. A constant on an input whose type takes any value, such as a generic `T` no edge binds, `Any`, `dict[str, Any]` or a model that allows extra fields, stays plain JSON, at least in part, so it isn't a complete access check: check or refuse the constants on inputs whose port in `graph.describe()` has `takes_any` true.
 
 ## When something is wrong
 
@@ -242,7 +242,8 @@ for waiting in run.waiting:
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
 - [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): how each part of the engine works, with diagrams and examples you can step through.
 - `python -m conductor.about`: the full reference, shipped in the package. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.
+- [Upgrading from 3.0 to 4.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md): what to change and check in a host that runs 3.0.
 - [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md): what to finish, change and check in a host that runs 2.12.
 - [`CHANGELOG.md`](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md): what changed between releases.
 
-The public API is what `conductor`, `conductor.widgets`, `conductor.events` and `conductor.testing` list in `__all__`. It follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Licensed under Apache-2.0.
+The public API is what `conductor`, `conductor.widgets`, `conductor.events`, `conductor.testing` and `conductor.about` list in `__all__`. It follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Licensed under Apache-2.0.

@@ -33,7 +33,7 @@ from conductor._internal.problem import (
     call_problems,
     compile_problems,
 )
-from conductor._internal.record import GraphRecord, RecordValidator
+from conductor._internal.record import GraphRecord, RecordValidator, graph_inputs_taken
 
 
 def upgraded(
@@ -92,7 +92,7 @@ def upgraded(
         if newer.version > node_record.version
     ]
     written = graph.model_dump(mode="json")
-    taken = graph.graph_inputs_taken
+    taken = graph_inputs_taken(graph.nodes.values())
     for step, older in reversed(steps):
         upgrade = step.upgrade
         node = written["nodes"][node_id]
@@ -129,12 +129,13 @@ def upgraded(
             )
         )(written)
         # a graph input that only the inputs this step dropped took goes with them
-        dropped = taken - checked.graph_inputs_taken
+        taken_now = graph_inputs_taken(checked.nodes.values())
+        dropped = taken - taken_now
         written = checked.model_dump(mode="json")
         written["inputs"] = {
             name: declared for name, declared in written["inputs"].items() if name not in dropped
         }
-        taken = checked.graph_inputs_taken
+        taken = taken_now
     return RecordValidator()(written)
 
 

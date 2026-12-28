@@ -513,6 +513,10 @@ class NodeDeclarationError(ConductorError, TypeError):
     def __init__(self, problem: Problem, *place: str, version: int | None = None) -> None:
         """Makes the error from its problem, with ``place`` in front of the problem's ``loc``.
 
+        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
+        whole node then raises it again from the same problem, with the node's id in front and its version:
+        ``("fetch", "url")``, written ``fetch (version 1).url``.
+
         Args:
             problem: The fault, as its kind makes it.
             place: Where it is, outermost first, when the code that finds it knows: a node's id, a port's name.
@@ -527,15 +531,6 @@ class NodeDeclarationError(ConductorError, TypeError):
             named = str(node) if version is None else f"{node} (version {version})"
             text = f"{place_text((named,), *map(str, inside))}: {located.msg}"
         super().__init__([located], text)
-
-    def within(self, place: str, version: int | None = None) -> NodeDeclarationError:
-        """Returns this error with ``place`` in front of its problem's ``loc``.
-
-        A fault found in one input is raised first with the input's name, like ``("url",)``. The code that checks the
-        whole node then puts the node's id in front, with its version: ``("fetch", "url")``, written
-        ``fetch (version 1).url``.
-        """
-        return NodeDeclarationError(self.problems[0], place, version=version)
 
 
 class InvalidCallError(ValidationError, ConductorError):

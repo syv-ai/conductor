@@ -207,7 +207,7 @@ class Run[C]:
             context: The run's context, given to every node that takes ``Context[...]``.
             timeout: The seconds after which no new call starts. ``None`` means no limit.
             cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, and the run
-                ends ``cancelled``, for good (provisional). To stop a run and go on with it later, use
+                ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
                 inside it. ``None`` goes on as far as the run can, and an empty list calls nothing.
@@ -589,8 +589,6 @@ class Run[C]:
         outcome, and nothing waits any more, as in a run ``with_decline`` ended. A run that has already ended for good,
         ``complete``, ``cancelled`` or ``declined``, has nothing to cancel, and is returned as it is.
 
-        It is provisional.
-
         Returns:
             A new run, ``cancelled``. The run you called it on is left as it was, so keep this one.
         """
@@ -611,8 +609,6 @@ class Run[C]:
         JSON can write, or ``None`` for none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe
         base64 text and a ``str`` enum member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone
         surrogate are refused. The refusal is a decline's but for ``ctx.function``, and with no ``ctx.waiting_id``.
-
-        It is provisional.
 
         Args:
             reason: The reason.
@@ -778,8 +774,6 @@ class Run[C]:
         nodes upstream of it, then in item order; not in the order the answers came. A declined one comes last, since
         it ended the run. A call the function returned for isn't listed, nor one still waiting (``run.waiting`` lists
         those). A record's ``question`` is a ``Question``, with no id: it is never an answer's target.
-
-        It is provisional: the name and shape may change before 2.0.
         """
         return asked_of(self._outcomes, self._last_resume, self.graph._codec)
 

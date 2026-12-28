@@ -97,7 +97,7 @@ class Port:
             keep("whole", whole)
             keep("type", one)
         except NodeDeclarationError as error:
-            raise error.within(self.name) from None
+            raise NodeDeclarationError(error.problems[0], self.name) from None
 
     @property
     def is_branch(self) -> bool:

@@ -138,7 +138,7 @@ from typing import Any, Literal
 
 from conductor._internal.ask import Ask
 from conductor._internal.base import ItemIndexes, NodePath, place_text
-from conductor._internal.node import LONGEST_WAIT, RunningCalls
+from conductor._internal.node import LONGEST_WAIT, RunningCalls, shared_running_calls
 from conductor._internal.problem import (
     LOGGER,
     ExternalError,
@@ -757,7 +757,7 @@ class Scheduler:
         return any(
             self._start_waiting_calls(node)
             for node in list(self.waiting_to_start)
-            if not node.policy.threaded
+            if not node.threaded
         )
 
     def _start_waiting_calls(self, node: BlueprintFunctionNode) -> bool:
@@ -791,7 +791,7 @@ class Scheduler:
         while (
             waiting
             and not self._stop_if_asked()
-            and running_calls.try_start(policy.most_at_once, self)
+            and running_calls.try_start(node.most_at_once, self)
         ):
             counted_here: RunningCalls | None = (
                 running_calls  # who counts the attempt out if this raises: here, or ``on_threads``
@@ -814,7 +814,7 @@ class Scheduler:
                                 outcome_loc(node, attempt.item_indexes),
                             ),
                         )
-                if policy.threaded:
+                if node.threaded:
                     if self.pool is None:
                         self.pool = ThreadPoolExecutor(self.threads, "conductor")
                     self.on_threads[attempt] = running_calls
@@ -831,7 +831,7 @@ class Scheduler:
                 else:
                     self._count_out(attempt)
                 raise
-            if policy.threaded:
+            if node.threaded:
                 if policy.attempt_timeout is not None:
                     attempt.deadline = self._set_timer(policy.attempt_timeout, "deadline", attempt)
                 continue
@@ -891,7 +891,7 @@ class Scheduler:
         """Starts the waiting attempts that can start on a pool thread now. One for the scheduler's own thread is made
         by the run loop, in its turn (``_make_waiting_call``)."""
         for node in list(self.waiting_to_start):
-            if node.policy.threaded:
+            if node.threaded:
                 self._start_waiting_calls(node)
 
     def _count_of(self, node: BlueprintFunctionNode) -> RunningCalls:
@@ -900,9 +900,8 @@ class Scheduler:
         If the node's policy sets ``concurrency``, that's its definition's ``RunningCalls``, shared by every run in
         the process. Otherwise it is this run's own count, for this place in the graph.
         """
-        if node.policy.concurrency is not None:
-            return node.compiled_node.definition.running_calls
-        return self.counted_in_this_run[node]
+        shared = shared_running_calls(node.compiled_node.definition)
+        return self.counted_in_this_run[node] if shared is None else shared
 
     def _attempt_over(
         self, attempt: _Attempt, outputs: Any, error: BaseException | Problem | None
@@ -1112,7 +1111,7 @@ class Scheduler:
         attempt = timer.attempt
         if timer.kind == "retry":
             self._add_to_waiting(attempt)
-            if attempt.node.policy.threaded:
+            if attempt.node.threaded:
                 self._start_waiting_calls(attempt.node)
         elif attempt.returned_at is None or attempt.returned_at > timer.when:
             self._time_out(attempt)

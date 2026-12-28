@@ -8,6 +8,7 @@ nav:
   - Serving runs over HTTP: serving-runs.md
   - Illustrated pages: explainers.md
   - Problem codes: problems.md
+  - Upgrading to 4.0: upgrading-to-4.0.md
   - Upgrading to 3.0: upgrading-to-3.0.md
 markdown_extensions:
   # docs/index.md is README.md, included whole, so the first page has one source.

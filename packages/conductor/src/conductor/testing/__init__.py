@@ -63,6 +63,8 @@ from conductor._internal.node import (
     Hook,
     NodeDefinition,
     SubgraphDefinition,
+    required_constants,
+    required_inputs,
 )
 from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem
@@ -274,7 +276,7 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     """
     if version.compute_added_inputs is None and version.compute_outputs is None:
         return []
-    values = _made_up_values({name: version.inputs[name] for name in version.required_constants})
+    values = _made_up_values({name: version.inputs[name] for name in required_constants(version)})
     if isinstance(values, list):
         return [problems.needs_example(version.id, version.version, inputs=values)]
     failed = [
@@ -301,7 +303,7 @@ def _upgrade_problems(
     """
     newest = registry[older.id].version
     try:
-        record = _one_node_graph(older, values, older.required_inputs)
+        record = _one_node_graph(older, values, required_inputs(older))
     except InvalidCallError:
         return []  # the example's own run reports the values that can't be typed in
     try:

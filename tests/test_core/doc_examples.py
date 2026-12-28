@@ -1,6 +1,7 @@
 """Collects the Python examples from conductor's docs, so tests can run and type-check them.
 
-A reader copies these examples, so they have to work. Each page becomes one module of Python source.
+A reader copies these examples, so they have to work. Each page becomes one module of Python source. A page may say in
+a comment, ``RUNS_BY_ITSELF``, that its Python from there on is a module of its own, which uses nothing above it.
 
 The pages are the README files, ``docs/``, the agent skills, ``about/llms.txt`` and the problems page. A page's module is
 its ``python`` blocks, one after another.
@@ -40,6 +41,8 @@ from conductor.about import problems_page
 ROOT = Path(__file__).parents[2]
 #: The module name of the problems page.
 PROBLEMS_PAGE = "doc_problems"
+#: Splits a page in two modules, for Python a reader pastes without the rest of the page.
+RUNS_BY_ITSELF = "<!-- the Python from here runs by itself -->"
 _STAR_IMPORTS = (
     "from typing import Annotated\nfrom conductor import *\nfrom conductor.widgets import *\n"
 )
@@ -55,12 +58,13 @@ def pages() -> dict[str, str]:
         *ROOT.glob("packages/*/README.md"),
     ]
     for path in sorted(markdown):
-        blocks = [
-            _doctest_free(block)
-            for block in re.findall(r"```python\n(.*?)```", path.read_text(), re.S)
-        ]
-        if blocks:
-            found[_module_name(path)] = "\n".join(blocks)
+        for number, part in enumerate(path.read_text().split(RUNS_BY_ITSELF)):
+            blocks = [
+                _doctest_free(block) for block in re.findall(r"```python\n(.*?)```", part, re.S)
+            ]
+            if blocks:
+                name = _module_name(path)
+                found[f"{name}_{number}" if number else name] = "\n".join(blocks)
     llms = ROOT / "packages" / "conductor" / "src" / "conductor" / "about" / "llms.txt"
     found[_module_name(llms)] = _STAR_IMPORTS + "\n".join(
         _doctest_free(b) for b in re.findall(r"```python\n(.*?)```", llms.read_text(), re.S)
