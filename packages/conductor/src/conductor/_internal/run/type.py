@@ -247,8 +247,9 @@ class Run[C]:
           process. A host that shuts down does this. The calls on threads are waited for and kept. The last event is
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
           wins.
-        - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often while calls return, and one
-          more when the stream stops with calls still on threads. If the process dies, a host that saves each
+        - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
+          was recorded since the last and the seconds have passed, also while the run waits for a call on a thread. One
+          more comes when the stream stops with calls still on threads. If the process dies, a host that saves each
           checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
           checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
           suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
