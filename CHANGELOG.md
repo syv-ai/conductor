@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **A host shows its own title for an input in a problem's sentence (additive).** `danish.words(problem, name="Procent")` gives `'Procent' er forkert: det må højst være 50.`, where `danish.words(problem)` has the graph's name, `'percent'`. The title stands in place of `{name}` or `{input}`, whichever the sentence has, in the host's sentence and in conductor's, so a host needs no table of codes. A sentence with neither, and a problem shown by its `msg`, are as without it, and `name=None` keeps the graph's name. The problem and its `ctx` stay as they are.
+
 ## [4.0.0]
 
 [Upgrading from 3.0 to 4.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md) says what to do in a host, step by step, with a check that finds the stored records and runs to mend. The entries below have the details.
