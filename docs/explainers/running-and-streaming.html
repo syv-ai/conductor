@@ -645,6 +645,7 @@ complete {'result': 'A!+B!+C!'}
       <p class="muted">Before any call, <code>shout</code>'s total is <code>None</code>. How many lines there are isn't known until <code>lines</code> returns.</p>
       <p class="muted"><code>resume(only_costs_nothing=True)</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. Afterwards the run is still <code>ready</code>, and the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
       <p class="muted">The next <code>resume()</code> doesn't call <code>lines</code> again, since its call has an outcome. It calls the rest.</p>
+      <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way.</p>
     </div>
   </div>
 </section>
@@ -1216,7 +1217,7 @@ complete</pre>
     </article>
     <article class="choice">
       <h3>A run you hold doesn't change.<span class="lvl pub">Public</span></h3>
-      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_forgotten</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
+      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
       <p class="cost"><b>Cost:</b> each <code>resume()</code> copies the run's outcome dicts, one per node.</p>
     </article>
   </div>

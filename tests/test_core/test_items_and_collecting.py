@@ -3109,21 +3109,19 @@ def test_with_max_items_is_the_same_run_with_a_higher_item_limit_and_calls_nothi
     with pytest.raises(InvalidCallError) as refused:
         stopped.with_max_items(0)
     assert [(p.type, p.loc) for p in refused.value.problems] == [("invalid_limit", ("max_items",))]
-    for method in (
-        stopped.resume,
-        stopped.stream,
-    ):  # the item limit belongs to the run, so resume() and stream() don't take it
+    # the item limit belongs to the run, so only with_max_items changes it
+    for method in (stopped.resume, stopped.stream, stopped.with_inputs, stopped.again):
         with pytest.raises(TypeError):
             method(max_items=3)
 
 
-def test_with_max_items_none_removes_the_item_limit_and_with_inputs_none_keeps_it():
+def test_with_max_items_none_removes_the_item_limit_and_a_run_made_from_a_run_keeps_it():
     compiled = graph(
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )
     stopped = compiled.run({"text": "a,b,c"}, max_items=2)
 
-    assert stopped.with_inputs(max_items=None).max_items == 2
+    assert stopped.with_inputs().max_items == stopped.again().max_items == 2
     unlimited = stopped.with_max_items(None)
     assert unlimited.max_items is None
     assert unlimited.resume().results["u"]["result"] == ["A", "B", "C"]
@@ -3150,8 +3148,6 @@ def test_max_items_is_a_whole_number_of_at_least_one_and_a_bool_is_not_one(
         lambda: compiled.with_inputs({"text": "a"}, max_items=max_items),
         lambda: compiled.run({"text": "a"}, max_items=max_items),
         lambda: compiled.with_inputs({"text": "a"}).with_max_items(max_items),
-        lambda: compiled.with_inputs({"text": "a"}).with_inputs(max_items=max_items),
-        lambda: compiled.with_inputs({"text": "a"}).again(max_items=max_items),
     ]
     for call in calls:
         with pytest.raises(InvalidCallError) as refused:

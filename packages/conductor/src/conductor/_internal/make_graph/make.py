@@ -251,7 +251,9 @@ def _place(
         problems.append(call_problems.invalid_place(*where, text=text))
         return None
     if parts[0] not in definitions:
-        problems.append(call_problems.node_not_in_graph(parts[0], nodes=list(definitions)))
+        problems.append(
+            call_problems.node_not_in_graph(parts[0], node_id=parts[0], nodes=list(definitions))
+        )
         return None
     return parts
 

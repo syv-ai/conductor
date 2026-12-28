@@ -1234,8 +1234,9 @@ async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_fil
         second = (await client.post("/runs", json=body)).json()["id"]
         ended = await store.ended(second)
 
-    # an estimate checks the previous run just as a start does, and counts a reused call as a call
-    assert estimated.json()["nodes"]["review"]["total"] == 3
+    # an estimate checks the previous run just as a start does, and counts a reused call as finished
+    counted = estimated.json()["nodes"]["review"]
+    assert (counted["finished"], counted["total"]) == (2, 3)
     # the 404 names the body's field, so a client doesn't read it as a route that isn't there
     for refused in (hidden, unknown):
         assert (

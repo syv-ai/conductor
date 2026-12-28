@@ -4,6 +4,30 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`up_to=` runs a graph up to the nodes it names (additive).** `run.resume(up_to=["answer"])` calls `answer` and every node it needs, and never another, whatever its `Policy`. So an editor where a person runs one node never sends the mail of another branch. `run.stream`, `run.again` and `graph.run` take it too. A node outside keeps its outcomes and reuses those of an earlier run that still hold; the run is `ready` when it has calls left, and a later `resume()` makes them.
+
+  | Before | After |
+  |---|---|
+  | a graph cut down to one node and what it needs, compiled and run with `previous=` | `graph.with_inputs(inputs, previous=kept).resume(up_to=["answer"])` on the whole graph |
+
+- **`forget=` takes the place of `run.with_forgotten` (breaking).** `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take the ids of the nodes to call again as a list. One id given as text is refused as `invalid_argument`, where `with_forgotten(*"ab")` forgot `a` and `b`. An unknown id is `node_not_in_graph`, as before, and its `loc` now says which argument held it: `("forget", "nope")`, where it was `("nope",)`. Without `previous=`, only the ids are checked, so a host passes `previous=None` and `forget=` alike.
+
+  | Before | After |
+  |---|---|
+  | `compiled.with_inputs(inputs, previous=kept).with_forgotten(rerun)` | `compiled.with_inputs(inputs, previous=kept, forget=[rerun])` |
+  | `compiled.with_inputs(inputs, previous=kept).with_forgotten(*reruns)` | `compiled.with_inputs(inputs, previous=kept, forget=reruns)` |
+  | `run.with_forgotten("fetch").resume()` | `run.again(forget=["fetch"])` |
+
+- **`run.with_inputs` and `run.again` keep the run's item limit (breaking).** `max_items` is gone from both, where `None` kept the limit while it removed it everywhere else. `run.with_max_items` is the one way to change a run's limit. `graph.with_inputs` and `graph.run` take `max_items` as before.
+
+  | Before | After |
+  |---|---|
+  | `run.again(changed, max_items=50)` | `run.with_max_items(50).again(changed)` |
+  | `run.with_inputs(changed, max_items=50)` | `run.with_max_items(50).with_inputs(changed)` |
+
+- **`graph.run` and `run.again` take everything their two halves take (additive).** `graph.run` gains `forget`, `up_to` and `only_costs_nothing`, and `run.again` those and `cancel`.
+- **`only_costs_nothing=True` still calls only the nodes that cost nothing, and now reuses and skips the others (breaking).** It left every other node untried, so in a run made from another it counted a call that would be reused as one still to make. Now such a call is reused, and one after a branch not taken is skipped. So `run.progress` after it, and `POST /estimate` with a `previous`, count them under `finished`, a question of the previous run still waiting under `waiting`, and the nodes after them that cost nothing are called. The calls left are `total` less `finished` less `waiting`. A run whose every call is reused is `complete`, and one that reuses a series over the item limit is `stopped` when a node that costs nothing runs per item of it. An estimate with nothing to reuse and nothing skipped is as before.
+- **`only_costs_nothing` takes only `True` or `False` (breaking).** Anything else is refused as `invalid_argument`. Before, `"no"` counted as yes.
 - **A number written as text is not a date (breaking).** Pydantic reads a text such as `"0"` or `"20260102"` for a `date` or a `datetime` as a count of seconds or milliseconds since 1970. So `graph.run({"day": "0"})` gave 1970-01-01, and `"20260102"` for a `datetime` 1970-08-23 11:48:22 UTC. Now such a text is refused with `number_is_not_a_date` in `ctx.errors`, "a number written as text is not a date", wherever a value is checked by a type: a caller's input, a constant, a default, a choice, an answer, an edge from an `Any` output, a table's rows and its own JSON in a run, and a dict's key, at any depth. A sign, a decimal point, an exponent and spaces make no difference. In a union with a number, such as `date | int` on an edge from an `Any` output, the text is read as the number. Every ISO form is taken as before, and what conductor has written, such as a saved run, reads as before. A host that sends counts of seconds as text sends the date's ISO text, or takes an `int` and converts it in the node. A graph record with such a constant, default or choice no longer compiles until it is changed. The fields of a host's own model or dataclass keep their own rule.
 - **A table's cell may have at most 20 lists and objects inside one another (breaking).** The time polars takes for a cell grows with about the cube of its depth, so 15 KB of rows 180 lists deep held a processor for 12 seconds. Each level of a tree like `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell was kept, and is now refused with `table_cell_not_kept`, the code of every cell a table doesn't keep, whether the table comes as rows, a frame or JSON. A row type whose column is of a deeper type is refused when its node is declared, or, with `Any` innermost, when the table is made, however small its cells are. A saved run that holds a deeper cell can't be read (`saved_run_unreadable`). A host with deeper cells passes the rows as a `Series`, or gives the column its JSON as text.
 - **Graph outputs come in the order graph inputs do (breaking).** `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node were sorted by name. Now they come by node, in the order the nodes run in, and then as each node declares them, or as its `compute_outputs` gives them. Two that read the same output go by name. So a node that returns `vat` before `net` has them in that order. A host that relies on the order of the names sorts them itself: `sorted(graph.outputs)`. What they hold is the same, and so are fingerprints, waiting ids and saved runs.
