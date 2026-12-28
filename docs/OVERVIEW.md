@@ -34,7 +34,7 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 |---|---|
 | `complete` | Every call is done. |
 | `waiting` | A node is waiting for a person to answer. |
-| `failed` | A node raised. |
+| `failed` | A call failed, and its node's policy doesn't skip failed calls. |
 | `stopped` | A series had more items than the limit you set with `max_items=`. |
 | `cancelled` | You cancelled the run, so it ended for good. |
 | `timed_out` | The `timeout=` you gave ran out. |
@@ -91,6 +91,7 @@ Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A hos
 
 - Compiling puts its problems in `graph.problems`.
 - A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
+- A node with `Policy(on_failure="skip")` leaves a failed call out instead, and the run goes on. Read `run.failed_calls` after such a run: it can be `complete` though calls failed ([writing nodes](writing-nodes.md#when-one-item-may-fail)).
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed.
 
 Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.

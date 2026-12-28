@@ -27,7 +27,7 @@ from conductor._internal.problem import (
     value_free_errors,
 )
 
-from ..outcome import Done, NoneInput, Outcome, Skipped
+from ..outcome import Done, Failed, NoneInput, Outcome, Skipped
 from ..outcomes import RunOutcomes
 from ..reuse import ReusableOutcomes
 from ..state import EndedEarly
@@ -241,4 +241,6 @@ def outcomes_from_saved(node: CompiledFunctionNode, saved: SavedOutcomes) -> lis
         )
     for call_number, input_name in saved.none_inputs.items():
         outcomes[call_number] = NoneInput(node.outputs_when_none_input, input_name)
+    for call_number, cause in saved.failed.items():
+        outcomes[call_number] = Failed(node.outputs_when_skipped, cause)
     return outcomes

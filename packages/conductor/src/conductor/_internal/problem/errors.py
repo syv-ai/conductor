@@ -48,9 +48,10 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, NamedTuple, Self, cast
+from typing import Annotated, Any, NamedTuple, Self, cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from pydantic import Field as PydanticField
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
@@ -481,6 +482,11 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
 #: sent as JSON.
 _CTX = TypeAdapter(dict[str, JsonValue])
 
+#: Reads the ``retry_after`` of an ``ExternalError`` where the error is made.
+_RETRY_AFTER: TypeAdapter[float | None] = TypeAdapter(
+    Annotated[float | None, PydanticField(ge=0, allow_inf_nan=False, strict=True)]
+)
+
 
 class ConductorError(Exception):
     """The base class of every exception conductor raises.
@@ -681,6 +687,9 @@ class NodeError(ConductorError):
 
     A ``NodeError`` is never retried. For a failure of the outside world, raise ``ExternalError``.
 
+    A run is saved with the problem, so all of it can be written as JSON. Half of an emoji's pair in a text, a lone
+    surrogate, is kept as its escape: a backslash and ``ud83d``, for example.
+
     Attributes:
         problems: The one problem, with an empty ``loc``. Its ``type`` is the code, its ``msg`` the message, and its
             ``ctx`` the values, as JSON, that a host can make its own message from.
@@ -697,14 +706,13 @@ class NodeError(ConductorError):
         code: str = node_error.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
     ) -> None:
-        super().__init__(
-            [
-                Problem.model_construct(
-                    type=code, loc=(), msg=message, ctx=_CTX.validate_python(ctx)
-                )
-            ],
-            message,
+        problem = Problem.model_construct(
+            type=_writable(code),
+            loc=(),
+            msg=_writable(message),
+            ctx=_writable(_CTX.validate_python(ctx)),
         )
+        super().__init__([problem], problem.msg)
 
     @classmethod
     def from_problem(cls, problem: Problem) -> Self:
@@ -742,8 +750,27 @@ class ExternalError(NodeError):
     whose class is named in the policy's ``retry_on`` is retried the same way, and fails with ``external_failed``
     and a general message.
 
+    A service that says how long to wait, as with a ``Retry-After`` header, is given that long::
+
+        raise ExternalError("The service asked for a pause.", retry_after=30.0)
+
+    The next attempt then waits 30 seconds, whatever the policy's ``retry_delay`` says. It is one of the policy's
+    ``retries`` like any other, so with none left the call fails at once.
+
     Don't raise it for a bug in the node or for a value it can't use. Trying again would only fail the same way.
+
+    A subclass may set ``retry_after`` itself, or have it as a property. One that isn't a number of seconds of 0 or more
+    is logged as a warning, and the policy's own delay holds.
+
+    Attributes:
+        retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+    Raises:
+        pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or ``ctx`` has a value that
+            isn't JSON. It is raised from the node's own ``raise``, so the call fails with ``execution_failed``.
     """
+
+    retry_after: float | None = None
 
     def __init__(
         self,
@@ -751,8 +778,61 @@ class ExternalError(NodeError):
         *,
         code: str = external_failed.code,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message, code=code, ctx=ctx)
+        # set only when it is given, so what a subclass set or declares itself stands
+        if retry_after is not None:
+            self.retry_after = _RETRY_AFTER.validate_python(retry_after)
+
+    @classmethod
+    def from_problem(cls, problem: Problem, *, retry_after: float | None = None) -> Self:
+        """Makes the error from a problem of a kind a package declares, as ``NodeError.from_problem`` does.
+
+        Args:
+            problem: The problem, made by calling a kind of problem.
+            retry_after: How many seconds the next attempt waits. ``None`` for the policy's own delay.
+
+        Raises:
+            TypeError: The problem has a ``loc``.
+            pydantic.ValidationError: ``retry_after`` isn't a number of seconds of 0 or more, or the problem's ``ctx``
+                has a value that isn't JSON.
+        """
+        error = super().from_problem(problem)
+        if retry_after is not None:
+            error.retry_after = _RETRY_AFTER.validate_python(retry_after)
+        return error
+
+
+def seconds_to_wait(error: BaseException, logged: set[type[BaseException]]) -> float | None:
+    """Returns how many seconds the next attempt waits after ``error``, or ``None`` for the policy's own delay.
+
+    That is the ``retry_after`` of an ``ExternalError``. A subclass may have set it to anything, or read it from
+    somewhere that raises. That is no reason to fail a call that can be tried again, so it is logged as a warning, and
+    the result is ``None``.
+
+    Args:
+        error: What an attempt raised.
+        logged: The classes a warning was logged for. Each is logged once, and added.
+    """
+    if not isinstance(error, ExternalError):
+        return None
+    raised: Exception | None = None
+    try:
+        return _RETRY_AFTER.validate_python(error.retry_after)
+    except ValidationError:
+        pass
+    # reading it is the host's own code, so its traceback helps
+    except Exception as reading:
+        raised = reading
+    if type(error) not in logged:
+        logged.add(type(error))
+        LOGGER.warning(
+            "the retry_after of %s isn't a number of seconds of 0 or more, so the policy's delay holds",
+            type(error).__name__,
+            exc_info=raised,
+        )
+    return None
 
 
 def author_code_problem(

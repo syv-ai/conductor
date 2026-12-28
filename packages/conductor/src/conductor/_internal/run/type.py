@@ -1,7 +1,7 @@
 """``Run``, one run of a graph: its inputs and the outcome of every call so far.
 
 Take the README's graph. ``graph.run({"text": "a\\nb"})`` calls ``lines`` once, ``shout`` once per line and ``join``
-once. The run stores one outcome per call, such as ``Done`` when the call returned (``outcome.py`` has the four
+once. The run stores one outcome per call, such as ``Done`` when the call returned (``outcome.py`` has the five
 kinds). A call with no outcome hasn't been made yet.
 
 ``resume()`` calls every node that is ready, until the run is complete or has to stop. It may stop to wait for a
@@ -49,7 +49,7 @@ from .events import (
 )
 from .json import outputs_to_json, results_to_json, run_from_json, run_to_json
 from .node_events import NodeEvents
-from .outcome import Done, NoneInput, Outcome, Skipped, Unanswered
+from .outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes
 from .progress import RunProgress, call_count, is_complete, progress_of
 from .results import outputs_of, results_of
@@ -148,7 +148,10 @@ class Run[C]:
 
     @property
     def cause(self) -> Problem | None:
-        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise."""
+        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise.
+
+        A ``complete`` run has none, also when calls failed that the run went on without (``failed_calls``).
+        """
         return status_of(self._outcomes, self._last_resume)[1]
 
     # -- running ----------------------------------------------------------------
@@ -654,7 +657,7 @@ class Run[C]:
                 outcome_loc(node, item_indexes) == loc
             ):  # each item index in the id comes right after the node whose loop it counts
                 pass
-            case _, Unanswered() | Done() | Skipped() | NoneInput() | None:
+            case _, Unanswered() | Done() | Skipped() | NoneInput() | Failed() | None:
                 moved_to = moved(nodes).get(fingerprint) if fingerprint is not None else None
                 raise InvalidCallError(
                     [
@@ -797,6 +800,22 @@ class Run[C]:
         return [
             NoneInputCall(loc=outcome_loc(node, item_indexes), input=outcome.input)
             for node, item_indexes, outcome in self._outcomes.calls(NoneInput)
+        ]
+
+    @property
+    def failed_calls(self) -> list[Problem]:
+        """Why each call failed that the run went on without, since its node's ``Policy`` says ``on_failure="skip"``.
+
+        Such a run may be ``complete`` with ``cause`` ``None``, even if every call of the node failed, so a host that
+        uses the policy reads this after a run. Each problem's ``loc`` says which call it was: ``("fetch", 2)`` is the
+        call of ``fetch`` for the third item. They come in the graph's node order, then in item order. ``again`` and
+        ``with_inputs`` make a run that tries these calls again and reuses the rest.
+
+        A call that ended the run as ``failed`` isn't here. It is the run's ``cause``, and ``resume()`` tries it again.
+        """
+        return [
+            outcome.cause_at(outcome_loc(node, item_indexes))
+            for node, item_indexes, outcome in self._outcomes.calls(Failed)
         ]
 
     @property

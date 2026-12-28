@@ -3976,7 +3976,7 @@ async def test_each_checkpoint_writes_how_far_the_run_is_and_only_the_first_its_
 
         # nothing waits in any checkpoint, so only the first writes the outcome
         (first, *later) = [outcome for _, outcome in written]
-        assert json.loads(first) == {"waiting": [], "outputs": None}
+        assert json.loads(first) == {"waiting": [], "outputs": None, "failed_calls": []}
         assert later and set(later) == {None}
         slow = [json.loads(state)["progress"]["nodes"]["slow"] for state, _ in written]
         finished = [count["finished"] for count in slow]

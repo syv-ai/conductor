@@ -102,8 +102,8 @@ class ReusableOutcomes:
         Each outcome comes with the item indexes of the call that made it, in the order they are to be reused.
         Nothing is kept for a node whose ``Policy`` doesn't say ``reuse_when_inputs_match``.
 
-        A run's own outcomes, which ``from_previous`` gives, have skipped calls and calls not made for a ``None``
-        among them. Only a call that was made has an outcome to reuse, so those are left out. A saved run has none,
+        A run's own outcomes, which ``from_previous`` gives, have skipped calls, failed calls and calls not made for a
+        ``None`` among them. Only a call that gave something has an outcome to reuse, so those are left out. A saved run has none,
         since its codec refuses them. The other two checks only keep the tables' types: a call whose arguments have
         no JSON form has no fingerprint, and no call reuses an outcome without one (``take``), and a waiting
         question given a node that never asks, from a save made while it asked, has a code fingerprint no call of
