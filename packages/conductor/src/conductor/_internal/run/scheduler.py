@@ -121,8 +121,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    With ``checkpoint_every``, the host is handed a copy of the run at most that often. An outcome recorded owes the
    host a copy. The copy is made then, after an attempt that is made again, or as the scheduler waits for a call, once
-   that many seconds have passed since the last one (``_checkpoint_if_due``). Until the run stops, no copy is made
-   while the last one waits for the host to take it.
+   that many seconds have passed since the host took the last one (``_checkpoint_if_due``). Until the run stops, no
+   copy is made while the last one waits for the host to take it.
 
 5. **Telling a listener.** For ``run.stream()``, the scheduler tells a ``NodeEvents`` what happens: a call starts,
    an attempt took some time, an outcome is recorded, a call is retried or fails, a call is waited for, or nothing is
@@ -289,25 +289,32 @@ class _ItemOrder:
 
 
 @dataclass(slots=True)
-class _Checkpoints:
+class Checkpoints:
     """When the host is handed a copy of the run.
 
-    A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since that copy
-    or since the scheduler was made. One more is made as the run stops with calls on pool threads, however short a
-    time has passed.
+    A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since the host
+    took that copy, or since the stream started. The seconds the host takes to save a copy don't count. If they did, a
+    host slower than ``every`` would be handed the next copy at once. Work in Python on a copy, such as writing its JSON,
+    holds back the calls, so the run would hardly go on.
+
+    A copy costs the whole run, so none is due while the last one waits to be taken. That holds until the run stops.
+    From then on the seconds count from when the last copy was made, if the host hasn't taken it. One more copy is made
+    as the run stops with calls on pool threads, however short a time has passed.
 
     Attributes:
         save: Copies the run and hands the copy to the host. It is called with why the scheduler stopped, if it did.
-            It returns whether it made a copy: while the host hasn't taken the last one, it makes none, unless the
-            scheduler has stopped.
-        every: The fewest seconds between two checkpoints, but for the one made as the run stops.
-        next_at: The ``time.monotonic()`` from which the next checkpoint may be made, but for that one.
+        every: The fewest seconds from when the host took one checkpoint to the next, but for the one made as the run
+            stops.
+        taken_at: Returns the ``time.monotonic()`` at which the host took the last checkpoint, or at which the stream
+            started if there was none yet. ``None`` while the last one waits to be taken.
+        made_at: The ``time.monotonic()`` at which the last checkpoint was made. ``None`` before the first.
         owed: Whether an outcome was recorded since the last checkpoint.
     """
 
-    save: Callable[[LastResume], bool]
+    save: Callable[[LastResume], None]
     every: float
-    next_at: float
+    taken_at: Callable[[], float | None]
+    made_at: float | None = None
     owed: bool = False
 
 
@@ -328,8 +335,7 @@ class Scheduler:
         node_events: NodeEvents | None,
         stop: Callable[[], LastResume] | None,
         context: Any,
-        checkpoint: Callable[[LastResume], bool] | None = None,
-        checkpoint_every: float | None = None,
+        checkpoints: Checkpoints | None = None,
     ) -> None:
         """Sets up the scheduler. Nothing is called until ``run()``.
 
@@ -348,10 +354,7 @@ class Scheduler:
                 on. To stop, it returns an ``EndedEarly`` (cancelled, or timed out), or ``"running"`` when the host
                 takes the run back to go on with it somewhere else.
             context: The run's context, passed to each node that takes it. ``None`` when the host passed none.
-            checkpoint: Hands the host a copy of the run, and returns whether it made one. It is called with why the
-                scheduler stopped, if it did.
-            checkpoint_every: The fewest seconds between two checkpoints; ``0`` for one after every outcome
-                recorded. ``None`` for no checkpoints.
+            checkpoints: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         """
         #: Every function node of the graph and of its subgraphs, in topological order.
         self.nodes = list(outcomes.blueprint.function_nodes.values())
@@ -455,11 +458,7 @@ class Scheduler:
                 )
                 self.limited_series.update(node.loops)
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
-        self.checkpoints = (
-            _Checkpoints(checkpoint, checkpoint_every, time.monotonic() + checkpoint_every)
-            if checkpoint is not None and checkpoint_every is not None
-            else None
-        )
+        self.checkpoints = checkpoints
 
         # 5. Telling a listener.
         #: Makes the events about each node. ``None`` when nobody listens.
@@ -1583,15 +1582,19 @@ class Scheduler:
         ``_SECONDS_BETWEEN_STOP_CHECKS`` and a checkpoint needs no timer.
         """
         checkpoints = self.checkpoints
-        if checkpoints is not None and checkpoints.owed and time.monotonic() >= checkpoints.next_at:
+        if checkpoints is None or not checkpoints.owed:
+            return
+        since = checkpoints.taken_at()
+        if since is None and not self.going:
+            since = checkpoints.made_at
+        if since is not None and time.monotonic() >= since + checkpoints.every:
             self._checkpoint(checkpoints)
 
-    def _checkpoint(self, checkpoints: _Checkpoints) -> None:
-        """Hands the host a copy of the run now, and sets when the next may be made. If no copy is made, because the
-        host hasn't taken the last one, it stays owed."""
-        if checkpoints.save(self.stopped):
-            checkpoints.owed = False
-            checkpoints.next_at = time.monotonic() + checkpoints.every
+    def _checkpoint(self, checkpoints: Checkpoints) -> None:
+        """Hands the host a copy of the run now."""
+        checkpoints.save(self.stopped)
+        checkpoints.owed = False
+        checkpoints.made_at = time.monotonic()
 
     def _log_none_inputs(self) -> None:
         """Logs one line for each node with calls this scheduler didn't make because an input got ``None``.
