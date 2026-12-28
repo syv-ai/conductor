@@ -1348,7 +1348,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { short: "compiling", title: "Compiling lists the faults instead of raising",
       cap: [
         "[Graph.compile](graph-record-and-compiling.html#compiling) never raises for a fault in the graph. It lists each one in [graph.problems](graph-record-and-compiling.html#walls), so an editor can mark it on the node while the graph is still being drawn. A graph with problems has is_runnable false.",
-        "The [loc](subgraphs.html#places) is the node, then the input when the problem is about one. For a node inside a subgraph, the subgraph node's id comes first. A problem with the graph's declared outputs has an empty loc.",
+        "The [loc](subgraphs.html#places) is the node, then the input when the problem is about one. A problem inside a subgraph is in the subgraph's own graph, and the node that uses it has subgraph_has_problems. A problem with the graph's declared outputs has an empty loc.",
         "Running a graph that has problems raises InvalidCallError, listing them. Compiling itself raises for JSON that isn't shaped like a graph record at all, with [invalid_record](graph-record-and-compiling.html#walls).",
       ] },
     { short: "a call", title: "A call is refused before anything runs",

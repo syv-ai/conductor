@@ -378,9 +378,12 @@ def test_a_subgraph_given_one_file_per_outer_item_runs_per_item_and_one_that_col
     assert list(ran(outer["per"], reg, text="x,y,z").outputs.values()) == [
         ["rev(X)", "rev(Y)", "rev(Z)"]
     ]
-    assert [(p.type, p.loc) for p in Graph.compile(outer["together"], reg).problems] == [
-        ("type_mismatch_series_given_one_value", ("e", "overall", "texts"))
+    assert [(p.type, p.loc) for p in Graph.compile(together, reg).problems] == [
+        ("type_mismatch_series_given_one_value", ("overall", "texts"))
     ]  # read runs once per call of the subgraph, so overall would get one text
+    assert [(p.type, p.loc) for p in Graph.compile(outer["together"], reg).problems] == [
+        ("subgraph_has_problems", ("e",))
+    ]
     assert ran(
         record_of(("e", "per"), inputs={"file": "e.file"}, outputs={"result": "e.result"}, reg=reg),
         reg,

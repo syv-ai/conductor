@@ -1682,9 +1682,6 @@ def formula(formula: str, **values: float) -> float:
 gone_inside = subgraph("gone_inside", title="Gone inside", description="For a test.")(
     GraphRecord.model_validate({"nodes": {"x": {"node": "gone"}}, "outputs": {}})
 )
-around = subgraph("around", title="Around", description="For a test.")(
-    GraphRecord.model_validate({"nodes": {"b": {"node": "gone_inside"}}, "outputs": {}})
-)
 invalid_inside = subgraph("invalid_inside", title="Invalid inside", description="For a test.")(
     GraphRecord.model_validate(
         {
@@ -1708,9 +1705,7 @@ unfed_inside = subgraph("unfed_inside", title="Unfed inside", description="For a
         }
     )
 )
-BROKEN = registry_of(
-    upper, pair, nonempty, formula, gone_inside, around, invalid_inside, unfed_inside
-)
+BROKEN = registry_of(upper, pair, nonempty, formula, gone_inside, invalid_inside, unfed_inside)
 
 
 def test_a_hook_is_not_called_without_a_required_input_and_the_problem_says_it_needs_a_constant():
@@ -1779,36 +1774,19 @@ def test_an_input_a_hook_reads_is_a_constant_of_the_graph_never_a_graph_input():
     )
 
 
-def test_a_problem_inside_a_subgraph_is_reported_at_its_node_path():
-    graph = Graph.compile({"nodes": {"g": {"node": "gone_inside"}}, "outputs": {}}, BROKEN)
-    assert [(p.type, p.loc) for p in graph.problems] == [("unknown_node", ("g", "x"))]
-    assert not graph.is_runnable and graph.inputs == {}
-
-
-def test_a_problem_two_subgraphs_down_is_reported_at_its_full_node_path():
-    [problem] = Graph.compile({"nodes": {"a": {"node": "around"}}, "outputs": {}}, BROKEN).problems
-    assert (problem.type, problem.loc) == ("unknown_node", ("a", "b", "x"))
-
-
 def test_an_invalid_constant_inside_a_subgraph_makes_the_outer_graph_not_runnable():
     graph = Graph.compile(
         {"nodes": {"i": {"node": "invalid_inside"}}, "outputs": {}},
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("i", "n", "text"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("i",))]
     with pytest.raises(InvalidCallError):
         graph.run()
 
 
 def test_a_subgraph_whose_inner_node_has_a_required_input_with_no_entry_is_input_has_no_value():
-    [problem] = Graph.compile(
-        {
-            "nodes": {"u": {"node": "unfed_inside", "inputs": {"text": {"constant": "x"}}}},
-            "outputs": {},
-        },
-        BROKEN,
-    ).problems
-    assert (problem.type, problem.loc) == ("input_has_no_value", ("u", "pair", "b"))
+    [problem] = Graph.compile(unfed_inside.graph, BROKEN).problems
+    assert (problem.type, problem.loc) == ("input_has_no_value", ("pair", "b"))
 
 
 def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
@@ -1819,7 +1797,7 @@ def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
         },
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("unknown_node", ("g", "x"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("g",))]
 
 
 @node("both_halves", title="Both halves", description="For a test.")

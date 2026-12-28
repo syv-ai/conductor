@@ -22,6 +22,7 @@ from conductor import (
     NodeRegistry,
     Param,
     Series,
+    SubgraphDefinition,
     Table,
     Upgrade,
     host_type,
@@ -133,6 +134,73 @@ def test_a_subgraph_whose_graph_does_not_compile_is_reported_with_its_graphs_pro
         "unknown_node",
     )
     assert found(registry_of(upper, shout), examples=examples) == []
+
+
+def _wraps(used: str, version: int = 1) -> dict[str, Any]:
+    """A graph of one node, which uses ``used`` at ``version`` and hands on a text."""
+    return {
+        "inputs": {"text": {}},
+        "nodes": {
+            "x": {"node": used, "version": version, "inputs": {"text": {"graph_input": "text"}}}
+        },
+        "outputs": {"result": {"node": "x", "output": "result"}},
+    }
+
+
+def _wrapped(subgraph_id: str, record: dict[str, Any], **options: Any) -> SubgraphDefinition:
+    return subgraph(subgraph_id, title=subgraph_id, description="For a test.", **options)(
+        GraphRecord.model_validate(record)
+    )
+
+
+@node("number", title="Number", description="For a test.")
+def asks_for_a_number(ctx: Context[int], text: str) -> str:
+    return text
+
+
+@pytest.mark.parametrize(
+    ("newest", "behind"),
+    [
+        (_wraps("nowhere"), "unknown_node"),
+        (_wraps("number"), "context_does_not_fit"),
+        (_wraps("wrapped", 2), "subgraph_contains_itself"),
+    ],
+    ids=["a-node-that-is-gone", "a-context-that-does-not-fit", "itself"],
+)
+def test_a_broken_newest_version_of_a_subgraph_is_no_fault_of_the_upgrade_to_it(
+    newest: dict[str, Any], behind: str
+):
+    """No graph can use the newest version, however it came to. So it is told there, and only there."""
+    older = _wrapped("wrapped", _wraps("upper"))
+    registry = registry_of(upper, _wrapped("wrapped", newest, replaces=older), asks_for_a_number)
+
+    assert [
+        (p.type, p.loc, p.ctx["problem"]) for p in check_registry(registry) if p.loc[0] == "wrapped"
+    ] == [("subgraph_broken", ("wrapped", 2), behind)]
+
+
+def test_an_upgrade_that_is_refused_is_told_also_when_the_newest_version_is_broken():
+    def raising(values: dict[str, Any]) -> dict[str, Any]:
+        raise KeyError
+
+    older = _wrapped("wrapped", _wraps("upper"))
+    newest = _wrapped(
+        "wrapped", _wraps("nowhere"), replaces=older, upgrade=Upgrade(rewrite=raising)
+    )
+
+    assert found(registry_of(upper, newest)) == [
+        ("subgraph_broken", ("wrapped", 2)),
+        ("upgrade_broken", ("wrapped", 1)),
+    ]
+
+
+def test_an_older_versions_example_runs_beside_the_newer_version_its_graph_uses():
+    """``wrapped`` version 1 uses ``between``, which uses ``wrapped`` version 2. That is no circle."""
+    older = _wrapped("wrapped", _wraps("between"))
+    newest = _wrapped("wrapped", _wraps("upper"), replaces=older)
+    registry = registry_of(upper, newest, _wrapped("between", _wraps("wrapped", 2)))
+
+    assert found(registry, examples={("wrapped", 1): [{"text": "a"}]}) == []
 
 
 def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_they_are():
