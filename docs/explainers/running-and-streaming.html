@@ -645,7 +645,7 @@ complete {'result': 'A!+B!+C!'}
       <p class="muted">Before any call, <code>shout</code>'s total is <code>None</code>. How many lines there are isn't known until <code>lines</code> returns.</p>
       <p class="muted"><code>resume(only_costs_nothing=True)</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. Afterwards the run is still <code>ready</code>, and the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
       <p class="muted">The next <code>resume()</code> doesn't call <code>lines</code> again, since its call has an outcome. It calls the rest.</p>
-      <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way, also while the rest of the graph is unfinished: only what <code>shout</code> needs must be without problems.</p>
+      <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way, also while the rest of the graph is unfinished: only what <code>shout</code> needs must be without problems. <code>graph.inputs_up_to(["shout"])</code> gives the fields to show first: the graph inputs that such a run takes.</p>
     </div>
   </div>
 </section>

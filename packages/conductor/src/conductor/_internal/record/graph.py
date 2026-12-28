@@ -10,11 +10,19 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, Field, JsonValue, model_validator
 
-from conductor._internal.base import ConductorModel, Name
+from conductor._internal.base import ConductorModel, Name, Source
 from conductor._internal.problem import conductor_error
 from conductor._internal.types import NotBlank
 
-from .node import CARRIED, JSON_ONLY, WRITABLE, GraphInputEntry, NodeRecord, empty
+from .node import (
+    CARRIED,
+    JSON_ONLY,
+    WRITABLE,
+    GraphInputEntry,
+    NodeRecord,
+    SourcesEntry,
+    empty,
+)
 
 
 class _GraphPortRecord(ConductorModel):
@@ -162,4 +170,18 @@ def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:
         for node_record in node_records
         for entry in node_record.inputs.values()
         if isinstance(entry, GraphInputEntry)
+    )
+
+
+def sources_read(node_records: Iterable[NodeRecord]) -> frozenset[Source]:
+    """Returns the outputs that an edge into one of these nodes comes from.
+
+    One may name a node or an output the graph doesn't have, since a record isn't checked for that.
+    """
+    return frozenset(
+        source
+        for node_record in node_records
+        for entry in node_record.inputs.values()
+        if isinstance(entry, SourcesEntry)
+        for source in entry.sources
     )

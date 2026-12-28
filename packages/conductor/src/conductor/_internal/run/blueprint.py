@@ -1,9 +1,9 @@
 """The run blueprint: the plan every run of one graph follows.
 
 A compiled graph can have subgraph nodes, but a subgraph is never called. Only the functions inside it are. So
-when a graph's first run is made or read, conductor flattens it into a blueprint: every function node of the graph
-and of its subgraphs, in the order a run tries them, with what each call reads. The ``Graph`` keeps the blueprint,
-and every run of the graph shares it. Nothing in it belongs to one run.
+conductor flattens a graph into a blueprint: every function node of the graph and of its subgraphs, in the order a
+run tries them, with what each call reads. The ``Graph`` builds it when it is first needed and keeps it, and every
+run of the graph shares it. Nothing in it belongs to one run.
 
 The example in this file. ``loud`` is the subgraph ``strip -> shout``, used as one node of an outer graph::
 
@@ -300,9 +300,7 @@ def outcome_loc(node: BlueprintNode, item_indexes: ItemIndexes) -> Loc:
 class RunBlueprint:
     """The blueprint of one compiled graph, which every run of the graph follows.
 
-    ``RunBlueprint.of(graph)`` builds it when the graph's first run is made (``graph.with_inputs``) or read
-    (``Run.from_json``), and the ``Graph`` keeps it. If two threads do that at once, each may build one. They are
-    equal, and one is kept.
+    ``RunBlueprint.of(graph)`` builds it, and the ``Graph`` keeps it (``Graph._blueprint``).
 
     Attributes:
         function_nodes: Every function node of the graph and of its subgraphs, at any depth, by node path
@@ -341,6 +339,19 @@ class RunBlueprint:
         ``loud/shout`` alone.
         """
         return [node for path, node in self.function_nodes.items() if is_within(path, paths)]
+
+    def function_node_returning(self, source: Source) -> BlueprintFunctionNode | None:
+        """Returns the function node that returns the output ``source`` of a node of the outer graph.
+
+        In the example, ``loud.result`` gives ``loud/shout``. It is ``None`` when the graph lacks the node, when the
+        node can't be called, and when it is a subgraph node without that output.
+        """
+        node = self.nodes.get((source.node,))
+        if isinstance(node, BlueprintFunctionNode):
+            return node
+        if isinstance(node, BlueprintSubgraphNode) and source.output in node.compiled_node.outputs:
+            return self.function_nodes[node.compiled_node.edge_reading(source.output).node]
+        return None
 
     @functools.cached_property
     def threads(self) -> int:

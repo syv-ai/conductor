@@ -4,6 +4,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`graph.inputs_up_to(["answer"])` gives the graph inputs that a run up to those nodes takes (additive).** It is what `graph.inputs` gives, for a part of the graph: a read-only mapping by name, in the same order, with the same descriptions. An editor shows these fields for the node a person is about to run, and gives no other. A host needn't work out itself which nodes are switched off or which part of a subgraph is read.
+  - It takes what `up_to=` takes, and goes by the same rule. So a value for each input that is `required` is enough for `graph.with_inputs(inputs, up_to=["answer"])`.
+  - It calls no node, and the graph may have problems, also on the nodes named. A node that can't be called takes the graph inputs its record names.
+
 ## [4.3.0]
 
 - **`up_to=` runs one node of an unfinished graph (additive).** With `up_to=`, a run asks only for what the named nodes need: that they and the nodes they read have no problem, and that the graph inputs they take have a value. So an editor runs the node a person presses while the rest of the graph is half drawn, and needn't cut the graph down first. Without `up_to=`, a run asks for all of the graph, as before.

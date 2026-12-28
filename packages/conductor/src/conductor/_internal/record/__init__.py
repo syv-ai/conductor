@@ -29,7 +29,14 @@ that an entry names a graph input the record declares, is checked later, when ``
 full rules are in the reference: ``python -m conductor.about the-graph-record``.
 """
 
-from .graph import PORT_LABELS, GraphInputRecord, GraphOutputRecord, GraphRecord, graph_inputs_taken
+from .graph import (
+    PORT_LABELS,
+    GraphInputRecord,
+    GraphOutputRecord,
+    GraphRecord,
+    graph_inputs_taken,
+    sources_read,
+)
 from .node import ConstantEntry, GraphInputEntry, InputEntry, NodeRecord, SourcesEntry
 from .validator import RecordValidator, WrittenValuesValidator, read_json, refused_record
 
@@ -48,4 +55,5 @@ __all__ = [
     "graph_inputs_taken",
     "read_json",
     "refused_record",
+    "sources_read",
 ]
