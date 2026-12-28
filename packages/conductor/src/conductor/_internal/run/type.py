@@ -246,9 +246,10 @@ class Run[C]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
-        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on a thread of their
-        own, so a slow node never blocks the event loop. The last event is a ``RunEnd``, whose ``run`` is the run as it
-        ends.
+        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on threads of the
+        stream's own, so a slow node never blocks the event loop, and events and checkpoints come while it runs. The last
+        event is a ``RunEnd``, whose ``run`` is the run as it ends.
+
         A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
         ``event_type``. The stream is typed ``Event``, so a type checker sees ``event`` as an ``object``: narrow it with
         ``isinstance(event.event, PageRead)``.
@@ -266,11 +267,11 @@ class Run[C]:
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
           wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
-          was recorded since the last and the seconds have passed, also while the run waits for a call on a thread. One
-          more comes when the stream stops with calls still on threads. If the process dies, a host that saves each
-          checkpoint loses the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a
-          checkpoint after every outcome recorded, reused ones included. Each is a copy of the whole run, so ``0``
-          suits a few calls that cost money, not a long series of cheap ones. While the run goes on, no checkpoint
+          was recorded since the last and the seconds have passed, also while a long call runs. One more comes when the
+          stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
+          the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every
+          outcome recorded, reused ones included. Each is a copy of the whole run, so ``0`` suits a few calls that cost
+          money. For many quick calls, pass a number above 0. While the run goes on, no checkpoint
           is made until you ask for the event after the last one, so one you save in your loop is the newest.
 
         Raises:

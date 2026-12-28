@@ -136,6 +136,10 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
         position: The node's place in the order a run tries the function nodes in.
         all_upstream: Every function node upstream of this one, at any distance. ``None`` until ``all_upstream``
             works it out.
+        most_at_once: How many calls may run at once: the policy's ``concurrency``, or 1 when it is ``None``. With
+            ``None``, the 1 counts within one run and one place in a graph, not across the process.
+        threaded: Whether calls are made on pool threads: when several may run at once, or each attempt has a time
+            limit.
     """
 
     compiled_node: CompiledFunctionNode
@@ -152,24 +156,18 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
         default_factory=list[tuple["BlueprintFunctionNode", int]]
     )
     all_upstream: frozenset[BlueprintFunctionNode] | None = None
+    most_at_once: int = dataclasses.field(init=False)
+    threaded: bool = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Works out from the policy how the node is called."""
+        self.most_at_once = 1 if self.policy.concurrency is None else self.policy.concurrency
+        self.threaded = self.most_at_once > 1 or self.policy.attempt_timeout is not None
 
     @property
     def policy(self) -> Policy:
         """The node's policy, as its definition declares it."""
         return self.compiled_node.definition.policy
-
-    @property
-    def most_at_once(self) -> int:
-        """How many calls may run at once: the policy's ``concurrency``, or 1 when it is ``None``.
-
-        With ``None``, the 1 counts within one run and one place in a graph, not across the process.
-        """
-        return 1 if self.policy.concurrency is None else self.policy.concurrency
-
-    @property
-    def threaded(self) -> bool:
-        """Whether calls are made on threads: when several may run at once, or each attempt has a time limit."""
-        return self.most_at_once > 1 or self.policy.attempt_timeout is not None
 
 
 @typing.final

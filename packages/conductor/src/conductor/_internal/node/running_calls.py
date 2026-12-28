@@ -16,7 +16,7 @@ class Waiter(Protocol):
 
     Attributes:
         parked: Whether the run's thread is idle, waiting for news. A parked run that is woken asks again at once.
-            It is false while the run is busy, for example calling another node.
+            It is false while the run is busy, or is calling another node.
     """
 
     parked: bool
@@ -38,7 +38,7 @@ class RunningCalls:
     one. A free place is never held for a particular run. So a run that is busy elsewhere when it is woken doesn't
     hold up the others.
 
-    There is one catch. A run that makes its calls on its own thread could start its next call before the runs it
+    There is one catch. A run that calls a node one item at a time could start its next call before the runs it
     woke got a chance to ask. It could keep them waiting until it has no calls left. So
     ``finish(give_parked_runs_a_turn=True)`` waits until each parked run it woke has asked, left, or turned to
     something else. If no run was parked, it doesn't wait at all.
@@ -79,7 +79,7 @@ class RunningCalls:
 
         Args:
             give_parked_runs_a_turn: Whether to wait until each parked run it woke has asked, left or turned to
-                something else. A run that made the call on its own thread passes ``True``.
+                something else. ``True`` for a node that is called one item at a time, not on pool threads.
         """
         with self._lock:
             self._running -= 1

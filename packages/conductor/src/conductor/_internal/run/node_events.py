@@ -22,9 +22,9 @@ Take this example graph::
     NodeComplete(shout, count=CallCount(finished=3, waiting=0, skipped=0, none_input=0, known=3, total=3))
     NodeComplete(join, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1))
 
-The scheduler reports eight kinds of news: a call is about to be made, the next outcome is reused from the previous
-run, an outcome was recorded, a call emitted a value, a call will be retried, a call failed, no call is ready, and
-the scheduler has ended.
+The scheduler reports nine kinds of news: a call is about to be made, the next outcome is reused from the previous
+run, an outcome was recorded, a call emitted a value, a call will be retried, a call failed, a call is waited for, no
+call is ready, and the scheduler has ended.
 From those, ``NodeEvents`` makes:
 
 - ``NodeStart``, once per node. It comes before the node's first call, or with its first outcome that isn't
@@ -32,16 +32,19 @@ From those, ``NodeEvents`` makes:
 - ``NodeWaiting``, with every ``Unanswered`` outcome.
 - ``NodeProgress``, for a node inside a loop. It comes after an outcome, at most four times a second, and once
   more with the final count.
-- ``NodeComplete``, once per node, when the scheduler says no call is ready, or that it has ended. By then every
-  call of the node has an outcome, none is waiting for a person, and no call of the node or of a node upstream of
-  it is still running. In the example, no node runs on a thread. So the scheduler first finds that no call is
-  ready only after ``join``. That's why ``lines`` only completes after ``join`` has started.
+- ``NodeComplete``, once per node, when the scheduler says no call is ready, or that it has ended. While it waits
+  for a call, it is also sent up to four times a second. By then every call of the node has an outcome, none is
+  waiting for a person, and no call of the node or of a node upstream of it is still to be made or running. In the
+  example every call is quick, and no node has more than one running at once. So the scheduler first finds that no
+  call is ready only after ``join``. That's why ``lines`` only completes after ``join`` has started. With a ``shout``
+  that takes a second, it completes during the first ``shout``.
 - A ``NodeProgress`` and a ``NodeComplete`` carry the node's ``CallCount``, the same count ``run.progress`` has
   for it. A subgraph node completes once every node inside it has, and its count is theirs added up.
 - ``NodeRetry`` and ``NodeFailed``, passed on as the scheduler reports them, and ``NodeEmitted``, passed on as a
   call hands a value to ``emit``.
 
-Nothing here starts a thread. The only clock it reads is the one that spaces out ``NodeProgress``.
+Nothing here starts a thread. The only clock it reads is the one that spaces out ``NodeProgress`` and the checks for
+``NodeComplete`` while a call is waited for.
 """
 
 from __future__ import annotations
@@ -71,7 +74,8 @@ from .outcomes import RunOutcomes
 from .progress import CallCount, call_count, is_complete
 from .waiting import waiting_of
 
-#: The shortest time between two ``NodeProgress`` events for one node, in seconds.
+#: The shortest time between two ``NodeProgress`` events for one node, and between two checks for ``NodeComplete``
+#: while a call is waited for, in seconds.
 _SECONDS_BETWEEN_PROGRESS = 0.25
 
 #: A node's position in topological order.
@@ -90,6 +94,7 @@ class NodeEvents:
         started: The nodes that have had ``NodeStart``, in this call or an earlier one.
         complete: The nodes that have had ``NodeComplete``, in this call or an earlier one.
         changed: The nodes that got an outcome since they were last checked for ``NodeComplete``.
+        checked_at: When they were last checked, by ``time.monotonic()``, or when this object was made.
         reused: How many outcomes each node took from the previous run, for ``NodeComplete.reused``. A subgraph
             node has the outcomes of the nodes inside it.
         progress_at: When each node last had ``NodeProgress``, by ``time.monotonic()``.
@@ -131,6 +136,7 @@ class NodeEvents:
         for node in complete_before:
             self._complete_subgraphs_around(node, announce=False)
         self.changed = with_outcomes - complete_before
+        self.checked_at = time.monotonic()
         self.reused: defaultdict[BlueprintNode, int] = defaultdict(int)
         self.progress_at: dict[BlueprintFunctionNode, float] = {}
         self.progress_count: dict[BlueprintFunctionNode, CallCount] = {}
@@ -220,22 +226,43 @@ class NodeEvents:
         """
         self.emit(NodeFailed(loc=node.node_path, cause=cause))
 
+    def call_waited_for(
+        self, calls_left: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
+    ) -> None:
+        """The scheduler waits for a call, with others perhaps still to be made after it. Sends ``NodeComplete`` for
+        every node that is now complete, unless they were checked less than a quarter of a second ago.
+
+        A check looks at every call left. So the wait between two keeps their cost small in a run of many quick calls.
+
+        Args:
+            calls_left: The calls that are running, and those known to be made after them.
+        """
+        if self.changed and time.monotonic() - self.checked_at >= _SECONDS_BETWEEN_PROGRESS:
+            self._send_complete(calls_left)
+
     def nothing_is_ready(
         self, running: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
     ) -> None:
         """No call is ready to be made. Sends ``NodeComplete`` for every node that is now complete.
 
-        Only the nodes that got an outcome since the last check are looked at. A node that still has a call
-        running, or a running node upstream, is left for a later check.
-
         Args:
             running: The calls that are on a thread, waiting to start, or waiting to be retried.
         """
-        if not self.changed:
-            return
-        nodes_running = {node for node, _ in running}
+        if self.changed:
+            self._send_complete(running)
+
+    def _send_complete(
+        self, calls_left: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
+    ) -> None:
+        """Sends ``NodeComplete`` for every node that is now complete.
+
+        Only the nodes that got an outcome since the last check are looked at. A node in ``calls_left``, or with a
+        node upstream that is, is left for a later check.
+        """
+        self.checked_at = time.monotonic()
+        nodes_left = {node for node, _ in calls_left}
         for node in sorted(self.changed, key=_POSITION):
-            if node in nodes_running or nodes_running & all_upstream(node):
+            if node in nodes_left or nodes_left & all_upstream(node):
                 continue
             self.changed.discard(node)
             if node in self.complete:
