@@ -46,6 +46,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    JsonValue,
     ValidationError,
     field_validator,
 )
@@ -2007,6 +2008,50 @@ def test_a_frame_where_the_type_is_no_table_or_a_value_that_holds_itself_is_refu
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
         "invalid_input",
         ["no_json_form"],
+    )
+
+
+def _lists_inside_one_another(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("door", _DOORS)
+@pytest.mark.parametrize("input_type", [Any, JsonValue], ids=["any", "json-value"])
+@pytest.mark.parametrize(
+    "depth", [230, 1_100, 50_000], ids=["not-read-back", "past-pythons-limit", "far-past-it"]
+)
+def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is_given(
+    depth: int, input_type: Any, door: str
+):
+    """Pydantic writes 230 lists inside one another as JSON, and reads only 200 of them back."""
+    with pytest.raises(InvalidCallError) as refused:
+        _given(_lists_inside_one_another(depth), input_type, door)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
+        _DOORS[door],
+        ["no_json_form"],
+    )
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [_lists_inside_one_another(230), _lists_inside_one_another(1_100), _holding_itself()],
+    ids=["not-read-back", "not-written", "holds-itself"],
+)
+@pytest.mark.parametrize("write", [Run.outputs_to_json, Run.results_to_json])
+def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
+    run = _returning(returned, Any)
+
+    with pytest.raises(InvalidCallError) as refused:
+        write(run)
+
+    assert (run.status, [problem.type for problem in refused.value.problems]) == (
+        "complete",
+        ["run_unwritable"],
     )
 
 

@@ -104,6 +104,10 @@ from .rules import with_rules, with_strict_rules
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.
 _CONTAINERS = (list, dict, tuple, set, frozenset)
 
+#: What pydantic refuses a value with when a recursive type can't follow it to the end: one nested too deep, or one
+#: that holds itself.
+_NOT_FOLLOWED = frozenset({"recursion_depth_exceeded", "recursion_loop"})
+
 #: The ``Type`` subclass for each generic class that has one: ``Series`` to ``SeriesType``, ``Table`` to
 #: ``TableType``.
 _KINDS: dict[Any, type[Type]] = {}
@@ -323,14 +327,16 @@ class Type:
         ``str`` and a ``TypedDict`` refuse ``["a"]`` as a whole. ``list[str]``, ``tuple[int, ...]``, ``set[int]`` and a
         table take ``[]``, and ``Annotated[list[str], Param(min_length=1)]`` refuses it only by its limit. For
         ``int | list[int]`` given ``["x"]``, ``list[int]`` refuses it because of its item, so a loop isn't the fix.
-        Each option is checked without its limits and choices.
+        A recursive type, such as ``JsonValue``, takes a list, so one it can't follow to the end is refused for what
+        is in it too. Each option is checked without its limits and choices.
         """
         for option in self.options:
             one = Type(option)
             try:
                 one.argument_validator.validate_python(value)
             except ValidationError as error:
-                if all(not fault["loc"] for fault in one.refusal(error)["errors"]):
+                faults = one.refusal(error)["errors"]
+                if not any(fault["loc"] or fault["type"] in _NOT_FOLLOWED for fault in faults):
                     continue
             # a host's own check may raise something else where pydantic would refuse, as ``takes_value`` says
             except Exception:  # noqa: BLE001
@@ -804,9 +810,14 @@ class Type:
         A float that isn't finite, like ``inf``, becomes its text.
 
         Raises:
-            PydanticSerializationError: The value can't be written as JSON.
+            PydanticSerializationError: The value can't be written as JSON, one nested too deep among them.
         """
-        return plain_json(self.serializer.to_python(value, mode="json", **WRITE_BY_NAME))
+        try:
+            data = self.serializer.to_python(value, mode="json", **WRITE_BY_NAME)
+        # pydantic's to_python raises a plain ValueError for a value nested too deep, or one that holds itself
+        except ValueError as error:
+            raise PydanticSerializationError(str(error)) from None
+        return plain_json(data)
 
     def fits(self, source: Type) -> dict[TypeVar, Any] | None:
         """Says whether an edge may pass a value of ``source`` to this type, and what that binds its type variables
