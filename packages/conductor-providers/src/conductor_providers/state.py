@@ -40,15 +40,25 @@ from conductor.events import RunEnd
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import raised_outside_a_node
+from conductor_providers.log import log
+from conductor_providers.problems import raised_outside_a_node
 
 if TYPE_CHECKING:
     # the row's module reads this one's types, so the row is named here for the type checker alone
-    from conductor_providers.fastapi.store import StoredRun
+    from conductor_providers.store import StoredRun
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
 _RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
+
+
+def reason_in(cancelled: Problem | None) -> str | None:
+    """The reason a cancelled run's cause keeps in ``ctx.reason``; ``None`` when it has none.
+
+    Args:
+        cancelled: The run's ``cause``, a ``run_cancelled``.
+    """
+    reason = None if cancelled is None else cancelled.ctx.get("reason")
+    return None if reason is None else str(reason)
 
 
 class RunOutcome(BaseModel):
@@ -257,12 +267,12 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons by ``Run.reason_as_json``. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons as ``run.with_decline`` keeps them. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
             answers: Answers by waiting id, as ``graph.answers_as_json`` returns them.
-            declines: Reasons by waiting id, each as ``Run.reason_as_json`` returns it.
+            declines: Reasons by waiting id, each as text, or ``None``.
         """
         added = [
             *(QueuedAnswer(waiting_id=key, answer=value) for key, value in answers.items()),
@@ -283,7 +293,7 @@ class RunState(BaseModel):
         """This state with a cancel asked, for ``reason``.
 
         Args:
-            reason: Why the cancel is asked, as ``Run.reason_as_json`` returns it; ``None`` for none.
+            reason: Why the cancel is asked, as text; ``None`` for none.
         """
         return self.model_copy(
             update={"cancel_asked": True, "cancel_reason": self._first_reason(reason)}
@@ -293,8 +303,8 @@ class RunState(BaseModel):
         """This state once a run that no worker holds, with nothing queued, is cancelled: ``cancelled`` at once,
         with conductor's ``run_cancelled``, which keeps ``reason`` in ``ctx.reason``.
 
-        That is a waiting run, a held one, which the host stored to start later, or a running one free for any worker
-        to take. There is no resume call to stop, and none is made.
+        That is a waiting run, one that ended early, a held one, which the host stored to start later, or a running
+        one free for any worker to take. There is no resume call to stop, and none is made.
 
         Returns:
             What the row takes: its ``run`` is left as it is, and nothing waits in its outcome.

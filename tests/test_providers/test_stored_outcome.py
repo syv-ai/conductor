@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 from conductor import Ask, Graph, GraphRecord, NodeRegistry, Run, Series, make_graph
 from conductor.events import RunCheckpoint
-from conductor_providers.fastapi import RunChanges, RunView, RunWrite, StoredRun, Worker
-from conductor_providers.fastapi.testing import resume_here
+from conductor_providers import RunChanges, RunView, RunWrite, StoredRun, Worker
+from conductor_providers.testing import resume_here
 
 from tests.test_providers.in_memory import (
     EVERY_RUN,

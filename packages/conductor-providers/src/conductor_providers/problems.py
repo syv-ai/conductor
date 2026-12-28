@@ -1,4 +1,4 @@
-"""The kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``, and the HTTP status of each.
+"""The kinds of problem the worker reports itself, in ``SERVING_PROBLEMS``.
 
 Everything else a run or a call can go wrong with is conductor's own, in ``conductor.PROBLEMS``. The exceptions are
 a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole number, which FastAPI refuses with its
@@ -9,8 +9,7 @@ makes the ``Problem``::
     # Problem(type="new_item_limit_not_taken", loc=(), msg="The run is waiting, ...", ctx={"status": "waiting"})
 
 Each one is about a run as a whole, so its ``loc`` is ``()``, but for ``no_such_run`` about the ``previous`` a new
-run names, whose ``loc`` is ``("previous",)``. ``STATUS`` sits beside the codes, so a new code gets
-its status in the same place.
+run names, whose ``loc`` is ``("previous",)``.
 """
 
 from __future__ import annotations
@@ -65,11 +64,3 @@ def raised_outside_a_node(*, error: str) -> str:
         f"The worker hit {error} outside any node; the server log says why. Once that is fixed, resume the run if it "
         "failed, and send again each answer or decline refused with this."
     )
-
-
-#: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
-#: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
-STATUS: dict[str, int] = {
-    "no_such_run": 404,
-    "new_item_limit_not_taken": 409,
-}

@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 from conductor import Ask, GraphRecord, InvalidCallError, NodeRegistry, make_graph
-from conductor_providers.fastapi import (
+from conductor_providers import (
     RunChanges,
     RunOutcome,
     RunView,
@@ -33,9 +33,9 @@ from conductor_providers.fastapi import (
     StoredRun,
     StoreFailedError,
     Worker,
-    run_router,
 )
-from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
+from conductor_providers.fastapi import run_router
+from conductor_providers.testing import check_run_store, check_run_writes, resume_here
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pytest import LogCaptureFixture, MonkeyPatch
@@ -1186,14 +1186,11 @@ def _one_table_section(
     """The Python of the page's sections on writing a store and on one table, run as one module, with ``worker`` as
     the page's worker."""
     text = PAGE.read_text()
-    sections = (
-        text[text.index("## Writing a store") : text.index("## The smallest app")],
-        text[text.index("## One table") :],
-    )
+    sections = text[text.index("## Writing a store") :]
     page = ModuleType("serving_runs_one_table")
     monkeypatch.setitem(sys.modules, page.__name__, page)
     page.__dict__["worker"] = worker
-    source = "\n".join(re.findall(r"```python\n(.*?)```", "".join(sections), re.S))
+    source = "\n".join(re.findall(r"```python\n(.*?)```", sections, re.S))
     exec(compile(source, "serving runs: one table", "exec"), page.__dict__)  # noqa: S102
     return page
 

@@ -21,8 +21,8 @@ from uuid import UUID
 import pytest
 from conductor import GraphRecord, NodeRegistry
 from conductor.events import Event
-from conductor_providers.fastapi import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
-from conductor_providers.fastapi.testing import check_run_store, check_run_writes, resume_here
+from conductor_providers import RunChanges, RunOutcome, RunWrite, StoredRun, Worker
+from conductor_providers.testing import check_run_store, check_run_writes, resume_here
 from pydantic import BaseModel, Field, TypeAdapter
 from pytest import MonkeyPatch
 
@@ -63,7 +63,7 @@ async def test_every_write_the_checks_end_a_run_with_carries_the_outcome_the_wor
 def _store_section(monkeypatch: MonkeyPatch) -> ModuleType:
     """The Python of the page's section on writing a store, run as one module."""
     text = PAGE.read_text()
-    section = text[text.index("## Writing a store") : text.index("## The smallest app")]
+    section = text[text.index("## Writing a store") : text.index("## One table")]
     page = ModuleType("serving_runs_page")
     monkeypatch.setitem(sys.modules, page.__name__, page)
     exec(

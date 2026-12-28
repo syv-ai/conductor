@@ -843,7 +843,7 @@ def invalid_argument(
     them. A sequence is any but text or bytes. A set is never taken, since it has no order.
 
     A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline`` and
-    ``graph.answers_as_json``. A reason, given to ``run.with_decline``, to ``Run.reason_as_json`` or with a decline or
+    ``graph.answers_as_json``. A reason, given to ``run.with_decline``, to ``run.with_cancel`` or with a decline or
     a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
@@ -860,7 +860,7 @@ def invalid_argument(
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
             waiting ids, a ``reason``, ``forget``, ``up_to`` or ``only_costs_nothing``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
-            ``Run.reason_as_json``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
+            ``run.with_cancel``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
             ``only_costs_nothing`` ``run.resume`` or ``run.stream``, also when they were given to ``run.with_inputs``,
             ``run.again`` or ``graph.run``.
         reason: What is wrong with it: the message of the first error in ``errors``.

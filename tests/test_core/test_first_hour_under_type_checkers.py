@@ -105,7 +105,7 @@ from conductor import (
 )
 from conductor.events import RunEnd
 from conductor.testing import check_registry
-from conductor_providers.fastapi import Worker
+from conductor_providers import Worker
 
 registry = NodeRegistry()
 answers = [True, False]
@@ -195,7 +195,7 @@ for waiting in run.waiting:
     assert isinstance(shown, str)
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
-Run.reason_as_json("Not today")
+run.with_cancel(reason="Not today")
 run.with_answers(queued).resume()
 run.with_decline(run.waiting[0], reason="No").resume()
 answered = Run.from_json(run.with_answers(run.waiting[0], True).resume().to_json(), graph)

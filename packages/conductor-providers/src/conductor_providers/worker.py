@@ -27,25 +27,26 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     NodeRegistry,
+    Run,
     RunProgress,
     check_limits,
 )
-from pydantic import TypeAdapter
+from pydantic import MISSING, TypeAdapter
 from pydantic_core import from_json
 from typing_extensions import TypeVar
 
-from conductor_providers.fastapi.held_run import (
+from conductor_providers.held_run import (
     HeldRun,
     ResumeSettings,
     refuse_a_context_without_a_run_id,
 )
-from conductor_providers.fastapi.log import log
-from conductor_providers.fastapi.problems import (
+from conductor_providers.log import log
+from conductor_providers.problems import (
     new_item_limit_not_taken,
     no_such_run,
 )
-from conductor_providers.fastapi.state import RunState, RunView
-from conductor_providers.fastapi.store import (
+from conductor_providers.state import RunState, RunView
+from conductor_providers.store import (
     ANY_WORKER,
     HELD,
     GuardedStore,
@@ -57,7 +58,7 @@ from conductor_providers.fastapi.store import (
     StoreFailedError,
     new_run_id,
 )
-from conductor_providers.fastapi.writes import HostWrites, new_run
+from conductor_providers.writes import HostWrites, new_run
 
 #: The class of the run's context, the registry's ``context_type``.
 X = TypeVar("X", default=None)
@@ -67,8 +68,8 @@ class Worker(Generic[M, X]):
     """Starts, answers, declines, resumes and cancels the runs kept in one store, on as many processes as share it.
 
     ``run_router`` is a thin layer of routes over one worker. With routes of your own, you call the worker as the
-    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it, ``answer``, ``decline``, ``resume`` or
-    ``cancel`` it, follow its ``events``, or start a new run from it with ``again``. Each method that acts on a run
+    routes do: ``create`` a run (or ``estimate`` one first), ``read`` it or ``load`` it whole, ``answer``,
+    ``decline``, ``resume`` or ``cancel`` it, follow its ``events``, or start a new run from it with ``again``. Each method that acts on a run
     takes its id, reads the run itself, and returns the run as it is after the call. When another call writes the run
     between this call's read and its write, the run is read again, and the call goes by what it is then.
 
@@ -117,7 +118,7 @@ class Worker(Generic[M, X]):
         max_runs: int | None = None,
         lease: float = 30.0,
         checkpoint_every: float = 5.0,
-        resume_timeout: float | None = 300.0,
+        timeout: float | None = None,
         poll: float = 0.1,
         hold_runs: bool = False,
     ) -> None:
@@ -150,8 +151,8 @@ class Worker(Generic[M, X]):
                 made; once it lands, the next comes with the run as it is then. So a crash makes again
                 the calls going on and those since the last save that landed. ``0`` suits a few calls that cost
                 money. For many quick calls, pass a number above 0.
-            resume_timeout: The seconds one resume call may take before the run ends ``timed_out``; ``None`` for no
-                limit.
+            timeout: The seconds one resume call may take before the run ends ``timed_out``, as ``run.resume`` takes
+                it. ``None``, the default, is no limit, so a long healthy run goes on until it is done.
             poll: The seconds between a follower's reads of new events.
             hold_runs: Whether a run waits for the host to let it start. With ``True``, every run this worker or its
                 ``writes`` would start is stored held: a new run, a run that takes an answer after it stopped, and a
@@ -159,15 +160,14 @@ class Worker(Generic[M, X]):
                 every worker on one store the same value, since each one holds only the runs started through it.
 
         Raises:
-            InvalidCallError: ``max_items``, ``checkpoint_every`` or ``resume_timeout`` is a limit a run refuses, as
-                ``check_limits`` checks it: ``invalid_limit``, whose ``limit`` names ``resume_timeout`` by the
-                run's own name for it, ``timeout``.
+            InvalidCallError: ``max_items``, ``checkpoint_every`` or ``timeout`` is a limit a run refuses, as
+                ``check_limits`` checks it: ``invalid_limit``.
             ValueError: ``max_runs`` isn't a whole number of 1 or more, or ``lease`` or ``poll`` isn't a finite
                 number of seconds above 0; a ``bool`` is neither. Or ``hold_runs`` isn't a ``bool``.
             TypeError: ``context`` can't be called as ``context(run_id, metadata, stop)``, or the store's ``update``
                 can't be given ``event`` as its fourth argument.
         """
-        check_limits(max_items=max_items, timeout=resume_timeout, checkpoint_every=checkpoint_every)
+        check_limits(max_items=max_items, timeout=timeout, checkpoint_every=checkpoint_every)
         # the worker's own settings, which no run has, are checked here
         if max_runs is not None and (type(max_runs) is not int or max_runs < 1):
             raise ValueError("max_runs must be a whole number of 1 or more, or None for no cap")
@@ -186,7 +186,7 @@ class Worker(Generic[M, X]):
             nodes_for=nodes_for,
             context=context,
             checkpoint_every=checkpoint_every,
-            resume_timeout=resume_timeout,
+            timeout=timeout,
             handing_back=AsyncioEvent(),
         )
         self._max_items = max_items
@@ -240,6 +240,36 @@ class Worker(Generic[M, X]):
             StoreFailedError: A method of the host's store raised.
         """
         return RunView.of_row((await self._row(run_id, allows)).stored)
+
+    async def load(self, run_id: str, *, allows: Callable[[M], bool]) -> Run[X]:
+        """The run itself, as the store has it, for what its view leaves out: what each node gave, and every answer.
+
+        ``(await worker.load(run_id, allows=allows)).results`` shows what the nodes gave so far, whatever the run's
+        status, and ``.asked`` who was asked what and what they replied. The run is compiled on the nodes of its
+        metadata and read whole, which can be megabytes. ``read`` costs far less, so call that for a run's status, what
+        waits in it and its outputs.
+
+        It is a copy to read. While a worker resumes the run it is as of its last checkpoint, without the replies
+        queued since. Its ``status`` says what calls are left to it, so that of a run going on is ``ready`` or
+        ``waiting``: ``read`` says where the stored run is. To change the stored run, call the worker. A ``resume()`` of
+        the copy calls nodes, and stores nothing.
+
+        Args:
+            run_id: The run's id.
+            allows: The request's run filter.
+
+        Returns:
+            The run, a ``cancelled`` or ``declined`` one with its cause. One exception: a run that was cancelled while
+            its last call went on has every outcome, so the ``Run`` is ``complete``. The stored run is ``cancelled``,
+            as ``read`` says.
+
+        Raises:
+            InvalidCallError: No run has the id (``no_such_run``), or the run can't be loaded on its metadata's nodes,
+                with the problems of its graph or the ones ``Run.from_json`` gives.
+            StoreFailedError: A method of the host's store raised.
+        """
+        row = await self._row(run_id, allows)
+        return await self._settings.load(row, row.metadata)
 
     async def create(
         self,
@@ -305,7 +335,7 @@ class Worker(Generic[M, X]):
         """How many calls the run ``create`` would start will make, from ``run.resume(only_costs_nothing=True)``,
         which calls only the nodes that cost nothing; nothing is stored.
 
-        The call is made as a stored run's is: with the metadata's context and this worker's ``resume_timeout`` and
+        The call is made as a stored run's is: with the metadata's context and this worker's ``timeout`` and
         ``max_items``. The context is given a new run id, as ``create`` would give the run, which no stored run has,
         and a stop event that is never set, since nothing cancels an estimate.
 
@@ -331,7 +361,7 @@ class Worker(Generic[M, X]):
             )
             context = self._settings.context_for(new_run_id(), checked, Event())
             return run.resume(
-                context=context, timeout=self._settings.resume_timeout, only_costs_nothing=True
+                context=context, timeout=self._settings.timeout, only_costs_nothing=True
             ).progress
 
         return await asyncio.to_thread(estimated)
@@ -388,8 +418,8 @@ class Worker(Generic[M, X]):
         call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
         outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
         or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
-        nothing. The
-        queue's rules are in ``python -m conductor.about answers-and-declines``.
+        nothing. An id the run's view lists is taken also after a deploy has changed the code of the node that asked,
+        by a run that isn't running. The queue's rules are in ``python -m conductor.about answers-and-declines``.
 
         Args:
             run_id: The run's id.
@@ -456,7 +486,7 @@ class Worker(Generic[M, X]):
     async def resume(
         self,
         run_id: str,
-        max_items: int | None = None,
+        max_items: int | None | MISSING = MISSING,
         *,
         allows: Callable[[M], bool],
     ) -> RunView:
@@ -472,8 +502,8 @@ class Worker(Generic[M, X]):
 
         A run that is ``waiting``, ``complete``, ``cancelled`` or ``declined`` needs no resume, and is given as it is:
         nothing is called or written. So a host calls this after the commit of any write, and it doesn't matter if a
-        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When a
-        method of ``writes`` gave ``None``, nothing was written, so the host calls ``read`` instead.
+        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When
+        ``writes.answer`` or ``writes.admit`` gave ``None``, nothing was written, so the host calls ``read`` instead.
 
         A run that ended early before this call is resumed again, also when that was after the host's commit: in a
         sweep's resume call, or in that of a worker that held the run while the host's write was queued. A node call
@@ -491,8 +521,9 @@ class Worker(Generic[M, X]):
 
         Args:
             run_id: The run's id.
-            max_items: A higher ceiling on the items of any one Series, for a run that stopped at its ceiling. The
-                run is stored with it as the run is claimed, so every later resume call has it. Only a run that
+            max_items: A new ceiling on the items of any one Series, for a run that stopped at its ceiling; ``None``
+                for no limit, as ``run.with_max_items`` takes it. Left out, the run keeps the one it has. The run is
+                stored with it as the run is claimed, so every later resume call has it. Only a run that
                 ended early takes one, and any other is refused.
             allows: The request's run filter.
 
@@ -509,11 +540,11 @@ class Worker(Generic[M, X]):
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
             if state.status not in RUN_ENDED_EARLY:
-                if max_items is not None:
+                if max_items is not MISSING:
                     raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
                 return await self._taken(row) if state.is_running else row
             changed = None
-            if max_items is not None:
+            if max_items is not MISSING:
                 run = await self._settings.load(row, row.metadata)
                 changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
             if self._hold_runs:
@@ -530,15 +561,16 @@ class Worker(Generic[M, X]):
         allows: Callable[[M], bool],
         reason: str | None = None,
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good.
+        """Cancel a run that hasn't ended for good, so that it ends ``cancelled`` before its next node call, for good.
 
         A cancelled run keeps every call's outcome, and nothing waits in it: a later answer or decline is
         refused, as a declined run refuses it, and a resume gives the run as it is. ``again``, or ``create`` with
         ``previous``, starts a new run from it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
-        write: a waiting run, a held one, and a running one free for any worker to take, such as after a host's own
-        ``writes.answer``. No resume call is made, so this needs no serving worker.
+        write: a waiting run, one that ended early (``failed``, ``stopped`` or ``timed_out``), a held one, and a running
+        one free for any worker to take, such as after a host's own ``writes.answer``. No resume call is
+        made, so this needs no serving worker.
 
         Any other running run is asked to stop: one a worker holds, its lease running or run out, and a free one
         that holds replies queued while a worker held it, which only a resume call can give it. The cancel is written
@@ -552,7 +584,7 @@ class Worker(Generic[M, X]):
         say why. A cancel sent again while one is pending keeps the first one's reason, as the first reply to a
         question wins.
 
-        A run that has already ended, early or for good, has nothing to cancel, and is left as it is.
+        A run that has already ended for good has nothing to cancel, and is left as it is.
 
         Args:
             run_id: The run's id.
@@ -561,7 +593,7 @@ class Worker(Generic[M, X]):
 
         Returns:
             The run: ``cancelled`` when the cancel ended it at once, ``running`` when the cancel was asked, or as
-            another worker left it, when its sweep took the run first. A run that had already ended, as it is.
+            another worker left it, when its sweep took the run first. A run that had already ended for good, as it is.
 
         Raises:
             InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
@@ -643,15 +675,23 @@ class Worker(Generic[M, X]):
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or a host wrote it in its own
         transaction and nobody resumed it. A run that can't be taken (its row can't be read, the store fails) is logged
-        and left for the next call, and the others are taken. Once this worker resumes ``max_runs`` runs, the rest are
-        left due, and a full worker doesn't ask the store at all."""
+        and left for the next call, and the others are taken. A run taken from a worker that held it is
+        logged at INFO. Once this worker resumes ``max_runs`` runs, the rest are left due, and a full worker doesn't ask the store at all."""
         if self._full:
             return
         for row in await self._due():
             if self._full:
                 break
+            owner = row.stored.owner
             try:
-                await self._claim(row, row.state)
+                taken = await self._claim(row, row.state)
+                # a run with no owner was handed back or just stored, which is no takeover
+                if owner is not None and taken is not None and taken.stored.owner != owner:
+                    log.info(
+                        "run %s was taken over from a worker whose lease ran out, and goes on from its last checkpoint",
+                        row.stored.id,
+                        extra={"run_id": row.stored.id},
+                    )
             except Exception:
                 log.exception(
                     "run %s, whose lease ran out, was not taken over; the next sweep tries again",

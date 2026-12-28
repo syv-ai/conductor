@@ -28,7 +28,7 @@ from conductor import (
     Series,
     make_graph,
 )
-from conductor_providers.fastapi import RunChanges, RunView, RunWrite, StoredRun
+from conductor_providers import RunChanges, RunView, RunWrite, StoredRun
 
 #: The ``state`` column of a run that has just created, written out by hand as a host's database stores it. Tests that
 #: write a row the way an earlier worker left it use this text. If the stored form changes in a way that would break

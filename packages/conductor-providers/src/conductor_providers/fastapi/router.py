@@ -32,14 +32,17 @@ from conductor_providers.fastapi.bodies import (
     StartRun,
     declared,
 )
-from conductor_providers.fastapi.problems import (
-    STATUS,
-    new_item_limit_not_taken,
-    no_such_run,
-)
-from conductor_providers.fastapi.state import RunView
-from conductor_providers.fastapi.store import M
-from conductor_providers.fastapi.worker import Worker, X
+from conductor_providers.problems import new_item_limit_not_taken, no_such_run
+from conductor_providers.state import RunView
+from conductor_providers.store import M
+from conductor_providers.worker import Worker, X
+
+#: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
+#: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
+STATUS: dict[str, int] = {
+    no_such_run.code: 404,
+    new_item_limit_not_taken.code: 409,
+}
 
 #: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
 #: a client reads every refusal one way.
@@ -247,8 +250,8 @@ def run_router(
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         body: Resume = Resume(),
     ) -> RunView:
-        """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` raises
-        the item limit of a run that stopped at it. A running run is left as it is, but one no worker holds yet, and
+        """Resume a run that ended early; no node call that finished is made again, and ``{"max_items": ...}`` gives a
+        run that stopped at its item limit a new one, ``null`` for none. A running run is left as it is, but one no worker holds yet, and
         that isn't held for the host to admit, is started. A run that waits, or that is ``complete``, ``cancelled``
         or ``declined``, which ended it for good, is answered as it is. Only a run that ended early takes a
         ``max_items``, and any other refuses it."""
@@ -265,17 +268,17 @@ def run_router(
         got before isn't made again, unless ``forget`` names its node."""
         return await worker.again(run_id, body.inputs, requester, forget=body.forget, allows=allows)
 
-    @router.post("/runs/{run_id}/cancel", responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/cancel", status_code=202, responses=_refusals(no_such_run))
     async def cancel_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         body: Cancel = Cancel(),
     ) -> RunView:
-        """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good: nothing
+        """Cancel a run that hasn't ended for good, so that it ends ``cancelled`` before its next node call, for good: nothing
         waits in it, and an answer or a decline is refused. The calls already made are kept, for a new run to
-        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, a held one, and a
-        running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
-        unless it takes a decline sent before the cancel. A run that has already ended is answered as it is.
+        reuse. A run no worker holds, with nothing queued, ends ``cancelled`` at once: a waiting run, one that ended
+        early, a held one, and a running one no worker has taken. A run that answers ``running`` ends ``cancelled``, however its last calls go,
+        unless it takes a decline sent before the cancel. A run that has already ended for good is answered as it is.
         ``{"reason": ...}`` says why, which the run's ``run_cancelled`` keeps in ``ctx.reason``; while a cancel is
         pending, the first one's reason is kept. The body may be left out."""
         return await worker.cancel(run_id, allows=allows, reason=body.reason)

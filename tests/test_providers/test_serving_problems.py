@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conductor import Problem
 from conductor.about import fill_placeholders
-from conductor_providers.fastapi import SERVING_PROBLEMS
+from conductor_providers import SERVING_PROBLEMS
 
 from tests.test_core.sentences import wrong_fills
 
@@ -45,6 +45,6 @@ def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:
     filled = fill_placeholders(page)
 
     assert re.findall(r"<!-- problems: ([\w.]+) -->", page) == [
-        "conductor_providers.fastapi.SERVING_PROBLEMS"
+        "conductor_providers.SERVING_PROBLEMS"
     ]
     assert [kind.code for kind in SERVING_PROBLEMS if f"### `{kind.code}`" not in filled] == []
