@@ -20,8 +20,16 @@ from dataclasses import dataclass, is_dataclass
 from types import MappingProxyType, NoneType, UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from pydantic import BaseModel, TypeAdapter
-from pydantic_core import CoreConfig, CoreSchema, SchemaSerializer, SchemaValidator, core_schema
+from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError, ValidationInfo
+from pydantic_core import (
+    CoreConfig,
+    CoreSchema,
+    PydanticSerializationError,
+    SchemaSerializer,
+    SchemaValidator,
+    core_schema,
+    to_json,
+)
 
 from conductor._internal.base import (
     HOSTS_OWN_CLASSES,
@@ -39,7 +47,7 @@ from conductor._internal.base import (
 )
 from conductor._internal.graph import Graph
 from conductor._internal.port import Port
-from conductor._internal.types import Type
+from conductor._internal.types import UNTYPED, Type
 
 from .type import SavedOutcomes, SavedReusable, SavedRun
 
@@ -311,6 +319,18 @@ class RunCodec:
             outputs: The outputs of each function node, by the node's name in a saved run.
         """
         run, definitions = _declared(SavedRun)
+
+        def _with_every_input(read: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
+            """Refuses a run that lacks a graph input, unless it was saved from an unfinished graph."""
+            if (missing := [name for name in inputs if name not in read]) and info.data.get(
+                "unfinished"
+            ) is None:
+                raise ValidationError.from_exception_data(
+                    "inputs",
+                    [{"type": "missing", "loc": (name,), "input": read} for name in missing],
+                )
+            return read
+
         #: Every schema another one refers to, by its ``ref``: those pydantic made, the values' (``_value``) and
         #: the nodes' (``_shared``).
         self._definitions = dict(definitions)
@@ -340,13 +360,17 @@ class RunCodec:
                     self._shared(SavedReusable, number, fields, takes_none),
                 )
             outcomes[node], reusable[node] = of_same_outputs[same_outputs]
+        #: The schema of what each node may reuse, by the node's name.
+        self._reusable = reusable
         names = list(outputs)
         self._schema = with_definitions(
             _with_fields(  # type: ignore[arg-type]  # a core schema is a dict
                 run,
                 {
                     "graph": core_schema.literal_schema([fingerprint]),
-                    "inputs": _exact_keys(given),
+                    "inputs": core_schema.with_info_after_validator_function(
+                        _with_every_input, _exact_keys({}, given)
+                    ),
                     "outcomes": _exact_keys({}, outcomes),
                     "reusable": _exact_keys({}, reusable),
                     "complete": core_schema.list_schema(core_schema.literal_schema(names))
@@ -458,6 +482,37 @@ class RunCodec:
         )["outcomes"][node]["outputs"]
         return written
 
+    def reusable_as_json(self, node: str, saved: SavedReusable) -> JsonValue:
+        """Returns what one node may reuse as JSON data, as ``write`` writes it. ``None`` if a value has no JSON form.
+
+        Args:
+            node: The node's name in a saved run.
+            saved: What it may reuse, as ``saved_reusable`` returns it.
+        """
+        try:
+            written: JsonValue = self._serializer.to_python(
+                SavedRun.model_construct(reusable={node: saved}),
+                mode="json",
+                include={"reusable": {node}},
+                exclude_defaults=True,
+            )["reusable"][node]
+        except PydanticSerializationError:
+            return None
+        return written
+
+    def reusable_from_json(self, node: str, written: JsonValue) -> SavedReusable | None:
+        """Returns what ``reusable_as_json`` wrote, read by the node's types now. ``None`` if they refuse it."""
+        validator = SchemaValidator(
+            with_definitions(self._reusable[node], self._definitions), _CODEC_CONFIG
+        )
+        try:
+            read: SavedReusable = validator.validate_json(
+                to_json(written, inf_nan_mode="strings"), **READ_BY_NAME
+            )
+        except ValidationError:
+            return None
+        return read
+
 
 def where_in(loc: Sequence[str | int]) -> str:
     """Returns the place of an error in a saved run as text, such as ``"outcomes.g.outputs.result.0"``.
@@ -521,7 +576,10 @@ def codec_of(graph: Graph[Any]) -> RunCodec:
     """
     return RunCodec(
         graph.fingerprint,
-        inputs={name: port.whole for name, port in graph._inputs.items()},
+        inputs={
+            **{name: port.whole for name, port in graph._typed_inputs().items()},
+            **dict.fromkeys(graph._unfinished.untyped_inputs, UNTYPED),
+        },
         outputs={
             place_text(path): node.compiled_node.outputs
             for path, node in graph._blueprint.function_nodes.items()

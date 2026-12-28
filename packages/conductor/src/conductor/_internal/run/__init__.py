@@ -9,6 +9,7 @@ The files, roughly in the order a run uses them:
 
 - ``type.py``: ``Run`` itself, and ``make_run``, which ``graph.with_inputs`` calls.
 - ``blueprint.py``: the function nodes a run calls, with what each call reads. It is built once per graph.
+- ``how_far.py``: how far a run is to go (``up_to=``), and what it asks for to get there.
 - ``outcome.py``: the outcome of one call, such as ``Done`` or ``Unanswered``.
 - ``outcomes.py``: ``RunOutcomes``, the outcome of every call so far, and the arguments of a call worked out from
   them.
@@ -50,6 +51,7 @@ from .events import (
     RunEnd,
     RunStart,
 )
+from .how_far import HowFar
 from .json import RunCodec, codec_of
 from .progress import CallCount, RunProgress
 from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
@@ -71,6 +73,7 @@ __all__ = [
     "CallScope",
     "Event",
     "EventOf",
+    "HowFar",
     "NodeComplete",
     "NodeEmitted",
     "NodeFailed",

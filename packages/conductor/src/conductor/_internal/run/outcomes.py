@@ -76,7 +76,7 @@ class RunOutcomes:
     Attributes:
         blueprint: The blueprint of the run's graph: every function node, by node path.
         graph_inputs: The value of every graph input, by name (``"text"``): the caller's, or the graph's default. It
-            is read-only.
+            is read-only. One that is missing isn't here, and one with no type now has its value as JSON data.
         constants: The constants of each function node, by node path: its blueprint node's ``constants``, copied for
             this run (``own_copy``) when the run is made. So a node that changes a constant, which it must not do,
             changes it only in its own run, never in a later run of the same compiled graph.
@@ -152,6 +152,19 @@ class RunOutcomes:
         with no outcome has no key. The result is in item order, except in a table being recorded into.
         """
         return self._by_node[path]
+
+    @property
+    def missing_inputs(self) -> list[str]:
+        """The names of the graph inputs that have no value, as a run that goes up to other nodes may have."""
+        return [name for name in self.blueprint.graph_inputs if name not in self.graph_inputs]
+
+    @property
+    def is_unfinished(self) -> bool:
+        """Whether the run is of an unfinished graph: one with a problem, or with a graph input that has no value.
+
+        Such a run is never complete, even when every call it can make is.
+        """
+        return not self.blueprint.is_runnable or bool(self.missing_inputs)
 
     def calls[O](self, kind: type[O]) -> Iterator[tuple[BlueprintFunctionNode, ItemIndexes, O]]:
         """Yields every call whose outcome is of ``kind``, with its node and item indexes.
@@ -283,11 +296,14 @@ class RunOutcomes:
             return Skipped(node.compiled_node.outputs_when_skipped)
         arguments = self.constants[node.node_path].copy()
         graph_inputs = self.graph_inputs
+        ready = True
         for name, graph_input in node.graph_inputs:
-            arguments[name] = graph_inputs[graph_input]
+            if graph_input in graph_inputs:
+                arguments[name] = graph_inputs[graph_input]
+            else:  # missing, in a run that goes up to other nodes
+                ready = False
         none_input: str | None = None
         fault: InvalidCallError | None = None
-        ready = True
         for name, node_input in node.edge_inputs.items():
             try:
                 value = self.read_input(node_input, item_indexes)

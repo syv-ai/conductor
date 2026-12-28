@@ -194,6 +194,21 @@ class BlueprintSubgraphNode(_BlueprintNodeBase):
 BlueprintNode = BlueprintFunctionNode | BlueprintSubgraphNode
 
 
+@typing.final
+@dataclass(eq=False, slots=True)
+class UncallableNode:
+    """A node of the outer graph that no call can be made of, since the graph has a problem there or upstream of it.
+
+    A run shows it in its place among the others, with no value. A subgraph node here has none of the nodes inside it
+    in the blueprint.
+
+    Attributes:
+        outputs: The names of the outputs it is known to have. Empty when it didn't compile.
+    """
+
+    outputs: tuple[str, ...]
+
+
 def all_upstream(node: BlueprintFunctionNode) -> frozenset[BlueprintFunctionNode]:
     """Returns every function node upstream of ``node``, at any distance.
 
@@ -220,6 +235,11 @@ def with_all_upstream(
                 seen.add(upstream_node)
                 stack.append(upstream_node)
     return frozenset(seen)
+
+
+def is_within(path: NodePath, paths: Collection[NodePath]) -> bool:
+    """Returns whether ``path`` is one of ``paths``, or inside a subgraph node that is."""
+    return any(path[:depth] in paths for depth in range(1, len(path) + 1))
 
 
 def outcome_loc(node: BlueprintNode, item_indexes: ItemIndexes) -> Loc:
@@ -256,14 +276,23 @@ class RunBlueprint:
     Attributes:
         function_nodes: Every function node of the graph and of its subgraphs, at any depth, by node path
             (``("loud", "shout")``). They are in the order a run tries them: each after the nodes upstream of it.
-        nodes: Every blueprint node, function or subgraph, by node path (``("loud",)``, ``("loud", "shout")``).
+        nodes: Every blueprint node, function or subgraph, by node path (``("loud",)``, ``("loud", "shout")``). A node
+            of a graph with problems that can't be called is here too, as an ``UncallableNode``.
+        graph_inputs: The names of the graph inputs that need a value before the whole graph can run.
+        is_runnable: Whether the graph has no problems.
         event_validator: Checks what a node emits against the registry's ``event_type``. ``None`` when the
             registry names none, and then a stream drops what a node emits.
     """
 
     function_nodes: dict[NodePath, BlueprintFunctionNode]
-    nodes: dict[NodePath, BlueprintNode]
+    nodes: dict[NodePath, BlueprintNode | UncallableNode]
+    graph_inputs: tuple[str, ...]
+    is_runnable: bool
     event_validator: EventValidator | None
+
+    def is_uncallable(self, path: NodePath) -> bool:
+        """Returns whether the function node at ``path`` is a node that can't be called, or is inside one."""
+        return isinstance(self.nodes.get(path[:1]), UncallableNode)
 
     def function_nodes_of(self, paths: Collection[NodePath]) -> list[BlueprintFunctionNode]:
         """Returns the function nodes that the nodes at ``paths`` stand for.
@@ -272,11 +301,7 @@ class RunBlueprint:
         example, ``{("loud",)}`` gives ``loud/strip`` and ``loud/shout``, and ``{("loud", "shout")}`` gives
         ``loud/shout`` alone.
         """
-        return [
-            node
-            for path, node in self.function_nodes.items()
-            if any(path[:depth] in paths for depth in range(1, len(path) + 1))
-        ]
+        return [node for path, node in self.function_nodes.items() if is_within(path, paths)]
 
     @functools.cached_property
     def threads(self) -> int:
@@ -294,21 +319,23 @@ class RunBlueprint:
 
     @classmethod
     def of(cls, graph: Graph[Any]) -> RunBlueprint:
-        """Returns the blueprint of ``graph``, which must have no problems."""
+        """Returns the blueprint of ``graph``. The nodes its problems stop have no function node in it."""
         functions: dict[NodePath, BlueprintFunctionNode] = {}
-        nodes: dict[NodePath, BlueprintNode] = {}
+        nodes: dict[NodePath, BlueprintNode | UncallableNode] = {}
         _add_blueprint_nodes(graph, None, functions, nodes)
         for node in functions.values():
             for upstream_node, shared_indexes in node.upstream.items():
                 upstream_node.downstream.append((node, shared_indexes))
-        return cls(functions, nodes, graph._event_validator)
+        return cls(
+            functions, nodes, tuple(graph._inputs), graph.is_runnable, graph._event_validator
+        )
 
 
 def _add_blueprint_nodes(
     graph: Graph[Any],
     parent: BlueprintSubgraphNode | None,
     functions: dict[NodePath, BlueprintFunctionNode],
-    nodes: dict[NodePath, BlueprintNode],
+    nodes: dict[NodePath, BlueprintNode | UncallableNode],
 ) -> dict[str, BlueprintNode]:
     """Makes the blueprint nodes of ``graph`` and of each subgraph in it, and adds them to ``functions`` and ``nodes``.
 
@@ -326,8 +353,13 @@ def _add_blueprint_nodes(
     """
     graph_path, outer_loops = (parent.node_path, parent.loops) if parent is not None else ((), ())
     graph_nodes: dict[str, BlueprintNode] = {}
-    for compiled_node in graph._nodes.values():
-        node_path = path_in_outer_graph(graph_path, (compiled_node.id,))
+    for node_id in graph._definitions:
+        compiled_node = graph._nodes.get(node_id)
+        node_path = path_in_outer_graph(graph_path, (node_id,))
+        if compiled_node is None or node_id in graph._unfinished.nodes:
+            outputs = () if compiled_node is None else tuple(compiled_node.outputs)
+            nodes[node_path] = UncallableNode(outputs)
+            continue
         loops = loops_in_outer_graph(graph_path, outer_loops, compiled_node.loops)
         off = compiled_node.off or (parent is not None and parent.off)
         node: BlueprintNode
@@ -344,7 +376,7 @@ def _add_blueprint_nodes(
             node = functions[node_path] = _function_node(
                 compiled_node, parent, node_path, loops, off, functions
             )
-        graph_nodes[compiled_node.id] = nodes[node_path] = node
+        graph_nodes[node_id] = nodes[node_path] = node
     return graph_nodes
 
 
@@ -401,7 +433,7 @@ def _function_node(
                 continue
             case MissingInput(port=port):
                 raise RuntimeError(
-                    f"'{place_text(node_path, port.name)}' gets no value: a graph with problems has no blueprint"
+                    f"'{place_text(node_path, port.name)}' gets no value, and no problem of the graph says so"
                 )
             case EdgeInput():
                 node_input = node_input.in_outer_graph(*around)

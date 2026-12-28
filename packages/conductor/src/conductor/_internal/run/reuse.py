@@ -18,24 +18,32 @@ those arguments, in item order. A call takes the answer the person gave then, an
 on waiting. The same holds for what the function returned without asking. A call beyond the outcomes there were
 is made again.
 
+In an editor a person may break a node, run others, and mend it. A node that can't be called has no types to hold its
+outcomes by. So they are kept as the JSON a saved run writes, and turned back into outcomes once the node can be called
+again. They are then matched like any others, so a node that was changed is called again.
+
 ``python -m conductor.about running-again`` has the full rules.
 """
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from pydantic import JsonValue
 from pydantic_core import PydanticSerializationError
 
 from conductor._internal.base import ItemIndexes, NodePath, json_hash
 from conductor._internal.table import hash_fallback
 
-from .blueprint import BlueprintFunctionNode, RunBlueprint
+from .blueprint import BlueprintFunctionNode, RunBlueprint, is_within
 from .outcome import Done, NotReady, Outcome, Unanswered
 from .outcomes import RunOutcomes
+
+#: Outcomes a node may reuse, each with its call's item indexes.
+type Entries = list[tuple[ItemIndexes, Done | Unanswered]]
 
 
 @dataclass(slots=True)
@@ -72,9 +80,17 @@ class ReusableOutcomes:
         default_factory=dict[NodePath, dict[str, list[tuple[ItemIndexes, "Done | Unanswered"]]]]
     )
 
+    #: For a node that can't be called now, or a node inside one: what it may reuse once it can be, as JSON data.
+    kept: dict[NodePath, JsonValue] = field(default_factory=dict[NodePath, JsonValue])
+
     @classmethod
     def from_previous(
-        cls, outcomes: RunOutcomes, previous: ReusableOutcomes, into: RunBlueprint
+        cls,
+        outcomes: RunOutcomes,
+        previous: ReusableOutcomes,
+        into: RunBlueprint,
+        write: Callable[[BlueprintFunctionNode, Entries], JsonValue],
+        read: Callable[[BlueprintFunctionNode, JsonValue], Entries],
     ) -> ReusableOutcomes:
         """Returns what a run made from a previous run may reuse, given that run's outcomes and what it could reuse.
 
@@ -83,7 +99,16 @@ class ReusableOutcomes:
 
         ``into`` is the blueprint of the new run's graph, which may be the previous run's graph or an edited one. A
         node is only kept if ``into`` has it unchanged (the same ``code_fingerprint``). The other nodes' outcomes
-        could never be reused there, and keeping them would only make the save bigger.
+        could never be reused there, and keeping them would only make the save bigger. Those of a node that can't be
+        called in ``into`` are kept, since what it will be once it is mended isn't known.
+
+        Args:
+            outcomes: The previous run's outcomes.
+            previous: What the previous run could reuse.
+            into: The blueprint of the new run's graph.
+            write: Returns outcomes of a node of the previous run's graph as JSON data, or ``None`` if one has no JSON
+                form.
+            read: As ``take_back`` takes it.
         """
         reusable = cls()
         for path, old_node in outcomes.blueprint.function_nodes.items():
@@ -92,7 +117,40 @@ class ReusableOutcomes:
                 reusable.add(
                     new_node, itertools.chain(outcomes.of(path).items(), previous.entries(path))
                 )
+            elif into.is_uncallable(path):
+                of_node = cls()
+                of_node.add(
+                    old_node, itertools.chain(outcomes.of(path).items(), previous.entries(path))
+                )
+                if (entries := of_node.entries(path)) and (
+                    written := write(old_node, entries)
+                ) is not None:
+                    reusable.kept[path] = written
+        reusable.take_back(previous.kept, into, read)
         return reusable
+
+    def take_back(
+        self,
+        kept: Mapping[NodePath, JsonValue],
+        into: RunBlueprint,
+        read: Callable[[BlueprintFunctionNode, JsonValue], Entries],
+    ) -> None:
+        """Adds what was kept for nodes that couldn't be called.
+
+        A node that can be called now may reuse its outcomes again, and those of one that still can't stay kept. A node
+        that ``into`` doesn't have loses them, as in any run made from a previous one.
+
+        Args:
+            kept: What was kept, by node path.
+            into: The blueprint of the run's graph.
+            read: Returns the outcomes a node's JSON data holds, read by the node's types. None when they refuse it,
+                since the node has then changed.
+        """
+        for path, written in kept.items():
+            if (node := into.function_nodes.get(path)) is not None:
+                self.add(node, read(node, written))
+            elif into.is_uncallable(path):
+                self.kept[path] = written
 
     def add(
         self, node: BlueprintFunctionNode, outcomes: Iterable[tuple[ItemIndexes, Outcome | None]]
@@ -147,7 +205,7 @@ class ReusableOutcomes:
         if reused_freely:
             self._reused_freely[path] = reused_freely
 
-    def entries(self, path: NodePath) -> list[tuple[ItemIndexes, Done | Unanswered]]:
+    def entries(self, path: NodePath) -> Entries:
         """Returns the outcomes the node at ``path`` may reuse, each with its call's item indexes.
 
         They are grouped by fingerprint. The first with a fingerprint is the one any call with it reuses, and the
@@ -219,11 +277,17 @@ class ReusableOutcomes:
     def drop(self, paths: Collection[NodePath]) -> None:
         """Drops every outcome the nodes at ``paths`` may reuse.
 
-        A node that is complete has no call left to reuse them, and a forgotten node must be called again.
+        A node that is complete has no call left to reuse them.
         """
         for by_node in (self._reused_freely, self._reused_in_item_order):
             for path in paths:
                 by_node.pop(path, None)
+
+    def forget(self, paths: Collection[NodePath]) -> None:
+        """Drops every outcome the nodes at ``paths`` may reuse, and those inside them, so they are called again."""
+        for by_node in (self._reused_freely, self._reused_in_item_order, self.kept):
+            for path in [path for path in by_node if is_within(path, paths)]:
+                del by_node[path]
 
     def copy(self) -> ReusableOutcomes:
         """Returns a copy to take outcomes from and drop nodes from, leaving this one as it is. The outcomes are shared."""
@@ -233,6 +297,7 @@ class ReusableOutcomes:
                 path: {fingerprint: list(left) for fingerprint, left in of_node.items()}
                 for path, of_node in self._reused_in_item_order.items()
             },
+            dict(self.kept),
         )
 
 

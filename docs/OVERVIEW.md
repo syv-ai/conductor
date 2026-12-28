@@ -26,7 +26,7 @@ So nothing is declared twice.
 - gives a node written for any type (a type variable) the type that arrives on its edge;
 - calls the hooks that work out a node's inputs and outputs.
 
-Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run. `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
+Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
 `graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
@@ -83,7 +83,9 @@ Reuse reaches one run back. If you change a setting from A to B and then back to
 
 A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
 
-`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream` and `graph.run` take `up_to=` too.
+`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream`, `graph.run` and `with_inputs` take `up_to=` too.
+
+The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).stream(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
 
 This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 

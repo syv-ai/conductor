@@ -490,7 +490,7 @@ A graph record is a graph as data. A graph declares what it takes and what it re
 
 **A node switched off.** `"off": true` on a node switches it off: `{"node": "shout", "inputs": {...}, "off": true}`. It is read strictly, as `true` or `false` (`invalid_record`, `bool_type` in `ctx.errors`).
 
-- It compiles as any node does, and its problems are reported, so a broken node switched off stays visible, and a graph with one doesn't run: an unknown node or version, a constant its input refuses, an edge leaving it whose types don't meet, two edges into one input that could both have a value. The one exception is an input with nothing set: a node switched off reads no input, so a required input that gets nothing is no `input_has_no_value` there. An input that takes only a constant still needs one (`input_has_no_value_constant_only`), since a hook may read it. `describe()` shows it as it would show it switched on; the host reads `off` from its record.
+- It compiles as any node does, and its problems are reported, so a broken node switched off stays visible, and a graph with one runs only up to other nodes (`up_to=`): an unknown node or version, a constant its input refuses, an edge leaving it whose types don't meet, two edges into one input that could both have a value. The one exception is an input with nothing set: a node switched off reads no input, so a required input that gets nothing is no `input_has_no_value` there. An input that takes only a constant still needs one (`input_has_no_value_constant_only`), since a hook may read it. `describe()` shows it as it would show it switched on; the host reads `off` from its record.
 - A run never calls it, or any node inside it when it is a subgraph node. Each of its calls is skipped, once per item inside a loop, and `run.progress` counts them as `skipped`. A node that reads only from it is skipped, as on a branch not taken ("A skip wins"), and so is a `Series` input that collects it. An input with several edges takes its other sources, as from branches. A node that asks never waits while it is switched off, and `graph.asks` leaves it out.
 - A graph input that only nodes switched off take is no graph input: it isn't in `graph.inputs` or `describe()`, and a caller who gives it is refused (`unknown_graph_input`). Its default is still read, and a default its type refuses is still `invalid_value`. An output of a node switched off is no graph output. A graph output read from a node downstream of it stays, and a run skips it, so `run.outputs` shows `None`.
 - What has an input that gets its value only from a node switched off is described as an output that may be skipped (`"required": false`, no `default`), in `graph.outputs` and in a subgraph node's outputs, as one that needs a branch is. A list collected from it inside a loop is one too, since every item is skipped. Being switched off is no branch of the node, so two edges from it into one input are still `several_edges_into_one_input` unless they come from two of its branches.
@@ -613,7 +613,7 @@ Everything else is in `Graph.compile(record, registry).problems`: an input or ou
 
 `Graph.compile(record, registry)` checks a graph record against the nodes it uses, and makes a `Graph`. It takes a `GraphRecord`, its JSON text, or that JSON as plain data (a dict).
 
-It never raises for a fault in the graph. Each fault is a `Problem` (`type`, `loc`, `msg`, `ctx`) in `graph.problems`, and `graph.is_runnable` says whether there are none.
+It never raises for a fault in the graph. Each fault is a `Problem` (`type`, `loc`, `msg`, `ctx`) in `graph.problems`, and `graph.is_runnable` says whether there are none. A graph with problems doesn't run whole. It runs up to the nodes that have none, with `up_to=` ("An unfinished graph").
 
 **Faults in the shape raise.** The rule: the shape is the call's, and what the shape says is the graph's. What doesn't have a record's shape raises `InvalidCallError`, with one `invalid_record` problem per fault. Its `loc` is `("record", *where)`, and `ctx.errors` has the fault's error, with pydantic's code or conductor's own as its `type` and the `loc` `[]`. That covers:
 
@@ -1011,6 +1011,8 @@ Everything else is left out: another package's code (the standard library, `open
 
 **Outcomes carried on.** `again` passes on the reusable outcomes the run before it had and didn't use, until their node is complete. So an answer survives an edit and its revert. Each keeps the call it came from, so the call with the same item indexes still reuses it first. Once a node has an outcome for every call and none waits, its unused ones are dropped. So an edit that is undone in the next run calls the node again for the items the edit took out.
 
+**Broken and mended.** A node may be broken in an edit while others are run with `up_to=`. What it gave is kept with the run, and reused once it is mended, if a call then still matches ("An unfinished graph").
+
 **Forgetting.** `run.again(forget=["node"])` calls those nodes again though nothing changed, and `run.with_inputs`, `graph.with_inputs` and `graph.run` take `forget=` too. A subgraph node's id forgets its inner nodes, and a path such as `forget=["round/notes"]`, as `run.progress.nodes` names it, only the node `notes` inside `round`, for every item it is called for. `up_to=` takes no such path. A node downstream that then gets the same arguments as before is reused. A host checks access again this way. The ids are checked against the graph of the new run, and without `previous=` there is nothing to forget. One id given as text is `invalid_argument`, and an id or a path the graph has no node for is `node_not_in_graph` with `loc` `("forget", id)`.
 
 **Never reuse.** `Policy(reuse_when_inputs_match=False)` is for a node whose result depends on the world, not on its inputs, such as a file read by its path or today's exchange rate. A run made from a previous one (`again`, `with_inputs`, `graph.with_inputs(previous=)`) calls it for every item, unless an `up_to=` leaves it out ("Going up to a node"). The policy is checked when that run is made, and again when a saved run is read: `Run.from_json` drops the outcomes a saved run could still reuse for a node whose current `Policy` says `reuse_when_inputs_match=False`, so the rule holds however the run was made. A saved run's reusable outcomes are kept by the same rules as a run made in memory keeps them, so one the node can't reuse now, such as a waiting question of a node whose code no longer asks, is dropped, and the saved run reads back.
@@ -1096,7 +1098,7 @@ for problem in run.failed_calls:
 
 **A node that runs a graph.** A node's function may run another graph inside its call, as an agent runs whole graphs as its tools. Conductor has no feature for it: the node runs the graph with the same calls a host makes.
 
-- Compile the inner graph once, outside the function, and check its `problems` there, since running a graph with problems raises. Every call and every run then shares it.
+- Compile the inner graph once, outside the function, and check its `problems` there, since running all of a graph with problems raises. Every call and every run then shares it.
 - Run it with `graph.run(inputs, context=ctx, cancel=ctx.cancel)`. The context is the same object in both runs, so what the host keeps there, such as a cost so far, adds up across them. The inner graph's registry names the context's class too, and one registry for both graphs is simplest. A host that keeps its cancel event in the context and gives the same event to the outer run stops both: the inner run ends `cancelled`, the node raises, and the outer run ends `cancelled` too ("Cancelling"). The outer run's `timeout` starts no new call, but it doesn't stop an inner run going on, so give the inner run a `timeout` of its own.
 - Read the inner run as a host does. A `complete` run has its values in `run.outputs`. A run that ended early has the `Problem` that ended it in `run.cause`. The node says what that means for its own call: it raises a `NodeError` with the problem in its `ctx`, as `run.cause.model_dump(mode="json")`, or an agent hands the problem back to its model as the tool's answer. Inputs the node makes up, such as a model's tool arguments, may be refused: `graph.run` raises `InvalidCallError`, whose `problems` say what is wrong with each. A node that lets it escape fails its call as `execution_failed` ("Errors").
 - Run only a graph whose `asks` is false. An inner run that asks would end `waiting` inside the call, and nothing outside the node can answer it.
@@ -1160,7 +1162,7 @@ NodeError               a node's own failure, NodeError(message, code=, ctx=), o
 - A `NodeDeclarationError`'s problem says where the fault is in its `loc`, as a graph problem does: `("shout",)` for the node, such as an `async def`, an empty title, a missing `Upgrade` or a node id used twice, and `("shout", "text")` for one of its parameters or outputs. A fault that is about no one node has `()`: a node id that isn't a valid name, a registry's argument of the wrong type, two registries whose `context_type` differ, a `@host_type` declared wrong or two classes under one type id. The error's text is the `loc` written as a place, with the node's version after its id, then the message: `shout (version 2).text: the input has no type hint. ...`. The version is in the text only, for every fault at a node, so two versions of one node read apart; `loc` is the place alone. A declaration problem's `loc[0]` is the node definition's id (`"upper"`), where a graph problem's is a node's id in the graph record (`"u"`). The text doesn't name the function; the traceback's decorator line shows it.
 
 - A failed call ends the run `failed`, with its problem as the run's `cause`, unless its node's `Policy` says `on_failure="skip"` ("Retries and Timeouts"). Nothing more starts. The calls already on a thread are waited for (each as far as its `attempt_timeout`) and kept, so resuming doesn't repeat them.
-- A call that can't be acted on raises `InvalidCallError`, and nothing changes. A call's arguments are checked in stages, and the first stage that finds a fault raises, with a `Problem` for every fault of that stage: `graph.run({"n": "x"}, max_items=0)` gives only `invalid_limit`. Running a graph with problems raises it too, listing them.
+- A call that can't be acted on raises `InvalidCallError`, and nothing changes. A call's arguments are checked in stages, and the first stage that finds a fault raises, with a `Problem` for every fault of that stage: `graph.run({"n": "x"}, max_items=0)` gives only `invalid_limit`. Running a graph with problems raises it too, listing them, unless `up_to=` names nodes that have none.
 - An `InvalidCallError` is also a `pydantic.ValidationError`. `except pydantic.ValidationError` catches it, and `errors()` has one of pydantic's errors per problem, in order, with the problem's `type`, `loc` and `msg`. Its `ctx` is the problem's `ctx` with the message added under `msg`, since pydantic makes an error's message from its `ctx`; no kind of problem has a `ctx` key `msg`. Its `input` is `None`. What it has can always be written as JSON: a lone surrogate in a name or an id the caller gave, half of an emoji's pair, is written as its escape, a backslash and `ud83d`. `str(error)` lists the problems, one per line, as `loc — type: msg`. So a host that handles pydantic's errors handles conductor's refusals. Neither `NodeDeclarationError` nor `NodeError` is one. A host that catches both, as a route that reads a body with pydantic and then calls conductor does, catches `InvalidCallError` first, or calls conductor outside its `except pydantic.ValidationError`. A check of a host's type that lets an `InvalidCallError` out is refused as any check's error is: pydantic folds it into its own errors, and the door gives its own problem, with the host's code in `ctx.errors[].type` and its message replaced. Every exception conductor defines pickles and copies with its problems.
 - A problem never quotes a value a graph carries: a graph input or its default, a constant, an output, an answer or a value in a saved run. Where a fault is inside one, its `loc` and message say where by list indexes, declared fields and positions, never by the value's own dict keys: a record's fault inside a constant stops at `constant`. A port name, a hook's included, is what a developer wrote, even when the hook builds it from a constant, so a problem may name it.
 - A problem never quotes an exception's text either. A node's or a hook's exception other than a `NodeError` goes to `logging.getLogger("conductor")` with its traceback, and only its class name reaches `ctx.error`. That holds for a failed call (`execution_failed`), a hook that raises (`compute_hook_raised`), an argument a question can't write as JSON (`question_unwritable`) and an `Upgrade`'s rewrite that raises in `registry.upgrade` (`cannot_move_to_version_raised`, while a rewrite's `NodeError` is `cannot_move_to_version_rewrite_failed`), which `check_registry` reports as `upgrade_broken`.
@@ -1297,10 +1299,11 @@ assert GraphRecord.model_validate_json(text) == record
 
 **What it holds.**
 
-- The run's inputs.
+- The run's inputs. Only a run of an unfinished graph may lack one.
 - The outcome of each call of each node: its outputs, waiting (with what its `Ask` said), a `None` input, or skipped. Each output is written by the output's type, the same whether the function returned it or a person answered. A call a person answered keeps what its `Ask` said beside the answer, and a declined run the question declined, for `run.asked` ("Asking a person").
 - Each call's fingerprint, taken when the call was made, which a later run reuses its outcome by.
 - The reusable outcomes from a previous run, in the same lists, with the item indexes each call had. Each is a done or a waiting call with its fingerprint. Every node's are written the same way, whether it may ask or not, though a node that may ask reuses an outcome by its fingerprint alone, so its item indexes are read only to be written back.
+- For a run of an unfinished graph alone, the key `unfinished`: by node, what each node that can't be called may reuse once it is mended. It is there when it is empty too, since it says what the run is. A conductor before 4.3 refuses a save that has it, with the graph's problems or as `saved_run_unreadable`.
 - How the last `resume()` ended.
 - Only nodes that were called are in it. So a long graph waiting at its start saves small.
 - Each output's value is written under that output. Say a node `people` returns a table, and `split` splits it. Then the table is written under both `outcomes.people.outputs.result` and `outcomes.split.outputs.result`.
@@ -1313,6 +1316,7 @@ assert GraphRecord.model_validate_json(text) == record
 
 **Reading it back.** `Run.from_json(saved, graph)` reads a saved run for its graph.
 
+- A graph with problems reads only a run of an unfinished graph, one made on it with `up_to=`. Any other run is refused with the graph's problems. So a run of a whole graph that a deploy has broken since is refused, and so is an unfinished one with an outcome of a node that can't be called any more.
 - A saved run of another format, written by a conductor that saves runs another way, is refused first, as `saved_run_of_another_format`, with this conductor's format in `ctx.format` and the saved one in `ctx.saved`. A `format` that isn't a whole number, or none, is `saved_run_unreadable`. No conductor reads a format other than its own, so a run waits on the conductor that saved it, as it waits on its graph.
 - A saved run of another graph is refused as `saved_run_of_another_graph`, with this graph's fingerprint in `ctx.graph` and the saved one in `ctx.saved` when it has a fingerprint's form (a hand-edited save's other value is left out). An edited graph starts a new run, and `edited.with_inputs(..., previous=old_run)` reuses the old run's outcomes for the nodes the edit left as they were.
 - Then it reads the saved run back and checks it against the graph. A saved run that doesn't fit, or isn't a saved run at all, is `saved_run_unreadable`. `ctx.where` says where (`outcomes.upper.outputs.result.1`), `ctx.reason` says why, and `ctx.errors` has the one error: pydantic's code without the value, or `saved_lists_disagree` where a node's saved lists don't agree with each other or with the graph. A saved question's choices are held to the rule an `Ask`'s are: at least one, none twice (`too_short`, `choice_twice`, at `outcomes.<node>.questions.<call>.choices.<output>`).
@@ -1408,7 +1412,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 **Starting a run.** A graph's inputs are given as one mapping, by name: `graph.run({"text": "a b"})`. Every other argument is a setting of the call, by keyword.
 
 - `graph.run(inputs={}, *, max_items=None, previous=None, forget=(), context=None, timeout=None, cancel=None, up_to=None, only_costs_nothing=False)` calls every node that is ready, from the start, until the run is complete, waits or ends early. It returns the `Run`. A pause or a failure is a `status`, not an exception.
-- `graph.with_inputs(inputs={}, *, max_items=None, previous=None, forget=())` is a `Run` with its inputs checked, not started. `previous=` reuses an earlier run's outcomes, but not those of the nodes in `forget=` (see "Running again").
+- `graph.with_inputs(inputs={}, *, max_items=None, previous=None, forget=(), up_to=None)` is a `Run` with its inputs checked, not started. `previous=` reuses an earlier run's outcomes, but not those of the nodes in `forget=` (see "Running again"). `up_to=` asks only for what the named nodes need ("An unfinished graph").
   - It raises `InvalidCallError` with every fault in the inputs at once: a name it doesn't offer (`unknown_graph_input`), a required one left out (`missing_input`), and a value its type can't read (`invalid_input`).
   - One rule reads every value that enters a graph: a caller's graph input, a person's answer ("Answering"), a constant or a graph input's default in the record ("The graph record"), and a node's own default where it is declared ("Inputs"). Each value is read strictly, the way its JSON text would be; only a table has a rule of its own, so that a date in a cell stays one ("Types"). So a value given from Python, the same value sent over HTTP, the value a record holds and the value a saved run reads back all read alike. `3` is an `int`, but `"3"` and `3.0` are refused; `True` is a `bool`, but `"yes"` and `1` are refused; a `datetime` is not a `date`. A date may be given as a `date` or as its ISO text, a model or a dataclass as itself or as a mapping of its fields, a host's class as itself (written by its own schema) or as its JSON, and `None` where the type takes it. A host's own check that raises, such as a `TypeError`, refuses the value (`value_error` in `ctx.errors`).
   - A number that enters a graph is finite: `inf`, `-inf` and `nan`, at any depth and whatever the type (`Any`, a `TypedDict` and a host's model included), are refused with pydantic's own `finite_number` in `ctx.errors` (an answer says it in its message), and so is a frame for a table with a NaN or an infinite cell in a float column (for a `Table[R]`, at the column: `ctx.column` names it). Their texts, `"Infinity"` and `"NaN"`, are text, which a `float` refuses. A node's own default may not hold one either, since a graph record writes it: `def f(x: float = inf)` is `default_invalid` at `@node`. A run's own values may not be finite: what a node returns and what an edge carries may hold `inf` or `nan`, and a saved run keeps them (a float that isn't finite is written as its text).
@@ -1424,7 +1428,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 - `run.stream(...)` takes the same arguments, plus `hand_back=` and `checkpoint_every=`. It does the same, and yields its events.
 - `run.with_max_items(n)` is the same run under another item limit, not started. A run `stopped` at its item limit goes on with `run.with_max_items(100).resume()`. `run.with_max_items(None)` removes the limit. It is the one way to change a run's limit: a run made with `run.with_inputs` or `run.again` keeps the run's own.
 - `run.with_answers(waiting, value)` or `run.with_answers({waiting_id: value})` answers waiting calls (see "Asking a person").
-- `run.with_inputs(inputs={}, *, forget=())` is a run that reuses this one's outcomes, but not those of the nodes in `forget=`, to resume or stream.
+- `run.with_inputs(inputs={}, *, forget=(), up_to=None)` is a run that reuses this one's outcomes, but not those of the nodes in `forget=`, to resume or stream. `up_to=` is as on `graph.with_inputs`.
 - `run.again(inputs={}, *, forget=(), context=None, timeout=None, cancel=None, up_to=None, only_costs_nothing=False)` is `run.with_inputs(...)` resumed.
 
 **Saving.**
@@ -1441,7 +1445,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 - `none_input` is the finished calls not made because an input got `None`.
 - `waiting` is the calls waiting for a person.
 - `known` is the calls known so far: one per item of each series the node is looped over that exists. It only grows.
-- `total` is `None` while a series that decides it doesn't exist yet. The run's `total` is `None` while any node's is.
+- `total` is `None` while a series that decides it doesn't exist yet, and for a node that can't be called ("An unfinished graph"). The run's `total` is `None` while any node's is.
 - `total` counts calls, so a call skipped, not made for a `None` input or reused is counted.
 
 **Going up to a node.** `run.resume(up_to=["answer"])` calls the node `answer` and every node it needs, and never another. `stream`, `graph.run` and `run.again` take it too. An editor runs one node with it: `kept.again(changed, up_to=["answer"])`.
@@ -1455,8 +1459,43 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 - A node outside never fails or stops the run. A call of it that would fail before it is made is left for the `resume()` that may call it.
 - A series over the item limit stops the run only when a node that may be called returned it or runs per item of it. Any other is kept, or reused, and shown. No call for its items is reused or skipped, so the next `resume()` stops at the limit.
 - A question outside that waits, or still waited in the previous run and holds, goes on waiting. So the run is `waiting`, and the named nodes are called all the same.
-- Every required graph input must be given, one that only a node outside takes too, and a graph with problems doesn't run.
+- The run asks only for what the named nodes need. A problem elsewhere in the graph doesn't stop it, nor does an input that is missing there ("An unfinished graph").
 - `node_start` and `node_complete` come for the nodes called, and for a node outside that reuses an outcome. A node with no call to make, such as one skipped or one per item of an empty list, completes with no start.
+
+**An unfinished graph.** A person draws a graph, leaves half of it unfinished, and runs the one node that is ready. With `up_to=`, a run asks only for what the named nodes need. Without it, it asks for all of the graph.
+
+```python
+@registry.node("mail", title="Mail", description="Sends a mail.")
+def mail(to: str, body: str) -> str:
+    return f"sent to {to}"
+
+
+half_done = Graph.compile(
+    {
+        "inputs": {"text": {}},
+        "nodes": {
+            "read": {"node": "lines", "inputs": {"text": {"graph_input": "text"}}},
+            "mail": {"node": "mail", "inputs": {"body": {"graph_input": "text"}}},
+        },
+    },
+    registry,
+)
+print([(problem.type, problem.loc) for problem in half_done.problems])  # [('input_has_no_value', ('mail', 'to'))]
+pressed = half_done.run({"text": "a\nb"}, up_to=["read"])
+print(pressed.status, pressed.results["read"])  # ready {'result': ['a', 'b']}
+```
+
+- What a run asks for is that no node has a problem, and that each required graph input has a value. With `up_to=`, only for the named nodes and every node they read, at any distance. Else it is refused with those problems, or with `missing_input`.
+- `up_to=` is said where the run is made and where it goes on: `graph.with_inputs(inputs, up_to=["read"]).stream(up_to=["read"])`. `graph.run` and `run.again` do both. A run doesn't keep it, so a plain `run.resume()` asks for all of the graph.
+- A node can't be called when a problem is on it, or on a node it reads. Every node on a cycle has a problem. A broken subgraph is a problem of the node that uses it. A graph input used two ways, or with a default its type refuses, is a problem of every node that takes it. A problem whose `loc` is `()` is on no node, and stops none.
+- A value that is given is checked, whoever takes it: `invalid_input` for one its type refuses, `unknown_graph_input` for a name the graph doesn't have.
+- A graph input may have no type for now: the nodes that take it didn't compile, or they use it two ways, or no node takes it. A value given for it is kept as JSON data, as `run.inputs` shows it. It is checked once the input has a type and the run is made on the mended graph. A value JSON can't write is `invalid_input` at once. JSON has no dates, so a date in rows given for a bare `Table` comes back as its text. Give such rows as a frame, which keeps its columns' types.
+- What a node gave before it broke is kept with the run, through `to_json` and into each run made from this one. Once the node is mended, a call that matches reuses it, a person's answer and a question still waiting too ("Running again"). A node that was changed doesn't match, and is called.
+- Not kept is what a node with `reuse_when_inputs_match=False` gave, what a node gave that has a value with no JSON form among its outcomes, and what a node gave that was taken out of the graph or renamed.
+- `forget=` takes a node that can't be called, and drops what was kept for it. The nodes inside a subgraph node that can't be called are not in the graph for now, so forget the subgraph node itself.
+- `run.results` and `run.progress.nodes` have such a node in its place, with `None` for each output it is known to have, and `total` `None`. A question it asked doesn't wait meanwhile, and comes back under its id once the node is mended.
+- The run is never `complete` while a problem stands or a graph input is missing, even once every call that can be made is. So `run.outputs` is `run_not_complete`. A run that is `cancelled` or `declined` calls nothing and asks for nothing: `resume()` gives it as it is.
+- The providers' worker and routes never say `up_to=`, so they refuse a graph with problems. So do `graph.answers_as_json` and `graph.values_of(cls, inputs=)`.
 
 **Calls that cost nothing.** `Policy(costs_nothing=True)` marks a node whose call costs nothing and touches nothing outside the run. Such a node hands on an upload, splits a table, or returns a list given to it.
 
@@ -1491,7 +1530,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 **The status.** One rule gives the status, from the outcomes and from how the last `resume()` left the run. The first that applies wins:
 
 1. `running`, in a copy made while it went on: a checkpoint, or a run handed back.
-2. `complete`, once every call has an outcome and none waits.
+2. `complete`, once every call has an outcome and none waits. A run of an unfinished graph never is.
 3. How the run ended before it was complete: `failed`, `stopped` or `timed_out`, as the last `resume()` ended it early, or `cancelled` or `declined`, which are for good. The problem that ended it is `run.cause`, which is `None` on any other status.
 4. `waiting`, when a call waits for a person.
 5. `ready`, when a call is left to make.

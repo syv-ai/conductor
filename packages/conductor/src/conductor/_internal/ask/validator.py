@@ -45,7 +45,6 @@ from conductor._internal.base import (
     Loc,
     Validator,
     is_json_data,
-    validate_as_json,
 )
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
 from conductor._internal.problem import (
@@ -55,7 +54,7 @@ from conductor._internal.problem import (
     raised_again,
     run_problems,
 )
-from conductor._internal.table import json_fallback
+from conductor._internal.table import untyped_as_json
 from conductor._internal.types import (
     UNTYPED,
     Choice,
@@ -68,7 +67,6 @@ from conductor._internal.types import (
     pick_texts,
     read_as_argument,
     read_as_output,
-    written_as_json,
 )
 
 from .question import as_asked
@@ -490,7 +488,7 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
     (``graph.answers_as_json``): a ``date`` becomes ``"2026-11-15"``, a dataclass or a pydantic model a mapping of its
     fields, and a table its columns, each with the type of its cells. Its JSON as rows wouldn't say that a cell is a
     date, so a table is checked by its question's type here. A frame in an answer whose question isn't known is written
-    as its columns too (``json_fallback``). ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
+    as its columns too (``untyped_as_json``). ``SKIPPED`` on an output is read by the rule a run reads it by (``without_skipped``): a branch
     not chosen is left out, and on an output that isn't a branch it is refused. So a kept answer reads as the answer
     itself. ``inf`` stays a float, so the answer is refused where the run reads it
     (``finite_number``), as the answer itself is.
@@ -525,11 +523,7 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
         if self._outputs is not None:
             answer = self._by_the_outputs(self._outputs, answer)
         try:
-            return written_as_json(
-                UNTYPED.id,
-                answer,
-                lambda: validate_as_json(UNTYPED.output_validator, answer, fallback=json_fallback),
-            )
+            return untyped_as_json(answer)
         except ValidationError as error:
             raise InvalidCallError(
                 [

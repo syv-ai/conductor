@@ -1,7 +1,7 @@
 """The problems compiling a graph can find, listed in ``graph.problems``.
 
 This is the "Compiling a graph" section of the problems page. Compiling never raises for these. It lists them, so an
-editor can show them while the graph is being drawn, and a graph that has any of them doesn't run.
+editor can show them while the graph is being drawn, and a graph that has any of them runs only up to other nodes.
 
 Code that reports one imports this module and calls the kind, like ``compile_problems.cycle(node_id)``.
 """
@@ -17,8 +17,8 @@ from .type import ProblemCatalogue
 #: This module's section of the problems page, with its kinds.
 COMPILE_PROBLEMS = ProblemCatalogue(
     "Compiling a graph",
-    "These are listed in `graph.problems`. Compiling never raises for them, but a graph with any of them doesn't "
-    "run. `loc` is `(node_id,)` or `(node_id, input)`, or `()` for a problem with the graph's declared inputs or outputs. A "
+    "These are listed in `graph.problems`. Compiling never raises for them, but a graph with any of them runs "
+    "only up to the nodes that have none (`up_to=`). `loc` is `(node_id,)` or `(node_id, input)`, or `()` for a problem with the graph's declared inputs or outputs. A "
     "problem inside a subgraph is listed in the subgraph's own graph, and each node that uses the subgraph has "
     "`subgraph_has_problems`.",
 )
@@ -1014,8 +1014,8 @@ def graph_input_not_declared(node_id: str, input: str, /, *, graph_input: str) -
 def graph_input_not_used(*, graph_input: str) -> str:
     """The graph record declares a graph input that no input takes.
 
-    A graph input's type is the type of the inputs it feeds. One that feeds none has no type, so no caller could
-    give it a value. The problem belongs to the graph, not to a node, so its ``loc`` is empty.
+    A graph input's type is the type of the inputs it feeds. One that feeds none has no type, so a value
+    given for it can't be checked. The problem belongs to the graph, not to a node, so its ``loc`` is empty.
 
     To fix it, name it on an input, as in ``{"graph_input": "text"}``, or remove it from ``inputs``.
 

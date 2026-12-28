@@ -40,7 +40,7 @@ from conductor._internal.graph import Graph, LimitsValidator
 from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
 from .asked import Asked, asked_of
-from .blueprint import BlueprintFunctionNode, outcome_loc, with_all_upstream
+from .blueprint import BlueprintFunctionNode, outcome_loc
 from .events import (
     Event,
     EventBase,
@@ -49,7 +49,15 @@ from .events import (
     RunStart,
     with_run,
 )
-from .json import outputs_to_json, results_to_json, run_from_json, run_to_json
+from .how_far import HowFar
+from .json import (
+    outcomes_as_json,
+    outcomes_from_json,
+    outputs_to_json,
+    results_to_json,
+    run_from_json,
+    run_to_json,
+)
 from .node_events import NodeEvents
 from .outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from .outcomes import RunOutcomes
@@ -68,7 +76,7 @@ from .state import (
     stop_check,
 )
 from .stream import stream
-from .validator import NodeIdsValidator, WaitingIdValidator, YesOrNoValidator
+from .validator import WaitingIdValidator, YesOrNoValidator
 from .waiting import Waiting, question_fingerprint, waiting_of
 
 
@@ -109,7 +117,8 @@ class Run(Generic[C]):
     Attributes:
         graph: The graph the run runs.
         inputs: The graph inputs whose value isn't the graph's default, after they were checked, by name
-            (``"text"``). It is read-only.
+            (``"text"``). It is read-only. The value of one that has no type now, in a graph with problems, is as JSON
+            data.
         max_items: The item limit: the most items a series a node is called per item of may have. Past it, the
             run stops as ``stopped``. ``None`` means no limit.
     """
@@ -219,6 +228,9 @@ class Run(Generic[C]):
         calls left to make, ``waiting`` when one still waits for a person, and else ``complete``. A later ``resume()``
         goes on as if ``up_to`` had never been said. ``up_to`` isn't saved with the run.
 
+        It asks only for what those nodes need, so the graph may have problems elsewhere, and an input that only other
+        nodes take may be missing. Such a run is never ``complete``. Without ``up_to``, ``resume`` asks for all of it.
+
         ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says ``costs_nothing``, by the same rule. A
         host uses it to learn how many calls each costly node will have, before any of them is made. Say only
         ``files`` costs nothing in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf",
@@ -246,7 +258,9 @@ class Run(Generic[C]):
                 ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids or
                 ``only_costs_nothing`` isn't a ``bool``, and ``node_not_in_graph`` for an id in ``up_to`` that the graph
                 has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's
-                ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it.
+                ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it. The graph's
+                problems, or with ``up_to``, those of the nodes named and of the ones they read. ``missing_input`` for
+                a graph input that those nodes take and the run has no value for.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
         not_called = self._not_called("run.resume", up_to, only_costs_nothing)
@@ -322,13 +336,17 @@ class Run(Generic[C]):
         )
         return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
 
+    @property
+    def _ended_for_good(self) -> bool:
+        """Whether the run was cancelled or declined, so no node is called any more."""
+        return isinstance(self._last_resume, EndedEarly) and self._last_resume.for_good
+
     def _not_called(
         self, function: str, up_to: Collection[str] | None, only_costs_nothing: bool
     ) -> frozenset[BlueprintFunctionNode]:
         """Returns the function nodes that ``up_to`` or ``only_costs_nothing`` keeps a ``resume()`` from calling.
 
-        With ``up_to``, those are the nodes that aren't named and that no named one needs. A subgraph node that a named
-        one reads is gone into only as far as the nodes behind the outputs read. With ``only_costs_nothing``, they are
+        With ``up_to``, those are the nodes that aren't named and that no named one needs (``HowFar``). With ``only_costs_nothing``, they are
         the nodes whose ``Policy`` doesn't say ``costs_nothing``.
 
         Args:
@@ -340,12 +358,15 @@ class Run(Generic[C]):
             InvalidCallError: See ``resume``.
         """
         blueprint = self.graph._blueprint
+        how_far = HowFar(self.graph, up_to, function=function)
+        # a run that ended for good calls nothing, so it needs nothing
+        if not self._ended_for_good:
+            how_far.check_problems()
+            how_far.check_inputs(self._outcomes.missing_inputs)
         not_called: set[BlueprintFunctionNode] = set()
-        if up_to is not None:
-            own_nodes = {(node_id,) for node_id in self.graph._nodes}
-            named = NodeIdsValidator(own_nodes, function=function, argument="up_to")(up_to)
+        if how_far.nodes is not None:
             not_called.update(blueprint.function_nodes.values())
-            not_called -= with_all_upstream(blueprint.function_nodes_of(named))
+            not_called -= how_far.nodes
         if YesOrNoValidator(function=function, argument="only_costs_nothing")(only_costs_nothing):
             not_called.update(
                 node for node in blueprint.function_nodes.values() if not node.policy.costs_nothing
@@ -413,8 +434,7 @@ class Run(Generic[C]):
                 checkpoints = Checkpoints(checkpoint, checkpoint_every, checkpoint_taken_at)
 
         stopped: LastResume
-        if isinstance(self._last_resume, EndedEarly) and self._last_resume.for_good:
-            # The run was cancelled or declined, so no node is called and it stays so.
+        if self._ended_for_good:
             stopped = self._last_resume
         else:
             stopped = Scheduler(
@@ -727,6 +747,7 @@ class Run(Generic[C]):
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
         forget: Collection[str] = (),
+        up_to: Collection[str] | None = None,
     ) -> Run[C]:
         """Returns a new run with some inputs changed and the rest as before, ready to ``resume`` or ``stream``.
 
@@ -741,12 +762,16 @@ class Run(Generic[C]):
         node ``notes`` inside the subgraph node ``round`` again, and no other inside it unless its arguments change.
 
         The new run keeps this run's item limit. ``run.with_max_items`` changes it.
+
+        ``up_to=["answer"]`` asks only for what the node ``answer`` needs, as ``graph.with_inputs`` does. Say it again
+        where the new run goes on.
         """
         return self.graph.with_inputs(
             {**self._outcomes.graph_inputs, **inputs},
             max_items=self.max_items,
             previous=self,
             forget=forget,
+            up_to=up_to,
         )
 
     def again(
@@ -765,7 +790,7 @@ class Run(Generic[C]):
         It is ``run.with_inputs(...)`` and then ``resume(...)``, and takes every argument of both. A call that
         gets the same arguments as before isn't made again: its outcome is reused, whatever the context is.
         """
-        return self.with_inputs(inputs, forget=forget).resume(
+        return self.with_inputs(inputs, forget=forget, up_to=up_to).resume(
             context=context,
             timeout=timeout,
             cancel=cancel,
@@ -917,14 +942,15 @@ class Run(Generic[C]):
         What the saved run could still reuse is kept only for a node whose ``Policy`` says ``reuse_when_inputs_match``
         in ``graph``.
 
+        A graph with problems reads a run that was made on it with ``up_to=``. Any other run is refused with those
+        problems.
+
         Raises:
-            InvalidCallError: The graph's own problems, if it has any, before anything of ``saved`` is read.
+            InvalidCallError: The graph's own problems, if it has any and ``saved`` isn't a run of an unfinished graph.
                 ``saved_run_of_another_graph`` if ``saved`` was written for another graph. ``saved_run_unreadable`` if
                 ``saved`` isn't a saved run of this graph. Its ``where`` names the key, node, output and call number,
                 and it quotes no value.
         """
-        if graph.problems:
-            raise InvalidCallError(graph.problems)
         return run_from_json(Run, saved, graph)
 
     def to_json(self) -> str:
@@ -962,7 +988,11 @@ def make_run[C](
     reusable = ReusableOutcomes()
     if previous is not None:
         reusable = ReusableOutcomes.from_previous(
-            previous._outcomes, previous._reusable, into=blueprint
+            previous._outcomes,
+            previous._reusable,
+            into=blueprint,
+            write=functools.partial(outcomes_as_json, previous.graph),
+            read=functools.partial(outcomes_from_json, graph),
         )
-        reusable.drop([node.node_path for node in blueprint.function_nodes_of(forgotten)])
+        reusable.forget(forgotten)
     return Run(graph, max_items, RunOutcomes(blueprint, inputs), reusable)

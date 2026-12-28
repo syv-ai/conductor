@@ -4,6 +4,13 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`up_to=` runs one node of an unfinished graph (additive).** With `up_to=`, a run asks only for what the named nodes need: that they and the nodes they read have no problem, and that the graph inputs they take have a value. So an editor runs the node a person presses while the rest of the graph is half drawn, and needn't cut the graph down first. Without `up_to=`, a run asks for all of the graph, as before.
+  - **`graph.with_inputs` and `run.with_inputs` take `up_to=` too**, since they check a run before it starts. Say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).stream(up_to=["answer"])`.
+  - **What a node gave before it broke isn't lost.** It is kept with the run and saved with it. Once the node is mended, the calls that match reuse it, a person's answer too. A node that was changed is called again.
+  - **What changes for a call that already says `up_to=`** on `graph.run` or `run.again`: where a problem or a missing input that only other nodes have refused it, it now gives a run. That run is never `complete`. A host that counts on the refusal checks `graph.is_runnable` itself. A value that is given and wrong is refused as before, wherever it is taken. A wrong `up_to=` given to these two is now refused before the inputs are checked, and an `invalid_argument` names `graph.with_inputs` in `ctx.function`, where it named `run.resume`.
+  - **A run of an unfinished graph is saved with a key of its own, `unfinished`,** and `Run.from_json` reads it for a graph with problems. 4.2 and earlier refuse such a save. Every other run is saved as before, and a run of a whole graph that a deploy has broken is refused as before.
+  - The worker and the routes of `syv-conductor-providers` don't change. They refuse a graph with problems.
+
 ## [4.2.0]
 
 - **`checkpoint_every` counts from when the host has taken the last checkpoint (fix, behaviour change).** It counted from when that one was made. So a host whose work in Python on a checkpoint, such as writing its JSON, took longer than `checkpoint_every` was handed the next almost at once, and a run of quick calls nearly stopped. A save that only waited for a database or a disk held nothing back. Now the seconds start when the host asks for the event after the checkpoint, also once the run has stopped. So an outcome may be saved later, by the time a save takes and at most by `checkpoint_every`, and a crash may repeat that much more. `checkpoint_every=0` and the checkpoint made as a run stops are as before. There is nothing to change, but a host that saves slowly and can't afford that passes fewer seconds.
