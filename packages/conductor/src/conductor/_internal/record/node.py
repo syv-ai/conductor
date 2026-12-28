@@ -48,7 +48,7 @@ def _one_fault(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
     try:
         return handler(value)
     except ValidationError as error:
-        [first, *_] = value_free_errors(error)
+        [first, *_] = value_free_errors(error.errors())
         raise conductor_error(first["type"], first["msg"]) from None
 
 

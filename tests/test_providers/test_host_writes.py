@@ -302,6 +302,37 @@ async def test_a_waiting_run_a_cancel_ended_at_once_refuses_an_answer_a_decline_
     assert worker.writes.cancel(row) is None
 
 
+@pytest.mark.parametrize("queues", [True, False], ids=["a-run-that-queues", "a-waiting-run"])
+@pytest.mark.parametrize("reason", ["No", 5], ids=["a-reason", "a-wrong-reason"])
+async def test_a_decline_of_an_id_that_isnt_text_is_refused_at_the_id_whatever_the_run_does(
+    queues: bool, reason: Any
+) -> None:
+    """The worker and its ``writes`` refuse it alike, before the reason, and quote nothing of what was given."""
+    registry, graph, gate, inputs, _ = asking()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = (await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)).id
+        await worker.resume(run_id, allows=EVERY_RUN)
+        if not queues:
+            gate.set()
+            await store.ended(run_id)
+        wrong: Any = 424242
+        with pytest.raises(InvalidCallError) as by_the_worker:
+            await worker.decline(run_id, wrong, reason=reason, allows=EVERY_RUN)
+        with pytest.raises(InvalidCallError) as by_the_host:
+            worker.writes.decline(store.rows[run_id], wrong, reason=reason)
+        gate.set()
+        await store.ended(run_id)
+
+    (problem,) = by_the_worker.value.problems
+    assert by_the_host.value.problems == [problem]
+    assert (problem.type, problem.loc) == ("invalid_argument", ("waiting_id",))
+    assert (problem.ctx["function"], problem.ctx["argument"]) == ("decline", "waiting_id")
+    assert [fault["type"] for fault in problem.ctx["errors"]] == ["string_type"]
+    assert "424242" not in problem.model_dump_json()
+
+
 @pytest.mark.parametrize("first", ["cancel", "answer"])
 async def test_a_cancel_and_an_answer_worked_out_from_one_waiting_row_land_one_after_the_other(
     first: str,

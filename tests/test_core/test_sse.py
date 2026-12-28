@@ -102,7 +102,15 @@ def test_a_completion_is_counts_and_a_float_that_isnt_finite_in_a_question_is_te
     }
     waiting = NodeWaiting(
         loc=("n",),
-        waiting=Waiting(id="n", loc=("n",), prompt="?", questions=[], inputs={"x": float("nan")}),
+        waiting=Waiting(
+            id="n",
+            loc=("n",),
+            node="n",
+            version=1,
+            prompt="?",
+            questions=[],
+            inputs={"x": float("nan")},
+        ),
     )
     assert _payload(waiting)["waiting"]["inputs"] == {"x": "NaN"}
 

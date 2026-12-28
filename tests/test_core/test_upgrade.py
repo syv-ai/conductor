@@ -16,6 +16,7 @@ from typing import Annotated, Any
 import pytest
 from conductor import (
     Graph,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -115,7 +116,7 @@ def _graph(version: int = 1) -> GraphRecord:
                 },
             ),
         },
-        outputs={"result": Source("e", "result")},
+        outputs={"result": GraphOutputRecord(node="e", output="result")},
     )
 
 
@@ -306,8 +307,8 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
     ]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(_graph(), "nope")
-    assert [(p.type, p.ctx["nodes"]) for p in refused.value.problems] == [
-        ("node_not_in_graph", ["e", "r"])
+    assert [(p.type, p.ctx) for p in refused.value.problems] == [
+        ("node_not_in_graph", {"node_id": "nope"})
     ]
 
 

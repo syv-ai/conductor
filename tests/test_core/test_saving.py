@@ -31,12 +31,12 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
+    NodeError,
     NodeRecord,
     NoneInputCall,
     Param,
     Run,
     Series,
-    Source,
     Table,
     host_type,
     make_graph,
@@ -1457,10 +1457,63 @@ def test_saving_a_run_with_an_output_that_has_no_json_form_raises_naming_the_out
         run.to_json()
 
     (problem,) = refused.value.problems
-    assert (problem.type, problem.loc, problem.ctx["where"]) == (
+    assert (problem.type, problem.loc, problem.ctx) == (
         "run_unwritable",
         ("saved_run", "o.result"),
-        "o.result",
+        {"where": "o.result"},
+    )
+
+
+def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_is_placed_by_the_arguments_name():
+    """``ctx.where`` is steps, which a host shows as they are. So one for the whole is a name too, not a phrase."""
+
+    @node("same", title="Same", description="For a test.")
+    def same(text: str) -> str:
+        return text
+
+    graph = Graph.compile(make_graph(same), registry_of(same))
+    for read, where in (
+        (lambda: Run.from_json("[]", graph), "saved_run"),
+        (lambda: Graph.compile("[]", registry_of(same)), "record"),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            read()
+        (problem,) = refused.value.problems
+        assert (problem.loc, problem.ctx["where"]) == ((where,), where)
+
+
+@node("fails", title="Fails", description="For a test.")
+def _fails_with_half_an_emoji(text: str) -> str:
+    raise NodeError(f"No {text}\ud83d")
+
+
+@node("fails-with-ctx", title="Fails with ctx", description="For a test.")
+def _fails_with_half_an_emoji_in_its_ctx(text: str) -> str:
+    raise NodeError("No text.", ctx={"text": f"{text}\ud83d"})
+
+
+@node("asks", title="Asks", description="For a test.", asks=True)
+def _asks_with_half_an_emoji(text: str) -> str:
+    raise Ask(f"Which {text}\ud83d?")
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [_fails_with_half_an_emoji, _fails_with_half_an_emoji_in_its_ctx, _asks_with_half_an_emoji],
+    ids=lambda definition: definition.id,
+)
+def test_saving_a_run_whose_node_error_or_ask_has_no_json_form_blames_no_output(definition: Any):
+    """Every input and output can be written, so the fix is in what a node says, not in what one returns."""
+    run = Graph.compile(make_graph(definition), registry_of(definition)).run({"text": "x"})
+
+    with pytest.raises(InvalidCallError) as refused:
+        run.to_json()
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.loc, problem.ctx) == (
+        "run_unwritable_message",
+        ("saved_run",),
+        {},
     )
 
 
@@ -1491,6 +1544,23 @@ def test_saving_a_run_whose_node_has_outcomes_and_reusable_outcomes_names_the_ou
 
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["where"]) == ("run_unwritable", "odd.result")
+
+
+def test_a_graph_input_a_node_changed_is_named_and_the_message_is_true_of_it():
+    """A graph input is read from its JSON, so it has no JSON form only once a node has put something in it."""
+
+    @node("fill", title="Fill", description="For a test.")
+    def fill(given: dict[str, Any]) -> int:
+        given["held"] = _Opaque()
+        return len(given)
+
+    run = Graph.compile(make_graph(fill), registry_of(fill)).run({"given": {}})
+    with pytest.raises(InvalidCallError) as refused:
+        run.to_json()
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.ctx) == ("run_unwritable", {"where": "given"})
+    assert "Let no node return one, or put one into a value it is given" in problem.msg
 
 
 def test_an_input_with_no_json_form_is_refused_where_it_is_given_so_every_run_can_be_saved():
@@ -1993,7 +2063,7 @@ def test_a_saved_run_is_refused_by_an_edited_graph_but_not_by_a_change_of_displa
         return GraphRecord(
             inputs={"text": GraphInputRecord(default=default)},
             nodes={"s": node_record},
-            outputs={"result": Source("s", "result")},
+            outputs={"result": GraphOutputRecord(node="s", output="result")},
         )
 
     record = with_default("a")

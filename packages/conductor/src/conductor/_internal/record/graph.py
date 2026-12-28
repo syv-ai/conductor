@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, Field, JsonValue, model_validator
 
-from conductor._internal.base import ConductorModel, Name, Source
+from conductor._internal.base import ConductorModel, Name
 from conductor._internal.problem import conductor_error
 from conductor._internal.types import NotBlank
 
@@ -66,8 +66,7 @@ class GraphOutputRecord(_GraphPortRecord):
 
     A graph output is a whole output of one node. Unlike an edge's source, it can't name one field of the value. It
     may also carry a ``title``, a ``description`` and the host's ``display``, as in
-    ``{"node": "join", "output": "result", "title": "Joined text"}``. In Python, a ``Source`` of a whole output is
-    read as one too: ``GraphRecord(outputs={"result": Source("join", "result")})``.
+    ``{"node": "join", "output": "result", "title": "Joined text"}``.
 
     Attributes:
         node: The node's id.
@@ -80,15 +79,13 @@ class GraphOutputRecord(_GraphPortRecord):
     @model_validator(mode="before")
     @classmethod
     def _whole_output(cls, data: Any) -> Any:
-        """Reads a ``Source`` as its parts, and refuses a graph output that names one field of the output's value.
+        """Refuses a graph output that names one field of the output's value.
 
         A ``"field"`` of ``null`` names no field, so it is dropped.
 
         Raises:
             PydanticCustomError: ``output_has_field`` if ``data`` names a field.
         """
-        if isinstance(data, Source):
-            data = {"node": data.node, "output": data.output, "field": data.field}
         if not isinstance(data, Mapping) or "field" not in data:
             return data
         if data["field"] is not None:

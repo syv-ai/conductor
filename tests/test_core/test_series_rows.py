@@ -16,6 +16,7 @@ import pytest
 from conductor import (
     Graph,
     GraphInputRecord,
+    GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
     NodeDeclarationError,
@@ -113,7 +114,9 @@ def _graph(source: Any = contacts) -> Any:
                 ),
                 **readers,
             },
-            outputs={node_id: Source(node_id, "result") for node_id in reads},
+            outputs={
+                node_id: GraphOutputRecord(node=node_id, output="result") for node_id in reads
+            },
         ),
         registry_of(source, greet, one, every, names, mails),
     )
@@ -444,20 +447,12 @@ def test_one_row_of_five_without_the_field_an_edge_reads_fails_only_the_call_for
     run = graph.run({"text": "x"})
 
     cause = run.cause
-    assert (run.status, cause.type, cause.loc, cause.ctx["field"]) == (
+    assert (run.status, cause.type, cause.loc, cause.ctx) == (
         "failed",
-        "invalid_edge_value",
+        "invalid_edge_value_no_such_field",
         ("greet", 2),
-        "name",
+        {"input": "name", "field": "name"},
     )
-    assert cause.ctx["errors"] == [
-        {
-            "type": "no_such_field",
-            "loc": [],
-            "msg": "it has no field 'name'",
-            "ctx": {"field": "name"},
-        }
-    ]
     assert run.results["greet"]["result"][:3] == [
         "hi a",
         "hi b",

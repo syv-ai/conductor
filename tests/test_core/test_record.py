@@ -11,7 +11,8 @@ the record doesn't have, that is a problem of the graph, in ``graph.problems``. 
 import json
 import re
 from collections import UserList, deque
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, make_dataclass
 from types import MappingProxyType
 from typing import Annotated, Any
 
@@ -25,7 +26,9 @@ from conductor import (
     InvalidCallError,
     Name,
     NodeRecord,
+    NodeRegistry,
     Param,
+    Problem,
     Run,
     Series,
     Source,
@@ -241,8 +244,8 @@ def test_a_graph_input_and_output_save_their_labels_only_when_given_and_read_the
 
 
 def test_a_record_saved_without_labels_reads_as_before():
-    """A record saved before graph ports had labels reads as one with none. A ``Source`` of a whole output, or a
-    ``"field"`` of ``null``, is read as a graph output, as it always was."""
+    """A record saved before graph ports had labels reads as one with none, and a ``"field"`` of ``null`` names no
+    field."""
     written = {
         "inputs": {"text": {}},
         "nodes": {"u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}},
@@ -254,11 +257,21 @@ def test_a_record_saved_without_labels_reads_as_before():
     assert record == GraphRecord(
         inputs={"text": GraphInputRecord()},
         nodes=record.nodes,
-        outputs={"result": Source("u", "result")},  # type: ignore[dict-item]  # a Source is read as one
+        outputs={"result": GraphOutputRecord(node="u", output="result")},
     )
     assert record.model_dump(mode="json")["outputs"] == {
         "result": {"node": "u", "output": "result"}
     }
+
+
+def test_an_edges_source_is_no_graph_output():
+    """A graph output has labels, and can't name a field, so it is a class of its own, in Python as for a checker."""
+    with pytest.raises(ValidationError) as refused:
+        GraphRecord(outputs={"result": Source("u", "result")})  # type: ignore[dict-item]
+
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [
+        ("model_type", ("outputs", "result"))
+    ]
 
 
 @pytest.mark.parametrize("label", ["title", "description"])
@@ -750,6 +763,130 @@ def test_a_constant_for_an_input_the_node_does_not_have_is_unknown_input():
     ) == [("unknown_input", ("u", "colour"))]
 
 
+def test_each_unknown_input_is_as_small_however_many_inputs_the_node_has():
+    """A problem per wrong name that listed the node's inputs would grow with the names times the inputs."""
+
+    def written(inputs: int) -> int:
+        wide = {f"in{index}": str for index in range(inputs)}
+
+        @node("wide", title="Wide", description="For a test.", compute_added_inputs=lambda: wide)
+        def takes_many(**values: str) -> int:
+            return len(values)
+
+        record = {
+            "nodes": {
+                "w": {"node": "wide", "inputs": {f"no{n}": {"constant": ""} for n in range(9)}}
+            }
+        }
+        found = Graph.compile(record, registry_of(takes_many)).problems
+        unknown = [problem for problem in found if problem.type == "unknown_input"]
+        assert len(unknown) == 9
+        return sum(len(problem.model_dump_json()) for problem in unknown)
+
+    assert written(200) == written(2)
+
+
+def _edge_from(source: dict[str, str]) -> dict[str, Any]:
+    """Returns a record with an edge from ``source``, a place on the node ``wide``, and a graph output from it."""
+    return {
+        "nodes": {
+            "wide": {"node": "wide"},
+            "people": {"node": "people"},
+            "u": {"node": "upper", "inputs": {"text": {"sources": [source]}}},
+        },
+        "outputs": {"r": {"node": "wide", "output": "gone"}},
+    }
+
+
+def _refused_by(call: Callable[[], object]) -> list[Problem]:
+    with pytest.raises(InvalidCallError) as refused:
+        call()
+    return list(refused.value.problems)
+
+
+@pytest.mark.parametrize(
+    ("code", "problems"),
+    [
+        ("unknown_node", lambda _, registry: Graph.compile({"nodes": {"x": {"node": "gone"}}}, registry).problems),
+        (
+            "unknown_output",
+            lambda _, registry: Graph.compile(_edge_from({"node": "wide", "output": "gone"}), registry).problems,
+        ),
+        (
+            "graph_output_not_found",
+            lambda _, registry: Graph.compile(_edge_from({"node": "wide", "output": "out0"}), registry).problems,
+        ),
+        (
+            "unknown_output_field",
+            lambda _, registry: Graph.compile(
+                _edge_from({"node": "wide", "output": "out0", "field": "gone"}), registry
+            ).problems,
+        ),
+        (
+            "unknown_output_field_of_whole_table_or_list",
+            lambda _, registry: Graph.compile(
+                _edge_from({"node": "people", "output": "result", "field": "gone"}), registry
+            ).problems,
+        ),
+        (
+            "type_mismatch_whole_table_or_list",
+            lambda _, registry: Graph.compile(
+                _edge_from({"node": "people", "output": "result"}), registry
+            ).problems,
+        ),
+        ("unknown_graph_input", lambda graph, _: _refused_by(lambda: graph.run({"gone": 1}))),
+        ("node_not_in_graph", lambda graph, _: _refused_by(lambda: graph.run(up_to=["gone"]))),
+        (
+            "node_not_in_graph",
+            lambda graph, registry: _refused_by(lambda: registry.upgrade(graph.record, "gone")),
+        ),
+    ],
+)  # fmt: skip
+def test_no_problem_lists_the_names_a_host_already_has(
+    code: str, problems: Callable[[Graph[Any], NodeRegistry], list[Problem]]
+):
+    """Each says which name is wrong, and is as small however many right ones there are. A list of those would come
+    once per wrong name, and an outside caller may pick how many wrong names a call has."""
+
+    def written(names: int) -> str:
+        person = host_type("person", title="Person")(
+            make_dataclass("Person", [(f"field{n}", str) for n in range(names)], frozen=True)
+        )
+        outputs = make_dataclass(
+            "Outputs", [(f"out{n}", person) for n in range(names)], frozen=True
+        )
+
+        def wide() -> outputs:  # type: ignore[valid-type]
+            raise NotImplementedError
+
+        def people() -> list[person]:  # type: ignore[valid-type]
+            return []
+
+        registry = registry_of(
+            upper,
+            node("wide", title="Wide", description="For a test.")(wide),
+            node("people", title="People", description="For a test.")(people),
+            *(
+                node(f"other{n}", title="Other", description="For a test.")(people)
+                for n in range(names)
+            ),
+        )
+        graph = Graph.compile(
+            {
+                "inputs": {f"in{n}": {"default": ""} for n in range(names)},
+                "nodes": {
+                    f"u{n}": {"node": "upper", "inputs": {"text": {"graph_input": f"in{n}"}}}
+                    for n in range(names)
+                },
+            },
+            registry,
+        )
+        (found,) = [found for found in problems(graph, registry) if found.type == code]
+        return found.model_dump_json()
+
+    assert written(50) == written(2)
+
+
 def test_a_required_input_with_no_entry_gets_no_value_on_any_node():
     first = GraphRecord.model_validate({"nodes": {"u": {"node": "upper"}}})
     later = GraphRecord.model_validate(
@@ -1035,7 +1172,7 @@ def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_the_graph
         (
             "graph_output_not_found",
             (),
-            {"output": "missing", "source": "outputs.nope", "outputs": ["outputs.result"]},
+            {"output": "missing", "source": "outputs.nope"},
         ),
     ]
     assert graph.describe().nodes["outputs"].problems == []
@@ -1261,8 +1398,8 @@ def test_make_graph_refuses_a_node_whose_hook_gives_its_outputs_when_no_edge_or_
 def test_make_graph_refuses_a_place_on_a_node_it_was_not_given():
     with pytest.raises(InvalidCallError) as refused:
         make_graph(_hello, constants={"nobody.name": "x"})
-    assert [(p.type, p.ctx["nodes"]) for p in refused.value.problems] == [
-        ("node_not_in_graph", ["hello"])
+    assert [(p.type, p.ctx) for p in refused.value.problems] == [
+        ("node_not_in_graph", {"node_id": "nobody"})
     ]
     assert _made(
         edges=[("nobody.result", "shout.text")],
@@ -1559,7 +1696,7 @@ def test_make_graph_refuses_one_input_named_by_two_graph_inputs_and_lists_it_wit
             constants={"nowhere.text": "x"},
         )
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
-        ("node_not_in_graph", ("nowhere",), {"node_id": "nowhere", "nodes": ["shout"]}),
+        ("node_not_in_graph", ("nowhere",), {"node_id": "nowhere"}),
         (
             "input_given_two_ways",
             ("shout", "text"),
@@ -1693,7 +1830,6 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
         },
         REGISTRY,
     )
-    offered = ["yes", "no", "text"]
 
     def refused(given: dict[Any, Any]) -> list[tuple[str, tuple[str | int, ...], dict[str, Any]]]:
         with pytest.raises(InvalidCallError) as raised:
@@ -1701,8 +1837,8 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
         return [(p.type, p.loc, p.ctx) for p in raised.value.problems]
 
     assert refused({"nope": 1, "text": "a", "zz": 2}) == [
-        ("unknown_graph_input", ("inputs", "nope"), {"name": "nope", "inputs": offered}),
-        ("unknown_graph_input", ("inputs", "zz"), {"name": "zz", "inputs": offered}),
+        ("unknown_graph_input", ("inputs", "nope"), {"name": "nope"}),
+        ("unknown_graph_input", ("inputs", "zz"), {"name": "zz"}),
         ("missing_input", ("inputs", "yes"), {"name": "yes"}),
         ("missing_input", ("inputs", "no"), {"name": "no"}),
     ]
@@ -1712,7 +1848,7 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
         "errors": [{"type": "string_type", "loc": [], "msg": "Input should be a valid string"}],
     }
     assert refused({"no": 1, "text": ["a", "b"], 1: "x"}) == [
-        ("unknown_graph_input", ("inputs", 1), {"name": "1", "inputs": offered}),
+        ("unknown_graph_input", ("inputs", 1), {"name": "1"}),
         ("missing_input", ("inputs", "yes"), {"name": "yes"}),
         ("invalid_input", ("inputs", "no"), not_a_text),
         (

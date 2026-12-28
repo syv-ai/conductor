@@ -26,7 +26,7 @@ from threading import Event as ThreadEvent
 from types import MappingProxyType
 from typing import Any, assert_never, overload
 
-from conductor._internal.ask import AnswerValidator, ReasonValidator, decline_reason_validator
+from conductor._internal.ask import AnswerValidator, ReasonValidator
 from conductor._internal.base import (
     ConductorModel,
     ItemIndexes,
@@ -470,9 +470,10 @@ class Run[C]:
             InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such id in
                 ``ctx.errors``. Else every fault at once, and the run is left as it was. ``answer_given_twice`` for a call
                 answered twice in one ``with_answers``. ``invalid_answer`` for an answer its question refuses, or
-                ``invalid_answer_to_question`` for each question refused of a node that asks several. ``not_waiting``
-                for an id that names no waiting call. ``answer_stale`` for an id whose call now asks another
-                question, with ``ctx.moved_to`` when that question now waits on another call.
+                ``invalid_answer_to_question`` for each question refused of a node that asks several, with
+                ``missing_answer`` for one left out and ``unknown_question`` for a name that is none of them.
+                ``not_waiting`` for an id that names no waiting call. ``answer_stale`` for an id whose call now asks
+                another question, with ``ctx.moved_to`` when that question now waits on another call.
         """
         match waiting, value:
             case Mapping(), ():
@@ -551,7 +552,7 @@ class Run[C]:
         Raises:
             InvalidCallError: ``invalid_argument`` for an id that isn't text. ``not_waiting`` for an id that names
                 no waiting call, and ``answer_stale`` for an id whose call now asks another question, as
-                ``with_answers`` refuses them. ``invalid_decline_reason``
+                ``with_answers`` refuses them. ``invalid_argument`` at ``("reason",)``, with ``ctx.waiting_id``,
                 for a reason that isn't text JSON can write, or ``None``. It is checked as its JSON text
                 would be, so ``bytes`` are taken as their base64 text and a ``str`` enum member as its text, and ``1.5`` and a ``str``
                 with a lone surrogate are refused. The run is left as it was.
@@ -560,10 +561,10 @@ class Run[C]:
         parts = WaitingIdValidator(function="run.with_decline", argument="waiting", keyed=False)(
             waiting_id
         )
-        node, item_indexes, loc, declined = self._waiting_call(
+        node, item_indexes, _, declined = self._waiting_call(
             waiting_id, parts[waiting_id], cache(lambda: self.status)
         )
-        reason = decline_reason_validator(loc=loc, waiting_id=waiting_id)(reason)
+        reason = ReasonValidator(function="run.with_decline", waiting_id=waiting_id)(reason)
         # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
         # ended, for run.asked.
         return dataclasses.replace(
@@ -602,50 +603,14 @@ class Run[C]:
         )
 
     @staticmethod
-    def declines_as_json(declines: Mapping[str, object]) -> dict[str, str | None]:
-        """Turns the declines a host queues for a run into the reasons the run will be given.
+    def reason_as_json(reason: object) -> str | None:
+        """Checks a reason a host keeps to give a run later, a decline's or a cancel's, and returns it as text.
 
         A server can't give a running run a decline, so it queues it as JSON until the run stops, as it queues an
-        answer (``graph.answers_as_json``). Each reason becomes the text ``run.with_decline`` keeps, and one it
-        refuses is refused now, with the very problem ``run.with_decline`` gives it.
-
-        It is provisional: the name and shape may change before 2.0.
-
-        Args:
-            declines: Reasons by waiting id, as ``run.with_decline`` takes them.
-
-        Returns:
-            The reasons by waiting id, as the run is to be given them.
-
-        Raises:
-            InvalidCallError: ``invalid_argument`` first, if a waiting id isn't text, with every such key in
-                ``ctx.errors``. Else every refusal at once, each at the call its waiting id names:
-                ``invalid_decline_reason`` for a reason that isn't a ``str`` JSON can write, or ``None``.
-        """
-        parts = WaitingIdValidator(
-            function="Run.declines_as_json", argument="declines", keyed=True
-        )(declines)
-        problems: list[Problem] = []
-        reasons: dict[str, str | None] = {}
-        for waiting_id, reason in declines.items():
-            try:
-                reasons[waiting_id] = decline_reason_validator(
-                    loc=parts[waiting_id][0], waiting_id=waiting_id
-                )(reason)
-            except InvalidCallError as refused:
-                problems.extend(refused.problems)
-        if problems:
-            raise InvalidCallError(problems)
-        return reasons
-
-    @staticmethod
-    def reason_as_json(reason: object) -> str | None:
-        """Checks a reason a host keeps to give a run later, such as a cancel's, and returns it as text.
-
-        It checks by the rule ``run.with_decline`` checks its ``reason`` by: text JSON can write, or ``None`` for
-        none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe base64 text and a ``str`` enum
-        member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone surrogate are refused. Only the
-        refusal differs from a decline's: it names this function's own argument, not a waiting call.
+        answer (``graph.answers_as_json``). The reason is checked by the rule ``run.with_decline`` checks it by: text
+        JSON can write, or ``None`` for none, read as its JSON text would be. So ``bytes`` are taken as their URL-safe
+        base64 text and a ``str`` enum member as its text. ``3``, ``1.5``, ``True``, a list and a ``str`` with a lone
+        surrogate are refused. The refusal is a decline's but for ``ctx.function``, and with no ``ctx.waiting_id``.
 
         It is provisional.
 
@@ -660,11 +625,7 @@ class Run[C]:
                 and ``ctx.errors`` saying why without the reason: ``string_type`` for a value that isn't text,
                 ``no_json_form`` for text JSON can't write.
         """
-        return ReasonValidator(
-            refused=lambda errors: call_problems.invalid_argument(
-                "reason", function="Run.reason_as_json", reason=errors[0]["msg"], errors=errors
-            )
-        )(reason)
+        return ReasonValidator(function="Run.reason_as_json")(reason)
 
     def _waiting_call(
         self,

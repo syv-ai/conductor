@@ -25,10 +25,12 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from decimal import Decimal
+from itertools import count
 from logging import Handler, LogRecord
 from threading import Barrier, Condition, Semaphore, Thread, Timer
 from threading import Event as ThreadEvent
 from typing import Annotated, Any, TypedDict, get_args
+from weakref import finalize
 
 import polars as pl
 import pytest
@@ -1721,57 +1723,6 @@ def test_a_cancel_set_before_the_runs_own_timeout_passes_ends_the_run_cancelled(
     assert (ended.status, ended.resume().status) == ("cancelled", "cancelled")
 
 
-@pytest.mark.slow
-def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread():
-    """Another run holds ``gate`` (``concurrency=1``, so counted in the whole process) for 0.3 s, so this run's eight
-    ``gate`` calls wait, and then run one after another on the scheduler's own thread, 0.06 s each. A ``work`` slot
-    (``concurrency=2``, on threads) that frees meanwhile is filled after the ``gate`` call that is running, not after
-    all of them (0.48 s)."""
-    log, lock = [], threading.Lock()
-
-    @node("gate", title="Gate", description="For a test.", policy=Policy(concurrency=1))
-    def gate(x: int) -> int:
-        time.sleep(0.3 if x < 0 else 0.06)
-        return x
-
-    @node("items", title="Items", description="For a test.")
-    def items(n: int) -> Series[int]:
-        return list(range(n))
-
-    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
-    def work(x: int) -> int:
-        with lock:
-            log.append(("start", time.monotonic()))
-        time.sleep(0.1)
-        with lock:
-            log.append(("end", time.monotonic()))
-        return x
-
-    registry = registry_of(gate, items, work)
-    blocker = Graph.compile(make_graph(gate), registry)
-    graph = Graph.compile(
-        make_graph(
-            ("items", items),
-            ("g", gate),
-            ("w", work),
-            edges=[("items.result", "g.x"), ("items.result", "w.x")],
-            outputs={"g": "g.result", "w": "w.result"},
-        ),
-        registry,
-    )
-    blocking = Thread(target=lambda: blocker.run({"x": -1}))
-    blocking.start()
-    time.sleep(0.02)
-    run = graph.run({"n": 8})
-    blocking.join()
-
-    assert run.status == "complete"
-    starts = sorted(at for kind, at in log if kind == "start")
-    ends = sorted(at for kind, at in log if kind == "end")
-    # each start after the first two follows the end that freed its slot
-    assert max(start - end for start, end in zip(starts[2:], ends)) < 0.1
-
-
 def _during_a_burst(
     gate: Callable[[], bool],
     *others: NodeDefinition,
@@ -1818,6 +1769,35 @@ def _during_a_burst(
     holding.join()
     assert run.status == ("complete" if up_to is None else "ready"), run.cause
     return run
+
+
+def test_a_threaded_slot_is_filled_between_waiting_calls_on_the_scheduler_thread():
+    """Each ``gate`` call lets one call of ``work`` end, and ends once that call is back. The slot it frees is filled
+    before the next ``gate`` call, which waits for the start of the call that fills it."""
+    started, may_end, back = [ThreadEvent() for _ in range(8)], Semaphore(0), Semaphore(0)
+    calls, in_context = count(1), ContextVar[object]("in_context")
+
+    class Held:
+        """An object only the context of a ``work`` call holds, so it is gone once the call's thread is done with it."""
+
+    def gate() -> bool:
+        # the first ``gate`` call finds two calls of ``work`` started, and each later one finds one more
+        assert started[min(next(calls), 7)].wait(BOUND)
+        may_end.release()
+        return back.acquire(timeout=BOUND)
+
+    @node("work", title="Work", description="For a test.", policy=Policy(concurrency=2))
+    def work(x: int) -> int:
+        started[x].set()
+        may_end.acquire(timeout=BOUND)
+        held = Held()
+        finalize(held, back.release)  # the result is on the run's queue by then
+        in_context.set(held)
+        return x
+
+    run = _during_a_burst(gate, work, edges=[("numbers.result", "work.x")])
+
+    assert run.outputs["gate"] == [True] * 8
 
 
 def test_a_slot_on_a_thread_is_filled_before_the_last_waiting_call_on_the_scheduler_thread():
@@ -3377,9 +3357,9 @@ def test_a_cancel_or_hand_back_that_is_not_an_event_is_refused_at_the_call(event
     for limit, call in calls:
         with pytest.raises(InvalidCallError) as refused:
             call()
-        assert [(p.type, p.loc, p.ctx["limit"]) for p in refused.value.problems] == [
-            ("invalid_limit", (limit,), limit)
-        ]
+        assert [
+            (p.type, p.loc, p.ctx["limit"], p.ctx["expected"]) for p in refused.value.problems
+        ] == [("invalid_limit", (limit,), limit, "asyncio.Event | threading.Event")]
         assert "value" not in refused.value.problems[0].ctx
 
 
@@ -3392,7 +3372,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "timeout",
-                "must_be": "a finite number of seconds above 0",
+                "expected": "0 < float < inf",
                 "errors": [
                     {
                         "type": "greater_than",
@@ -3407,7 +3387,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
             "invalid_limit",
             {
                 "limit": "checkpoint_every",
-                "must_be": "a finite number of seconds, 0 or more",
+                "expected": "0 <= float < inf",
                 "errors": [
                     {
                         "type": "bool_is_not_a_number",

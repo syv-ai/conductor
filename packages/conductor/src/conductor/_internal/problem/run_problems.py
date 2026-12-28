@@ -23,24 +23,23 @@ RUN_PROBLEMS = ProblemCatalogue(
 )
 
 
-#: How to fix a node that asks a person without saying so. ``@node`` refuses a function that raises ``Ask`` with the
-#: same fix (``ask_not_declared_in_source``).
-ADD_ASKS = "Add asks=True to its @node."
-
-
 @RUN_PROBLEMS.problem
 def ask_not_declared(*loc: str | int) -> str:
     """A node raised ``Ask``, and its ``@node`` doesn't say ``asks=True``.
 
     A node that may wait for a person says so where it is declared. That way a host knows, before a run, which graphs
-    can pause for a person. ``@node`` already refuses a function whose own body has a ``raise Ask(...)``
-    (``ask_not_declared_in_source``). The run refuses every other ``Ask``, such as one raised by a function the node
-    calls or defines inside it.
+    can pause for a person.
+
+    It is found in two places. ``@node`` raises it, as a ``NodeDeclarationError``, for a function whose own body has a
+    ``raise Ask(...)``, where its source can be read: a file or a notebook cell, not ``python -c``. A ``raise`` counts
+    even if it never runs, so a function that catches its own ``Ask`` still says ``asks=True``. The run fails with it
+    for every other ``Ask``, such as one raised by a function the node calls or defines inside it. The reference has
+    every case (``python -m conductor.about asking-a-person``).
 
     To fix it, add ``asks=True`` to the ``@node``.
 
     Args:
-        loc: The call that raised it.
+        loc: The call that raised it, or the node when ``@node`` raises it.
 
     Example:
         def ask_if_sure() -> bool:
@@ -54,7 +53,7 @@ def ask_not_declared(*loc: str | int) -> str:
 
         why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))
     """
-    return f"The node asked a person, but its @node doesn't say it may. {ADD_ASKS}"
+    return "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
 
 
 @RUN_PROBLEMS.problem
@@ -194,24 +193,20 @@ def invalid_edge_value(
     *loc: str | int,
     input: str,
     reason: str,
-    field: str | None = None,
     errors: list[dict[str, Any]],
     column: str | None = None,
 ) -> str:
-    """The value an edge gives an input is refused just before the call: by the input's type, or because the field
-    the edge reads is missing or ``SKIPPED``.
+    """The value an edge gives an input is refused by the input's type, just before the call.
 
     Compiling checks that the types on each edge fit. Some things it can't check until there is a value, so they are
     checked on each call:
 
     - a limit or choices on the input,
     - a host type's own check,
-    - a table whose columns are only known once it is made,
-    - a field of a value whose type declares no fields, like a ``dict``. A value without the field the edge names
-      has ``ctx.field``, and its one error in ``ctx.errors`` is ``no_such_field``.
-    - a field that is ``SKIPPED``, such as the field of a model typed ``Any``. Only an output's whole value is a
-      skipped branch, so the edge doesn't skip the node it feeds. It has ``ctx.field``, and its one error in
-      ``ctx.errors`` is ``skipped_inside``.
+    - a table whose columns are only known once it is made.
+
+    An edge that reads a field the value doesn't have is ``invalid_edge_value_no_such_field``, and one that reads a
+    ``SKIPPED`` field is ``invalid_edge_value_field_skipped``.
 
     In the example, ``letters`` returns 12, and ``small`` takes at most 3.
 
@@ -221,7 +216,6 @@ def invalid_edge_value(
         loc: The call that was about to be made.
         input: The input.
         reason: Why the value is refused, without quoting it.
-        field: The field the edge names, if the value has no field by that name, or the field is ``SKIPPED``.
         errors: What was refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the value.
         column: For a table, the column of the first value refused.
 
@@ -241,6 +235,69 @@ def invalid_edge_value(
     return (
         f"The value an edge gave '{input}' isn't one it takes: {reason.rstrip('.')}. "
         "Fix the node upstream, or put a node in between that converts the value."
+    )
+
+
+@RUN_PROBLEMS.problem
+def invalid_edge_value_no_such_field(*loc: str | int, input: str, field: str) -> str:
+    """An edge reads one field of a value, and the value has no field by that name.
+
+    A field a type declares is checked when the graph is compiled (``unknown_output_field``). The fields of a value
+    whose type declares none, like a ``dict`` or ``Any``, are only known once there is a value.
+
+    To fix it, make the edge read a field the value has. Or make the node upstream return the field every time. In the
+    example, ``read-card`` returns no ``email``.
+
+    Args:
+        loc: The call that was about to be made.
+        input: The input the edge leads into.
+        field: The field the edge reads.
+
+    Example:
+        @registry.node("read-card", title="Read card", description="Reads a name from a card.")
+        def read_card(text: str) -> dict:
+            return {"name": text}
+
+
+        why_it_stopped(Graph.compile(
+            make_graph(read_card, upper, edges=[("read-card.result.email", "upper.text")]), registry
+        ).run({"text": "Ida"}))
+    """
+    return (
+        f"The edge into '{input}' reads a field of a value, and the value has no field '{field}'. Read a field it "
+        f"has, or make the node upstream return '{field}'."
+    )
+
+
+@RUN_PROBLEMS.problem
+def invalid_edge_value_field_skipped(*loc: str | int, input: str, field: str) -> str:
+    """An edge reads one field of a value, and that field is ``SKIPPED``.
+
+    Only an output's whole value, or an item of a ``Series``, is a branch not taken. So the edge doesn't skip the node
+    it feeds, as an edge from a skipped branch does.
+
+    To fix it, make the node upstream return ``None`` for a field with no value. Or, for a branch, return it as an
+    output of its own, such as a field of the dataclass the node returns.
+
+    Args:
+        loc: The call that was about to be made.
+        input: The input the edge leads into.
+        field: The field the edge reads.
+
+    Example:
+        @registry.node("read-note", title="Read note", description="Reads a note from a card.")
+        def read_note(text: str) -> dict:
+            return {"note": text or SKIPPED}
+
+
+        why_it_stopped(Graph.compile(
+            make_graph(read_note, upper, edges=[("read-note.result.note", "upper.text")]), registry
+        ).run({"text": ""}))
+    """
+    return (
+        f"The edge into '{input}' reads the field '{field}' of a value, and that field is SKIPPED, which only a whole "
+        "output or an item of a Series can be. Make the node upstream return None there, or return the field as an "
+        "output of its own."
     )
 
 

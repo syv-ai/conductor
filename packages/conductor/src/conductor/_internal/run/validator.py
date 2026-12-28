@@ -2,8 +2,8 @@
 forget or go up to.
 
 ``EdgeValidator`` checks a value an edge brings to an input when the graph's types can't vouch for it.
-``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline``,
-``graph.answers_as_json`` and ``Run.declines_as_json``.
+``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline`` and
+``graph.answers_as_json``.
 ``NodeIdsValidator`` checks the node ids a host gives as ``forget=`` or ``up_to=``.
 ``YesOrNoValidator`` checks ``only_costs_nothing=``.
 
@@ -184,8 +184,8 @@ _KEYED_BY_IDS = TypeAdapter(dict[str, dict[StrictStr, Any]])
 
 
 class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndexes, str | None]]]):
-    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``,
-    ``graph.answers_as_json`` and ``Run.declines_as_json``.
+    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``
+    and ``graph.answers_as_json``.
 
     It is called with the argument that holds them: one id given alone, or a mapping keyed by ids. Each id must be
     text. Then it is split as ``write_waiting_id`` wrote it: ``"review@0/approve@1~3fa2c0d1"`` gives the loc
@@ -262,9 +262,7 @@ class NodeIdsValidator(Validator[Any, frozenset[str]]):
         if unknown:
             raise InvalidCallError(
                 [
-                    call_problems.node_not_in_graph(
-                        self._argument, node_id, node_id=node_id, nodes=list(self._nodes)
-                    )
+                    call_problems.node_not_in_graph(self._argument, node_id, node_id=node_id)
                     for node_id in unknown
                 ]
             )

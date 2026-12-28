@@ -104,7 +104,7 @@ def refused_record(
     return kind(
         "record",
         *where,
-        where=".".join(map(str, where)) or "the record",
+        where=".".join(map(str, where)) or "record",
         reason=error["msg"],
         errors=[error],
     )

@@ -41,11 +41,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   | `worker.decline(...)` in a transaction | `write = worker.writes.decline(row, waiting_id)`, applied in the same way |
   | `run_router(worker, ..., start=False)`, or `start=False` on a call | `Worker(..., hold_runs=True)` |
   | `worker.resume(run_id, start=True)` on a gated host, to start a run that failed | `worker.resume(run_id)`, then `worker.admit(run_id)` |
-  | `worker.resume(run_id)` or `POST /resume` of a run that waits or is complete: `run_not_resumable`, a 409 | the run as it is, a 202; with `max_items` still a 409 |
+  | `worker.resume(run_id)` or `POST /resume` of a run that waits or is complete: `run_not_resumable`, a 409 | the run as it is, a 202; with `max_items` a 409 still, `new_item_limit_not_taken` |
   | `POST /runs/{run_id}/answers` with `{"approve~3fa2c0d1": true}` | `{"answers": {"approve~3fa2c0d1": true}}` |
   | `POST /runs/{run_id}/again` with `{"text": "b"}` | `{"inputs": {"text": "b"}}` |
 
-- **`resume` gives a run that waits or is complete as it is (breaking).** Only a `cancelled` or a `declined` run still refuses it as `run_not_resumable`, and so does any that waits or is complete when a `max_items` is given. So a host's own transaction is one pattern: write, commit, `worker.resume(run_id)`, whether or not another worker's sweep took the run in between. After a queued cancel or decline, `run_not_resumable` means that it was heard.
+- **`resume` gives a run that waits or is complete as it is (breaking).** Only a `cancelled` or a `declined` run still refuses it as `run_not_resumable`. A run that waits or is complete refuses a `max_items`, as a running one does (`new_item_limit_not_taken`). So a host's own transaction is one pattern: write, commit, `worker.resume(run_id)`, whether or not another worker's sweep took the run in between. After a queued cancel or decline, `run_not_resumable` means that it was heard.
 - **A store that fails as a run is taken hides no run (fix).** `POST /runs` was a 500 when the store failed between storing the run and taking it, though a sweep started the run, so a client that tried again got a second one. Now a call whose write landed logs the failure and gives the run as written.
 - **A run another worker finished first is no error (fix).** When another worker's sweep took a new run between its write and this worker's `resume`, and had finished with it, `POST /runs` and `/again` answered 409 `run_not_resumable` for a run that went well. Now `create`, `again` and the routes give the run as it is. A new run that the request's own `run_filter` turns away is answered with a 202 too, where it was a 404 for a run that was started all the same.
 - **The start gate holds for the host's own calls (fix).** With `run_router(..., start=False)`, the host's own `worker.answer(...)` started the run. The gate is the worker's now, so no call passes it.
@@ -59,6 +59,61 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **A Python value nested too deep for JSON is refused with a problem, with the reason (fix).** A value more than about 1,000 lists or objects deep, given as a graph input, an answer, a constant or a graph input's default, raised a bare `RecursionError`. One about 200 to 250 deep was refused, but as `finite_number`. And a list too deep for a `JsonValue` input was `invalid_input_list_for_one_value`, as if the type took no list. Now each is refused as any value with no JSON form is, with `no_json_form` in `ctx.errors`. What was taken is still taken: pydantic reads JSON text about 200 deep.
 - **`run.outputs_to_json()` and `run.results_to_json()` refuse a value nested too deep for JSON as `run_unwritable` (fix)**, naming the output, as the reference says. They raised a bare `ValueError`, also for a value that holds itself.
 - **The reference says more about saving a stream, large problems and graph inputs.** It has the loop that saves a stream, before it starts and at each `run_checkpoint`, and never at a `node_complete`, which may come first. It says that `ctx.errors` has no limit and how a host cuts it, that `graph.inputs` and `graph.outputs` come in one order, the order the nodes run in, and that a `GraphInputRecord` with no default has `pydantic.MISSING`. `docs/serving-runs.md` says when a host runs each run in a process of its own instead of on the provider's worker.
+- **A problem's code says which fix is a person's, and `ctx` has no English phrase that stands for one (breaking).** Some codes covered mistakes that are fixed in different ways, two pairs named one mistake twice, and a few sentences were in `ctx`, where a host can't translate them. What is refused is unchanged. This table has every code and `ctx` key that changed. A host that words problems itself, or tests for a code, follows it; one that shows `msg` changes nothing:
+
+  | 3.0 code, and when | 4.0 code | What changed in `ctx` |
+  |---|---|---|
+  | `unknown_input` | `unknown_input`, reworded | no `inputs`: `graph.describe()`, or the registry, has the node's inputs |
+  | `unknown_output`, of an output the node doesn't have | `unknown_output`, reworded | no `outputs`, and it never has `field` |
+  | `unknown_output`, with `ctx.field` | `unknown_output_field` | `field` is always there. No `outputs`, which had each field as `node.output.field` |
+  | `unknown_output_field_of_whole_table_or_list` | the same | no `outputs`, no `fields` |
+  | `type_mismatch_whole_table_or_list` | the same | no `fields` |
+  | `type_mismatch_missing_column` | `type_mismatch_missing_column`, reworded | no `has` |
+  | `graph_output_not_found` | `graph_output_not_found`, reworded | no `outputs` |
+  | `unknown_node` | `unknown_node`, reworded | no `choices` |
+  | `node_not_in_graph` | `node_not_in_graph`, reworded | no `nodes` |
+  | `unknown_graph_input` | `unknown_graph_input`, reworded | no `inputs` |
+  | `invalid_answer_to_question`, with `missing` in `ctx.errors` for the question itself: it was left out | `missing_answer` | `waiting_id` and `question` only: no `reason`, no `errors` |
+  | `invalid_answer_to_question`, with `extra_forbidden` in `ctx.errors` for the name itself, or `invalid_key` for a name that isn't text: it is no question | `unknown_question` | `waiting_id` and `question` only: no `reason`, no `errors` |
+  | `invalid_answer_to_question`, of a question given a wrong answer | `invalid_answer_to_question` | the same |
+  | `invalid_edge_value`, with `no_such_field` in `ctx.errors` | `invalid_edge_value_no_such_field` | `input` and `field` only: no `reason`, no `errors` |
+  | `invalid_edge_value`, with `skipped_inside` in `ctx.errors` | `invalid_edge_value_field_skipped` | `input` and `field` only: no `reason`, no `errors` |
+  | `invalid_edge_value`, of a value the input's type refuses | `invalid_edge_value` | it never has `field` |
+  | `run_unwritable`, of an output, or of a graph input that a node changed in place or whose type fails to write it | `run_unwritable`, reworded | no `reason`, which was the same text for every one |
+  | `run_unwritable`, with `ctx.where` `the run`: a `NodeError` or an `Ask` has a text JSON can't write | `run_unwritable_message`, at `("saved_run",)` | empty |
+  | `invalid_limit` | `invalid_limit`, reworded | `expected` in place of `must_be`, written as code: `int >= 1` for `max_items`, `0 < float < inf` for `timeout`, `0 <= float < inf` for `checkpoint_every`, and `asyncio.Event \| threading.Event` for `cancel` and `hand_back` |
+  | `invalid_record`, `invalid_record_from_make_graph` and `invalid_record_from_upgrade`, of the record as a whole | the same | `where` is `record`, where it was `the record` |
+  | `saved_run_unreadable`, of the saved run as a whole | the same | `where` is `saved_run`, where it was `the run` |
+  | `choices_invalid`, with `not_a_choice` first in `ctx.errors`, where a check on the hint changes that choice | `choices_invalid_changed_by_a_check` | no `instead` |
+  | `choices_invalid`, of any other choices, also with `not_a_choice` first where no check changes that choice | `choices_invalid`, reworded | no `instead` |
+  | `named_value_invalid`, of a member of an enum that couldn't be a type itself | `named_value_invalid_enum`, or `named_value_invalid_alike` when two of its members have one JSON | the enum's: `enum` and `member`, or `values` |
+  | `named_value_invalid`, of any other value | `named_value_invalid`, reworded | `type`, the name of the type to take, in place of `instead` |
+  | `ask_not_declared_in_source`, from `@node` | `ask_not_declared`, reworded, the code a run stops on: a `NodeDeclarationError` still, and in `PROBLEMS`, not in `DECLARATION_PROBLEMS` | the same: empty |
+  | `ask_not_declared`, as a run's cause | `ask_not_declared`, reworded | the same: empty |
+  | `invalid_decline_reason`, from `run.with_decline`, at the call that waits | `invalid_argument`, at `("reason",)` | `argument` is `reason`, `function` is `run.with_decline`, `decline` from a worker or `worker.writes`, and `reason` is the first error's message. `waiting_id` and `errors` are the same |
+  | `invalid_argument`, of any other argument | `invalid_argument`, reworded, since text JSON can't write is of the right type | the same: no `waiting_id` |
+  | `run_not_resumable`, of a run that is `cancelled` or `declined` (`conductor-providers`) | `run_not_resumable`, reworded, a 409 | the same |
+  | `run_not_resumable`, of a run that is `waiting` or `complete`, given a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
+  | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
+  | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
+  | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
+
+  A problem in a run 3.0 saved, or in a worker's row or stored events, keeps its 3.0 code, message and `ctx`. So a host words a saved problem by the rule in the reference, "When to show `msg` as it is".
+- **A problem no longer lists every name a host already has (breaking).** `unknown_input`, `unknown_output`, `unknown_output_field`, `graph_output_not_found`, `unknown_node`, `node_not_in_graph`, `unknown_graph_input` and the three about a whole table, a list or a missing column did, once per wrong name. So 10,000 wrong names in a call of a graph with 10,000 inputs took about 8 seconds to refuse and were 1.7 GB of JSON, and a caller from outside chooses how many there are. They take about 0.1 seconds and are 1.9 MB. An editor that offers the right names takes them from `registry.describe()` and `graph.describe()`: a graph's inputs, its nodes, a node's inputs and outputs, and the fields or columns in an output's `json_schema`.
+- **`Run.declines_as_json` is gone (breaking).** `Run.reason_as_json` checks one reason and returns it as text, which is all the other did for each. A reason is refused at `("reason",)`. A worker, and `worker.writes`, check a decline's waiting id first, whatever the run does: one that isn't text is `invalid_argument` at `("waiting_id",)`, with `ctx.function` `decline`. Then comes the reason, before a run that doesn't queue replies says the id is `not_waiting` or `answer_stale`, which came first.
+
+  | Before | After |
+  |---|---|
+  | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: Run.reason_as_json(reason)}` |
+- **`Question.node` and `Question.version` are always there (breaking).** They are a `str` and an `int`, where each could be `None`, so a typed host drops its check. `None` stood for JSON that conductor 2.0 wrote. A `Waiting`, an `Asked` or an event stored then, and a row of a run that conductor-providers 2.0 left waiting, can't be read any more. A saved run holds neither, so it reads as before. What 2.1 and later wrote reads as before.
+- **A graph output given as a `Source` is refused (breaking).** `GraphRecord(outputs={"result": Source("b", "result")})` is pydantic's `model_type`, as a type checker already said. JSON reads as before, `"field": null` included.
+
+  | Before | After |
+  |---|---|
+  | `outputs={"result": Source("b", "result")}` | `outputs={"result": GraphOutputRecord(node="b", output="result")}` |
+- **`series-stack` says how its tables differ (breaking).** In `conductor-nodes`, tables with different columns, or the same ones in another order, failed the call with `execution_failed`, whose reason was only in the log. Now it is `columns_differ`: `ctx.table` is the first table that differs from the first one, counted from 1, `missing_count` and `extra_count` say how many columns it lacks and adds, and `missing` and `extra` name the first 5 of each, cut after 40 characters. `conductor_nodes.PROBLEMS` has the kind, so a host that translates its codes needs a sentence for it.
+- **`series-stack` stacks tables without a value in a column, whatever types they have (fix).** Tables whose column held only `None`, or had no rows, in types polars can't join, such as an `int` and a list, failed the call with `execution_failed`. Now the column gets the type of the first table that has one, where polars picked a type wide enough for all: an `int` column over a `float` one with no value in either is `int`, where it was `float`. Tables with blanks also stack in less than half the time: 10,000 tables, half of them with one, took 0.23 s and take 0.1 s.
+- **An answer with many faults is refused fast (fix).** The time to refuse an answer to a node of several questions grew with the square of its faults: 500 names that are no question took 3.6 seconds, and `POST /answers` takes such a body. They take 0.02 seconds, and 10,000 take 0.8.
 
 ## [3.0.1]
 

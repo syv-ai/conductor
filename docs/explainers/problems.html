@@ -742,9 +742,9 @@ except InvalidCallError as error:
     for p in error.problems:
         print(repr(p))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True True
 2 problem(s):
-  inputs.m — unknown_graph_input: The graph has no input 'm'. Its inputs are n.
+  inputs.m — unknown_graph_input: The graph has no input 'm'. Use a name graph.inputs has, or remove 'm' from the call.
   inputs.n — invalid_input: The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.
-Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Its inputs are n.", ctx={'name': 'm', 'inputs': ['n']})
+Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use a name graph.inputs has, or remove 'm' from the call.", ctx={'name': 'm'})
 Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'name': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", code="unreadable", ctx={"pages": 0})
@@ -1038,7 +1038,7 @@ def confirm_quietly(text: str) -&gt; bool:
     return ask_if_sure()
 
 
-print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node asked a person, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
+print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
   </div>
   </div>
 
@@ -1421,7 +1421,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { id: "ext", label: "ExternalError", retried: "Yes. It is retried as many times as [Policy](nodes-and-types.html#policy)(retries=) allows. Here it fails twice, and the third try works.", code: "It is external_failed, unless the node gives a code of its own.", told: "They see the node's own message and ctx on each [node_retry](running-and-streaming.html#stream) event." },
     { id: "retryon", label: "ConnectionError in retry_on", retried: "Yes. It is retried as many times as Policy(retries=) allows. This node sets none, so it fails at once.", code: "It is external_failed. The class name is in ctx.error.", told: "They see a general message. The exception's text and traceback go to the [conductor logger](running-and-streaming.html#log)." },
     { id: "other", label: "ZeroDivisionError", retried: "No. An exception of a class the node doesn't name in retry_on fails the call at once.", code: "It is execution_failed. The class name is in ctx.error.", told: "They see only the class name. The text might quote a value, so it goes to the [conductor logger](running-and-streaming.html#log) with the traceback." },
-    { id: "ask", label: "Ask, without asks=True", retried: "No. An Ask is never retried, even when retry_on names it. With asks=True, an Ask is no failure. The call waits for a person, as [Asking a person](asking-a-person.html) shows.", code: "It is [ask_not_declared](asking-a-person.html#host). A function whose own code has a raise Ask(...) is refused before that, where @node declares it, as ask_not_declared_in_source. So this node asks from a helper.", told: "They see a message with the fix, which is to add asks=True to the @node. Then a host knows before a run which graphs can pause. Nothing is logged." },
+    { id: "ask", label: "Ask, without asks=True", retried: "No. An Ask is never retried, even when retry_on names it. With asks=True, an Ask is no failure. The call waits for a person, as [Asking a person](asking-a-person.html) shows.", code: "It is [ask_not_declared](asking-a-person.html#host). A function whose own code has a raise Ask(...) is refused before that, where @node declares it, with the same code. So this node asks from a helper.", told: "They see a message with the fix, which is to add asks=True to the @node. Then a host knows before a run which graphs can pause. Nothing is logged." },
   ];
   const picks = $("#fail-picks"), failOut = $("#fail-out"), failVerdict = $("#fail-verdict"), failSvg = $("#fail-svg");
   FAILS.forEach((f, i) => {

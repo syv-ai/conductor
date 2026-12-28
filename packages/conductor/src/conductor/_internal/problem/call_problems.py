@@ -294,7 +294,8 @@ def invalid_answer(
 
     Answers are checked the way their JSON would be, so a yes or no is ``true``, not ``"yes"``. An answer to several
     questions is wrong as a whole when it is no mapping, or answers two branches. A fault in the answer to one of
-    several questions is ``invalid_answer_to_question``, and every fault is reported at once. ``ctx.errors`` has each
+    several questions is ``invalid_answer_to_question``, ``missing_answer`` or ``unknown_question``, and every fault is
+    reported at once. ``ctx.errors`` has each
     fault with pydantic's code or conductor's, such as ``bool_type``, ``not_a_choice``, ``dict_type`` for no mapping
     or ``several_branches_given``, and a ``loc`` inside the value.
 
@@ -327,16 +328,16 @@ def invalid_answer_to_question(
 
     A node of several outputs asks one question per output, and is answered with a mapping by output name. There is
     one problem per question that is wrong. ``ctx.errors`` has each fault in it with pydantic's code or conductor's,
-    such as ``bool_type``, ``missing`` for a question left out, ``extra_forbidden`` for a name that isn't a question,
-    ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a branch, and a ``loc``
-    inside the question's value. A fault in the answer as a whole is ``invalid_answer``.
+    such as ``bool_type``, ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a
+    branch, and a ``loc`` inside the question's value. A question left out is ``missing_answer``, and a name that isn't
+    a question is ``unknown_question``. A fault in the answer as a whole is ``invalid_answer``.
 
     To fix it, answer the question with a value of its type. In the example, ``hours`` takes a number.
 
     Args:
         loc: The node and the item indexes of the call the answer is for.
         waiting_id: The waiting id the answer was given for.
-        question: The question that is wrong: the output's name, or a name in the answer that isn't a question.
+        question: The question that is wrong: the output's name.
         reason: What is wrong with the answer to it: the first error's message.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             answer.
@@ -358,29 +359,6 @@ def invalid_answer_to_question(
         refused(lambda: planning.with_answers("plan", {"hours": "two", "note": "Ida paints"}))
     """
     return f"That isn't a valid answer to '{question}': {reason.rstrip('.')}."
-
-
-@CALL_PROBLEMS.problem
-def invalid_decline_reason(*loc: str | int, waiting_id: str, errors: list[dict[str, Any]]) -> str:
-    """The reason given to ``run.with_decline`` isn't text that JSON can write.
-
-    The reason goes in the ``ctx`` of the run's ``answer_declined`` problem, for a host to show, and a saved run
-    writes it as JSON. So it is a ``str`` JSON can write, or ``None`` for no reason. ``ctx.errors`` says why, without
-    the reason: ``string_type`` for a value that isn't text, and ``no_json_form`` for a ``str`` with a lone surrogate
-    or an object JSON can't write.
-
-    To fix it, give the reason as a ``str``, or leave it out.
-
-    Args:
-        loc: The node and the item indexes of the call that was declined.
-        waiting_id: The waiting id given to ``run.with_decline``.
-        errors: What was refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the reason.
-
-    Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
-        refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
-    """
-    return "The reason for declining must be text that can be written as JSON. Give a str, or leave the reason out."
 
 
 @CALL_PROBLEMS.problem
@@ -474,7 +452,7 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
 
 
 @CALL_PROBLEMS.problem
-def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) -> str:
+def invalid_limit(limit: str, /, *, expected: str, errors: list[dict[str, Any]]) -> str:
     """A call gives a limit or a stop event a value it doesn't take.
 
     ``max_items`` is a whole number of at least 1. ``timeout`` is a finite number of seconds above 0, and
@@ -483,12 +461,13 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
     ``ctx.errors`` has pydantic's error, such as ``greater_than_equal`` for ``max_items=0``, ``finite_number`` for
     ``timeout=float("inf")`` or ``is_instance_of`` for ``cancel=True``, without the value.
 
-    To fix it, give a value of the kind the message names. Or leave it out: no limit on items or time, no
-    checkpoints, or no event.
+    To fix it, give a value ``ctx.expected`` allows. Or leave it out: no limit on items or time, no checkpoints, or no
+    event.
 
     Args:
         limit: ``max_items``, ``timeout``, ``checkpoint_every``, ``cancel`` or ``hand_back``.
-        must_be: What the limit takes, in words, such as ``a whole number of 1 or more``.
+        expected: What the limit takes, written as code, so it reads the same in every language: ``int >= 1``,
+            ``0 < float < inf`` or ``0 <= float < inf`` for seconds, or ``asyncio.Event | threading.Event``.
         errors: What pydantic refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the
             value.
 
@@ -496,7 +475,7 @@ def invalid_limit(limit: str, /, *, must_be: str, errors: list[dict[str, Any]]) 
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, max_items=0))
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, timeout=0))
     """
-    return f"{limit} must be {must_be}. Leave it out if the run needs none."
+    return f"{limit} takes {expected}. Give it such a value, or leave it out if the run needs none."
 
 
 @CALL_PROBLEMS.problem
@@ -516,7 +495,7 @@ def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[s
 
     Args:
         loc: ``"record"`` and the steps to the fault inside the graph record.
-        where: The same steps as one text, joined by dots. ``the record`` means the graph record as a whole.
+        where: The same steps as one text, joined by dots, or ``record`` for the graph record as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
@@ -607,6 +586,38 @@ def invalid_record_from_upgrade(
 
 
 @CALL_PROBLEMS.problem
+def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
+    """An answer to a node that asks several questions leaves out one that has to be answered.
+
+    A question may be left out when it isn't ``required``: it has a default, or it is a branch, which is then skipped.
+    ``run.waiting`` says so for each question.
+
+    To fix it, answer the question too. In the example, ``note`` has no default.
+
+    Args:
+        loc: The node and the item indexes of the call the answer is for.
+        waiting_id: The waiting id the answer was given for.
+        question: The question left out: the output's name.
+
+    Example:
+        @dataclass(frozen=True)
+        class Report:
+            hours: int
+            note: str
+
+
+        @registry.node("report", title="Report", description="Asks a person to report on a task.", asks=True)
+        def report(task: str) -> Report:
+            raise Ask(f"How did {task} go?")
+
+
+        reporting = Graph.compile(make_graph(report), registry).run({"task": "painting"})
+        refused(lambda: reporting.with_answers("report", {"hours": 2}))
+    """
+    return f"The question '{question}' isn't answered. Give it an answer."
+
+
+@CALL_PROBLEMS.problem
 def missing_input(*loc: str | int, name: str) -> str:
     """A call leaves out a graph input that has no default.
 
@@ -623,25 +634,24 @@ def missing_input(*loc: str | int, name: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def node_not_in_graph(*loc: str | int, node_id: str, nodes: list[str]) -> str:
+def node_not_in_graph(*loc: str | int, node_id: str) -> str:
     """A call names a node the graph doesn't have.
 
     That is an id in ``forget=`` or ``up_to=``, the node ``registry.upgrade`` moves, or the node of a place given to
     ``make_graph``. A node inside a subgraph isn't one of the graph's own. Its subgraph node is, so ``"loud"`` is
     taken and ``"loud/shout"`` isn't.
 
-    To fix it, name one of the nodes in ``ctx.nodes``.
+    To fix it, name one of the graph's nodes, which its record has under ``nodes``, or leave the id out.
 
     Args:
         loc: ``"forget"`` or ``"up_to"`` and the id, for an id given in one of them. Otherwise the id alone.
         node_id: The id given.
-        nodes: The ids of the graph's nodes.
 
     Example:
         done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
-    return f"'{node_id}' isn't a node of this graph. Its nodes are {comma_separated(nodes)}."
+    return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph."
 
 
 @CALL_PROBLEMS.problem
@@ -816,9 +826,15 @@ def graph_outputs_share_a_name(*loc: str | int, name: str, outputs: list[str]) -
 
 @CALL_PROBLEMS.problem
 def invalid_argument(
-    argument: str, /, *, function: str, reason: str, errors: list[dict[str, Any]]
+    argument: str,
+    /,
+    *,
+    function: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+    waiting_id: str | None = None,
 ) -> str:
-    """A function of conductor's is given an argument that isn't of the type its signature says, such as
+    """A function of conductor's is given an argument it can't take, mostly one of another type than its signature says, such as
     ``make_graph(outputs=None)`` or ``run.with_decline(5)``.
 
     For ``make_graph``: the nodes are definitions, or tuples of an id and a definition such as ``("a", upper)``.
@@ -826,13 +842,15 @@ def invalid_argument(
     are mappings keyed by text, and ``outputs`` maps to text. ``inputs`` maps text to one place, or to a sequence of
     them. A sequence is any but text or bytes. A set is never taken, since it has no order.
 
-    A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline``,
-    ``graph.answers_as_json`` and ``Run.declines_as_json``. A reason given alone, to ``Run.reason_as_json`` or a
-    cancel of the server that runs the graph, is text JSON can write, or ``None``. ``forget`` and ``up_to``
+    A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline`` and
+    ``graph.answers_as_json``. A reason, given to ``run.with_decline``, to ``Run.reason_as_json`` or with a decline or
+    a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
+    a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
+    ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
     ``False``. A type checker finds most of these faults too.
 
-    To fix it, give the argument the type the function's signature says. ``ctx.errors`` has every fault in it, each
+    To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
     with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
     mapping. A key that isn't text is not quoted: the ``loc`` stops before it, at ``"[key]"``, and a fault in the value
     under it is left out.
@@ -840,18 +858,21 @@ def invalid_argument(
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, a ``reason`` given alone, ``forget``, ``up_to`` or ``only_costs_nothing``.
+            waiting ids, a ``reason``, ``forget``, ``up_to`` or ``only_costs_nothing``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
             ``Run.reason_as_json``. For ``forget`` it is ``graph.with_inputs``, and for ``up_to`` and
             ``only_costs_nothing`` ``run.resume`` or ``run.stream``, also when they were given to ``run.with_inputs``,
             ``run.again`` or ``graph.run``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+        waiting_id: For the ``reason`` of a decline, the id the decline was given for.
 
     Example:
+        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
         refused(lambda: make_graph(upper, inputs={"text": {"upper.text"}}))  # type: ignore[dict-item]
     """
-    return f"{function}'s {argument} isn't of the type it takes: {reason.rstrip('.')}. Give it the type {function}'s signature says."
+    return f"{function} can't take its {argument}: {reason.rstrip('.')}. Give it a value {function}'s signature and docstring allow."
 
 
 @CALL_PROBLEMS.problem
@@ -879,20 +900,52 @@ def invalid_place(*loc: str | int, text: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def unknown_graph_input(*loc: str | int, name: str, inputs: list[str]) -> str:
+def unknown_graph_input(*loc: str | int, name: str) -> str:
     """A call gives a value under a name that isn't a graph input.
 
-    To fix it, use one of the names in ``ctx.inputs``.
+    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or remove the name from the call.
 
     Args:
         loc: ``"inputs"`` and the name.
         name: The name the value was given under.
-        inputs: The names of the graph inputs.
 
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
     """
-    return f"The graph has no input '{name}'. Its inputs are {comma_separated(inputs)}."
+    return f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
+
+
+@CALL_PROBLEMS.problem
+def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
+    """An answer to a node that asks several questions has a name that is none of them.
+
+    To fix it, use the name of a question the call asks, or remove the name from the answer. ``run.waiting`` lists the
+    call's questions.
+
+    Args:
+        loc: The node and the item indexes of the call the answer is for.
+        waiting_id: The waiting id the answer was given for.
+        question: The name that isn't a question.
+
+    Example:
+        @dataclass(frozen=True)
+        class Booking:
+            room: str
+            seats: int
+
+
+        @registry.node("book", title="Book", description="Asks a person to book a room.", asks=True)
+        def book(meeting: str) -> Booking:
+            raise Ask(f"Which room for {meeting}?")
+
+
+        booking = Graph.compile(make_graph(book), registry).run({"meeting": "standup"})
+        refused(lambda: booking.with_answers("book", {"room": "A", "seats": 4, "colour": "red"}))
+    """
+    return (
+        f"The call asks no question '{question}'. Use the name of a question it asks, as run.waiting lists them, or "
+        f"remove '{question}' from the answer."
+    )
 
 
 @CALL_PROBLEMS.problem
@@ -1025,7 +1078,7 @@ def saved_run_unreadable(
 
     Args:
         loc: ``"saved_run"`` and the steps to the fault inside the saved run.
-        where: The same steps as one text, joined by dots. ``the run`` means the saved run as a whole.
+        where: The same steps as one text, joined by dots, or ``saved_run`` for the saved run as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
@@ -1041,25 +1094,30 @@ def saved_run_unreadable(
 
 
 @CALL_PROBLEMS.problem
-def run_unwritable(*loc: str | int, where: str, reason: str) -> str:
+def run_unwritable(*loc: str | int, where: str) -> str:
     """A run has a value that can't be written as JSON.
 
-    ``ctx.where`` names the output. In the example, ``cut_emoji`` returns a text with half of an emoji's pair, a lone
-    surrogate, which JSON can't write. A value may also hold an object pydantic can't write, or ``SKIPPED`` inside
-    it, such as an item of a list typed ``Any``. A node's return isn't searched for ``SKIPPED``, so such a run
-    finishes in memory and is refused here, when it is saved. Until then, a node typed ``Any`` that passes on that
-    ``SKIPPED``, whole or as an item of a ``Series``, skips what it feeds, and the run reads ``complete`` with its
-    results shown. A host that reads the results without saving never sees the fault; the providers' worker saves at
-    every checkpoint, so it fails the run there.
+    ``ctx.where`` names the output, or the graph input. A graph input is read from its JSON, so it has none only once
+    a node has put something in it, or when its type fails to write it. In the example, ``cut_emoji`` returns a text with half of an emoji's pair, a lone
+    surrogate, which JSON can't write. A value may also hold an object pydantic can't write, lists inside one another
+    hundreds deep, or ``SKIPPED``, such as an item of a list typed ``Any``. Conductor doesn't say which: the value isn't
+    searched, and what pydantic says of it may quote it.
 
-    To fix it, give the output a type that pydantic can write as JSON, and return ``SKIPPED`` only as a branch's
-    whole value or an item of a ``Series``.
+    A node's return isn't searched for ``SKIPPED`` either, so such a run finishes in memory and is refused here, when it
+    is saved. Until then, a node typed ``Any`` that passes on that ``SKIPPED``, whole or as an item of a ``Series``,
+    skips what it feeds, and the run reads ``complete`` with its results shown. A host that reads the results without
+    saving never sees the fault; the providers' worker saves at every checkpoint, so it fails the run there.
+
+    When every input and output can be written, the fault is in a node's own words: ``run_unwritable_message``.
+
+    To fix it, make each node return a value JSON can write, and change no value it is given: a node that needs another
+    value makes a copy. Give each value a type pydantic can write. Return ``SKIPPED`` only as a branch's whole value or an
+    item of a ``Series``.
 
     Args:
         loc: ``"saved_run"`` and the steps to the value, ``"outputs"`` and the graph output's name, or
             ``"results"``, the node's id and the output's name.
         where: The same steps as one text.
-        reason: Why the value can't be written.
 
     Example:
         @registry.node("cut-emoji", title="Cut emoji", description="Ends a text with half of an emoji's pair.")
@@ -1071,7 +1129,36 @@ def run_unwritable(*loc: str | int, where: str, reason: str) -> str:
         refused(lambda: unwritable.to_json())
     """
     return (
-        f"The run can't be written as JSON at '{where}': {reason.rstrip('.')}, such as an object pydantic can't write "
-        "or SKIPPED inside a value. Give that output a type pydantic can write as JSON, and keep SKIPPED out of its "
-        "value."
+        f"The run can't be written as JSON: the value at '{where}' has no JSON form. JSON can't write half of an "
+        "emoji's pair in a text, an object or a type pydantic can't write, lists hundreds deep, or SKIPPED inside "
+        "a value. Let no node return one, or put one into a value it is given, and use types pydantic can write."
+    )
+
+
+@CALL_PROBLEMS.problem
+def run_unwritable_message(*loc: str | int) -> str:
+    """A run's inputs and outputs can all be written as JSON, but what a node said in a ``NodeError`` or an ``Ask``
+    can't.
+
+    A saved run keeps the message and the ``ctx`` of the ``NodeError`` that ended it, and the prompt and the choices of
+    each ``Ask``. A text with half of an emoji's pair, a lone surrogate, has no JSON form. A node often makes one by
+    cutting a text at a number of UTF-16 units.
+
+    To fix it, fix the text the node gives its ``NodeError`` or ``Ask``.
+
+    Args:
+        loc: ``"saved_run"``.
+
+    Example:
+        @registry.node("half-said", title="Half said", description="Fails, with half of an emoji's pair in its message.")
+        def half_said(text: str) -> str:
+            raise NodeError(f"Can't read {text}\\ud83d")
+
+
+        half = Graph.compile(make_graph(half_said), registry).run({"text": "a"})
+        refused(lambda: half.to_json())
+    """
+    return (
+        "The run can't be written as JSON, though each of its inputs and outputs can. A NodeError or an Ask in it has "
+        "a text JSON can't write, such as half of an emoji's pair. Fix the text the node gives it."
     )

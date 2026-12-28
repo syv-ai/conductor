@@ -212,7 +212,12 @@ def make_graph(
             }
             for node_id, definition in definitions.items()
         },
-        "outputs": _graph_outputs(definitions, arguments["outputs"], led_out, problems),
+        "outputs": {
+            name: {"node": source.node, "output": source.output, "field": source.field}
+            for name, source in _graph_outputs(
+                definitions, arguments["outputs"], led_out, problems
+            ).items()
+        },
     }
     try:
         record = RecordValidator(call_problems.invalid_record_from_make_graph)(written)
@@ -251,9 +256,7 @@ def _place(
         problems.append(call_problems.invalid_place(*where, text=text))
         return None
     if parts[0] not in definitions:
-        problems.append(
-            call_problems.node_not_in_graph(parts[0], node_id=parts[0], nodes=list(definitions))
-        )
+        problems.append(call_problems.node_not_in_graph(parts[0], node_id=parts[0]))
         return None
     return parts
 

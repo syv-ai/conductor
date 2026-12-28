@@ -15,7 +15,7 @@ its status in the same place.
 
 from __future__ import annotations
 
-from conductor import RUN_ENDED_EARLY, ProblemCatalogue, RunStatus
+from conductor import ProblemCatalogue, RunStatus
 
 #: The kinds of problem the worker reports itself.
 SERVING_PROBLEMS = ProblemCatalogue()
@@ -34,56 +34,60 @@ def no_such_run(*loc: str | int) -> str:
 
 @SERVING_PROBLEMS.problem
 def run_not_resumable(*, status: RunStatus) -> str:
-    """A resume was asked of a run that was cancelled or declined, or a new item limit was given to one that waits or is
-    complete.
+    """A resume was asked of a run that was cancelled or declined, which has ended for good.
 
-    A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. With no new item limit, a run
-    that is running, waits or is complete is no error: it needs no resume, and is given as it is. A ``running`` run
-    refuses a new limit as ``new_item_limit_while_running``.
+    A run that ended early goes on, and one that is running, waits or is complete is given as it is, so no other
+    status is refused. A new item limit has a refusal of its own, ``new_item_limit_not_taken``.
+
+    To fix it, start a new run from it with ``again``, which makes none of its calls a second time.
 
     Args:
-        status: The run's status.
+        status: The run's status: ``cancelled`` or ``declined``.
     """
-    resumable = f"{', '.join(RUN_ENDED_EARLY[:-1])} or {RUN_ENDED_EARLY[-1]}"
-    return (
-        f"The run is {status}, and only a run that is {resumable} can be resumed; read the run to see what it "
-        "needs."
-    )
+    return f"The run is {status}, which ended it for good, so it can't be resumed. Start a new run from it with again."
 
 
 @SERVING_PROBLEMS.problem
-def new_item_limit_while_running() -> str:
-    """A resume of a ``running`` run gives a new item limit, which only a run that has stopped takes.
+def new_item_limit_not_taken(*, status: RunStatus) -> str:
+    """A resume gives a new item limit to a run that is running, waits or is complete.
 
-    Without the new limit, the same resume is no error: the run goes on.
+    Only a run that ended early takes one, a status of ``RUN_ENDED_EARLY``, such as one that stopped at its limit.
+    Without the limit, the same resume is no error: a running run goes on, and any other is given as it is.
+
+    To fix it, leave the limit out. If the run stops at its item limit later, give it then.
+
+    Args:
+        status: The run's status: ``running``, ``waiting`` or ``complete``.
     """
     return (
-        "The run is running, and a new item limit is taken only by a run that has stopped; give it again once the "
-        "run stops at its limit."
+        f"The run is {status}, and a new item limit is taken only by a run that ended early, such as one that stopped "
+        "at its limit. Resume it without one, and give it if the run stops at its limit."
     )
 
 
 @SERVING_PROBLEMS.problem
 def raised_outside_a_node(*, error: str) -> str:
-    """Something raised outside any node while the worker resumed the run, or checked an answer or a decline queued
-    while it ran.
+    """Something raised outside any node while the worker resumed the run, such as ``nodes_for`` or ``context``.
 
-    It is the cause of a run that failed, or a queued answer's or decline's entry in the run's ``refused``. The server
-    log has the traceback.
+    It is the cause of a run that failed. A reply queued for the run that the worker couldn't give it, such as when the
+    run couldn't be loaded, has it in the run's ``refused``. An answer that a type's own check refuses, whatever that
+    check raises, is conductor's ``invalid_answer``, not this. The server log has the traceback.
+
+    To fix it, fix what raised. Then resume the run if it failed, and send again a reply that was refused.
 
     Args:
         error: The exception's class name.
     """
     return (
-        f"The worker hit {error} outside any node while it resumed the run or checked an answer or a decline; the "
-        "server log says why. Resume the run, or send the answer or decline again, once that is fixed."
+        f"The worker hit {error} outside any node; the server log says why. Once that is fixed, resume the run if it "
+        "failed, and send again each answer or decline refused with this."
     )
 
 
 #: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
-#: conductor's own among them, is a 422.
+#: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
 STATUS: dict[str, int] = {
     "no_such_run": 404,
     "run_not_resumable": 409,
-    "new_item_limit_while_running": 409,
+    "new_item_limit_not_taken": 409,
 }

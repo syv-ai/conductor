@@ -94,7 +94,7 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.errors import PydanticInvalidForJsonSchema
-from pydantic_core import core_schema
+from pydantic_core import PydanticCustomError, core_schema
 
 from tests.test_core.nodes import input_entry, registry_of
 
@@ -2860,6 +2860,7 @@ class _CapKind(Enum):
     ("hint", "code"),
     [
         (Literal[_Hue.RED], "named_value_invalid"),
+        (Literal[_CapKind.TEXT], "named_value_invalid_alike"),
         (list[Literal[_Hue.RED, _Hue.BLUE]], "named_value_invalid"),
         (Series[Literal[_Hue.RED]], "named_value_invalid"),
         (_HueRecord, "named_value_invalid"),
@@ -2873,6 +2874,7 @@ class _CapKind(Enum):
     ],
     ids=[
         "an-enums-member",
+        "a-member-of-an-enum-whose-members-write-one-json",
         "in-a-list",
         "in-a-series",
         "a-records-field",
@@ -2903,6 +2905,32 @@ def test_a_literal_whose_values_arent_plain_json_is_refused_at_any_depth(
     assert problem.type == code
 
 
+@pytest.mark.parametrize(
+    ("hint", "value", "instead"),
+    [
+        (Literal[_Hue.RED], "<_Hue.RED: 'red'>", "_Hue"),
+        (Literal[b"a"], "b'a'", "bytes"),
+        (Literal[float("nan")], "nan", "float"),
+    ],
+    ids=["an-enums-member", "bytes", "nan"],
+)
+def test_a_literals_value_that_isnt_plain_json_names_the_type_to_take_instead(
+    hint: Any, value: str, instead: str
+) -> None:
+    def give() -> str:
+        return "x"
+
+    give.__annotations__ = {"return": hint}
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("give", title="Give", description="For a test.")(give)
+
+    (problem,) = raised.value.problems
+    assert problem.ctx == {"value": value, "type": instead}
+    assert problem.msg.endswith(
+        f"Take {instead} as the type, with Param(choices=[...]) for some of its values."
+    )
+
+
 @host_type("pair", title="Pair")
 class _Pair(Enum):
     LOW = (0, 1)
@@ -2912,7 +2940,10 @@ class _PairRecord(TypedDict):
     pair: _Pair
 
 
-@pytest.mark.parametrize("hint", [_Pair, list[_Pair], dict[str, _Pair], Series[_Pair], _PairRecord])
+@pytest.mark.parametrize(
+    "hint",
+    [_Pair, list[_Pair], dict[str, _Pair], Series[_Pair], _PairRecord, Literal[_Pair.LOW]],
+)
 def test_an_enum_that_cant_read_its_members_back_is_refused_at_any_depth_naming_the_enum(
     hint: Any,
 ) -> None:
@@ -2966,24 +2997,6 @@ def test_a_literal_of_a_str_or_int_enums_member_is_declared_and_reads_back(membe
     assert [choice.id for choice in definition.describe().outputs[0].choices or ()] == [
         member.value
     ]
-
-
-def test_a_literal_of_a_plain_enums_member_is_told_to_take_the_enum_or_fix_its_values() -> None:
-    """The advice names the enum as the type only when the enum itself reads its members back."""
-    messages = []
-    for member in (_Hue.RED, _Pair.LOW):
-
-        def give() -> Any:
-            return member
-
-        give.__annotations__ = {"return": Literal[member]}
-        with pytest.raises(NodeDeclarationError) as raised:
-            node("give", title="Give", description="For a test.")(give)
-        messages.append(raised.value.problems[0].msg)
-
-    assert "Take the enum _Hue as the type" in messages[0]
-    assert "Give the values of the enum _Pair as text" in messages[1]
-    assert " a _" not in "".join(messages)
 
 
 @pytest.mark.parametrize(
@@ -3362,11 +3375,38 @@ def test_choices_another_check_on_the_hint_moves_off_are_refused_at_any_depth(
         declared(takes)
     (problem,) = raised.value.problems
     assert (problem.type, problem.ctx["type"], problem.ctx["errors"][0]["type"]) == (
-        "choices_invalid",
+        "choices_invalid_changed_by_a_check",
         where,
         "not_a_choice",
     )
-    assert problem.ctx["instead"].startswith("Give choices that every check on the value keeps")
+    assert problem.ctx.keys() == {"type", "reason", "errors"}
+
+
+def _says_not_a_choice(text: str) -> str:
+    raise PydanticCustomError("not_a_choice", "no text will do")
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[list[Annotated[str, Param(choices=["a"])]], Param(choices=[["b"]])],
+        Annotated[dict[str, Annotated[int, Param(choices=[1])]], Param(choices=[{"a": 2}])],
+        Annotated[str, AfterValidator(_says_not_a_choice), Param(choices=["a"])],
+    ],
+    ids=["an-items-choices", "a-dict-values-choices", "a-hosts-own-not-a-choice"],
+)
+def test_choices_refused_where_no_check_changes_them_are_choices_invalid(hint: Any) -> None:
+    """A choice is refused as ``not_a_choice`` here too, but it isn't changed: the fix is another choice."""
+
+    def takes(x: Any) -> int:
+        return 1
+
+    takes.__annotations__["x"] = hint
+    with pytest.raises(NodeDeclarationError) as raised:
+        declared(takes)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["errors"][0]["type"]) == ("choices_invalid", "not_a_choice")
 
 
 def test_choices_inside_a_type_that_its_checks_keep_are_taken() -> None:
@@ -3636,4 +3676,4 @@ def test_a_reason_a_host_check_gave_is_quoted_with_one_period() -> None:
             return pick
 
     assert raised.value.problems[0].type == "choices_invalid"
-    assert "did not pass its type's own check. Give each choice" in str(raised.value)
+    assert "did not pass its type's own check. Give at least one choice" in str(raised.value)

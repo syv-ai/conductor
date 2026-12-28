@@ -10,12 +10,12 @@ and calling a kind makes a ``Problem``::
     PROBLEMS = ProblemCatalogue()
 
     @PROBLEMS.problem
-    def unknown_input(node_id: str, input: str, /, *, inputs: list[str]) -> str:
-        return f"'{node_id}' has no input '{input}'. Its inputs are {comma_separated(inputs)}."
+    def input_has_no_value(node_id: str, input: str, /) -> str:
+        return f"'{input}' gets no value. Wire an edge into it."
 
-    unknown_input("upper", "txet", inputs=["text"])
-    # Problem(type="unknown_input", loc=("upper", "txet"), msg="'upper' has no input 'txet'. Its inputs are text.",
-    #         ctx={"node_id": "upper", "input": "txet", "inputs": ["text"]})
+    input_has_no_value("upper", "text")
+    # Problem(type="input_has_no_value", loc=("upper", "text"), msg="'text' gets no value. Wire an edge into it.",
+    #         ctx={"node_id": "upper", "input": "text"})
 
 Since each kind is a plain function, a type checker checks every call to it. A host that writes its own messages
 goes through the catalogue to find each code and the keys of its ``ctx``.
@@ -40,8 +40,8 @@ class Problem(ConductorModel):
 
     It has the same four fields as a pydantic error. Here is one::
 
-        Problem(type="unknown_input", loc=("upper", "txet"), msg="'upper' has no input 'txet'. Its inputs are text.",
-                ctx={"node_id": "upper", "input": "txet", "inputs": ["text"]})
+        Problem(type="input_has_no_value", loc=("upper", "text"), msg="'text' gets no value. Wire an edge into it.",
+                ctx={"node_id": "upper", "input": "text"})
 
     ``loc`` says where the problem is. What it names depends on where the problem was found:
 
@@ -62,7 +62,7 @@ class Problem(ConductorModel):
     is reported at that output's name.
 
     Attributes:
-        type: The code, such as ``"unknown_input"``. It stays the same between versions, so a host can translate by
+        type: The code, such as ``"input_has_no_value"``. It stays the same between versions, so a host can translate by
             it.
         loc: Where the problem is.
         msg: The message for a person, in English. Show it, but don't parse it.
@@ -77,12 +77,12 @@ class Problem(ConductorModel):
 
 @final
 class ProblemKind[**Params]:
-    """One kind of problem, such as ``unknown_input``.
+    """One kind of problem, such as ``input_has_no_value``.
 
     It wraps the function that writes the message, and calling it makes a ``Problem``. ``@catalogue.problem``
-    builds one from a function, and works out a few things from the function's signature. For ``unknown_input``
-    above, ``code`` is ``"unknown_input"``, ``sentence`` is ``"'{node_id}' has no input '{input}'. Its inputs
-    are {inputs}."``, and ``ctx_type`` is a ``TypedDict`` with the keys ``node_id``, ``input`` and ``inputs``.
+    builds one from a function, and works out a few things from the function's signature. For ``input_has_no_value``
+    above, ``code`` is ``"input_has_no_value"``, ``sentence`` is ``"'{input}' gets no value. Wire an edge into it."``,
+    and ``ctx_type`` is a ``TypedDict`` with the keys ``node_id`` and ``input``.
 
     Attributes:
         code: The problem's ``type``: the function's name.
@@ -278,8 +278,8 @@ class ProblemCatalogue:
         - **A positional-only parameter is a part of** ``loc`` **and also a key of** ``ctx``. It is a ``str`` or an
           ``int``. It can't be given by name, so ``loc`` and ``ctx`` always agree::
 
-              def unknown_input(node_id: str, input: str, /, *, inputs: list[str]) -> str: ...
-              unknown_input("upper", "txet", inputs=["text"])      # loc == ("upper", "txet"), ctx has node_id and input
+              def input_has_no_value(node_id: str, input: str, /) -> str: ...
+              input_has_no_value("upper", "text")                  # loc == ("upper", "text"), ctx has node_id and input
 
         - ``*loc: str | int`` **is the rest of** ``loc``, the parts the message doesn't use. They are in ``loc``
           only::
