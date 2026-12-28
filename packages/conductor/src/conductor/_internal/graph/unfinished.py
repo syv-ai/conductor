@@ -13,15 +13,15 @@ the one place that says so, and that says which problems stand in the way of a n
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection
 
 from conductor._internal.problem import Problem, compile_problems
 from conductor._internal.record import (
     GraphInputEntry,
     GraphRecord,
     NodeRecord,
-    SourcesEntry,
     graph_inputs_taken,
+    sources_read,
 )
 
 #: The problems of a graph input itself, though each is reported at one of the node inputs that take it: inputs that
@@ -73,7 +73,7 @@ class Unfinished:
         stopped = {node_id for _, node_ids in self._problems for node_id in node_ids}
         # Each node comes after those it reads. Only on a cycle it doesn't, and every node there has a problem.
         for node_id in order:
-            if not stopped.isdisjoint(_read_by(record.nodes[node_id])):
+            if not stopped.isdisjoint(_nodes_read_by(record.nodes[node_id])):
                 stopped.add(node_id)
         self.nodes = frozenset(stopped)
         used_two_ways = {
@@ -100,8 +100,24 @@ class Unfinished:
             # an edge may name a node the record doesn't have, which is a problem on the node it leads to
             if (node_id := stack.pop()) not in needed and node_id in self._record.nodes:
                 needed.add(node_id)
-                stack.extend(_read_by(self._record.nodes[node_id]))
+                stack.extend(_nodes_read_by(self._record.nodes[node_id]))
         return [problem for problem, on in self._problems if not needed.isdisjoint(on)]
+
+    def records_for(self, node_ids: Collection[str]) -> list[NodeRecord]:
+        """Returns the record of each node that can't be called, of the nodes ``node_ids`` and every node they read.
+
+        A node switched off reads no input, so it is left out, and so is a node that only it reads.
+        """
+        found: dict[str, NodeRecord] = {}
+        # a node that can be called reads only nodes that can, so the walk ends there
+        stack = [node_id for node_id in node_ids if node_id in self.nodes]
+        while stack:
+            node_id = stack.pop()
+            node_record = self._record.nodes[node_id]
+            if node_id not in found and not node_record.off:
+                found[node_id] = node_record
+                stack.extend(_nodes_read_by(node_record) & self.nodes)
+        return list(found.values())
 
     def _nodes_with(self, problem: Problem) -> frozenset[str]:
         """Returns the ids of the nodes that ``problem`` is on."""
@@ -116,9 +132,6 @@ class Unfinished:
         return frozenset({node_id})
 
 
-def _read_by(node_record: NodeRecord) -> Iterator[str]:
-    """Yields the id of each node that an edge into this one comes from."""
-    for entry in node_record.inputs.values():
-        if isinstance(entry, SourcesEntry):
-            for source in entry.sources:
-                yield source.node
+def _nodes_read_by(node_record: NodeRecord) -> frozenset[str]:
+    """Returns the id of each node that an edge into this one comes from."""
+    return frozenset(source.node for source in sources_read([node_record]))
