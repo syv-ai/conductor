@@ -3201,6 +3201,118 @@ def test_a_stopped_run_waiting_for_a_long_call_hands_over_an_outcome_recorded_af
     assert ended.status == "cancelled" and ended.results["paid"]["result"] == [True, True, None]
 
 
+def _movable_clock(monkeypatch: MonkeyPatch) -> Callable[[float], None]:
+    """Returns a function that moves the clock on by some seconds, for the run and the event loop alike.
+
+    So a test that uses it runs without ``_bounded``, whose limit goes by the same clock.
+    """
+    clock, moved = time.monotonic, [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + moved[0])
+
+    def move(seconds: float) -> None:
+        moved[0] += seconds
+
+    return move
+
+
+def test_the_interval_counts_from_when_the_host_has_taken_the_last_checkpoint(
+    monkeypatch: MonkeyPatch,
+):
+    """The host takes the whole interval to save the first checkpoint. The calls after it take no time, so none of
+    them brings a second one."""
+    move_clock, saved = _movable_clock(monkeypatch), ThreadEvent()
+
+    @node("paid", title="Paid", description="For a test.")
+    def paid(n: int) -> bool:
+        if n == 0:
+            move_clock(60)
+        return n == 0 or saved.wait(BOUND)
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def checkpoints() -> int:
+        seen = 0
+        async for event in graph.with_inputs({"n": list(range(20))}).stream(checkpoint_every=60):
+            if event.type == "run_checkpoint":
+                seen += 1
+                move_clock(60)
+                saved.set()
+        assert event.run.outputs == {"result": [True] * 20}
+        return seen
+
+    assert asyncio.run(checkpoints()) == 1
+
+
+def test_an_outcome_recorded_while_the_host_saves_is_in_a_checkpoint_once_the_interval_has_passed_since(
+    monkeypatch: MonkeyPatch,
+):
+    """The host saves the first checkpoint until the long call has begun, so the outcome of call 1 is recorded
+    meanwhile. The long call moves the clock on until the host has that outcome, and returns whether it got it."""
+    move_clock, long_call_began, saved = _movable_clock(monkeypatch), ThreadEvent(), ThreadEvent()
+
+    @node("paid", title="Paid", description="For a test.")
+    def paid(n: int) -> bool:
+        if n == 0:
+            move_clock(60)
+        if n < 2:
+            return True
+        long_call_began.set()
+        for _ in range(100):
+            if saved.wait(0.1):
+                return True
+            move_clock(60)
+        return False
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def end() -> Run[Any]:
+        first = True
+        async for event in graph.with_inputs({"n": [0, 1, 2]}).stream(checkpoint_every=60):
+            if event.type == "run_checkpoint":
+                if first:
+                    await asyncio.to_thread(long_call_began.wait, BOUND)
+                    first = False
+                elif event.run.results["paid"]["result"] == [True, True, None]:
+                    saved.set()
+        return event.run
+
+    assert asyncio.run(end()).outputs == {"result": [True, True, True]}
+
+
+@pytest.mark.parametrize(
+    ("checkpoint_every", "expected_kept"),
+    [(0, {0, 1, 2, 3}), (60, {0})],
+    ids=["after every outcome", "not before the interval has passed"],
+)
+def test_a_stopped_run_keeps_to_checkpoint_every_while_the_host_still_saves_the_checkpoint_before(
+    checkpoint_every: float, expected_kept: set[int]
+):
+    """The three calls come back while the host saves the checkpoint made as the run stopped, which has none of them."""
+    began, cancel, stopped = Barrier(3), ThreadEvent(), ThreadEvent()
+
+    @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=3))
+    def paid(n: int) -> int:
+        began.wait(BOUND)
+        cancel.set()
+        stopped.wait(BOUND)
+        return n
+
+    graph = Graph.compile(make_graph(numbers, paid), registry_of(numbers, paid))
+
+    async def kept_once_stopped() -> list[int]:
+        kept = []
+        async for event in graph.with_inputs({"n": [0, 1, 2, 3]}).stream(
+            cancel=cancel, checkpoint_every=checkpoint_every
+        ):
+            if event.type == "run_checkpoint" and event.run.status == "cancelled":
+                kept.append(sum(r is not None for r in event.run.results["paid"]["result"]))
+                stopped.set()
+                await asyncio.sleep(0.1)  # the calls come back meanwhile
+        return kept
+
+    assert set(_bounded(kept_once_stopped())) == expected_kept
+
+
 def test_no_second_checkpoint_comes_while_a_run_waits_and_records_nothing():
     long_call = ThreadEvent()
 

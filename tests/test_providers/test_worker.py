@@ -5158,6 +5158,48 @@ async def test_checkpoint_every_zero_on_many_quick_calls_writes_the_newest_run_a
     assert 0 < store.checkpoints < 50
 
 
+async def test_a_store_that_takes_the_whole_interval_to_write_a_checkpoint_is_not_asked_again_at_once(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """The clock moves on by the interval during the first node call and during each write of a checkpoint. The calls
+    after the first write take no time, so they bring no second one."""
+    registry, clock, passed = NodeRegistry(), time.monotonic, [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + passed[0])
+    written = ThreadEvent()
+
+    @registry.node("split", title="Split", description="For a test.")
+    def split(n: int) -> Series[int]:
+        passed[0] += 60
+        return list(range(n))
+
+    @registry.node("double", title="Double", description="For a test.")
+    def double(i: int) -> int:
+        written.wait(5)
+        return i * 2
+
+    class TakesTheInterval(MemoryStore):
+        checkpoints = 0
+
+        async def update(
+            self, run_id: str, rev: int, changes: RunChanges, event: str | None = None
+        ) -> bool:
+            if is_checkpoint(changes):
+                self.checkpoints += 1
+                passed[0] += 60
+                written.set()
+            return await super().update(run_id, rev, changes, event)
+
+    store = TakesTheInterval()
+    worker = _worker(store, registry, checkpoint_every=60)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(split, double), {"n": 20})
+        while (view := await store.view(run_id)).status == "running":
+            await asyncio.sleep(0.01)  # store.ended gives up by the clock this test moves
+
+    assert (view.status, view.outputs) == ("complete", {"result": [i * 2 for i in range(20)]})
+    assert store.checkpoints == 1
+
+
 async def test_a_run_handed_back_with_checkpoint_every_zero_keeps_every_outcome_and_no_call_is_made_twice() -> (
     None
 ):
