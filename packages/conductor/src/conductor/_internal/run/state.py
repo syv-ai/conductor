@@ -170,14 +170,15 @@ def status_of(outcomes: RunOutcomes, last_resume: LastResume) -> tuple[RunStatus
     ``last_resume`` is how the run's last ``resume()`` left it.
 
     The checks go in this order. A copy made while a resume is still going is ``running``. A run whose every
-    function node is complete is ``complete``, however the last resume ended. Then a run the last resume ended
+    function node is complete is ``complete``, however the last resume ended, unless its graph has a problem or an input
+    is missing. Then a run the last resume ended
     early has that status and its cause. Otherwise the run is ``waiting`` when a call waits for a person, and
     ``ready`` when none does.
     """
     if last_resume == "running":
         return "running", None
     counts = [call_count(outcomes, node) for node in outcomes.blueprint.function_nodes.values()]
-    if all(is_complete(count) for count in counts):
+    if all(is_complete(count) for count in counts) and not outcomes.is_unfinished:
         return "complete", None
     if last_resume is not None:
         return last_resume.status, cause_of(last_resume, outcomes)

@@ -168,6 +168,8 @@ for problem in unfinished.problems:
 # ('approve', 'amount') input_has_no_value
 ```
 
+The nodes that are ready can still run: `unfinished.run({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed.
+
 Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by code. Conductor's stand for the rest:
 
 ```python

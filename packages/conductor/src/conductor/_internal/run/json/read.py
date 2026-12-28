@@ -1,7 +1,7 @@
 """Reads a run back from the JSON that ``run.to_json()`` wrote.
 
-``run_from_json`` is where a saved run comes in. First the graph's codec checks the whole text: its format, every
-key and every value, and each node's lists against each other (``SavedOutcomes``). Then ``outcomes_from_saved`` turns each
+``run_from_json`` is where a saved run comes in. A graph with problems takes only a run of an unfinished graph.
+First the graph's codec checks the whole text: its format, every key and every value, and each node's lists against each other (``SavedOutcomes``). Then ``outcomes_from_saved`` turns each
 node's saved lists back into the outcomes a run stores, and ``ReusableOutcomes.add`` keeps those of ``reusable`` that
 a call may still reuse. Last, ``run_from_json`` checks what only the graph can show: that each node's lists are as
 long as its number of calls, and that a declined call is one the graph has.
@@ -10,11 +10,13 @@ long as its number of calls, and that a declined call is one the graph has.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import re
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
+from pydantic_core import from_json
 
 from conductor._internal.base import SKIPPED, NodePath, parse_node_path, place_text
 from conductor._internal.graph import CompiledFunctionNode, Graph
@@ -27,9 +29,10 @@ from conductor._internal.problem import (
     value_free_errors,
 )
 
-from ..outcome import Done, Failed, NoneInput, Outcome, Skipped
+from ..blueprint import BlueprintFunctionNode
+from ..outcome import Done, Failed, NoneInput, Outcome, Skipped, Unanswered
 from ..outcomes import RunOutcomes
-from ..reuse import ReusableOutcomes
+from ..reuse import Entries, ReusableOutcomes
 from ..state import EndedEarly
 from .codec import where_in
 from .type import (
@@ -43,6 +46,41 @@ from .type import (
 
 def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
     """Returns the run of ``graph`` that ``run_to_json`` saved as ``saved``.
+
+    A graph with problems reads only a run that was saved from an unfinished graph, which the save itself says. A run
+    of a whole graph that a deploy has broken since is refused, and so is a run with outcomes of a node that can't be
+    called any more.
+
+    Args:
+        run_type: The class ``Run``. It is passed in because ``run/type.py`` imports this package.
+        saved: The JSON text.
+        graph: The graph the run was made on.
+
+    Raises:
+        InvalidCallError: As ``_read_run`` raises it. In place of its ``saved_run_unreadable``, the graph's own
+            problems, if it has any.
+    """
+    if graph.problems and not _is_of_an_unfinished_graph(saved):
+        raise InvalidCallError(graph.problems)
+    try:
+        return _read_run(run_type, saved, graph)
+    except InvalidCallError as refused:
+        if graph.problems and refused.problems[0].type == call_problems.saved_run_unreadable.code:
+            raise InvalidCallError(graph.problems) from None
+        raise
+
+
+def _is_of_an_unfinished_graph(saved: str | bytes) -> bool:
+    """Returns whether ``saved`` says it was saved from an unfinished graph (``SavedRun.unfinished``)."""
+    try:
+        data = from_json(saved)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("unfinished") is not None
+
+
+def _read_run[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
+    """Reads ``saved`` by the graph's codec, and makes the run.
 
     For the README graph, ``run_from_json(Run, run.to_json(), graph)`` returns a run with the inputs, the outcomes
     and the status of ``run``. Its ``results["shout"]["result"]`` is ``["A!", "B!", "C!"]`` again.
@@ -124,6 +162,11 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
         node = blueprint.function_nodes[parse_node_path(name)]
         reusable_outcomes = outcomes_from_saved(node.compiled_node, saved_reusable)
         reusable.add(node, zip(saved_reusable.item_indexes, reusable_outcomes, strict=True))
+    reusable.take_back(
+        {parse_node_path(name): written for name, written in (read.unfinished or {}).items()},
+        blueprint,
+        functools.partial(outcomes_from_json, graph),
+    )
     outcomes = RunOutcomes(blueprint, read.inputs)
     for path, node in blueprint.function_nodes.items():
         if (of_node := in_call_order.get(path)) is not None:
@@ -151,6 +194,25 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
         _last_resume=ended_early,
         _complete_nodes=frozenset(parse_node_path(name) for name in read.complete),
     )
+
+
+def outcomes_from_json(
+    graph: Graph[Any], node: BlueprintFunctionNode, written: JsonValue
+) -> Entries:
+    """Returns the outcomes ``outcomes_as_json`` wrote for ``node``, read by the types it has in ``graph``.
+
+    There are none when its types refuse them. The node has then changed, so no call of it would reuse one.
+    """
+    read = graph._codec.reusable_from_json(place_text(node.node_path), written)
+    if read is None:
+        return []
+    return [
+        (item_indexes, outcome)
+        for item_indexes, outcome in zip(
+            read.item_indexes, outcomes_from_saved(node.compiled_node, read), strict=True
+        )
+        if isinstance(outcome, (Done, Unanswered))
+    ]
 
 
 def _checked_ending(ended_early: EndedEarly, outcomes: RunOutcomes) -> EndedEarly:

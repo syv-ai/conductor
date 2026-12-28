@@ -68,7 +68,7 @@ rg '\.(node|version) (is|or|==|!=)|(if|not) [\w.]+\.(node|version)\b'
 
 `forget=` names the nodes to call again though nothing they receive changed. `graph.with_inputs`, `graph.run`, `run.with_inputs` and `run.again` take it. It is a list: one id given as text is refused, and so is an id the graph doesn't have (`node_not_in_graph`, with `forget` first in its `loc`). A node inside a subgraph is named by its path, `forget=["round/notes"]`, where 3.0 could forget only the whole subgraph.
 
-`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead. The whole graph must be able to run for that: a node with a problem, or a required input left empty, refuses it, also where `up_to=` never goes. So if your editor holds unfinished graphs, still cut out the nodes that can't run and every node that depends on them, and use `up_to=` on the rest:
+`up_to=` is new. It calls the nodes you name and the ones they need, and never another. If you cut a graph down to run one node of it, run the whole graph up to that node instead. From 4.3.0 the rest of the graph may be unfinished: `up_to=` asks only for what the named nodes need. In 4.0 to 4.2 a node with a problem, or a required input left empty, refuses the run, also where `up_to=` never goes. So there, if your editor holds unfinished graphs, still cut out the nodes that can't run and every node that depends on them, and use `up_to=` on the rest:
 
 ```python
 from conductor import ExternalError, Graph, NodeRegistry, make_graph

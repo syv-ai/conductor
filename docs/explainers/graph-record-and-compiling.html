@@ -707,7 +707,7 @@ print(dumps(data))
     </div>
     <div class="stack">
     <div class="fig">
-      <svg viewBox="0 0 900 230" role="img" aria-label="JSON text goes through read_json and the internal RecordValidator, which raise invalid_record for a wrong shape. The GraphRecord then goes to the internal Compiler, which lists faults as problems on the Graph. graph.run raises only if the Graph has problems.">
+      <svg viewBox="0 0 900 230" role="img" aria-label="JSON text goes through read_json and the internal RecordValidator, which raise invalid_record for a wrong shape. The GraphRecord then goes to the internal Compiler, which lists faults as problems on the Graph. graph.run raises if the Graph has problems, unless up_to names nodes that have none.">
         <defs>
           <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 L10 5 L0 10 z"/></marker>
           <marker id="ar2b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow bad" d="M0 0 L10 5 L0 10 z"/></marker>

@@ -717,7 +717,7 @@ join.texts    collected    lines.result
     <div class="prose section-head">
       <p class="eyebrow">Where an input's value comes from</p>
       <h2 id="one-or-many-h">The type decides how many values an input takes <span class="lvl pub">Public</span></h2>
-      <p class="muted">One value is never a list of one. An edge that gives each call one value, wired to a <code>Series</code> input, is the compile problem <code>type_mismatch_series_given_one_value</code> at that input, and the graph doesn't run. A list the caller gives to an input of one <code>str</code> is refused with <code>invalid_input_list_for_one_value</code>.</p>
+      <p class="muted">One value is never a list of one. An edge that gives each call one value, wired to a <code>Series</code> input, is the compile problem <code>type_mismatch_series_given_one_value</code> at that input, and the node isn't called. A list the caller gives to an input of one <code>str</code> is refused with <code>invalid_input_list_for_one_value</code>.</p>
       <figure>
         <div class="diagram"><svg viewBox="0 0 780 290" role="img" aria-label="An edge that reads one item gives the call at item index i the item i of the stored Series. An input wired straight to the Series reads it whole. An input that collects a loop reads each call's outcome in item order.">
           <defs>

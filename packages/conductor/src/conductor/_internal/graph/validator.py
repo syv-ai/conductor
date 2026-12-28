@@ -27,7 +27,7 @@ without quoting the value. A record stores JSON, so a value is read strictly, as
 from __future__ import annotations
 
 from asyncio import Event as AsyncioEvent
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from threading import Event as ThreadEvent
 from typing import Any, TypedDict, cast
 
@@ -42,7 +42,7 @@ from conductor._internal.problem import (
     call_problems,
     compile_problems,
 )
-from conductor._internal.table import own_copy
+from conductor._internal.table import own_copy, untyped_as_json
 from conductor._internal.types import UNTYPED, read_as_argument
 from conductor._internal.utils import comma_separated
 
@@ -50,8 +50,8 @@ from conductor._internal.utils import comma_separated
 class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
     """The validator for the graph inputs a caller gives, by name.
 
-    It returns the value of every graph input. One is built per graph. An input with no default must be given, and
-    nothing else may be.
+    It returns the value of every graph input. An input with no default must be given, and nothing else may be. Only a
+    run that goes up to some nodes may lack an input, one that those nodes don't need.
 
     Each value is read by its input's type strictly, the way its JSON text would be, as a person's answer is
     (``read_as_argument``). So a value given from Python and the same value sent over HTTP read the same, and so does
@@ -70,22 +70,34 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
             ``invalid_input_list_for_one_value`` for a list given to an input whose type takes no list.
     """
 
-    def __init__(self, inputs: Mapping[str, Port]) -> None:
+    def __init__(
+        self,
+        inputs: Mapping[str, Port],
+        *,
+        untyped: Collection[str] = (),
+    ) -> None:
         """Builds the validator for a graph's inputs.
 
         Args:
-            inputs: Each graph input by name, as its port. The port's default is used when the caller gives none,
-                and is ``REQUIRED`` when there is none.
+            inputs: Each graph input that has a type, by name, as its port. The port's default is used when the caller
+                gives none, and is ``REQUIRED`` when there is none.
+            untyped: The graph inputs that have no type now (``Unfinished.untyped_inputs``). A value given for one is
+                returned as its JSON data, to be checked once the input has a type.
         """
-        self._inputs = dict(inputs)
+        self._inputs, self._untyped = dict(inputs), dict.fromkeys(untyped)  # keeps their order
 
-    def __call__(self, given: Mapping[Any, Any]) -> dict[str, Any]:
-        """Checks ``given`` and returns the value of every graph input, by name, in the graph's order.
+    def __call__(
+        self, given: Mapping[Any, Any], needs: Callable[[str], bool] = lambda _: True
+    ) -> dict[str, Any]:
+        """Checks ``given`` and returns the value of every graph input that has one, by name, in the graph's order.
 
-        Each value is the caller's, read by the input's type, or else a copy of the input's default.
+        Each value is the caller's, read by the input's type, or else a copy of the input's default. Those of inputs
+        with no type come last.
 
         Args:
             given: What the caller gave, each value under its input's name.
+            needs: Whether the graph input of a name must have a value (``HowFar.needs``). It is asked about one that is
+                missing, and one that needs none is left out of what is returned. By default, every one must.
 
         Raises:
             InvalidCallError: See the class.
@@ -93,7 +105,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         problems = [
             call_problems.unknown_graph_input("inputs", name, name=str(name))
             for name in given
-            if name not in self._inputs
+            if name not in self._inputs and name not in self._untyped
         ]
         values: dict[str, Any] = {}
         for name, port in self._inputs.items():
@@ -103,10 +115,22 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                 except ValidationError as error:
                     problems.append(_refused(port, given[name], error))
             elif port.default is REQUIRED:
-                problems.append(call_problems.missing_input("inputs", name, name=name))
+                if needs(name):
+                    problems.append(call_problems.missing_input("inputs", name, name=name))
             else:
                 # the run's own copy, so a node that changes it can't change a later run
                 values[name] = own_copy(port.default)
+        for name in self._untyped:
+            if name in given:
+                try:
+                    # read as JSON data, so a number that isn't finite is refused, as every type refuses it
+                    values[name] = read_as_argument(UNTYPED, untyped_as_json(given[name]))
+                except ValidationError as error:
+                    problems.append(
+                        call_problems.invalid_input(
+                            "inputs", name, name=name, **UNTYPED.refusal(error)
+                        )
+                    )
         if problems:
             raise InvalidCallError(problems)
         return values

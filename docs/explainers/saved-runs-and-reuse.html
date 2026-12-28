@@ -615,7 +615,7 @@ print(dumps(json.loads(blanks.to_json())["outcomes"]["up"]))</pre>
     <div class="section-head">
       <p class="eyebrow">Reading it back</p>
       <h2 id="codec-h">A saved run is checked against its graph when it is read</h2>
-      <p class="muted">A saved run comes from <a href="serving-runs.html#the-store">a store</a>, so <code>Run.from_json</code> checks it <a href="overview.html#choices">where it comes in</a>. Any fault in it is one <code>saved_run_unreadable</code>: <code>ctx.where</code> names its place, <code>ctx.reason</code> says why, and <code>ctx.errors</code> holds the one error, with no value in it. A saved run of another graph is <code>saved_run_of_another_graph</code> instead. A graph with <a href="graph-record-and-compiling.html#walls">problems</a> raises those before anything is read.</p>
+      <p class="muted">A saved run comes from <a href="serving-runs.html#the-store">a store</a>, so <code>Run.from_json</code> checks it <a href="overview.html#choices">where it comes in</a>. Any fault in it is one <code>saved_run_unreadable</code>: <code>ctx.where</code> names its place, <code>ctx.reason</code> says why, and <code>ctx.errors</code> holds the one error, with no value in it. A saved run of another graph is <code>saved_run_of_another_graph</code> instead. A graph with <a href="graph-record-and-compiling.html#walls">problems</a> raises those instead, unless the save is of a run made on it <a href="running-and-streaming.html#start">up to some nodes</a>, with <code>up_to=</code>.</p>
     </div>
     <div class="stack">
       <figure>

@@ -33,7 +33,7 @@ from typing import assert_never
 
 from conductor._internal.base import SKIPPED, ConductorModel, place_text
 
-from .blueprint import BlueprintFunctionNode, BlueprintNode, BlueprintSubgraphNode
+from .blueprint import BlueprintFunctionNode, BlueprintNode, BlueprintSubgraphNode, UncallableNode
 from .outcome import Done, Failed, NoneInput, Skipped, Unanswered
 from .outcomes import RunOutcomes
 
@@ -55,8 +55,9 @@ class CallCount(ConductorModel):
             doesn't take ``None``.
         known: How many calls the node has so far: one per item of every series it loops over that exists. It only
             grows as the run goes.
-        total: How many calls the node will have. ``None`` while that depends on a series that doesn't exist yet.
-            Until then, ``known`` is the fewest it can be.
+        total: How many calls the node will have. ``None`` while that depends on a series that doesn't exist yet, and
+            for a node that can't be called, since the graph has a problem there or before it. Until then, ``known`` is
+            the fewest it can be.
     """
 
     finished: int
@@ -85,12 +86,12 @@ class RunProgress(CallCount):
     nodes: dict[str, CallCount]
 
 
-def call_count(outcomes: RunOutcomes, node: BlueprintNode) -> CallCount:
+def call_count(outcomes: RunOutcomes, node: BlueprintNode | UncallableNode) -> CallCount:
     """Returns the count of one node, from a run's outcomes.
 
     Before ``lines`` has returned, ``shout``'s count is
     ``CallCount(finished=0, waiting=0, skipped=0, none_input=0, known=0, total=None)``. A subgraph node's count is
-    the sum of the counts of the nodes inside it.
+    the sum of the counts of the nodes inside it. How many calls a node will have isn't known while it can't be called.
 
     Args:
         outcomes: The run's outcomes.
@@ -99,6 +100,8 @@ def call_count(outcomes: RunOutcomes, node: BlueprintNode) -> CallCount:
     match node:
         case BlueprintSubgraphNode():
             return _sum(call_count(outcomes, inner) for inner in node.inner_nodes.values())
+        case UncallableNode():
+            return CallCount(finished=0, waiting=0, skipped=0, none_input=0, known=0, total=None)
         case BlueprintFunctionNode():
             pass
         case _:
@@ -147,7 +150,8 @@ def progress_of(outcomes: RunOutcomes) -> RunProgress:
     """
     blueprint = outcomes.blueprint
     nodes = {place_text(path): call_count(outcomes, node) for path, node in blueprint.nodes.items()}
-    whole = _sum(nodes[place_text(path)] for path in blueprint.function_nodes)
+    # the graph's own nodes, since a subgraph node's count has those of the nodes inside it
+    whole = _sum(nodes[place_text(path)] for path in blueprint.nodes if len(path) == 1)
     return RunProgress.model_construct(**dict(whole), nodes=nodes)
 
 

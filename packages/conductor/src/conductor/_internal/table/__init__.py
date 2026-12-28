@@ -29,7 +29,7 @@ The full rules are in the reference: ``python -m conductor.about types``.
 """
 
 from .read import is_bare_table_row, table_and_cells_schema
-from .type import Table, TableType, hash_fallback, json_fallback, with_rows_checked
+from .type import Table, TableType, hash_fallback, json_fallback, untyped_as_json, with_rows_checked
 from .write import own_copy, written_columns
 
 __all__ = [
@@ -40,6 +40,7 @@ __all__ = [
     "json_fallback",
     "own_copy",
     "table_and_cells_schema",
+    "untyped_as_json",
     "with_rows_checked",
     "written_columns",
 ]

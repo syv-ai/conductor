@@ -16,6 +16,7 @@ The files:
 - ``no_value.py``: which outputs of a compiled graph may be ``None`` on a run, or skipped because of one.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.
+- ``unfinished.py``: which nodes the graph's problems stop, for a run that goes up to other nodes.
 - ``validator.py``: the checks on what a graph is given, such as a caller's inputs and a run's limits.
 
 Code outside this package imports from here only. The graph record itself is in ``record/``.
@@ -40,6 +41,7 @@ from .input import (
 )
 from .node import (
     CompiledFunctionNode,
+    CompiledNode,
     CompiledSubgraphNode,
 )
 from .type import Graph
@@ -48,6 +50,7 @@ from .validator import LimitsValidator, check_limits
 __all__ = [
     "CollectingInput",
     "CompiledFunctionNode",
+    "CompiledNode",
     "CompiledSubgraphNode",
     "ConstantInput",
     "Edge",

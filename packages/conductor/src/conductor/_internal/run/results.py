@@ -17,7 +17,7 @@ from conductor._internal.graph import CollectingInput, Edge, Graph
 from conductor._internal.series import StoredSeries
 from conductor._internal.types import UnreadableFieldError
 
-from .blueprint import BlueprintFunctionNode, RunBlueprint
+from .blueprint import BlueprintFunctionNode, RunBlueprint, UncallableNode
 from .outcome import NotReady
 from .outcomes import MAY_HAVE_VALUE, RunOutcomes
 
@@ -28,22 +28,26 @@ def results_of(outcomes: RunOutcomes) -> dict[str, dict[str, Any]]:
     reader = DisplayReader.sharing(outcomes)
     return {
         node: {
-            output: reader.display_value(edge.node, edge.output) for output, edge in edges.items()
+            output: None if edge is None else reader.display_value(edge.node, edge.output)
+            for output, edge in edges.items()
         }
         for node, edges in result_edges(outcomes.blueprint)
     }
 
 
-def result_edges(blueprint: RunBlueprint) -> Iterator[tuple[str, dict[str, Edge]]]:
+def result_edges(blueprint: RunBlueprint) -> Iterator[tuple[str, dict[str, Edge | None]]]:
     """Yields each node of a graph and of its subgraphs, with the edge that reads the whole of each of its outputs.
 
     It is the shape of ``run.results``: by the node's path as text, then by output name. The nodes come in the order
     ``run.progress.nodes`` has them. For the README graph it yields ``("lines", {"result": <edge from
     lines.result>})`` first. ``shout`` inside the subgraph node ``loud`` is ``"loud/shout"``. Each edge names the
     function node that returns the value by its path from the outer graph, for a subgraph node's output too
-    (``edge_reading``).
+    (``edge_reading``). A node that can't be called has ``None`` in place of each edge, since nothing gives its outputs.
     """
     for path, node in blueprint.nodes.items():
+        if isinstance(node, UncallableNode):
+            yield place_text(path), dict.fromkeys(node.outputs)
+            continue
         around = (node.parent.node_path, node.parent.loops) if node.parent is not None else ((), ())
         yield (
             place_text(path),
