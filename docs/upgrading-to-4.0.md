@@ -6,7 +6,7 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 
 ## The order
 
-1. **Change your code** on a branch, with 4.0 installed: [what to change in code](#what-to-change-in-code), and [what behaves differently](#what-behaves-differently) even where your code stays the same. A host that doesn't use `syv-conductor-providers` skips the worker and the routes.
+1. **Change your code** on a branch, with 4.0 installed: [what changes with no error](#what-changes-with-no-error), and [the rest](#what-to-change-in-code). [What behaves differently](#what-behaves-differently) has the details. A host that doesn't use `syv-conductor-providers` skips the worker and the routes.
 2. **Run [the check](#what-to-change-in-stored-data) on every stored graph and run**, on that branch, and on 3.0 to compare with.
 3. **Mend what it lists while 3.0 still runs.** Fix the graphs, and finish or cancel the runs on 3.0, as [the table there](#what-to-change-in-stored-data) says. A run keeps the record it started with, so mending your stored record doesn't help it.
 4. **Deploy.** You need not stop 3.0 first: [3.0 and 4.0 can run side by side](#30-and-40-side-by-side), and you can go back.
@@ -14,9 +14,36 @@ The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has 
 
 The tables need no migration. Runs that wait, run or are held carry on in 4.0, all but those the check lists. Fingerprints and the ids of questions stay the same.
 
+## What changes with no error
+
+No tool finds these for you. The likeliest to hurt come first. Search for each as plain text, such as `rg -F '.again('`: without `-F`, `rg` refuses a lone bracket.
+
+| What changes | Search for | What to do |
+|---|---|---|
+| A call past its `attempt_timeout` is made again when its node has `retries`, so it may pay or send twice | `attempt_timeout` | Give such a call [an idempotency key, or a timeout of its own](#timed-out) |
+| `worker.create` and `worker.again` start the run at once, also before your transaction commits | `worker.create`, `.again(` | Use [`worker.writes`](#create-in-a-transaction) there |
+| `checkpoint_every=0` gives hundreds of copies of the run where it gave a few | `checkpoint_every` | Pass [a number above 0](#checkpoints), unless the calls are few and cost money |
+| `max_items=None` on a `resume`, or `null` over the route, removes the run's limit, where it kept it | `max_items` | Leave it out to keep the limit |
+| A served run has no time limit | `Worker(` | Pass [`timeout=300`](#no-time-limit) if you relied on it |
+| A cancel ends a failed run for good, where it could be resumed | `cancel` | Don't cancel [a run you may resume](#a-cancel) |
+| `run.results` and `results_to_json()` have the nodes inside subgraphs too | `results` | Take [the graph's own nodes](#results) |
+| `run.inputs` leaves out the graph's defaults | `.inputs` | Fill them in [where you show them](#inputs) |
+| A problem's code is gone or split, so a comparison never matches | the command below | Look each code up in [the table](#your-own-words-for-problems) |
+| A problem inside a subgraph is no longer in the graph that uses it, so an editor can't mark the inner node by its `loc` | `.loc` | Show it in [the subgraph's own graph](#graphs) |
+| `only_costs_nothing=True`, and `POST /estimate` with a `previous`, count reused calls as finished | `only_costs_nothing`, `/estimate` | Show [the calls left](#estimates): `total - finished - waiting` |
+| Outputs come in the order the nodes run in | `.outputs` | [Sort them by name](#outputs) where the order counts |
+| An unnamed column is `""`, never `column_0` | `column_0` | Read [`""`](#tables) |
+| Each event has `at`, so it no longer equals one made by hand, as in a test | `RunEnd(`, `NodeStart(`, `"run_end"`, `"node_start"` | Compare [without the times](#event-times) |
+
+This finds the codes that are gone or split, also in a dict or a file of texts by code:
+
+```bash
+rg 'run_not_resumable|new_item_limit_while_running|invalid_decline_reason|ask_not_declared_in_source|invalid_answer_to_question|unknown_output|invalid_edge_value|run_unwritable|named_value_invalid|choices_invalid|execution_failed|table_cell_not_kept'
+```
+
 ## What to change in code
 
-The most likely change comes first. The last column is a pattern to search your code for, such as with `rg`.
+The most likely change comes first. The last column is plain text to search your code for, with `rg -F`.
 
 | 3.0 | 4.0 | Search for |
 |---|---|---|
@@ -26,11 +53,16 @@ The most likely change comes first. The last column is a pattern to search your 
 | `only_costs_nothing="no"`, or any other value that isn't a `bool` | `only_costs_nothing=False` | `only_costs_nothing` |
 | `GraphRecord(outputs={"result": Source("join", "result")})` | `GraphRecord(outputs={"result": GraphOutputRecord(node="join", output="result")})` | `Source(` |
 | `Run.declines_as_json({waiting_id: reason})` | `{waiting_id: reason}`: a reason is text, or `None`, and `run.with_decline` checks it when you give it | `declines_as_json` |
-| `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there | `.node`, `.version` |
+| `Run.reason_as_json(reason)` | `reason`, text or `None`: `run.with_cancel`, `worker.cancel` and `run.with_decline` check it | `reason_as_json` |
+| `question.node or "unknown"`, or another check for `None` on `node` or `version` of a `Question` or a `Waiting` | `question.node`: both are always there, so a test that makes one gives both | the pattern below |
 | `NodeRegistry(context_type=Session[str])`, a generic class given its arguments | `NodeRegistry(context_type=Session)` | `context_type=` |
 | `definition.inputs`, `definition.context`, and [other members of conductor's own](#members-that-are-gone) | what each stood for | see the table there |
 
-A type checker finds each of these but the check for `None` and the `context_type`. The old call raises, and the check for `None` only does nothing now.
+A type checker finds each of these but the check for `None` and the `context_type`. The old call raises, and the check for `None` only does nothing now. This finds such checks, and not every `@registry.node`. It is a pattern, so leave out `-F`:
+
+```bash
+rg '\.(node|version) (is|or|==|!=)|(if|not) [\w.]+\.(node|version)\b'
+```
 
 ### Calling some nodes again, and stopping at one
 
@@ -69,7 +101,7 @@ print(again.status)  # ready
 
 `max_items` is gone from `run.with_inputs` and `run.again`, where `None` meant "keep the limit". A run made from a run keeps its limit, and `run.with_max_items` changes it. `graph.with_inputs` and `graph.run` take `max_items` as before.
 
-`run.resume(only_costs_nothing=True)` still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
+<a id="estimates"></a>`run.resume(only_costs_nothing=True)` still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate, also from `POST /estimate`, no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
 
 ### Where the worker is imported from
 
@@ -96,7 +128,9 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `worker.again(run_id, ...)` in a transaction, or in a process that doesn't serve | `worker.writes.again(row, inputs, metadata, run_id=...)`, and insert the row it returns. `row` is the old run's, and `run_id` the new one's | `.again(` |
 | `worker.answer(..., resume=False)`, and `cancel` and `admit` with it | `worker.writes.answer(row, answers)`, and apply the write it returns | `resume=` |
 | `worker.decline(...)` in a transaction | `worker.writes.decline(row, waiting_id)`, applied in the same way | `.decline(` |
-| `run_router(worker, ..., start=False)`, and `start=False` on a call | `Worker(..., hold_runs=True)` | `start=` |
+| `run_router(worker, ..., start=False)` | `Worker(..., hold_runs=True)`, which [holds every run](#hold-every-run), those your own code starts too | `start=` |
+| `start=False` on a call that makes a new run | [Hold only that run](#hold-only-some), in the row you insert | `start=` |
+| `start=False` on an `answer` | `Worker(..., hold_runs=True)`, as for the routes | `start=` |
 | `worker.resume(run_id, start=True)`, to start a run that failed though you hold runs | `worker.resume(run_id)`, then `worker.admit(run_id)`, for a run that ended early. If the process dies between the two, the run stays held until you admit it | `start=` |
 | `resume_here(worker, created.id)` in a test, after `worker.create(...)` | `store.create(worker.writes.create(..., run_id="r1"))`, then `resume_here(worker, "r1")` | `resume_here` |
 | `Worker(..., resume_timeout=600)` | `Worker(..., timeout=600)` | `resume_timeout` |
@@ -104,7 +138,7 @@ In 3.0, `create` and `again` only stored a run, and `answer` went on with one. N
 | `worker.resume(run_id, max_items=None)`, to resume with the limit the run has | `worker.resume(run_id)`. `None` now removes the limit | `max_items` |
 | `run_not_resumable` caught from a `resume` | Take the run it returns, and read its `status` if you need to know that it was cancelled or declined | `run_not_resumable` |
 
-**Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
+<a id="create-in-a-transaction"></a>**Look for `create` and `again` inside a transaction first.** Nothing refuses them there. In 4.0 the worker starts the run at once, before your commit, so it may run what you then roll back.
 
 <a id="no-time-limit"></a>**A run has no time limit unless you set one.** In 3.0 each resume call ended `timed_out` after 300 seconds, a healthy one too. In 4.0 it goes on until the run is done, waits or fails. Set `timeout=` if you relied on the limit to end runs that hang. It starts no new call after that time, and waits for the calls going on, so give a node that may hang an `attempt_timeout` too.
 
@@ -145,16 +179,13 @@ async def answer(
 
 A cancel and a decline go the same way. When `writes.answer` or `writes.admit` returns `None`, give the run as `worker.read` does, as `answer` does here, and [don't call `resume`](runs-in-your-database.md#after-the-commit): it would try a failed run again. [Your writes](runs-in-your-database.md#your-writes) shows how to apply a write in SQL.
 
-**A cancel ends a run that failed, stopped or timed out too.** In 3.0, `worker.cancel`, `writes.cancel` and `POST /cancel` left such a run as it was, so a later resume went on with it. Now it ends `cancelled`, with your reason and one more `run_end` in its events, as `run.with_cancel()` ends it. `writes.cancel` returns `None` only for a run that is complete, cancelled or declined. If you kept a column of your own to mark such a run as closed, you no longer need it. A 3.0 process still leaves the run as it is.
+<a id="a-cancel"></a>**A cancel ends a run that failed, stopped or timed out too.** In 3.0, `worker.cancel`, `writes.cancel` and `POST /cancel` left such a run as it was, so a later resume went on with it. Now it ends `cancelled`, with your reason and one more `run_end` in its events, as `run.with_cancel()` ends it. `writes.cancel` returns `None` only for a run that is complete, cancelled or declined. A 3.0 process still leaves the run as it is.
 
 **`resume` gives a run that waits, or is complete, cancelled or declined, as it is.** So the `resume` after your commit has nothing to catch, whether another worker took the run in between or your own write ended it. A cancelled or declined run is still final: `resume` calls nothing and writes nothing. With `max_items`, any run that didn't end early refuses it as `new_item_limit_not_taken`, which takes the place of `new_item_limit_while_running` and `run_not_resumable`.
 
-**`hold_runs=True` holds every run that would start, whichever way it comes.** `run_router(..., start=False)` held only what came over its routes: a run that your own code started or answered through the worker went on at once. Now that run is held too, and `resume` leaves it so. Where your own code should start a run at once, let it go in the same transaction as your write, with `worker.writes.admit(row)`, then commit, then call `worker.resume`. [Starting a run at once](runs-in-your-database.md#starting-a-run-at-once) has the code. Two things go wrong otherwise:
+<a id="hold-only-some"></a>**To hold only runs you insert yourself, leave `hold_runs` off.** Insert the row from `worker.writes.create` or `worker.writes.again` as `dataclasses.replace(row, owner=None, lease_until=None)`. No worker takes that run until you apply the write that `worker.writes.admit(row)` returns, or call `worker.admit`. Every other run starts by itself, also one that is answered over the routes.
 
-- **`worker.create` or `worker.answer`, then `worker.admit`, can leave a run held for good.** If the process dies between the two, no sweep takes the run.
-- **Admitting a run that was held before you answered it passes your own limit.** Leave that one to what admits your runs.
-
-Give every worker on one store the same value. Rows that 3.0 stored held stay held.
+<a id="hold-every-run"></a>**`hold_runs=True` holds every run that would start, whichever way it comes.** That goes for a run answered over `/answers` too. No route admits one, so your own code must call `worker.admit` for each. To start a run of your own at once, or to answer one, let it go in the same write: [Starting a run at once](runs-in-your-database.md#starting-a-run-at-once) has the code. Give every worker on one store the same value. Rows that 3.0 stored held stay held.
 
 **A method that starts a run needs a serving worker.** `create` and `again` now raise a `RuntimeError` on a worker that never entered `serving()`, as `answer` and `resume` do, and store nothing.
 
@@ -168,13 +199,16 @@ Give every worker on one store the same value. Rows that 3.0 stored held stay he
 | `POST /runs/{id}/resume` with `{"max_items": null}`: the run keeps its limit | the run has no limit any more, and a run that didn't end early refuses it, a 409. Send no `max_items` to keep the limit |
 | `POST /runs/{id}/cancel`: a 200 | a 202, as the other routes that change a run |
 | `POST /runs/{id}/cancel` of a run that failed, stopped or timed out: the run as it is | the run, `cancelled` |
-| `POST /runs/{id}/resume` with `max_items`, of such a run: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
+| `POST /runs/{id}/resume` with `max_items`, of a run that didn't end early: a 409, `run_not_resumable` | a 409, `new_item_limit_not_taken` |
+| `POST /runs`, or `/again`, of a new run that your own `run_filter` turns away: a 404, though the run was started | a 202, with the run |
+| each run a route gives | the same, with a new key `failed_calls` |
+| each event | the same, with a new key `at`, and `seconds` in a `node_complete` |
 
 4.0 answers a bare body with a 422 and writes nothing, so the person can answer again.
 
 **Never send the new `/answers` body to a 3.0 server.** It reads `{"answers": {...}}` as an answer to a question with the id `answers`. While the run is running, it says 202 and queues that. When the run stops, it refuses it as `not_waiting`, and what the person answered is lost. So switch your clients only once the last 3.0 process is gone. If you go back to 3.0, have them send the old bodies again before anyone answers.
 
-If you generate a client, generate it again from the new OpenAPI document. The two bodies are named `Answers` and `Again`, and a `Waiting` always has `node` and `version`.
+If you generate a client, generate it again from the new OpenAPI document. The two bodies are named `Answers` and `Again`, and a `Waiting` always has `node` and `version`. If your old client refuses keys it doesn't know, make it ignore them before you deploy 4.0.
 
 ### Members that are gone
 
@@ -199,13 +233,51 @@ Some public classes had members that only conductor itself used, or that handed 
 
 `definition.compute_added_inputs` and `definition.compute_outputs` stay, with the function you gave at `.function`.
 
-<a id="a-nodes-context"></a>**To find a node whose `Context` your runs don't give**, call `check_registry(registry)` from `conductor.testing`. It gives a `context_does_not_fit` or `context_does_not_fit_missing_member` for each version of a node that asks for something the registry's `context_type` isn't. If your registry may take nodes from elsewhere while it runs, call it before you use the registry.
+<a id="a-nodes-context"></a>**To find a node whose `Context` your runs don't give**, call `check_registry(registry)` from `conductor.testing`. It gives other problems too, so take those whose `type` starts with `context_does_not_fit`. The `loc` of each is the node's id and version, `("sign", 1)`. If your registry may take nodes from elsewhere while it runs, call it before you use the registry.
 
-<a id="a-nodes-code"></a>**To see which nodes' code changed**, you need no `code_text`. Conductor compares each node's code itself when a run reuses another's work, and calls a node again when its code changed. `up_to=` keeps it from calling the nodes you don't ask for. If one of those has changed, it has no result, and the run ends `ready`: read what the nodes gave from `run.results`, since `run.outputs` is only for a complete run. To know which nodes still hold before anything is called, go up to no node: `graph.with_inputs(inputs, previous=earlier).resume(up_to=[]).progress` counts a node's reused calls as `finished`, so a node still holds when `progress.nodes[id]` has as many `finished` as `total`. A node after a changed one doesn't. It calls nothing, but it needs a `context=` if a node takes one, as every run does. Some code conductor doesn't see, such as another package's or a data file a node opens. For that, hash your own files, and give the nodes that use a changed one as `forget=`. If you stored a hash with `code_text` in it, that hash no longer matches, so each node you kept with one is called again once after the upgrade.
+Nothing public says whether a node takes a context at all. `check_registry` can tell you in a roundabout way: make a registry with a class no node asks for, such as an empty `Nothing`, `asks = NodeRegistry(context_type=Nothing)`, and `asks.add(*registry)`. Then `check_registry(asks)` gives such a problem for each node that takes one, all but a node that asks for `Context[object]`, which any class fits.
+
+<a id="a-nodes-code"></a>**To see which nodes' code changed**, you need no `code_text`. Conductor compares each node's code itself when a run reuses another's work, and calls a node again when its code changed. `up_to=` keeps it from calling the nodes you don't ask for. If one of those has changed, it has no result, and the run ends `ready`: read what the nodes gave from `run.results`, since `run.outputs` is only for a complete run.
+
+- **To know which nodes still hold before anything is called**, go up to no node: `graph.with_inputs(inputs, previous=earlier).resume(up_to=[]).progress`. A node still holds when `progress.nodes[id]` has as many `finished` as `total`, and a node after a changed one doesn't. If a node takes a context, this needs a `context=` too, though it calls nothing. An instance of your class with nothing in it will do.
+- **Some code conductor doesn't see**, such as another package's or a data file a node opens. Hash your own files for that, and give the nodes that use a changed one as `forget=`.
+- **A hash you stored with `code_text` in it** no longer matches, so each node you kept with one is called again once after the upgrade.
 
 ### Your own words for problems
 
-If you show people conductor's `msg`, skip this part. Two mistakes that are fixed in different ways now have two codes, and no `ctx` holds an English phrase or a list of every name that would have been right. This table has every code and `ctx` key that changed. "Reworded" means that conductor's own sentence is another.
+If you show people conductor's `msg`, and compare no codes, skip this part. Two mistakes that are fixed in different ways now have two codes, and no `ctx` holds an English phrase or a list of every name that would have been right.
+
+**Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. This refuses, all at once, each sentence whose code is gone, and each with a `{key}` that is gone, such as `{inputs}` in one for `unknown_graph_input`:
+
+```python
+import conductor_nodes
+from conductor import PROBLEMS, Problem, ProblemCatalogue
+from conductor_providers import SERVING_PROBLEMS
+
+# leave out the catalogue of a package you don't use, and add your own
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
+    {"unknown_graph_input": "Grafen har intet input '{name}'.", "invalid_input": "'{name}' er forkert: {reason}."},
+    errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
+)
+
+saved_by_3_0 = Problem(
+    type="unknown_graph_input",
+    loc=("inputs", "txet"),
+    msg="The graph has no input 'txet'. Its inputs are text.",
+    ctx={"name": "txet", "inputs": ["text"]},
+)
+print(danish.words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
+```
+
+[In your own words](OVERVIEW.md#in-your-own-words) shows a server with two languages.
+
+**It can't find three things**, so look for them yourself:
+
+- **A sentence that can still be filled, but is wrong now.** One for `timeout` may say that the call isn't retried, and it is now. One for `input_given_two_ways` that has only `{input}` has lost the node: write `{node_id}.{input}`. One for `invalid_argument` may say that the type is wrong, and the text may be one JSON can't write.
+- **A code you have no sentence for.** It is shown in English. A test such as the one in [In your own words](OVERVIEW.md#in-your-own-words) names them.
+- **Code that compares `problem.type`** with a code that is gone or split. It never matches, and nothing says so.
+
+This table has every code and `ctx` key that changed. "Reworded" means that conductor's own sentence is another, so read yours again.
 
 | 3.0 code, and when | 4.0 code | What changed in `ctx` |
 |---|---|---|
@@ -247,47 +319,24 @@ If you show people conductor's `msg`, skip this part. Two mistakes that are fixe
 | `run_not_resumable`, of a resume with a `max_items` | `new_item_limit_not_taken`, a 409 too | the same |
 | `new_item_limit_while_running` | `new_item_limit_not_taken`, a 409 too | `status`, which is `running` |
 | `raised_outside_a_node` | `raised_outside_a_node`, reworded | the same |
-| `input_given_two_ways` | the same | new `node_id`, and `input` is the input's name alone, `text`, where it was `upper.text` |
+| `timeout` | `timeout`, reworded: the call may have been retried, or may never have begun | the same |
+| `type_not_supported`, from `@node` or `@host_type` | `type_not_supported`, reworded | new `reason`, which says why |
+| `input_given_two_ways` | `input_given_two_ways`, reworded: the message reads the same, but its sentence has `{node_id}.{input}` | new `node_id`, and `input` is the input's name alone, `text`, where it was `upper.text` |
 | `table_cell_not_kept`, from `@node` | the same | new `errors`, which says why by a code |
 | `param_limit_value_invalid`, from `@node` | the same | new `errors`, with `limit_value_invalid` |
 | any code with `table_cell_not_kept` in `ctx.errors` | the same | that error's `type` says why a table doesn't keep the column, such as `cell_changed`, `cell_keys_differ` or `cell_nested_too_deep`, and its `ctx` has no `reason`. `python -m conductor.about types` lists the codes |
 | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
-- **Ten codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `subgraph_has_problems`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does. A test such as the one in [In your own words](OVERVIEW.md#in-your-own-words) names the codes you have no sentence for.
+- **Ten codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `subgraph_has_problems`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does.
 - **Four are gone:** `ask_not_declared_in_source`, `invalid_decline_reason`, `new_item_limit_while_running` and `run_not_resumable`.
-- **A sentence of yours that uses a `ctx` key that is gone** can't be filled, such as `{inputs}` in one for `unknown_graph_input`. `with_sentences`, below, refuses each such sentence and names the key.
 - **`several_edges_into_one_input` is unchanged**, but [more graphs](#graphs) have it.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.
 
 **A problem that 3.0 saved keeps its 3.0 code, message and `ctx`.** That goes for a saved run, a row of the runs table and a stored event. `words` shows such a problem's `msg` where your sentence no longer says the same.
 
-**Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. A sentence with a `{key}` its code no longer has is refused at import, so this finds the ones the table changes:
-
-```python
-import conductor_nodes
-from conductor import PROBLEMS, Problem, ProblemCatalogue
-from conductor_providers import SERVING_PROBLEMS
-
-# leave out the catalogue of a package you don't use, and add your own
-danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
-    {"unknown_graph_input": "Grafen har intet input '{name}'.", "invalid_input": "'{name}' er forkert: {reason}."},
-    errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
-)
-
-saved_by_3_0 = Problem(
-    type="unknown_graph_input",
-    loc=("inputs", "txet"),
-    msg="The graph has no input 'txet'. Its inputs are text.",
-    ctx={"name": "txet", "inputs": ["text"]},
-)
-print(danish.words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
-```
-
-[In your own words](OVERVIEW.md#in-your-own-words) shows a server with two languages.
-
 ## What behaves differently
 
-Read these too: they change with no change to your code, and your code may rely on one.
+[The table above](#what-changes-with-no-error) has what to look for first.
 
 ### Graphs
 
@@ -297,7 +346,7 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 
 **The problems inside a subgraph are listed once, in the subgraph's own graph.** 3.0 listed them in every graph that used the subgraph, with the id of each subgraph node in front of the `loc`. Now each node that uses it has one problem, `subgraph_has_problems`, and a `subgraph_contains_itself` or `subgraphs_nested_too_deep` further in is one of the problems inside, like any other. A run that fails inside a subgraph has its whole `loc`, as before.
 
-- **An editor that marked the inner node** by a `loc` of two parts or more marks the subgraph node in the outer graph, and the inner node where a person opens the subgraph: compile the subgraph's own record there.
+- **An editor that marked the inner node** by a `loc` of two parts or more marks the subgraph node in the outer graph, and the inner node where a person opens the subgraph: compile the subgraph's own record there. No route of `run_router` serves that record, so an editor that works over HTTP gets it from a route of your own.
 - **A host that listed every problem of a graph** in one place, such as a report, takes those of the subgraphs from this. Each subgraph is there once, however many nodes use it, with the `loc` in its own graph:
 
 ```python
@@ -358,16 +407,16 @@ The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's 
 
 **A cell may have at most 20 lists and objects inside one another.** Each level of a tree such as `{"kids": [...]}` counts 2, so 10 levels are kept. A deeper cell is refused with `cell_nested_too_deep` in `ctx.errors`, wherever the table comes from, and a row type with a deeper column is refused where its node is declared. Pass such rows as a `Series`, or give the column its JSON as text.
 
-**A column with no name keeps it.** 3.0 named it by its place, so the index column of a CSV, which comes first, was `column_0`. Now it is `""`, and a node that reads `column_0` for it reads `""`.
+**A column with no name is `""`.** The first column of a CSV is often one. In 3.0 its name depended on how the table came: a frame, such as from `pl.read_csv`, kept `""` in a live run, and had `column_0` once the run was saved and read. A table given as rows or JSON had `column_0` at once. So a node may read either name, and now reads only `""`.
 
-- **If you read tables outside a run**, with a `pydantic.TypeAdapter(Table)`, you get `""` there too. A rule of your own on column names may then refuse a file it took before.
-- **A question about such a table** has another waiting id in a new run, since the table it is asked about has changed.
+- **A `pydantic.TypeAdapter(Table)` of your own** gives `""` for rows and JSON too. A rule of yours on column names may then refuse a file it took before.
+- **A question about a table given as rows** has another waiting id in a new run, since the table has changed.
 
 ### Outputs
 
-**Graph outputs come in the order the nodes run in**, and then as each node declares them. They were sorted by name. That goes for `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node. Code that takes the first output, or compares the JSON as text, sees a change. For the old order, use `sorted(run.outputs)`.
+**Graph outputs come in the order the nodes run in**, and then as each node declares them. They were sorted by name. That goes for `graph.outputs`, `run.outputs`, `run.outputs_to_json()`, `graph.describe()` and the outputs of a subgraph node. Code that takes the first output, or compares the JSON as text, sees a change. For the old order, use `dict(sorted(run.outputs.items()))`.
 
-**`graph.describe().nodes` comes in the order the nodes run in too**, as `run.progress.nodes` does. It was sorted by id. For the old order, use `sorted(graph.describe().nodes)`.
+**`graph.describe().nodes` comes in the order the nodes run in too**, as `run.progress.nodes` does. It was sorted by id. For the old order, use `dict(sorted(graph.describe().nodes.items()))`.
 
 **A graph output that a run may give as `None` says so** in its description, in `graph.outputs`, in `graph.describe().outputs` and for the outputs of a subgraph. Runs give what they gave before: 3.0 described such an output by its type alone. Take `find(name: str) -> int | None` and `double(n: int) -> int`:
 
@@ -379,32 +428,55 @@ The refusal has `number_is_not_a_date` in `ctx.errors`. It holds for a caller's 
 
 The changelog has [the other cases](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md).
 
-- **If you store descriptions**, one from 3.0 may differ from one from 4.0 though nothing in the graph changed. So describe every graph again on 4.0, and tell whether a graph changed by its `fingerprint`, never by its description.
-- **If you build a client or a form from them**, build it again. A field that becomes nullable or optional is one that runs could already leave empty, so handle `null` there. One that becomes required, such as a list with empty items, needs no check of the whole any more.
+- **If you store descriptions**, describe every graph again on 4.0, and tell whether a graph changed by its `fingerprint`, never by its description.
+- **If you build a client or a form from them**, build it again, and handle `null` in a field that becomes nullable or optional: runs could already leave it empty.
 
 ### Runs
 
-- **A value nested too deep for JSON is a problem.** One about 1,000 lists deep raised a `RecursionError`. Now it is refused with `no_json_form` in `ctx.errors`, and `run.outputs_to_json()` and `run.results_to_json()` refuse one as `run_unwritable`.
-- **`run.results` and `run.results_to_json()` have the nodes inside subgraphs too**, by their path: `run.results["round/notes"]` is what `notes` inside the subgraph node `round` gave. Everything 3.0 had is there under the same id. Three things to look for, if a graph of yours has a subgraph:
-  - **Code that goes through all of `run.results`**, such as one that looks each key up in the record, meets the new keys. `{node_id: run.results[node_id] for node_id in run.graph.record.nodes}` is what 3.0 gave, by the order of the record.
-  - **A stored `results_to_json()` gets larger**, by what the inner nodes gave. In a run of 10,000 items through a subgraph of four nodes, one of which gave 200 characters per item, it went from 0.15 MB to 4.4 MB, where the saved run is 5.8 MB. `run.outputs_to_json()` is the small one: it has the graph's outputs alone.
-  - **`results_to_json()` now refuses a value inside a subgraph that has no JSON form**, as `run_unwritable`, where only the subgraph's own outputs could be refused. Such a run can't be saved either.
-- **`run.inputs` leaves out each input whose value is the graph's default.** It had the default filled in, as if the caller had given it. So a run moved to an edited graph with `edited.with_inputs(old.inputs, max_items=old.max_items, previous=old)` kept the old graph's default, and was refused as `unknown_graph_input` where the edit had taken that input out. Now it gets the edited graph's default. That goes for a run that 3.0 saved too. What the nodes are called with, what is reused and the saved run are as before.
-  - **A caller who gave the default's own value counts as one who left it out**, since a saved run doesn't say which it was. If such a run must keep the old value on a graph with another default, give it in the call: `edited.with_inputs({**old.inputs, "mark": "!"}, previous=old)`.
-  - **An input that the edit made required is refused as `missing_input`** when the old run used the old graph's default, whoever gave it. Give it in the call. The value it had is `old.graph.inputs["mark"].default`.
-  - **If you show or store every value a run was called with**, read `run.inputs["mark"]` with care: it is a `KeyError` where the default was used. `{**{name: port.default for name, port in run.graph.inputs.items() if not port.required}, **run.inputs}` has them all, each default as JSON.
+<a id="timed-out"></a>**A call past its `attempt_timeout` is made again when its node has `retries`.** 3.0 failed the run at the first one, whatever `retries` said. Conductor can't stop the attempt it gave up, so that one may still finish, beside the next. Look at every node with both settings:
+
+- **One that pays, sends or writes something** needs a guard, such as an idempotency key.
+- **`retries=0` isn't what 3.0 did.** It ends the retries of an `ExternalError` too, and no `Policy` keeps those and drops the others. To have that, let the node time out by itself first: give its client a timeout shorter than `attempt_timeout`, catch what the client raises, and raise a `NodeError`. That one is never retried. The run then ends with the code of your `NodeError`, not `timeout`.
+- **With `concurrency` set, an attempt that was given up counts until it returns.** When such attempts hold every place, the run ends `failed` with `timeout`, and `resume()` goes on with the calls that waited.
+
+<a id="checkpoints"></a>**A checkpoint comes as soon as `checkpoint_every` has passed and there is an outcome to save.** In 3.0 calls held it back. So a crash loses less, but `checkpoint_every=0` costs far more, since each checkpoint is the whole run. With `0`, 5,000 quick calls gave a few checkpoints in 3.0. In 4.0 they give hundreds, up to about 2,000, which was 60 to 210 MB of JSON. With `0.2` they give one or none.
+
+Keep `0` only for a few calls that cost money each. Pass `0.2` where a person watches the run, and more where nobody does: a `Worker` has 5 by default. A node's `node_complete` comes during a long call too. An `attempt_timeout` or a `concurrency` that a node has only for that can go.
+
+<a id="results"></a>**`run.results` and `run.results_to_json()` have the nodes inside subgraphs too**, by their path: `run.results["round/notes"]` is what `notes` inside the subgraph node `round` gave. Everything 3.0 had is there under the same id. A class of yours whose keys are node names meets this first: `Name` refuses `round/notes`, so the whole result is refused. Code that looks each key up in the record meets it too. A node's id has no `/`, so this keeps the graph's own nodes, in both:
+
+```python
+import json
+
+from conductor import Run
+
+
+def own_results(run: Run) -> dict[str, dict[str, object]]:
+    return {node_id: dict(outputs) for node_id, outputs in run.results.items() if "/" not in node_id}
+
+
+def own_results_to_json(run: Run) -> str:
+    results = json.loads(run.results_to_json())
+    return json.dumps({node_id: outputs for node_id, outputs in results.items() if "/" not in node_id})
+```
+
+- **A stored `results_to_json()` gets larger**, by what the inner nodes gave: 4.4 MB, where it was 0.15, for 10,000 items through a subgraph of four nodes. `run.outputs_to_json()` is the small one, with the graph's outputs alone.
+- **It refuses a value inside a subgraph that has no JSON form**, as `run_unwritable`. Such a run can't be saved either.
+
+<a id="inputs"></a>**`run.inputs` leaves out each input whose value is the graph's default**, also in a run that 3.0 saved. It had the default filled in, as if the caller had given it. If you show every value a run was called with, or keep them as a record, this has them all, each default as JSON: `{**{name: port.default for name, port in run.graph.inputs.items() if not port.required}, **run.inputs}`. If you store inputs to call the graph with again, store `run.inputs` as it is, or they keep the old default. `run.inputs["mark"]` is a `KeyError` where the default was used. A run moved to an edited graph, with `edited.with_inputs(old.inputs, max_items=old.max_items, previous=old)`, now gets the edited graph's defaults:
+
+- **A caller who gave the default's own value counts as one who left it out**, since a saved run doesn't say which it was. If such a run must keep the old value, give it in the call: `edited.with_inputs({**old.inputs, "mark": "!"}, previous=old)`.
+- **An input that the edit made required is refused as `missing_input`.** Give it in the call. The value it had is `old.graph.inputs["mark"].default`.
+
+<a id="event-times"></a>**Every event has `at`, when it happened, and `node_complete` has `seconds`, how long the node's calls took.** Code of yours that times nodes from outside can go.
+
+- **A test that compares whole events** now fails. Compare the fields you mean, `(event.type, event.loc)`, or take the times out first: `event.model_copy(update={"at": None}) == NodeStart(loc=("shout",))`, and `{"at": None, "seconds": None}` for a `node_complete`. For an event's JSON, use `event.model_dump(mode="json", exclude={"at", "seconds"})`.
+- **An event you stored with 3.0** has `None` for both. Show no time for it, not 0.
+
+**Smaller changes:**
+
 - **Calls of different nodes, and their events, may come in another order.** A node whose calls wait for each other no longer holds back the others.
-- **A checkpoint comes while the run waits for a long call**, once `checkpoint_every` has passed and an outcome is there to save, whatever the `Policy` of the node it waits for. So a store sees a few more writes, and a crash loses less. A node's `node_complete` comes during such a call too, within about a quarter of a second, no longer after it. An `attempt_timeout` or a `concurrency` that a node has only for that can go.
-- **Every event has `at`, when it happened, and `node_complete` has `seconds`, how long the node's calls took.** Code of yours that times nodes from outside can go. Four things to mind:
-  - A test that compares a whole event with one made by hand, such as `event == NodeStart(loc=("shout",))`, now fails, since the two have different times. So does one that compares the events of two streams. Compare the fields you mean, `(event.type, event.loc)`, or take the times out first: `event.model_copy(update={"at": None}) == NodeStart(loc=("shout",))`. For a `node_complete`, use `{"at": None, "seconds": None}`. A test that compares an event's JSON leaves out the same two keys: `event.model_dump(mode="json", exclude={"at", "seconds"})`.
-  - An event you stored with 3.0 is read as before, and its `at` and `seconds` are `None`. So a type checker asks you to handle `None`. Show no time for such an event, not 0.
-  - A client generated from your OpenAPI document gets the two fields once you generate it again. One that refuses keys it doesn't know must be generated before you deploy.
-  - `seconds` counts the calls of one stream. A run that was resumed has the earlier ones only in its earlier events, or nowhere, if the node wasn't complete yet.
-- **A call past its `attempt_timeout` is made again when its node has `retries`.** 3.0 failed the run at the first one, whatever `retries` said. The attempt that was given up can't be stopped, so its function may still run beside the next attempt. Look at every node of yours with both settings: one that pays, sends or writes something needs a guard, such as an idempotency key, or `retries=0`. With `concurrency` set, the given-up attempt counts until it returns. When such attempts hold every place, the run ends `failed` with `timeout` once a call has waited `attempt_timeout` seconds for one, whatever the node's `on_failure`, and `resume()` goes on with the calls that waited. The message of `timeout` says both, and no longer that a timed-out call isn't retried.
 - **An `ExternalError` has an attribute `retry_after`**, the seconds the next attempt waits in place of the policy's delay. If a class of yours that derives from it has a `retry_after` of its own, conductor reads it now. Make it a number of seconds. Anything else, such as the header's text `"30"` or a `timedelta`, is logged as a warning, and the policy's delay holds as in 3.0.
-- **A graph has the same types in every process.** Where edges bring an `int` and a `str` to one type variable, as in `both[T](one: T, other: T) -> Series[T]`, the type is `int | str` or `str | int` by the order of the node's inputs. In 3.0 a process that had compiled another graph with the same two types the other way round could get that one's order. So could a graph that joins the two types both ways round itself, in every process, a type a hook of yours builds, and the second of two nodes of yours that declare the types in opposite orders. The order counts in what is reused and in a waiting id, so what 3.0 saved in the other order doesn't match in 4.0:
-  - A new run made from it, with `again`, `with_inputs` or `previous`, makes the calls of such nodes again, once. The saved run itself loads, goes on, and makes no finished call again.
-  - A whole waiting id of such a call, such as `approve~19496615` in a link, is refused as `answer_stale` by `run.with_answers`. Answer under `ctx.current` from the refusal, or under the id without its `~` part, `approve`. A 4.0 worker takes the id a waiting run's row lists, whichever version wrote it.
 - **`series-stack` says why it failed.** Tables with different columns were `execution_failed`, and are `columns_differ`. A column with no value in any table gets the type of the first table that gives it one, where polars picked one wide enough for all.
 
 ## What to change in stored data
@@ -507,15 +579,14 @@ Workers of 3.0 and 4.0 can serve runs on one table at the same time. Each takes 
 
 **You can also go back.** 3.0 reads what 4.0 has written, both rows and runs you saved yourself, with the three exceptions below. After going back, [the same check](#what-to-change-in-stored-data), run on 3.0, lists the runs that 3.0 can't load.
 
-Eight things to know while both run, or after you have gone back:
+Seven things to know while both run, or after you have gone back:
 
 - **Set `Policy(on_failure="skip")` once the last 3.0 process is gone.** The policy is new, and 3.0 can't read a saved run in which it skipped a failed call. A 3.0 worker that takes such a run up ends it `failed`, and leaves what is saved as it was, so a `resume` on 4.0 goes on with it. After going back to 3.0 it can't be loaded.
 - **Mend what the check lists first.** A 4.0 worker can take any run that is running. One it can't load ends `failed`, and a `resume` on 3.0 then goes on with it. A person's answer that was queued for such a run is refused too, and shows in the run's `refused`, so the person answers again on 3.0. A run that waits is left as it is: 4.0 refuses the answer. The same goes the other way, for a run 4.0 wrote and 3.0 can't load.
-- **Clients send the old bodies as long as a 3.0 process runs.** An answer that lands on 4.0 is then a 422, and the person tries again. [The routes](#the-routes) says why the new ones must wait.
 - **Code on 3.0 can't read an event of 4.0 with `TypeAdapter(Event)`**, since it refuses the new keys, `at` and `seconds`. The worker and the events route pass events on as they are, and need nothing. If code of yours reads stored events into their classes, take both keys out of the JSON first, until it runs on 4.0.
 - **3.0 shows a problem of 4.0 as 4.0 wrote it**, with codes 3.0 doesn't have. Text of your own needs the rule [above](#your-own-words-for-problems) there too.
 - **3.0 refuses a few graphs that 4.0 takes**, and can't load their runs. They have two `Series` inputs on one node, one from a branch and one from a subgraph's output that doesn't need the other branch (`series_from_different_branches`).
-- <a id="a-union-in-the-other-order"></a>**A 3.0 worker may have [the types of a graph](#runs) in the other order**, whichever version saved the run: after it compiled another graph with the types the other way round, or always, for a graph that joins them both ways itself or uses a node that declares them the other way round from an earlier node of yours. Then it refuses an answer or a decline under the waiting id that 4.0 wrote, as `answer_stale`. The run goes on waiting and loses nothing, and the id without its `~` part is taken by both. 4.0 takes the id that a waiting run's row lists, whichever of them wrote it. A new run that one of them makes from the other's makes the calls of such nodes again, each time. This can also happen between two 3.0 workers, and ends once the last 3.0 process is gone and what it saved in the other order is answered.
+- <a id="a-union-in-the-other-order"></a>**A 3.0 process may have two types of a union in the other order**, `str | int` for `int | str`. An answer or a decline under a waiting id that the other version wrote may then be refused as `answer_stale`. The run goes on waiting, so give the id without its `~` part, `approve` for `approve~19496615`. A new run made from the other version's makes the calls of such nodes again. The changelog says which graphs this can happen to.
 - **3.0 names a column with no name by its place**, `column_0` for the first. So a run that 4.0 saved can't be read there if its table has a column of that name too, or if a row type declares the column `""`.
 
 This holds for 3.0. A 2.x process must not share a table with either.
@@ -523,12 +594,9 @@ This holds for 3.0. A 2.x process must not share a table with either.
 ## What you can take away
 
 - Your copy of the guide's SQLite store. `SqliteRunStore`, from `conductor_providers`, reads the tables that one made, `runs` and `events`. Keep your own if you added columns, or write runs in your own transactions.
-- A graph cut down to one node, compiled only to run that node: use `up_to=`. An unfinished graph still needs [the nodes that can't run cut out](#calling-some-nodes-again-and-stopping-at-one).
-- The second call after `worker.create` and `worker.again`.
 - Code that catches a node's failure and returns it as data, or as a branch of its own, only so that one item doesn't end the run: use [`Policy(on_failure="skip")`](writing-nodes.md#when-one-item-may-fail) once 3.0 is gone.
 - A gate of your own that waits as long as a service's `Retry-After` says: raise `ExternalError(..., retry_after=30.0)`.
 - A `try` around `worker.resume` for a run that another worker had finished already.
 - Code that starts a run again when `POST /runs` was a 409 or a 500 though the run was stored: the route gives the run.
 - Code that turns away dates such as `"0"` before a run.
-- `if question.node is None`.
 - Your copy of conductor's agent skills, `add-node` and `create-graph`. `uvx library-skills` links the two that ship with the package, `conductor-add-node` and `conductor-create-graph`.
