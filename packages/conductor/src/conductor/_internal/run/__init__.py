@@ -1,6 +1,6 @@
 """Running a graph: calling its nodes, storing what each call gave, and going on later.
 
-A ``Run`` is one run of a compiled graph. It has the graph inputs the caller gave and an outcome for every call
+A ``Run`` is one run of a compiled graph. It has the value of every graph input and an outcome for every call
 made so far. ``run.resume()`` calls every node that is ready, and stops when the run is complete, waits for a
 person, fails, or hits a limit. A run can be saved with ``run.to_json()`` and read back with ``Run.from_json``,
 even in another process, and it goes on from there.

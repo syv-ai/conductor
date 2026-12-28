@@ -67,6 +67,7 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     JsonSchemaOfParts,
     annotated,
+    checks_only_a_limit,
     enum_members,
     forget_built_hints,
     looked_up,
@@ -753,6 +754,21 @@ class Type:
         return any(_is_table(part) for part in parts_of(self.schema))
 
     @functools.cached_property
+    def runs_code_outside_its_tables(self) -> bool:
+        """Whether reading a value of the type from JSON gives some part of it to a Python function, but for a table's.
+
+        A validator does, whether it runs before, after or beside a table, a host's or one of pydantic's, and so does
+        any other hook ``_reads_by_a_function`` names. With a ``Param(choices=...)`` inside, a function that writes a
+        value does too, since a value is written to find its choice.
+        """
+        parts = [part for part in parts_of(self.schema, _read_from_json) if not _is_table(part)]
+        has_choices = any(CHOICES in part.get("metadata", {}) for part in parts)
+        return any(
+            _reads_by_a_function(part) or (has_choices and _writes_by_a_function(part))
+            for part in parts
+        )
+
+    @functools.cached_property
     def choices(self) -> tuple[Choice, ...] | None:
         """The choices the type takes, if it names any, or ``None``.
 
@@ -1263,6 +1279,59 @@ def _takes_any_itself(part: Mapping[str, Any]) -> bool:
 def _is_table(part: Mapping[str, Any]) -> bool:
     """Says whether a part of a core schema is a table's, which keeps its row in its metadata (``TABLE_ROW``)."""
     return TABLE_ROW in part.get("metadata", {})
+
+
+def _read_from_json(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:
+    """Returns the schemas inside one part of a core schema that read a value given as JSON, strictly.
+
+    It leaves out the schemas for a value given in Python and for a lax reading, and those inside a table, whose
+    functions are conductor's.
+    """
+    if _is_table(part):
+        return ()
+    if part["type"] == "lax-or-strict":
+        return (part["strict_schema"],)
+    if part["type"] == "json-or-python":
+        return (part["json_schema"],)
+    return (one for one, _ in schemas_in(part))
+
+
+def _reads_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it reads, or a value inside it, to a Python function.
+
+    It is a validator of any kind, a class's own ``__init__``, ``__new__``, ``__post_init__`` or ``_missing_``, a
+    function that picks a union's member, or one that makes a default from the fields before it. The check of a
+    ``Param``'s choices, which is conductor's, and of a limit, which is pydantic's, hand the value on as it is and don't
+    count.
+    """
+    match part:
+        case (
+            {"custom_init": True}
+            | {"post_init": str() | True}
+            | {"default_factory_takes_data": True}
+        ):
+            return True
+        case {"function": _}:
+            return CHOICES not in part.get("metadata", {}) and not checks_only_a_limit(part)
+        case {"type": "tagged-union", "discriminator": discriminator}:
+            return callable(discriminator)
+        case {"type": "enum", "cls": cls}:
+            # pydantic calls it for a value that is no member's
+            return any("_missing_" in vars(base) for base in cls.__mro__ if base is not Enum)
+        case {"type": "named-tuple", "cls": cls}:
+            # a NamedTuple can't have a __new__ of its own, and a class made from one can
+            return tuple not in cls.__bases__
+        case _:
+            return False
+
+
+def _writes_by_a_function(part: Mapping[str, Any]) -> bool:
+    """Says whether one part of a core schema gives the value it writes to a Python function."""
+    return (
+        "function" in part.get("serialization", {})
+        or "serialization_exclude_if" in part
+        or bool(part.get("computed_fields"))
+    )
 
 
 def _walked_by_takes_any(part: Mapping[str, Any]) -> Iterable[dict[str, Any]]:

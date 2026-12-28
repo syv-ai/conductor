@@ -281,7 +281,19 @@ So give a subgraph a first node with a precise input type.
 
 ## Finding what happened inside
 
-`run.results` and `graph.describe()` show a subgraph as one node. Its outputs in `run.results` are its graph's outputs, each what the inner node behind it returned.
+`graph.describe()` shows a subgraph as one node. In `run.results` its outputs are its graph's outputs, each what the inner node behind it returned. The inner nodes are there too, by their path, and `forget=` takes the same path to call one of them again:
+
+```python
+graph = Graph.compile(make_graph(split, shout, join), registry)
+run = graph.run({"text": "hi there"})
+print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
+print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
+print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
+
+again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+```
+
+`run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
 
 Everything that happens inside is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 

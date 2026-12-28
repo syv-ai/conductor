@@ -265,13 +265,18 @@ class RunBlueprint:
     nodes: dict[NodePath, BlueprintNode]
     event_validator: EventValidator | None
 
-    def function_nodes_of(self, node_ids: Collection[str]) -> list[BlueprintFunctionNode]:
-        """Returns the function nodes that the graph's own nodes ``node_ids`` stand for.
+    def function_nodes_of(self, paths: Collection[NodePath]) -> list[BlueprintFunctionNode]:
+        """Returns the function nodes that the nodes at ``paths`` stand for.
 
-        The id of a function node stands for that node, and a subgraph node's for every function node inside it, at
-        any depth. In the example, ``{"loud"}`` gives ``loud/strip`` and ``loud/shout``.
+        A function node stands for itself, and a subgraph node for every function node inside it, at any depth. In the
+        example, ``{("loud",)}`` gives ``loud/strip`` and ``loud/shout``, and ``{("loud", "shout")}`` gives
+        ``loud/shout`` alone.
         """
-        return [node for path, node in self.function_nodes.items() if path[0] in node_ids]
+        return [
+            node
+            for path, node in self.function_nodes.items()
+            if any(path[:depth] in paths for depth in range(1, len(path) + 1))
+        ]
 
     @functools.cached_property
     def threads(self) -> int:

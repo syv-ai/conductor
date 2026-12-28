@@ -376,6 +376,48 @@ def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_leaves_out_the_sub
     assert Run.from_json(run.to_json(), graph).failed_calls == run.failed_calls
 
 
+def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be_forgotten():
+    letters = Letters("b")
+
+    @letters.registry.node("mark", title="Mark", description="For a test.")
+    def mark(text: str, sign: str = "!") -> str:
+        letters.calls.append(text)
+        return text + sign
+
+    loud = subgraph("loud", title="Loud", description="For a test.")(
+        make_graph(letters.registry["work"], mark)
+    )
+    letters.registry.add(loud)
+    nodes = (letters.registry["split"], loud, letters.registry["join"])
+    graph = Graph.compile(make_graph(*nodes), letters.registry)
+    run = graph.run({"letters": "abc"})
+
+    for each in (run, Run.from_json(run.to_json(), graph)):
+        assert each.results["loud/work"] == {"result": ["A", None, "C"]}
+        assert each.results["loud/mark"] == {"result": ["A!", None, "C!"]}
+        assert json.loads(each.results_to_json()) == each.results
+        assert each.inputs == {"letters": "abc"}
+        # what is forgotten is called again, and so is the call that failed
+        for forgotten, called in (
+            ([], ["b"]),
+            (["loud/work"], ["a", "b", "c"]),
+            (["loud/mark"], ["b", "A", "C"]),
+        ):
+            for start in (
+                lambda ids, of=each: of.with_inputs(forget=ids).resume(),
+                lambda ids, of=each: of.again(forget=ids),
+                lambda ids, of=each: graph.run(of.inputs, previous=of, forget=ids),
+            ):
+                letters.calls.clear()
+                again = start(forgotten)
+                assert sorted(letters.calls) == sorted(called)
+                assert (again.results, again.failed_calls) == (run.results, run.failed_calls)
+
+    letters.failing.clear()
+    mended = run.again(forget=["loud/mark"])
+    assert (mended.results["loud/work"], mended.failed_calls) == ({"result": ["A", "B", "C"]}, [])
+
+
 def test_a_node_that_asks_waits_for_its_questions_and_skips_the_call_that_fails():
     registry, broken = NodeRegistry(), {"b"}
 
