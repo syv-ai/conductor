@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple, TypeVar, assert_never
+from typing import Any, Literal, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
@@ -37,6 +37,7 @@ from conductor._internal.node import (
     NodeDefinition,
     SubgraphDefinition,
     context_parameter,
+    graph_as_code,
     input_ports,
 )
 from conductor._internal.port import Port, PortTitles
@@ -110,20 +111,6 @@ class _InputPlans:
     bound: Mapping[TypeVar, Any] | None
 
 
-class ProblemsInside(NamedTuple):
-    """Stands among a graph's problems for those inside a subgraph one of its nodes uses.
-
-    A subgraph is compiled once, and the same problems are listed at each node that uses it.
-
-    Attributes:
-        node_id: The id of the subgraph node.
-        subgraph: The id and version of the subgraph.
-    """
-
-    node_id: str
-    subgraph: tuple[str, int]
-
-
 class Compiler:
     """Compiles one graph record, which ``RecordValidator`` has read.
 
@@ -133,13 +120,15 @@ class Compiler:
     Attributes:
         definitions: The registry. It gives the newest version of each node definition by id, and the class of the
             run's context (``context_type``) that each node's ``Context[X]`` is checked against.
-        compiled_subgraphs: The graph of each subgraph compiled so far that has no problems, by its id and version.
-            Every compiler in one ``Graph.compile`` call shares it. A subgraph this record names that isn't here has
-            problems, or contains itself.
+        compiled_subgraphs: The graph of each subgraph compiled so far, by its id and version, one with problems too.
+            Every compiler in one ``Graph.compile`` call shares it.
+        circles: Each subgraph that contains itself, by its id and version, with the id of the node in it that leads
+            back. Every compiler shares it too, and none of these is in ``compiled_subgraphs``.
         in_subgraph: Whether the record is a subgraph's, whose graph inputs may get no value from the node that uses it.
-        problems: The problems found so far, with a ``ProblemsInside`` for each node whose subgraph can't be used.
+        problems: The problems found so far.
         resolved: The definition each node of the record names, at its version, by node id. A node whose definition
             is found is here even if it then fails to compile.
+        subgraphs: The subgraph each node of the record that uses one names, by node id.
         not_resolved: The problem of each node whose definition isn't found, by node id.
         order: The id of every node of the record, in the order they are compiled and run in, once it is compiled.
         nodes: Each node compiled so far, by id.
@@ -157,13 +146,14 @@ class Compiler:
         record: GraphRecord,
         definitions: Definitions[Any],
         compiled_subgraphs: Mapping[tuple[str, int], Graph[Any]],
+        circles: Mapping[tuple[str, int], str],
         *,
         in_subgraph: bool,
     ) -> None:
         self.record, self.definitions = record, definitions
-        self.compiled_subgraphs = compiled_subgraphs
+        self.compiled_subgraphs, self.circles = compiled_subgraphs, circles
         self.in_subgraph = in_subgraph
-        self.problems: list[Problem | ProblemsInside] = []
+        self.problems: list[Problem] = []
         self.resolved: dict[str, NodeDefinition] = {}
         self.not_resolved: dict[str, Problem] = {}
         for node_id, node_record in record.nodes.items():
@@ -172,6 +162,11 @@ class Compiler:
                     self.not_resolved[node_id] = problem
                 case definition:
                     self.resolved[node_id] = definition
+        self.subgraphs = {
+            node_id: definition
+            for node_id, definition in self.resolved.items()
+            if isinstance(definition, SubgraphDefinition)
+        }
         self.order: list[str] = []
         self.nodes: dict[str, CompiledNode] = {}
         self.taken_by: dict[str, list[tuple[str, Port]]] = {}
@@ -181,13 +176,8 @@ class Compiler:
         # the record doesn't order its nodes, so ties go by id
         self.position = {node_id: i for i, node_id in enumerate(sorted(record.nodes))}
 
-    @property
-    def subgraphs(self) -> list[SubgraphDefinition]:
-        """The subgraph each node of the record that uses one names. One is here once per node that uses it."""
-        return [each for each in self.resolved.values() if isinstance(each, SubgraphDefinition)]
-
-    def compile(self) -> None:
-        """Compiles the record, once each subgraph it names is compiled.
+    def compile(self) -> Graph[Any]:
+        """Compiles the record, once each subgraph it names is compiled, and returns the graph.
 
         A wrong record doesn't raise. What is wrong goes in ``problems``, and every node whose inputs and outputs could
         be worked out goes in ``nodes``. A node whose definition isn't found, or whose hook failed, is left out.
@@ -207,16 +197,9 @@ class Compiler:
         self.inputs = self._graph_inputs()
         self._graph_inputs_not_used()
         self.outputs = self._graph_outputs()
-
-    def graph(self, problems: list[Problem]) -> Graph[Any]:
-        """Returns the compiled graph.
-
-        Args:
-            problems: ``problems``, with those inside each subgraph in place of its ``ProblemsInside``.
-        """
         return Graph(
             self.record,
-            problems,
+            self.problems,
             self.nodes,
             self.inputs,
             self.outputs,
@@ -417,15 +400,34 @@ class Compiler:
         subgraph's nodes were drawn in this graph. Its outputs are never branches, and each needs only
         what the inputs it reads inside need (``required_for``).
 
-        A subgraph whose own graph has problems, or that contains itself, isn't in ``compiled_subgraphs``. Then the
-        node is left out, since the inputs and outputs of a graph with problems aren't known, and a
-        ``ProblemsInside`` stands for the problems. It is left out too when it would put more than ``MOST_NESTED``
-        subgraphs inside one another.
+        A node whose subgraph can't be used is left out, with one problem saying why. There are three reasons:
+
+        - The subgraph contains itself.
+        - The subgraph's own graph has problems. Its inputs and outputs aren't known then.
+        - The node would put more than ``MOST_NESTED`` subgraphs inside one another.
         """
         key = (definition.id, definition.version)
-        inner = self.compiled_subgraphs.get(key)
-        if inner is None:
-            self.problems.append(ProblemsInside(node_id, key))
+        if key in self.circles:
+            self.problems.append(
+                compile_problems.subgraph_contains_itself(
+                    node_id,
+                    node=definition.id,
+                    version=definition.version,
+                    through=self.circles[key],
+                )
+            )
+            return
+        inner = self.compiled_subgraphs[key]
+        if inner.problems:
+            self.problems.append(
+                compile_problems.subgraph_has_problems(
+                    node_id,
+                    node=definition.id,
+                    version=definition.version,
+                    count=len(inner.problems),
+                    graph=graph_as_code(definition),
+                )
+            )
             return
         if inner._nesting == MOST_NESTED:
             self.problems.append(

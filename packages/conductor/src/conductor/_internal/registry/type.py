@@ -49,6 +49,7 @@ from conductor._internal.node import (
     NodeTitles,
     SubgraphDefinition,
     description_of,
+    graph_as_code,
     input_ports,
     node,
     retitled,
@@ -497,7 +498,8 @@ class NodeRegistry(Generic[C]):
         """Describes the registry for an editor's palette: every node, every category and every type.
 
         A subgraph whose graph doesn't compile on this registry's nodes has no ports to offer, and is left out.
-        ``check_registry`` reports its problems (``subgraph_broken``), and so does compiling a graph that uses it.
+        ``check_registry`` reports its problems (``subgraph_broken``), and a graph that uses it has
+        ``subgraph_has_problems``.
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
         subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
@@ -537,8 +539,8 @@ class NodeRegistry(Generic[C]):
 
         A subgraph offers its own graph's inputs and outputs, and asks when a node inside it asks. Those depend on
         this registry's nodes, so its graph is compiled here once, and kept until the nodes change. When that graph
-        has problems, one warning on the ``conductor`` logger names the subgraph and the codes of its problems, so a
-        host that never runs ``check_registry`` still hears why the subgraph is missing.
+        has problems, one warning on the ``conductor`` logger names the subgraph, the codes of its problems and the
+        line that lists them, so a host that never runs ``check_registry`` still hears why the subgraph is missing.
         """
         match definition:
             case FunctionDefinition():
@@ -549,9 +551,11 @@ class NodeRegistry(Generic[C]):
             compiled = Graph.compile(definition.graph, self)
             if compiled.problems:
                 LOGGER.warning(
-                    "the subgraph %r is left out of describe(): its graph has the problems %s",
+                    "the subgraph %r is left out of describe(): its graph has the problems %s. "
+                    "To read them: Graph.compile(%s, registry).problems",
                     definition.id,
                     comma_separated(sorted({problem.type for problem in compiled.problems})),
+                    graph_as_code(definition),
                 )
             self._subgraph_graphs[definition.id] = compiled
         graph = self._subgraph_graphs[definition.id]

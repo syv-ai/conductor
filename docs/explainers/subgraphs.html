@@ -677,7 +677,7 @@ print(list(json.loads(run.to_json())["outcomes"]))</pre>
   <div class="section-head prose">
     <p class="eyebrow">Compiling</p>
     <h2 id="compile-h">How a subgraph node is compiled</h2>
-    <p class="muted">When a graph is <a href="graph-record-and-compiling.html#compiling">compiled</a>, each subgraph node's record is compiled on its own first. A <a href="problems.html">problem</a> inside comes back with the subgraph node's id in front of its <code>loc</code>. The node is left out, so <code>describe()</code> says it wasn't <code>found</code>. A subgraph that contains itself, at any depth, is <code>subgraph_contains_itself</code>, and more than 50 subgraphs inside one another are <code>subgraphs_nested_too_deep</code>. Otherwise the node's inputs and outputs are the inner graph's. Each output keeps the port of the inner node that returns it, under the graph output's name.</p>
+    <p class="muted">When a graph is <a href="graph-record-and-compiling.html#compiling">compiled</a>, each subgraph node's record is compiled on its own first. When that finds <a href="problems.html">problems</a>, they stay in the subgraph's own graph, and the node has one, <code>subgraph_has_problems</code>, with the line of Python that lists them. The node is left out, so <code>describe()</code> says it wasn't <code>found</code>. A subgraph that contains itself, at any depth, is <code>subgraph_contains_itself</code>, and more than 50 subgraphs inside one another are <code>subgraphs_nested_too_deep</code>. Otherwise the node's inputs and outputs are the inner graph's. Each output keeps the port of the inner node that returns it, under the graph output's name.</p>
   </div>
 
   <div class="pair">
@@ -685,7 +685,7 @@ print(list(json.loads(run.to_json())["outcomes"]))</pre>
     <p class="label">What <code class="int" title="Internal">compile_record</code> does <span class="lvl int">Internal</span></p>
     <ol class="steps">
       <li><div><h3>Compile each subgraph once, the innermost first</h3><p>Each record gets a <code class="int" title="Internal">Compiler</code> of its own, and all of them share one dict of compiled subgraphs (<code class="int" title="Internal">compiled_subgraphs</code>), keyed by id and version. So a subgraph used in many places, at any depth, is compiled once in that call.</p></div></li>
-      <li><div><h3>List the problems at each node</h3><p>A node whose subgraph has problems is left out. Once every record is compiled, each such node of the graph lists the problems inside it, a subgraph's once, at the first place that uses it. Where a node leads back to a subgraph it's inside, the problem is <code>subgraph_contains_itself</code>.</p></div></li>
+      <li><div><h3>Give each node one problem</h3><p>A node whose subgraph has problems is left out, with one <code>subgraph_has_problems</code>. The subgraphs that contain themselves are found before any is compiled, and a node that uses one has <code>subgraph_contains_itself</code>.</p></div></li>
     </ol>
     </div>
     <div class="stack">
@@ -710,14 +710,17 @@ g = Graph.compile(make_graph(broken), registry)
 for p in g.problems:
     print(p.type, p.loc)
 print("found:", g.describe().nodes["broken"].found)
+for p in Graph.compile(registry["broken"].graph, registry).problems:
+    print("inside:", p.type, p.loc)
 
 # self-a uses self-b, which uses self-a
 for p in Graph.compile(make_graph(loop_a), registry).problems:
-    print(p.type, p.loc)</pre>
-<pre class="out">unknown_node ('broken', 'x')
+    print(p.type, p.loc, p.ctx["through"])</pre>
+<pre class="out">subgraph_has_problems ('broken',)
 found: False
-subgraph_contains_itself ('self-a', 'x', 'y')</pre>
-      <p class="small">The problem of the circle is on <code>y</code>, the node inside <code>self-b</code> that leads back to <code>self-a</code>.</p>
+inside: unknown_node ('x',)
+subgraph_contains_itself ('self-a',) x</pre>
+      <p class="small">The circle goes through <code>x</code>, the node inside <code>self-a</code> that uses <code>self-b</code>. Removing it ends the circle.</p>
     </div>
   </div>
 </section>

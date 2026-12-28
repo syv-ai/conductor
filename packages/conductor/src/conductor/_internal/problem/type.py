@@ -52,8 +52,9 @@ class Problem(ConductorModel):
     ``loc`` says where the problem is. What it names depends on where the problem was found:
 
     ==========================  ==============================================================================
-    a problem of a graph        ``(node_id,)`` or ``(node_id, input)``. For a node inside a subgraph, the
-                                subgraph node's id comes first: ``("loud", "shout", "line")``
+    a problem of a graph        ``(node_id,)`` or ``(node_id, input)``, or ``()`` for one with the graph's
+                                declared inputs or outputs. A problem inside a subgraph is in the subgraph's
+                                own graph, so it is ``("shout", "line")`` there
     a call that failed          ``(node_id, *item_indexes)``: ``("shout", 1)`` is the call of ``shout`` for
                                 the second item. Inside a subgraph, the subgraph node and its item indexes
                                 come first: ``("loud", 1, "shout")``
