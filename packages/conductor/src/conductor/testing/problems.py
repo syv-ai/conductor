@@ -187,8 +187,8 @@ def upgrade_broken(
 def subgraph_broken(*place: str | int, reason: str, problem: str, loc: list[str | int]) -> str:
     """A subgraph's own graph doesn't compile on the registry's nodes.
 
-    There is one for each problem of the subgraph's own graph. A graph that uses the subgraph can't run: it has one
-    ``subgraph_has_problems`` on each node that does. ``registry.describe()`` leaves the subgraph out, since it has no
+    There is one for each problem of the subgraph's own graph. A graph that uses the subgraph can't call the nodes that
+    do, and has one ``subgraph_has_problems`` on each. ``registry.describe()`` leaves the subgraph out, since it has no
     inputs or outputs to offer. In the example below, the subgraph uses ``upper``, which the registry doesn't have.
 
     To fix it, add the nodes it uses to the registry, or fix its graph record.

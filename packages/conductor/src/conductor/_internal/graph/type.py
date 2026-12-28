@@ -64,6 +64,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
 )
+from .unfinished import Unfinished
 from .validator import InputsValidator, LimitsValidator
 
 if TYPE_CHECKING:
@@ -99,7 +100,8 @@ class Graph(Generic[C]):
     """A graph record that has been checked against a registry's nodes and can start runs.
 
     Make one with ``Graph.compile(record, registry)``. Compiling never fails on a wrong graph. Whatever is wrong
-    ends up in ``problems``, and only a graph with no problems runs: ``graph.run(inputs)``.
+    ends up in ``problems``, and only a graph with no problems runs whole: ``graph.run(inputs)``. One with problems runs
+    up to the nodes that have none: ``graph.run(inputs, up_to=["shout"])``.
 
     ``C`` is the type of the run's context. A registry made with ``NodeRegistry(context_type=HostContext)``
     compiles a ``Graph[HostContext]``. With no ``context_type``, ``C`` is ``None``.
@@ -109,7 +111,7 @@ class Graph(Generic[C]):
 
     Attributes:
         record: The graph record it was compiled from.
-        problems: Everything wrong with the graph. Empty when it can run.
+        problems: Everything wrong with the graph. Empty when all of it can run.
         inputs: The graph inputs the record offers (``GraphRecord.inputs_offered``), by name. These are what a
             caller gives.
         outputs: The graph outputs the record offers (``GraphRecord.outputs_offered``) whose node compiled, by name.
@@ -120,7 +122,7 @@ class Graph(Generic[C]):
     record: GraphRecord
     problems: list[Problem]
     #: Every node that compiled, by id. Each comes after the nodes it reads from. A node with a problem on one of
-    #: its inputs is here too, with a ``MissingInput`` for that input. A graph with problems never runs anyway.
+    #: its inputs is here too, with a ``MissingInput`` for that input. A run never calls it (``_unfinished``).
     _nodes: dict[str, CompiledNode]
     #: Each graph input, by name, as a port: its type, and the value used when the caller gives none
     #: (``REQUIRED`` when the caller must give one).
@@ -148,8 +150,9 @@ class Graph(Generic[C]):
         The record can be a ``GraphRecord``, its JSON text, or the plain data ``read_json`` returns.
 
         A graph that is wrong or half finished doesn't raise. What's wrong goes in ``graph.problems``, and a graph
-        with problems won't run. The graph keeps its own copy of the record and of the definitions it used, as they
-        are now, and the registry's ``context_type`` and ``event_type``.
+        with problems runs only with ``up_to=``, up to nodes that have none. The graph keeps its own copy of
+        the record and of the definitions it used, as they are now, and the registry's ``context_type`` and
+        ``event_type``.
 
         Raises:
             InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).
@@ -167,7 +170,7 @@ class Graph(Generic[C]):
 
     @property
     def is_runnable(self) -> bool:
-        """Whether the graph has no problems, so it can run."""
+        """Whether the graph has no problems, so all of it can run."""
         return not self.problems
 
     @functools.cached_property
@@ -499,6 +502,11 @@ class Graph(Generic[C]):
         return json_hash([own, subgraph_fingerprints], 8)
 
     @functools.cached_property
+    def _unfinished(self) -> Unfinished:
+        """What the graph's problems stop: the nodes that can't be called, and the graph inputs with no type."""
+        return Unfinished(self.record, self._definitions, self.problems, self._inputs)
+
+    @functools.cached_property
     def _context_validator(self) -> ContextValidator:
         """The validator for the ``context=`` passed when a run starts or resumes.
 
@@ -517,7 +525,13 @@ class Graph(Generic[C]):
     @functools.cached_property
     def _inputs_validator(self) -> InputsValidator:
         """The validator for the graph inputs a caller gives. Built when the first run is made."""
-        return InputsValidator(self._inputs)
+        return InputsValidator(self._typed_inputs(), untyped=self._unfinished.untyped_inputs)
+
+    def _typed_inputs(self) -> dict[str, Port]:
+        """Returns the graph inputs that have a type, by name: all of ``_inputs``, unless the graph has a problem with
+        one."""
+        untyped = frozenset(self._unfinished.untyped_inputs)
+        return {name: port for name, port in self._inputs.items() if name not in untyped}
 
     def _without_defaults(self, graph_inputs: Mapping[str, Any]) -> dict[str, Any]:
         """Returns the graph inputs whose value isn't the graph's own default, by name, for ``run.inputs``.
@@ -527,15 +541,16 @@ class Graph(Generic[C]):
 
         Two values are the same when their JSON is, the keys of an object in any order: ``1``, ``1.0`` and ``True``
         are three values, and two tables are compared by their columns' names, types and cells. A value that can't be
-        written as JSON, as one a node changed in place may be, is no default.
+        written as JSON, as one a node changed in place may be, is no default. Nor is the value of an input that has no
+        type now, since its default isn't read then.
 
         Args:
             graph_inputs: The value of every graph input, by name, as a run holds them.
         """
 
         def is_default(name: str, value: Any) -> bool:
-            port = self._inputs[name]
-            if port.default is REQUIRED:
+            port = self._inputs.get(name)
+            if port is None or port.default is REQUIRED:
                 return False
             try:
                 given, default = port.whole.to_json(value), port.whole.to_json(port.default)
@@ -628,8 +643,13 @@ class Graph(Generic[C]):
         max_items: int | None = None,
         previous: Run[Any] | None = None,
         forget: Collection[str] = (),
+        up_to: Collection[str] | None = None,
     ) -> Run[C]:
         """Returns a run with the caller's inputs checked, but not started. ``run.resume()`` starts it.
+
+        ``up_to=["answer"]`` says how far the run is to go now, so only what the node ``answer`` needs is asked for. The
+        graph may have problems elsewhere, and an input that only other nodes take may be missing. The run doesn't keep
+        ``up_to``: say it again where the run goes on, as in ``run.resume(up_to=["answer"])``.
 
         Args:
             inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
@@ -644,27 +664,29 @@ class Graph(Generic[C]):
                 every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
                 ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still
                 reused. Without ``previous`` there is nothing to forget, and only the ids are checked.
+            up_to: The ids of the nodes the run is to go up to, as ``run.resume`` takes them. ``None`` means all of the
+                graph, which must then have no problems and a value for every required input.
 
         Returns:
             The run, with the status ``ready``.
 
         Raises:
-            InvalidCallError: The graph has problems. Or ``max_items`` isn't a whole number of at least 1
-                (``invalid_limit``). Or ``forget`` isn't a list of ids (``invalid_argument``), or names a node this
-                graph doesn't have (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every
-                fault in the inputs is listed.
+            InvalidCallError: The graph has problems, or with ``up_to``, those nodes or the ones they read do. Or
+                ``max_items`` isn't a whole number of at least 1 (``invalid_limit``). Or ``forget`` or ``up_to`` isn't
+                a list of ids (``invalid_argument``), or names a node this graph doesn't have
+                (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every fault in the inputs
+                is listed.
         """
-        from conductor._internal.run import NodeIdsValidator, make_run
+        from conductor._internal.run import HowFar, NodeIdsValidator, make_run
 
-        if self.problems:
-            raise InvalidCallError(self.problems)
+        how_far = HowFar(self, up_to, function="graph.with_inputs")
+        how_far.check_problems()
         limits = LimitsValidator()({"max_items": max_items})
         forgotten = NodeIdsValidator(
             self._blueprint.nodes, function="graph.with_inputs", argument="forget"
         )(forget)
-        return make_run(
-            self, self._inputs_validator({**inputs}), limits["max_items"], previous, forgotten
-        )
+        given = self._inputs_validator({**inputs}, needs=how_far.needs)
+        return make_run(self, given, limits["max_items"], previous, forgotten)
 
     def run(
         self,
@@ -683,8 +705,12 @@ class Graph(Generic[C]):
 
         It is ``graph.with_inputs(...)`` and then ``run.resume(...)``, and takes every argument of both.
         """
+        from conductor._internal.run import HowFar
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
         return self.with_inputs(
-            inputs, max_items=max_items, previous=previous, forget=forget
+            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
         ).resume(
             context=context,
             timeout=timeout,

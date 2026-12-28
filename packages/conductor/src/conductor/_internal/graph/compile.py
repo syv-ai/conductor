@@ -15,7 +15,7 @@ input (see ``input.py``). ``lines.text`` is a graph input, ``shout.mark`` is the
 ``shout.line`` and ``join.texts`` get their values through edges.
 
 Compiling never raises for a wrong graph. Each fault becomes a ``Problem`` in the graph's ``problems``, naming the
-node and input it's on, and a graph with problems doesn't run.
+node and input it's on, and the nodes it stops can't be called (``unfinished.py``).
 
 The ``Compiler`` here walks one record and keeps what it has found so far: the nodes compiled, the graph inputs they
 take and the problems. ``compile_record`` in ``subgraphs.py`` makes one for the record and one for each subgraph in it.
@@ -479,7 +479,7 @@ class Compiler:
         4. What each input left needs is worked out (``required_by_input``).
 
         A refused input gets ``MissingInput``, and the graph gets a problem saying why. The node is still kept, so
-        an editor can draw it, but the graph won't run.
+        an editor can draw it, but it can't be called.
 
         Step 3 needs the node's loops, which are known only once step 2 has left out the refused inputs.
 

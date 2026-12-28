@@ -189,12 +189,19 @@ def test_a_wrong_up_to_or_only_costs_nothing_is_refused_at_the_call(function: st
     assert _called() == []
 
 
-def test_a_missing_input_that_only_a_node_outside_takes_is_still_refused() -> None:
+def test_a_missing_input_is_refused_only_where_a_node_that_is_needed_takes_it() -> None:
     graph = _editor()
 
-    assert _refused(lambda: graph.run({"fetch": "Why?"}, up_to=["answer"])) == [
-        ("missing_input", ("inputs", "letter"), None)
-    ]
+    run = graph.run({"fetch": "Why?"}, up_to=["answer"])
+    assert run.status == "ready" and _called() == ["fetch", "answer"]
+    for call in (
+        lambda: graph.run({"fetch": "Why?"}, up_to=["mail"]),
+        lambda: run.resume(up_to=["mail"]),
+        run.resume,
+    ):
+        assert _refused(call) == [("missing_input", ("inputs", "letter"), None)]
+    assert run.again({"letter": "Ida"}).status == "complete"
+    assert _called() == ["letter", "mail", "receipt"]
 
 
 def test_with_only_costs_nothing_a_node_is_called_only_if_both_allow_it() -> None:
