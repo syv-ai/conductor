@@ -126,6 +126,7 @@ def test_a_node_outside_and_a_host_see_the_same_list_per_document() -> None:
 
 
 def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside() -> None:
+    """A document may be ``None``, and then there is ``None`` in place of its list of lines. So the schema takes ``null``."""
     graph = Graph.compile(
         make_graph(REGISTRY["shout-lines"], show, edges=[("shout-lines.result", "show.values")]),
         REGISTRY,
@@ -134,7 +135,7 @@ def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside
     assert (described.is_series, described.type, described.json_schema) == (
         True,
         "str",
-        {"type": "string"},
+        {"anyOf": [{"type": "string"}, {"type": "null"}]},
     )
     assert described.loops == [
         "documents.result",

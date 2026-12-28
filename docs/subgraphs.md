@@ -181,6 +181,8 @@ In the description, the output's `type` is `str`: what `upper` returns for one l
 
 A branch is a function node's output. A subgraph node's outputs are never branches, even one the subgraph reads from a branch inside, so no two of them may be wired into one input outside: that is `several_edges_into_one_input`. To join two branches, wire them into one input inside the subgraph, and return what that node gives.
 
+A branch outside that you wire into a subgraph node counts only for the outputs that need that input inside. An output that does without it has a value whichever way the branch goes, so it can't share an input with another branch of the same node: that is `several_edges_into_one_input` too.
+
 Such an output may still be skipped, so `describe()` shows it as one that may be skipped: `"required": false`, with no `default`. A skipped branch inside skips the nodes after the subgraph node that read it, as it would drawn flat, and two lists collected on different branches of one node inside are refused with `series_from_different_branches`, as they are drawn flat.
 
 ## A `None` or a skip coming in
@@ -207,6 +209,15 @@ for call in run.none_input_calls:
 ```
 
 For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+
+The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
+
+```python
+print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+```
+
+The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
 
 `shout` itself is never listed. A subgraph node is never called, so it's never listed there, or skipped, either.
 
