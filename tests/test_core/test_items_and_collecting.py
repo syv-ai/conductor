@@ -1176,8 +1176,8 @@ def _rank(word: str, everyone: Series[str]) -> int:
 
 
 def _one_value_problems(graph: Graph[Any]) -> list[tuple[Any, ...]]:
-    """Returns each problem's code, ``loc`` and message, the ``loc`` without the subgraph nodes before it."""
-    return [(p.type, p.loc[-2:], p.msg) for p in graph.problems]
+    """Returns each problem's code, ``loc`` and message."""
+    return [(p.type, p.loc, p.msg) for p in graph.problems]
 
 
 def test_one_value_per_word_into_a_series_input_is_a_type_mismatch_and_collecting_first_runs():
@@ -1227,7 +1227,7 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
     def both_declared_one(a: str, b: Series[str]) -> str:
         return f"{a}:{''.join(b)}"
 
-    def drawn(both_node: Any) -> tuple[Any, Any]:
+    def drawn(both_node: Any) -> tuple[Any, Any, Any]:
         flat = make_graph(
             _words,
             upper,
@@ -1250,15 +1250,17 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
             )
         )
         in_subgraph = make_graph(_words, per_word, edges=[("words.result", "per-word.text")])
-        return registry_of(_words, upper, _letters, both_node, per_word), (flat, in_subgraph)
+        registry = registry_of(_words, upper, _letters, both_node, per_word)
+        return registry, (flat, in_subgraph), per_word.graph
 
-    registry, (flat, in_subgraph) = drawn(both)
+    registry, (flat, in_subgraph), inside = drawn(both)
     refused = _one_value_problems(Graph.compile(flat, registry))
     assert [problem[:2] for problem in refused] == [
         ("type_mismatch_series_given_one_value", ("both", "a"))
     ]
-    assert _one_value_problems(Graph.compile(in_subgraph, registry)) == refused
-    registry, (flat, in_subgraph) = drawn(both_declared_one)
+    assert _one_value_problems(Graph.compile(inside, registry)) == refused
+    assert not Graph.compile(in_subgraph, registry).is_runnable
+    registry, (flat, in_subgraph), _ = drawn(both_declared_one)
     for record in (flat, in_subgraph):
         assert Graph.compile(record, registry).run({"text": "ab c"}).outputs == {
             "result": ["AB:ab", "C:c"]
@@ -1280,8 +1282,9 @@ def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refus
     registry = registry_of(_words, upper, _gather, _rank, rank_one, rank_among)
     per_word = make_graph(_words, rank_one, edges=[("words.result", "rank-one.word")])
     refused = Graph.compile(per_word, registry).problems
-    assert [(p.type, p.loc) for p in refused] == [
-        ("type_mismatch_series_given_one_value", ("rank-one", "rank", "everyone"))
+    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("rank-one",))]
+    assert [(p.type, p.loc) for p in Graph.compile(rank_one.graph, registry).problems] == [
+        ("type_mismatch_series_given_one_value", ("rank", "everyone"))
     ]
     takes_the_series = make_graph(
         _words,
@@ -1380,13 +1383,10 @@ def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_pe
     )
 
     def refused(record: Any) -> list[tuple[Any, ...]]:
-        return [(p.type, p.loc[-2:]) for p in Graph.compile(record, registry).problems]
+        return [(p.type, p.loc) for p in Graph.compile(record, registry).problems]
 
-    assert (
-        refused(own_record)
-        == refused(per_word)
-        == [("type_mismatch_series_given_one_value", ("join", "texts"))]
-    )
+    assert refused(own_record) == [("type_mismatch_series_given_one_value", ("join", "texts"))]
+    assert refused(per_word) == [("subgraph_has_problems", ("shout-all",))]
     assert Graph.compile(flat, registry).run({"text": "a b"}).outputs == {"result": "A+B"}
 
 

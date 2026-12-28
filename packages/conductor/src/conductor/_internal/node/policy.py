@@ -72,14 +72,14 @@ class Policy:
             is still used if the next attempt hasn't begun. When abandoned attempts hold every place, the run ends
             ``failed`` once a call has waited this long for one.
         retry_on: Exception classes of the node's own client to try again, like an ``ExternalError``.
-        on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
-            ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
-            outside one. ``run.failed_calls`` keeps its problem, and a run made from this one tries it again.
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops
             the outcomes a saved run could still reuse for a node that says ``False`` now.
         costs_nothing: Whether a call is cheap enough for ``run.resume(only_costs_nothing=True)`` to make. A node
             that takes the run's context can't set it.
+        on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
+            ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
+            outside one. ``run.failed_calls`` keeps its problem, and a run made from this one tries it again.
     """
 
     concurrency: int | None = PydanticField(default=None, ge=1)
@@ -87,9 +87,9 @@ class Policy:
     retry_delay: float = PydanticField(default=1.0, ge=0, le=LONGEST_WAIT)
     attempt_timeout: float | None = PydanticField(default=None, gt=0, le=LONGEST_WAIT)
     retry_on: tuple[type[BaseException], ...] = ()
-    on_failure: Literal["fail", "skip"] = "fail"
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
+    on_failure: Literal["fail", "skip"] = "fail"
 
 
 class Deprecation(ConductorModel):

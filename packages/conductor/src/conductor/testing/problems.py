@@ -149,7 +149,8 @@ def upgrade_broken(
     compiles the result. The node's inputs get the first example's values, or made-up ones, and each required input
     left without a value is a graph input. Either step can fail. ``registry.upgrade`` refuses the graph when an
     ``Upgrade``'s rewrite raises or returns a value it can't write, and compiling reports the problems of the graph it
-    returns. In the example below, the rewrite gives ``first`` a number, but the newest version takes a text.
+    returns. A newest version that no graph can use is no fault of the upgrade. It is told at that version alone, by
+    ``subgraph_broken`` or ``context_does_not_fit``. In the example below, the rewrite gives ``first`` a number, but the newest version takes a text.
 
     To fix it, fix the ``Upgrade`` the problem behind it names, so a graph saved with the older version compiles
     cleanly after the upgrade.
@@ -185,9 +186,9 @@ def upgrade_broken(
 def subgraph_broken(*place: str | int, reason: str, problem: str, loc: list[str | int]) -> str:
     """A subgraph's own graph doesn't compile on the registry's nodes.
 
-    A graph that uses the subgraph would have the same problems, so it can't run, and ``registry.describe()`` leaves the
-    subgraph out, since it has no inputs or outputs to offer. In the example below, the subgraph uses ``upper``, which
-    the registry doesn't have.
+    There is one for each problem of the subgraph's own graph. A graph that uses the subgraph can't run: it has one
+    ``subgraph_has_problems`` on each node that does. ``registry.describe()`` leaves the subgraph out, since it has no
+    inputs or outputs to offer. In the example below, the subgraph uses ``upper``, which the registry doesn't have.
 
     To fix it, add the nodes it uses to the registry, or fix its graph record.
 

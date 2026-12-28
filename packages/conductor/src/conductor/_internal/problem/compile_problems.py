@@ -18,8 +18,9 @@ from .type import ProblemCatalogue
 COMPILE_PROBLEMS = ProblemCatalogue(
     "Compiling a graph",
     "These are listed in `graph.problems`. Compiling never raises for them, but a graph with any of them doesn't "
-    "run. `loc` is `(node_id,)` or `(node_id, input)`, or `()` for a problem with the graph's declared inputs or outputs. For a "
-    'node inside a subgraph, the subgraph node\'s id comes first: `("loud", "shout", "line")`.',
+    "run. `loc` is `(node_id,)` or `(node_id, input)`, or `()` for a problem with the graph's declared inputs or outputs. A "
+    "problem inside a subgraph is listed in the subgraph's own graph, and each node that uses the subgraph has "
+    "`subgraph_has_problems`.",
 )
 
 
@@ -337,19 +338,22 @@ def edge_names_missing_node(
 
 
 @COMPILE_PROBLEMS.problem
-def subgraph_contains_itself(*loc: str | int, node: str) -> str:
-    """A subgraph contains itself, directly or through another subgraph.
+def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: str) -> str:
+    """A node uses a subgraph that contains itself, directly or through another subgraph.
 
     Itself is the same id and version. A subgraph's new version may use the version it replaces.
 
-    The problem is on the node inside the subgraph that leads back. So its ``loc`` starts with the subgraph node's id. In
-    the example, it is ``("i", "again")``.
+    The problem is on each node that uses such a subgraph, and ``ctx.through`` is the node inside the subgraph that leads
+    back to it. In the example, the graph's node ``i`` uses ``itself``, whose node ``again`` does.
 
-    To fix it, remove the node that leads back.
+    To fix it, remove the node ``ctx.through`` names from the subgraph's own graph. When several of its nodes lead back,
+    it is the first by id, and once that one is removed, compiling names the next.
 
     Args:
-        loc: The node that leads back.
-        node: The id of the subgraph it uses.
+        loc: The node that uses the subgraph.
+        node: The id of the subgraph.
+        version: The subgraph's version.
+        through: The node inside the subgraph that uses it again, or uses another subgraph that contains it.
 
     Example:
         itself = subgraph("itself", title="Itself", description="A graph that contains itself.")(
@@ -359,7 +363,45 @@ def subgraph_contains_itself(*loc: str | int, node: str) -> str:
         looping.add(itself)
         problems({"nodes": {"i": {"node": "itself"}}}, looping)
     """
-    return f"The subgraph '{node}' contains itself. Remove the node that leads back to it."
+    return (
+        f"The subgraph '{node}' (version {version}) contains itself, through its node '{through}'. "
+        "Remove that node from the subgraph."
+    )
+
+
+@COMPILE_PROBLEMS.problem
+def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, graph: str) -> str:
+    """A node uses a subgraph whose own graph doesn't compile.
+
+    The subgraph's problems aren't in this graph. They are the same wherever it is used, so they are listed once, in the
+    subgraph's own graph. A graph that uses the subgraph in many nodes has this one problem on each.
+
+    To fix it, compile the subgraph's own graph with the line in the message, and fix the problems it lists. One of them
+    may be this same kind, for a subgraph further in. A host with an editor opens that graph and shows its problems
+    there: the record is ``registry[ctx["node"]].versions[ctx["version"]].graph``, and
+    ``Graph.compile(record, registry).problems`` has the problems.
+
+    ``check_registry`` finds them in a test, before any graph uses the subgraph (``subgraph_broken``).
+
+    Args:
+        loc: The node that uses the subgraph.
+        node: The id of the subgraph.
+        version: The subgraph's version.
+        count: How many problems the subgraph's own graph has.
+        graph: The Python that reads the subgraph's graph record from the registry.
+
+    Example:
+        broken = subgraph("broken", title="Broken", description="A graph with a node that isn't there.")(
+            GraphRecord.model_validate({"nodes": {"x": {"node": "nowhere"}}})
+        )
+        with_broken = NodeRegistry()
+        with_broken.add(broken)
+        problems({"nodes": {"b": {"node": "broken"}}}, with_broken)
+    """
+    return (
+        f"The graph of the subgraph '{node}' doesn't compile. Problems found in it: {count}. "
+        f"To read them: Graph.compile({graph}, registry).problems"
+    )
 
 
 @COMPILE_PROBLEMS.problem
@@ -370,9 +412,8 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
     graph go down through them, and Python can go only so deep. A graph with too many is refused here, before any of
     those fails. How many subgraphs a graph uses side by side has no limit.
 
-    The problem is on the node that adds one too many, counted from the innermost subgraph. Inside a subgraph, its
-    ``loc`` starts with the subgraph node's id. So the length of its ``loc`` says how far over the limit the graph is
-    there: ``("i",)`` is one subgraph too many, and ``("a", "b", "i")`` three.
+    The problem is on the node that adds one too many, counted from the innermost subgraph. When that node is inside a
+    subgraph, the node that uses the subgraph has ``subgraph_has_problems``, as for any other problem inside.
 
     To fix it, put the nodes of one of the subgraphs straight into the graph that uses it.
 

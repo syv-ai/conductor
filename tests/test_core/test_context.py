@@ -308,7 +308,7 @@ def test_a_node_that_takes_a_context_on_a_registry_that_names_no_class_is_a_prob
     assert "NodeRegistry(context_type=" in problem.msg
 
 
-def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_at_the_subgraph_node():
+def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in_the_subgraphs_own_graph():
     class HasDatabase(Protocol):
         @property
         def database(self) -> str: ...
@@ -318,8 +318,12 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_at
         return len(text)
 
     counted = subgraph("counted", title="Counted", description="For a test.")(make_graph(count))
-    assert problems_of(Graph.compile(make_graph(counted), app_registry(count, counted))) == [
-        ("context_does_not_fit_missing_member", ("counted", "count", "ctx"))
+    registry = app_registry(count, counted)
+    assert problems_of(Graph.compile(make_graph(counted), registry)) == [
+        ("subgraph_has_problems", ("counted",))
+    ]
+    assert problems_of(Graph.compile(counted.graph, registry)) == [
+        ("context_does_not_fit_missing_member", ("count", "ctx"))
     ]
 
 

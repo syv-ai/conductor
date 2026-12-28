@@ -267,6 +267,8 @@ This table has every code and `ctx` key that changed. "Reworded" means that cond
 | `graph_output_not_found` | `graph_output_not_found`, reworded | no `outputs` |
 | `unknown_node` | `unknown_node`, reworded | no `choices` |
 | `node_not_in_graph` | `node_not_in_graph`, reworded | no `nodes` |
+| any code of a problem inside a subgraph, in the graph that uses it | `subgraph_has_problems`, once for each node that uses the subgraph. The problem itself is in [the subgraph's own graph](#graphs), with its code | `node`, `version`, `count` and `graph` |
+| `subgraph_contains_itself`, at the node inside that leads back | `subgraph_contains_itself`, reworded, at each node that uses the subgraph: `("i",)`, where it was `("i", "again")` | new `version`, and `through`, the node inside that leads back |
 | `unknown_graph_input` | `unknown_graph_input`, reworded | no `inputs` |
 | `invalid_answer_to_question`, with `missing` in `ctx.errors` for the question itself: it was left out | `missing_answer` | `waiting_id` and `question` only: no `reason`, no `errors` |
 | `invalid_answer_to_question`, with `extra_forbidden` in `ctx.errors` for the name itself, or `invalid_key` for a name that isn't text: it is no question | `unknown_question` | `waiting_id` and `question` only: no `reason`, no `errors` |
@@ -300,7 +302,7 @@ This table has every code and `ctx` key that changed. "Reworded" means that cond
 | any code with `table_cell_not_kept` in `ctx.errors` | the same | that error's `type` says why a table doesn't keep the column, such as `cell_changed`, `cell_keys_differ` or `cell_nested_too_deep`, and its `ctx` has no `reason`. `python -m conductor.about types` lists the codes |
 | `execution_failed`, from `series-stack` given tables of different columns, or of the same ones in another order (`conductor-nodes`) | `columns_differ` | `table`, `missing_count`, `missing`, `extra_count` and `extra`, in place of `error` |
 
-- **Nine codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does.
+- **Ten codes are new:** `choices_invalid_changed_by_a_check`, `invalid_edge_value_field_skipped`, `invalid_edge_value_no_such_field`, `missing_answer`, `run_unwritable_message`, `subgraph_has_problems`, `unknown_output_field` and `unknown_question` in `conductor`, `columns_differ` in `conductor-nodes`, and `new_item_limit_not_taken` in `conductor-providers`. A person using your app never meets the first: only the developer of a node does.
 - **Four are gone:** `ask_not_declared_in_source`, `invalid_decline_reason`, `new_item_limit_while_running` and `run_not_resumable`.
 - **`several_edges_into_one_input` is unchanged**, but [more graphs](#graphs) have it.
 - **An editor that offered the right names from `ctx`** takes them from `registry.describe()` and `graph.describe()`.
@@ -330,6 +332,52 @@ All of this changes with no error. These are the ones to look for first, the lik
 **Two edges into one input that can both have a value are refused, also through a subgraph.** Say `way` has the branches `small` and `big`, and the subgraph node `pair` has `way.small` wired to one of its inputs. An output `pair.left` that doesn't need that input has a value whichever way `way` goes. Wired into one input with `way.big`, 3.0 compiled the two, took the first when both had a value, and said nothing. In 4.0 the graph has the problem `several_edges_into_one_input` and doesn't run. To fix it, add a node with an input for each edge, or keep only the edge you mean.
 
 If a subgraph in your registry has such an input, every graph that uses it is refused. `check_registry(registry)` from `conductor.testing` finds it, as `subgraph_broken`.
+
+**The problems inside a subgraph are listed once, in the subgraph's own graph.** 3.0 listed them in every graph that used the subgraph, with the id of each subgraph node in front of the `loc`. Now each node that uses it has one problem, `subgraph_has_problems`, and a `subgraph_contains_itself` or `subgraphs_nested_too_deep` further in is one of the problems inside, like any other. A run that fails inside a subgraph has its whole `loc`, as before.
+
+- **An editor that marked the inner node** by a `loc` of two parts or more marks the subgraph node in the outer graph, and the inner node where a person opens the subgraph: compile the subgraph's own record there.
+- **A host that listed every problem of a graph** in one place, such as a report, takes those of the subgraphs from this. Each subgraph is there once, however many nodes use it, with the `loc` in its own graph:
+
+```python
+from typing import Any
+
+from conductor import Graph, NodeRegistry, SubgraphDefinition, make_graph, subgraph
+
+
+def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tuple[str, int], list[Problem]]:
+    """The problems of each subgraph that keeps `graph` from compiling, at any depth, by its id and version."""
+    found: dict[tuple[str, int], list[Problem]] = {}
+    to_follow = list(graph.problems)
+    while to_follow:
+        match to_follow.pop():
+            case Problem(
+                type="subgraph_has_problems" | "subgraph_contains_itself",
+                ctx={"node": str(node_id), "version": int(version)},
+            ) if (node_id, version) not in found:
+                definition = registry[node_id].versions[version]
+                assert isinstance(definition, SubgraphDefinition)
+                problems = Graph.compile(definition.graph, registry).problems
+                found[node_id, version] = problems
+                to_follow += problems
+    return found
+
+
+subgraphs: NodeRegistry[None] = NodeRegistry()  # yours
+inner = subgraph("inner", title="Inner", description="Names a node that isn't there.")(
+    '{"nodes": {"x": {"node": "nowhere"}}}'
+)
+outer = subgraph("outer", title="Outer", description="Uses the broken one twice.")(
+    '{"nodes": {"a": {"node": "inner"}, "b": {"node": "inner"}}}'
+)
+subgraphs.add(inner, outer)
+
+broken = Graph.compile(make_graph(outer), subgraphs)
+print([(problem.type, problem.loc) for problem in broken.problems])  # [('subgraph_has_problems', ('outer',))]
+for (subgraph_id, version), problems in inside_subgraphs(broken, subgraphs).items():
+    print(subgraph_id, version, [(problem.type, problem.loc) for problem in problems])
+# outer 1 [('subgraph_has_problems', ('a',)), ('subgraph_has_problems', ('b',))]
+# inner 1 [('unknown_node', ('x',))]
+```
 
 ### Dates
 
@@ -464,7 +512,7 @@ def check(what: str, record: str, registry: NodeRegistry[Any], saved_run: str | 
         yield f"{what}: {problem.type} at {'.'.join(map(str, problem.loc))}: {problem.msg}"
 ```
 
-Give it every record you have stored, and every run you saved yourself, each with its record:
+Give it every record you have stored, the record of each subgraph among them, and every run you saved yourself, each with its record. For a graph with a broken subgraph, 4.0 gives one `subgraph_has_problems`, and what is wrong comes with the subgraph's own record:
 
 ```python
 import datetime

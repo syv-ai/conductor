@@ -236,6 +236,15 @@ class SubgraphDefinition(_Version):
     compute_outputs: ClassVar[None] = None
 
 
+def graph_as_code(definition: SubgraphDefinition) -> str:
+    """Returns the Python that reads a subgraph's graph record from a registry, for a message to show.
+
+    It is ``registry['loud'].versions[1].graph`` for version 1 of ``loud``. An id may have a quote or a backslash in
+    it, which ``repr`` escapes.
+    """
+    return f"registry[{definition.id!r}].versions[{definition.version}].graph"
+
+
 #: One version of a node: a function, or a subgraph.
 type NodeDefinition = FunctionDefinition[..., object] | SubgraphDefinition
 

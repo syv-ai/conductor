@@ -196,7 +196,7 @@ def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_name
         "nodes": {"d": {"node": "deep", "inputs": {"picked": {"graph_input": "picked"}}}},
         "outputs": {"a": {"node": "d", "output": "a"}},
     }
-    refused = Graph.compile(outer, registry_of(read, deep))
+    refused = Graph.compile(deep.graph, registry_of(read, deep))
     fixed = Graph.compile(
         outer,
         registry_of(
@@ -204,7 +204,8 @@ def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_name
         ),
     )
 
-    assert [p.loc for p in refused.problems] == [("d", "r", "document")]
+    # the problem is in the subgraph's own graph, and the value is found from the graph that uses it
+    assert [p.loc for p in refused.problems] == [("r", "document")]
     assert _found(fixed, picked=Document(id="b")) == [
         (("inputs", "picked"), "b"),
         (("d", "r", "document"), "a"),
