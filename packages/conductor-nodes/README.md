@@ -25,23 +25,68 @@ Each module is one category, so filtering by category gives the same nodes: `con
 
 ## The nodes
 
-Each module holds one kind of node. The category is what `describe()` shows for its nodes:
+Each module holds one kind of node. The category is what `describe()` shows for its nodes.
 
-- `text` (category `text`): change, split, join and search text.
-- `math` (category `math`): add, divide, round and other arithmetic.
-- `logic` (category `logic`): answer yes or no about a value.
-- `control` (category `control`): send a value one way or another.
-- `json_ops` (category `json`): read and write JSON.
-- `regex_ops` (category `regex`): match, replace and find with regular expressions.
-- `series` (category `series`): start and end a loop.
-- `tables` (category `table`): put the rows of a loop back into a table.
+**`conductor_nodes.text`** (category `text`): change, split, join and search text.
 
-To see every node with its title, loop over the registry:
+- `text-uppercase`, Uppercase: Makes every letter in the text a capital letter.
+- `text-lowercase`, Lowercase: Makes every letter in the text a small letter.
+- `text-trim`, Trim: Removes spaces and blank lines from the start and end of the text.
+- `text-length`, Length: Counts how many characters the text has.
+- `text-concat`, Join two texts: Puts two texts together, with a separator between them if you want one.
+- `text-replace`, Replace: Replaces every place a piece of text appears with another text.
+- `text-split`, Split text: Splits the text wherever the separator appears, so what follows runs once for each part.
+- `text-list`, Text list: A list of texts that you enter. Wire a list of items to 'for each' to get the whole list once for each item.
+- `text-join`, Join: Joins all the parts into one text, with a separator between them.
+- `text-reverse`, Reverse: Writes the text backwards.
 
-```python
-for definition in conductor_nodes.registry:
-    print(definition.id, definition.title, sep=": ")
-```
+**`conductor_nodes.math`** (category `math`): arithmetic.
+
+- `math-add`, Add: Adds two numbers together.
+- `math-subtract`, Subtract: Takes the second number away from the first.
+- `math-multiply`, Multiply: Multiplies two numbers.
+- `math-divide`, Divide: Divides the first number by the second. Dividing by zero is an error.
+- `math-modulo`, Remainder: Gives what is left over when the first number is divided by the second. Dividing by zero is an error.
+- `math-round`, Round: Rounds a number to the number of decimals you choose, with halves rounded away from zero.
+- `math-min`, Smallest: Finds the smallest of the numbers. With no numbers it is an error.
+- `math-max`, Largest: Finds the largest of the numbers. With no numbers it is an error.
+- `math-abs`, Absolute value: Gives the number without its minus sign.
+
+**`conductor_nodes.logic`** (category `logic`): answer yes or no about a value.
+
+- `logic-compare`, Compare: Tells whether the value relates to the other value as you pick: equals, is greater than, contains, is empty and more.
+- `logic-all`, All: Tells whether every one of the yes-or-no values is yes.
+- `logic-any`, Any: Tells whether at least one of the yes-or-no values is yes.
+- `logic-not`, Not: Turns yes into no and no into yes.
+
+**`conductor_nodes.json_ops`** (category `json`): read and write JSON.
+
+- `json-parse`, Read JSON: Reads JSON text into a value. Text that isn't JSON is an error.
+- `json-stringify`, Write JSON: Writes a value out as JSON text.
+- `json-get`, Get from JSON: Picks one value out of JSON by its path, such as user.name. It gives null when nothing is there.
+
+**`conductor_nodes.regex_ops`** (category `regex`): match, replace and find with regular expressions.
+
+- `regex-match`, Matches pattern: Tells whether a pattern is found anywhere in the text.
+- `regex-replace`, Replace pattern: Replaces everything in the text that matches a pattern.
+- `regex-extract`, Find pattern: Finds every piece of the text that matches a pattern, so what follows runs once for each match.
+
+**`conductor_nodes.series`** (category `series`): start and end a loop.
+
+- `series-split`, Split: Takes a table or a list apart, so what follows runs once for each row or item.
+- `series-collect`, Collect: Puts the result of each item into one list, so the next node gets all of them at once.
+- `series-stack`, Stack: Puts the table of each item into one table, one under the other.
+
+**`conductor_nodes.tables`** (category `table`): put the rows of a loop back into a table.
+
+- `table-collect`, Collect into a table: Puts the rows back into one table, with a new column for each result worked out per row.
+
+**`conductor_nodes.control`** (category `control`): send a value one way or another.
+
+- `control-decide`, Decision: Sends the value one way when the switch is on and the other way when it is off.
+- `control-switch`, Switch: Sends the value down the branch named by the case, or down 'other' when no branch has that name.
+- `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
+- `control-default`, Default: Gives the value, or the fallback when the value is missing.
 
 ## Loops: one row at a time
 
