@@ -134,22 +134,25 @@ record = make_graph(discount)
 
 def start(inputs: dict[str, object], language: str) -> list[str]:
     graph = Graph.compile(record, REGISTRIES[language])
+    titles: dict[tuple[str | int, ...], str | None] = {("inputs", name): port.title for name, port in graph.inputs.items()}
     try:
         graph.run(inputs)
     except InvalidCallError as refused:
-        return [WORDS[language].words(problem) for problem in refused.problems]
+        return [WORDS[language].words(problem, name=titles.get(problem.loc)) for problem in refused.problems]
     return []
 
 
 print(REGISTRIES["da"].describe().nodes[0].title)  # Rabat
-print(start({"percent": 80}, "da"))  # ["'price' mangler.", "'percent' er forkert: det må højst være 50."]
+print(start({"percent": 80}, "da"))  # ["'price' mangler.", "'Procent' er forkert: det må højst være 50."]
 print(start({"price": 200.0, "percent": 80}, "en")[0])
-# The value given for 'percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
+# The value given for 'Percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
 ```
 
 `with_titles` titles types and categories too, by id: `registry.with_titles(types={"str": "Tekst"}, categories={"logic": "Logik"})`. A node and its ports also take a `description`, and a port `choices`, a title per choice id. What you leave out keeps the node's words, and so do a `Deprecation`'s message and the ports a hook makes. The palette, a graph's description and a waiting call's questions show the titles. They never change a fingerprint, a result or a saved run. Add the nodes first: a key that names nothing in the registry is refused. The rest is in `python -m conductor.about types`.
 
-`words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A `{name}` or an `{input}` is the name in the graph, not its title: an editor that marks the field a problem's `loc` names can say "this field" instead. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
+`words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
+
+A `{name}` or an `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the code. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `(node_id, input)`, and one of a run has the input's name in `ctx["input"]`.
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
 

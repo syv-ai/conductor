@@ -180,6 +180,8 @@ for problem in unfinished.problems:
 # The registry has no node 'send-mail'. Add it to the registry, or use one that registry.describe() lists.
 ```
 
+`danish.words(problem, name="Beløb")` shows your own title for the input: `Feltet 'Beløb' er tomt.`
+
 [How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md#in-your-own-words) shows a server with two languages.
 
 Compiling only raises `InvalidCallError` when the JSON isn't a graph record at all, such as a misspelled key.

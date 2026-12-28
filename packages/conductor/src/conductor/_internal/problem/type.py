@@ -39,6 +39,10 @@ from conductor._internal.utils import comma_separated
 from .error_codes import error_keys, is_of_a_types_own_check, known_error_codes
 from .sentences import NOTHING, fields, filled, sentence_faults
 
+#: The ``ctx`` keys a sentence names an input by: ``name`` for a graph input, and ``input`` for a node's. No kind of
+#: conductor's has both in its sentence. A title given to ``ProblemCatalogue.words`` stands in place of either.
+_INPUT_NAMES = ("name", "input")
+
 
 @final
 class Problem(ConductorModel):
@@ -345,7 +349,7 @@ class ProblemCatalogue:
         worded._error_words |= errors
         return worded
 
-    def words(self, problem: Problem) -> str:
+    def words(self, problem: Problem, *, name: str | None = None) -> str:
         """Writes a problem in the catalogue's words: the host's sentences where it gave them, and else conductor's.
 
         A ``{reason}`` is the words for the first error in ``ctx.errors``. An empty list, and a key that may be left out
@@ -354,6 +358,16 @@ class ProblemCatalogue:
 
         Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a code of no kind here,
         a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
+
+        A sentence has the graph's name for an input. A host that shows its own title for it gives that as ``name``::
+
+            danish.words(problem, name="Alder")  # 'Alder' kan ikke bruges: mindst 18, tak.
+
+        Args:
+            problem: The problem. It is left as it is.
+            name: What stands in place of ``{name}`` or ``{input}``, whichever the sentence has. A sentence with neither
+                has no place for it, nor has a ``problem.msg``, and a ``{reason}`` is written without it. ``None`` keeps
+                the graph's name.
         """
         kind = self._kinds.get(problem.type)
         # a problem of the kind as it is now has the message the kind's sentence gives
@@ -362,6 +376,8 @@ class ProblemCatalogue:
         own = self._sentences.get(problem.type)
         sentence = kind.sentence if own is None else own
         ctx = dict(problem.ctx)
+        if name is not None:
+            ctx |= {key: name for key in _INPUT_NAMES if key in ctx}
         if "reason" in ctx:
             reason = self._first_error_in_words(ctx, names_column="column" in fields(sentence))
             ctx["reason"] = ctx["reason"] if reason is None else reason
