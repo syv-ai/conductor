@@ -4,7 +4,7 @@ When a worker takes a run, it starts ``HeldRun.run()`` as a task. That makes one
 the run from its row, calls ``run.stream()``, and stores the events and a checkpoint every few seconds. A checkpoint
 is the run and its progress, and the row's outcome too when what waits may have changed. The worker writes each one
 before it asks the stream for the next event, and the stream makes no copy of the run until then. The seconds to the
-next one count from then too. So a slow store gets fewer checkpoints and not a slower run, and no copies pile up.
+next one count from then too. So a slow store gets fewer checkpoints, and no copies pile up.
 Meanwhile it renews the lease, so no other worker takes the run. When a resume call ends, it writes how it ended, and
 lets the run go unless an answer queued meanwhile means it should go on at once.
 
@@ -77,7 +77,7 @@ class ResumeSettings:
         nodes_for: The registry for a run's metadata.
         context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
             context.
-        checkpoint_every: The seconds between saves of a running run.
+        checkpoint_every: The fewest seconds from when one save of a running run landed to the next.
         timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """

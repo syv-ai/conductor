@@ -3279,7 +3279,15 @@ def test_an_outcome_recorded_while_the_host_saves_is_in_a_checkpoint_once_the_in
     assert asyncio.run(end()).outputs == {"result": [True, True, True]}
 
 
-def test_a_stopped_run_hands_over_each_outcome_while_the_host_still_saves_the_checkpoint_before():
+@pytest.mark.parametrize(
+    ("checkpoint_every", "expected_kept"),
+    [(0, {0, 1, 2, 3}), (60, {0})],
+    ids=["after every outcome", "not before the interval has passed"],
+)
+def test_a_stopped_run_keeps_to_checkpoint_every_while_the_host_still_saves_the_checkpoint_before(
+    checkpoint_every: float, expected_kept: set[int]
+):
+    """The three calls come back while the host saves the checkpoint made as the run stopped, which has none of them."""
     began, cancel, stopped = Barrier(3), ThreadEvent(), ThreadEvent()
 
     @node("paid", title="Paid", description="For a test.", policy=Policy(concurrency=3))
@@ -3294,7 +3302,7 @@ def test_a_stopped_run_hands_over_each_outcome_while_the_host_still_saves_the_ch
     async def kept_once_stopped() -> list[int]:
         kept = []
         async for event in graph.with_inputs({"n": [0, 1, 2, 3]}).stream(
-            cancel=cancel, checkpoint_every=0
+            cancel=cancel, checkpoint_every=checkpoint_every
         ):
             if event.type == "run_checkpoint" and event.run.status == "cancelled":
                 kept.append(sum(r is not None for r in event.run.results["paid"]["result"]))
@@ -3302,7 +3310,7 @@ def test_a_stopped_run_hands_over_each_outcome_while_the_host_still_saves_the_ch
                 await asyncio.sleep(0.1)  # the calls come back meanwhile
         return kept
 
-    assert set(_bounded(kept_once_stopped())) == {0, 1, 2, 3}
+    assert set(_bounded(kept_once_stopped())) == expected_kept
 
 
 def test_no_second_checkpoint_comes_while_a_run_waits_and_records_nothing():

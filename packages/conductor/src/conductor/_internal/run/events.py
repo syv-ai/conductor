@@ -366,7 +366,7 @@ class RunCheckpoint(_EventWithRun):
 
     A copy costs the whole run, so while the run goes on, none is made while the last one waits to be taken. A copy
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
-    until the save is done. The seconds count from then, so a slow save gives fewer copies and not a slower run.
+    until the save is done. The seconds count from then, so a slow save gives fewer copies.
 
     With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
     Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run

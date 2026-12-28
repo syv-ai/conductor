@@ -148,10 +148,10 @@ class Worker(Generic[M, X]):
             checkpoint_every: The fewest seconds from when one save of a running run landed to the next; ``0`` saves
                 after every outcome recorded. A run with an outcome since its last save is saved once they have
                 passed, also while a long call runs. A save writes the whole run, and while one is being written no
-                other is made, so a slow store gets fewer saves and not a slower run. A crash makes again the calls
-                going on and those since the last save that landed was made: at most about this many seconds and the
-                time two saves take. ``0`` suits a few calls that cost money. For many quick calls, pass a number
-                above 0.
+                other is made, so a slow store gets fewer saves. A crash makes again the calls going on and those since
+                the last save that landed was made: about this many seconds of them at most, and the time your store
+                takes on top (``python -m conductor.about retries-and-timeouts``). ``0`` suits a few calls that cost
+                money. For many quick calls, pass a number above 0.
             timeout: The seconds one resume call may take before the run ends ``timed_out``, as ``run.resume`` takes
                 it. ``None``, the default, is no limit, so a long healthy run goes on until it is done.
             poll: The seconds between a follower's reads of new events.

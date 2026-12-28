@@ -293,7 +293,7 @@ class Run(Generic[C]):
           wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. They count from when
-          you ask for the event after the last one, so a slow save gives fewer checkpoints and not a slower run. Pass
+          you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
           the seconds of finished calls you can afford to make again. One more comes when the
           stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
           the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every

@@ -294,7 +294,8 @@ class Checkpoints:
 
     A copy is due once an outcome was recorded since the last copy, and ``every`` seconds have passed since the host
     took that copy, or since the stream started. The seconds the host takes to save a copy don't count. If they did, a
-    host slower than ``every`` would be handed the next copy at once, and the run would hardly go on between two saves.
+    host slower than ``every`` would be handed the next copy at once. Work in Python on a copy, such as writing its JSON,
+    holds back the calls, so the run would hardly go on.
 
     A copy costs the whole run, so none is due while the last one waits to be taken. That holds until the run stops.
     From then on the seconds count from when the last copy was made, if the host hasn't taken it. One more copy is made
