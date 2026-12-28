@@ -5,8 +5,8 @@ a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole num
 own errors. A kind is a function that writes the message, declared the way conductor declares its own. Calling it
 makes the ``Problem``::
 
-    run_not_resumable(status="cancelled")
-    # Problem(type="run_not_resumable", loc=(), msg="The run is cancelled, ...", ctx={"status": "cancelled"})
+    new_item_limit_not_taken(status="waiting")
+    # Problem(type="new_item_limit_not_taken", loc=(), msg="The run is waiting, ...", ctx={"status": "waiting"})
 
 Each one is about a run as a whole, so its ``loc`` is ``()``, but for ``no_such_run`` about the ``previous`` a new
 run names, whose ``loc`` is ``("previous",)``. ``STATUS`` sits beside the codes, so a new code gets
@@ -33,36 +33,19 @@ def no_such_run(*loc: str | int) -> str:
 
 
 @SERVING_PROBLEMS.problem
-def run_not_resumable(*, status: RunStatus) -> str:
-    """A resume was asked of a run that was cancelled or declined, which has ended for good.
-
-    A run that ended early goes on, and one that is running, waits or is complete is given as it is, so no other
-    status is refused. A new item limit has a refusal of its own, ``new_item_limit_not_taken``.
-
-    To fix it, start a new run from it with ``again``, which makes none of its calls a second time.
-
-    Args:
-        status: The run's status: ``cancelled`` or ``declined``.
-    """
-    return f"The run is {status}, which ended it for good, so it can't be resumed. Start a new run from it with again."
-
-
-@SERVING_PROBLEMS.problem
 def new_item_limit_not_taken(*, status: RunStatus) -> str:
-    """A resume gives a new item limit to a run that is running, waits or is complete.
+    """A resume gives a new item limit to a run that didn't fail, stop or time out.
 
     Only a run that ended early takes one, a status of ``RUN_ENDED_EARLY``, such as one that stopped at its limit.
-    Without the limit, the same resume is no error: a running run goes on, and any other is given as it is.
+    Without the limit, the same resume is no error: it goes on with a run no worker holds yet, and gives any other as
+    it is.
 
-    To fix it, leave the limit out. If the run stops at its item limit later, give it then.
+    To fix it, leave the limit out. If a run that is running or waits stops at its item limit later, give it then.
 
     Args:
-        status: The run's status: ``running``, ``waiting`` or ``complete``.
+        status: The run's status: ``running``, ``waiting``, ``complete``, ``cancelled`` or ``declined``.
     """
-    return (
-        f"The run is {status}, and a new item limit is taken only by a run that ended early, such as one that stopped "
-        "at its limit. Resume it without one, and give it if the run stops at its limit."
-    )
+    return f"The run is {status}, and only a run that failed, stopped or timed out takes a new item limit. Leave the limit out."
 
 
 @SERVING_PROBLEMS.problem
@@ -88,6 +71,5 @@ def raised_outside_a_node(*, error: str) -> str:
 #: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
 STATUS: dict[str, int] = {
     "no_such_run": 404,
-    "run_not_resumable": 409,
     "new_item_limit_not_taken": 409,
 }

@@ -714,6 +714,8 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
         ("running", 5, ("new_item_limit_not_taken", {"status": "running"})),
         ("waiting", 5, ("new_item_limit_not_taken", {"status": "waiting"})),
         ("complete", 5, ("new_item_limit_not_taken", {"status": "complete"})),
+        ("cancelled", 5, ("new_item_limit_not_taken", {"status": "cancelled"})),
+        ("declined", 5, ("new_item_limit_not_taken", {"status": "declined"})),
     ],
 )
 async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_limit(
@@ -731,6 +733,10 @@ async def test_only_a_run_whose_last_resume_call_ended_early_takes_a_new_item_li
         if status == "complete":
             await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
             await store.ended(run_id)
+        if status == "cancelled":
+            await worker.cancel(run_id, allows=EVERY_RUN)
+        if status == "declined":
+            await worker.decline(run_id, waiting_id, allows=EVERY_RUN)
 
         with pytest.raises(InvalidCallError) as refused:
             await worker.resume(run_id, max_items, allows=EVERY_RUN)
@@ -932,12 +938,12 @@ async def test_a_cancel_of_a_run_free_for_any_worker_ends_it_cancelled_at_once_w
 
 
 @pytest.mark.parametrize("ended_by", ["a decline", "a cancel at once", "a cancel a worker heard"])
-async def test_a_cancelled_run_refuses_an_answer_a_decline_and_a_resume_as_a_declined_one_does(
+async def test_a_cancelled_run_refuses_a_reply_and_a_resume_gives_it_as_it_is_as_for_a_declined_one(
     ended_by: str,
 ) -> None:
     """A cancelled run has ended for good, however the cancel ended it, and by the rule a declined one has: an answer
-    and a decline are ``not_waiting``, a resume is ``run_not_resumable``, and the row is left as it was. A new run made
-    from it reuses the call that finished and asks again."""
+    and a decline are ``not_waiting``, a resume gives the run as it is, and the row and its events are left as they
+    were. A new run made from it reuses the call that finished and asks again."""
     registry, graph, gate, inputs, waiting_id = asking()
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -952,7 +958,7 @@ async def test_a_cancelled_run_refuses_an_answer_a_decline_and_a_resume_as_a_dec
             await worker.cancel(run_id, allows=EVERY_RUN)
         if ended_by == "a decline":
             await worker.decline(run_id, waiting_id, allows=EVERY_RUN)
-        row = store.rows[run_id]
+        row, events = store.rows[run_id], await store.stored_events(run_id)
         ended = await worker.read(run_id, allows=EVERY_RUN)
         assert (ended.status, ended.waiting) == (status, [])
 
@@ -960,15 +966,14 @@ async def test_a_cancelled_run_refuses_an_answer_a_decline_and_a_resume_as_a_dec
         for act in (
             lambda: worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN),
             lambda: worker.decline(run_id, waiting_id, allows=EVERY_RUN),
-            lambda: worker.resume(run_id, allows=EVERY_RUN),
-            lambda: worker.resume(run_id, 9, allows=EVERY_RUN),
         ):
             with pytest.raises(InvalidCallError) as refused:
                 await act()
             (problem,) = refused.value.problems
             refusals.append((problem.type, problem.ctx["status"]))
-        assert refusals == [("not_waiting", status)] * 2 + [("run_not_resumable", status)] * 2
-        assert store.rows[run_id] == row
+        assert refusals == [("not_waiting", status)] * 2
+        assert await worker.resume(run_id, allows=EVERY_RUN) == ended
+        assert (store.rows[run_id], await store.stored_events(run_id)) == (row, events)
 
         again = await _again(worker, store, run_id)
         assert (again.status, [waiting.id for waiting in again.waiting]) == (
@@ -1469,7 +1474,7 @@ async def test_a_decline_of_a_waiting_run_ends_it_declined_for_good_with_one_run
     """The run is given the decline once and written as it ends: never ``running``, no lease, no resume call.
 
     Its events get one ``run_end`` that says what the row says, so a host that follows them learns the run ended.
-    The run has ended for good: a resume is ``run_not_resumable``, and an answer or a decline is ``not_waiting``.
+    The run has ended for good: a resume gives it as it is, and an answer or a decline is ``not_waiting``.
     """
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
@@ -1500,7 +1505,6 @@ async def test_a_decline_of_a_waiting_run_ends_it_declined_for_good_with_one_run
 
         refused = []
         for later in (
-            worker.resume(run_id, allows=EVERY_RUN),
             worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN),
             worker.decline(run_id, waiting_id, allows=EVERY_RUN),
         ):
@@ -1510,10 +1514,10 @@ async def test_a_decline_of_a_waiting_run_ends_it_declined_for_good_with_one_run
                 (problem.type, problem.ctx["status"]) for problem in refusal.value.problems
             )
         assert refused == [
-            ("run_not_resumable", "declined"),
             ("not_waiting", "declined"),
             ("not_waiting", "declined"),
         ]
+        assert await worker.resume(run_id, allows=EVERY_RUN) == written
         assert store.rows[run_id] == row
 
 
@@ -1632,7 +1636,7 @@ async def test_a_decline_queued_during_a_resume_call_that_raised_ends_the_run_th
 ):
     """A person declines ``a_first`` while the run runs, and the resume call then raises outside any node. The run
     as the row has it takes the queue as the call fails, so it ends ``declined`` at once, as it would on a running
-    run. A later answer to ``c_second`` is ``not_waiting`` and a resume is ``run_not_resumable``: no node is called
+    run. A later answer to ``c_second`` is ``not_waiting`` and a resume gives the run as it is: no node is called
     after the person said stop."""
     registry, graph, inputs, ids = _two_questions()
     checkpoint = Graph.compile(graph, registry).run(inputs)
@@ -1651,14 +1655,9 @@ async def test_a_decline_queued_during_a_resume_call_that_raised_ends_the_run_th
         ended = await store.ended("left")
     row = store.rows["left"]
 
-    refused = []
-    for later in (
-        worker.answer("left", {ids["c_second"]: True}, allows=EVERY_RUN),
-        worker.resume("left", allows=EVERY_RUN),
-    ):
-        with pytest.raises(InvalidCallError) as refusal:
-            await later
-        refused.extend((problem.type, problem.ctx["status"]) for problem in refusal.value.problems)
+    with pytest.raises(InvalidCallError) as refused:
+        await worker.answer("left", {ids["c_second"]: True}, allows=EVERY_RUN)
+    resumed = await worker.resume("left", allows=EVERY_RUN)
 
     assert (ended.status, ended.cause.type, ended.cause.ctx, ended.waiting) == (
         "declined",
@@ -1668,7 +1667,10 @@ async def test_a_decline_queued_during_a_resume_call_that_raised_ends_the_run_th
     )
     assert store.state("left")["queued"] == []
     assert _event_types(await store.stored_events("left"))[-1] == "run_end:declined:answer_declined"
-    assert refused == [("not_waiting", "declined"), ("run_not_resumable", "declined")]
+    assert [(problem.type, problem.ctx["status"]) for problem in refused.value.problems] == [
+        ("not_waiting", "declined")
+    ]
+    assert resumed == ended
     assert store.rows["left"] == row and len(calls) == 1
 
 
@@ -3934,12 +3936,12 @@ async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends
         assert (await other.cancel(run_id, allows=EVERY_RUN)).status == "running"
         gate.set()
         ended = await store.ended(run_id)
-        with pytest.raises(InvalidCallError) as refused:
-            await holder.resume(run_id, allows=EVERY_RUN)
+        row = store.rows[run_id]
+        assert await holder.resume(run_id, allows=EVERY_RUN) == ended
+        assert store.rows[run_id] == row
 
     assert ended.cause is not None
     assert (ended.status, ended.cause.type) == ("cancelled", "run_cancelled")
-    assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
 
 
 @pytest.mark.parametrize("reply", ["answer", "decline"])

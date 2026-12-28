@@ -43,7 +43,6 @@ from conductor_providers.fastapi.log import log
 from conductor_providers.fastapi.problems import (
     new_item_limit_not_taken,
     no_such_run,
-    run_not_resumable,
 )
 from conductor_providers.fastapi.state import RunState, RunView
 from conductor_providers.fastapi.store import (
@@ -424,7 +423,7 @@ class Worker(Generic[M, X]):
         """Decline to answer a question that waits in a run, so the run ends for good, as ``run.with_decline`` ends it.
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
-        answer, decline or resume is refused. A running run a worker holds, or one handed back with replies queued,
+        answer or decline is refused. A running run a worker holds, or one handed back with replies queued,
         queues the decline as it queues an answer, and takes it when its resume call ends. When the question waits,
         the decline also stops that call before its next node call, as a cancel does: at once when this worker
         resumes it, at its next checkpoint or lease renewal when another does. So a host sends no ``cancel`` beside
@@ -471,15 +470,15 @@ class Worker(Generic[M, X]):
         which no worker takes until ``admit`` lets it go. A run this worker resumes whose row asks it to stop, as
         ``writes.cancel`` or ``writes.decline`` writes it, stops before its next node call.
 
-        A ``waiting`` or ``complete`` run needs no resume, and is given as it is. So it doesn't matter if a sweep of
-        another worker took the run right after the host's commit, and brought it there before this call read it. A
-        ``cancelled`` or ``declined`` run has ended for good, and is refused, also when it was the host's own queued
-        cancel or decline that ended it.
+        A run that is ``waiting``, ``complete``, ``cancelled`` or ``declined`` needs no resume, and is given as it is:
+        nothing is called or written. So a host calls this after the commit of any write, and it doesn't matter if a
+        sweep of another worker took the run in between and brought it there, or if the write itself ended it. When a
+        method of ``writes`` gave ``None``, nothing was written, so the host calls ``read`` instead.
 
-        When that sweep's resume call ended the run early instead, this call can't tell it from a run that ended early
-        before, and resumes it again. A node call that failed there is then made once more, with all its retries. A
-        host whose failed calls must not be made again on their own leaves the run to the sweep, and calls no
-        ``resume`` after its commit.
+        A run that ended early before this call is resumed again, also when that was after the host's commit: in a
+        sweep's resume call, or in that of a worker that held the run while the host's write was queued. A node call
+        that failed there is then made once more, with all its retries. A host whose failed calls must not be made
+        again on their own leaves the run to the sweep, and calls no ``resume`` after its commit.
 
         A worker that already resumes ``max_runs`` runs takes none. A running run is then left as it is, and a run
         that ended early is written running and held by no worker, as ``writes.answer`` writes one. Either
@@ -498,20 +497,17 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            The run: ``running``, held, or as it is when it waits or is complete.
+            The run: ``running``, held, or as it is when it waits or has ended for good.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the run was cancelled or declined
-                (``run_not_resumable``). With ``max_items``, also when the run is running, waits or is complete
-                (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
+            InvalidCallError: No run has the id (``no_such_run``). With ``max_items``, also when the run didn't end
+                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
 
         async def resumed(row: RunRow[M]) -> RunRow[M] | None:
             state = row.state
-            if state.status in ("cancelled", "declined"):
-                raise InvalidCallError([run_not_resumable(status=state.status)])
             if state.status not in RUN_ENDED_EARLY:
                 if max_items is not None:
                     raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
@@ -536,8 +532,9 @@ class Worker(Generic[M, X]):
     ) -> RunView:
         """Cancel a running or waiting run, so that it ends ``cancelled`` before its next node call, for good.
 
-        A cancelled run keeps every call's outcome, and nothing waits in it: a later answer, decline or resume is
-        refused, as a declined run refuses it. ``again``, or ``create`` with ``previous``, starts a new run from it.
+        A cancelled run keeps every call's outcome, and nothing waits in it: a later answer or decline is
+        refused, as a declined run refuses it, and a resume gives the run as it is. ``again``, or ``create`` with
+        ``previous``, starts a new run from it.
 
         A run that no worker holds, with nothing queued, ends ``cancelled`` at once, with its ``run_end`` in the same
         write: a waiting run, a held one, and a running one free for any worker to take, such as after a host's own

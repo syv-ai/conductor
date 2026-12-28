@@ -46,6 +46,7 @@ from tests.test_providers.in_memory import EVERY_RUN, MemoryStore, applied, aski
 ANNA = {"user": "anna"}
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
+UPGRADE_GUIDE = PAGE.with_name("upgrading-to-4.0.md")
 
 
 def _worker(store: MemoryStore, registry: NodeRegistry[Any], **settings: Any) -> Worker[Any, Any]:
@@ -273,11 +274,12 @@ async def test_a_runs_view_made_from_its_row_with_no_io_is_what_the_worker_reads
 # -- a cancel -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("then", ["answer", "decline", "resume"])
-async def test_a_waiting_run_a_cancel_ended_at_once_refuses_an_answer_a_decline_and_a_resume(
+@pytest.mark.parametrize("then", ["answer", "decline"])
+async def test_a_waiting_run_a_cancel_ended_at_once_refuses_a_reply_and_a_resume_gives_it_as_it_is(
     then: str,
 ) -> None:
-    """A host's own writes refuse a reply to a cancelled run as the worker does, and there is nothing to write."""
+    """A host's own writes refuse a reply to a cancelled run as the worker does, and there is nothing to write. A
+    ``resume`` after the commit starts nothing, so it needs no serving worker."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
@@ -291,15 +293,14 @@ async def test_a_waiting_run_a_cancel_ended_at_once_refuses_an_answer_a_decline_
     with pytest.raises(InvalidCallError) as refused:
         if then == "answer":
             worker.writes.answer(row, {waiting_id: True})
-        elif then == "decline":
-            worker.writes.decline(row, waiting_id)
         else:
-            await worker.resume(run_id, allows=EVERY_RUN)
-    code = "run_not_resumable" if then == "resume" else "not_waiting"
+            worker.writes.decline(row, waiting_id)
     assert [(problem.type, problem.ctx["status"]) for problem in refused.value.problems] == [
-        (code, "cancelled")
+        ("not_waiting", "cancelled")
     ]
     assert worker.writes.cancel(row) is None
+    assert (await worker.resume(run_id, allows=EVERY_RUN)).status == "cancelled"
+    assert store.rows[run_id] == row
 
 
 @pytest.mark.parametrize("queues", [True, False], ids=["a-run-that-queues", "a-waiting-run"])
@@ -643,26 +644,41 @@ async def test_a_call_whose_own_write_the_store_fails_raises_and_so_does_a_resum
             await worker.resume(run_id, allows=EVERY_RUN)
 
 
-async def test_a_resume_after_a_cancel_or_a_decline_that_was_queued_is_refused_once_the_run_has_ended() -> (
-    None
-):
-    """A queued cancel has no ``event``, so the host resumes the run to tell its holder at once. When the holder heard
-    it before that and ended the run, the ``resume`` is refused, which says that the cancel was heard."""
+@pytest.mark.parametrize("over_http", [False, True])
+@pytest.mark.parametrize("hold_runs", [False, True])
+@pytest.mark.parametrize(("act", "status"), [("cancel", "cancelled"), ("decline", "declined")])
+async def test_a_resume_after_a_queued_cancel_or_decline_its_holder_has_heard_gives_the_ended_run(
+    act: str, status: str, hold_runs: bool, over_http: bool
+) -> None:
+    """A queued cancel or decline has no ``event``, so the host resumes the run to tell its holder at once. When the
+    holder heard it before that and ended the run, the ``resume`` gives the run as it is. It calls nothing and writes
+    nothing, and a worker that holds runs doesn't hold this one."""
     registry, graph, gate, inputs, waiting_id = asking()
     store = MemoryStore()
-    holder, worker = _worker(store, registry, lease=0.3), _worker(store, registry)
+    holder = _worker(store, registry, lease=0.3)
+    worker = _worker(store, registry, hold_runs=hold_runs)
+    writes = {
+        "cancel": worker.writes.cancel,
+        "decline": partial(worker.writes.decline, waiting_id=waiting_id),
+    }
 
-    async with holder.serving(), worker.serving():
+    async with holder.serving(), _client(worker) as client:
         run_id = (await holder.create(graph, inputs, ANNA, allows=EVERY_RUN)).id
-        write = worker.writes.cancel(store.rows[run_id])
+        write = writes[act](store.rows[run_id])
         assert write is not None and write.event is None
-        await store.commit(run_id, worker.writes.cancel)
+        await store.commit(run_id, writes[act])
         gate.set()
-        assert (await store.ended(run_id)).status == "cancelled"
-        with pytest.raises(InvalidCallError) as refused:
-            await worker.resume(run_id, allows=EVERY_RUN)
+        ended = await store.ended(run_id)
+        row, events = store.rows[run_id], await store.stored_events(run_id)
+        if over_http:
+            response = await client.post(f"/runs/{run_id}/resume")
+            assert response.status_code == 202
+            resumed = RunView.model_validate(response.json())
+        else:
+            resumed = await worker.resume(run_id, allows=EVERY_RUN)
 
-    assert [problem.type for problem in refused.value.problems] == ["run_not_resumable"]
+    assert (resumed, resumed.status) == (ended, status)
+    assert (store.rows[run_id], await store.stored_events(run_id)) == (row, events)
 
 
 async def test_a_resume_after_the_hosts_commit_gives_the_run_a_sweep_brought_to_waiting_or_complete() -> (
@@ -1029,7 +1045,10 @@ async def test_a_worker_that_holds_runs_starts_none_through_a_route_nor_its_own_
         # a held run's cancel ends it at once, for good
         cancelled = await client.post(f"/runs/{run_id}/cancel")
         assert cancelled.json()["status"] == "cancelled"
-        assert (await client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+        ended = store.rows[run_id]
+        resumed = await client.post(f"/runs/{run_id}/resume", json={})
+        assert (resumed.status_code, resumed.json()) == (202, cancelled.json())
+        assert store.rows[run_id] == ended
 
         again = await client.post(f"/runs/{run_id}/again", json={})
         assert again.status_code == 202 and held(again)
@@ -1204,6 +1223,62 @@ async def test_the_page_starts_a_run_at_once_in_the_write_itself_under_hold_runs
     write = page.answer_and_let_go(await store.get("r1"), {waiting_id: True})
     assert await store.update("r1", write.rev, write.changes, write.event)
     assert (await resume_here(worker, "r1")).status == "complete"
+
+
+def _upgrade_guides_answer() -> Callable[..., Awaitable[RunView]]:
+    """The function ``answer`` of the guide to upgrade to 4.0."""
+    blocks = re.findall(r"```python\n(.*?)```", UPGRADE_GUIDE.read_text(), re.S)
+    (block,) = (block for block in blocks if "async def answer(" in block)
+    names: dict[str, Any] = {}
+    exec(compile(block, "upgrading to 4.0: answer", "exec"), names)  # noqa: S102
+    return names["answer"]
+
+
+@pytest.mark.parametrize("taught_by", ["serving runs", "the upgrade guide"])
+async def test_the_answer_loop_a_page_teaches_goes_on_after_a_write_and_never_when_there_was_none(
+    taught_by: str, monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """An answer goes on with the run, whose next node then fails. No answers at all write nothing, so the loop gives
+    the failed run as it is: a ``resume`` would make the failed call again."""
+    registry, calls = NodeRegistry(), []
+
+    @registry.node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(text: str) -> str:
+        raise Ask("Pay?")
+
+    @registry.node("pay", title="Pay", description="For a test.")
+    def pay(text: str) -> str:
+        calls.append(text)
+        raise RuntimeError("the bank is down")
+
+    page = _one_table_section(monkeypatch)
+    path = str(tmp_path / "tickets.db")
+    store = page.TicketStore(path)
+    page.worker = worker = _worker(store, registry)
+    if taught_by == "serving runs":
+        answer = partial(page.answer_and_go_on, path)
+    else:
+        answer = partial(_upgrade_guides_answer(), worker, store)
+
+    async def stopped() -> RunView:
+        async with asyncio.timeout(5):
+            while (view := await worker.read("r1", allows=EVERY_RUN)).status == "running":
+                await asyncio.sleep(0.01)
+        return view
+
+    graph = make_graph(approve, pay, edges=[("approve.result", "pay.text")])
+    async with worker.serving():
+        await worker.create(graph, {"text": "x"}, ANNA, run_id="r1", allows=EVERY_RUN)
+        (waiting,) = (await stopped()).waiting
+        assert (await answer("r1", {waiting.id: "yes"}, EVERY_RUN)).status == "running"
+        failed = await stopped()
+        assert (failed.status, calls) == ("failed", ["yes"])
+        row = await store.get("r1")
+
+        assert await answer("r1", {}, EVERY_RUN) == failed
+        assert await stopped() == failed
+
+    assert (await store.get("r1"), calls) == (row, ["yes"])
 
 
 async def test_the_page_leaves_a_run_held_that_was_held_before_its_answer(
