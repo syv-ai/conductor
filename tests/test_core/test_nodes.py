@@ -1716,6 +1716,22 @@ def test_a_version_with_no_policy_gets_the_default_of_one_call_at_a_time():
     assert f.policy == Policy() and f.policy.concurrency is None
 
 
+def test_a_policy_takes_its_fields_by_position_in_the_order_hosts_wrote_them():
+    """A new field goes last, so a policy a host wrote by position keeps its meaning."""
+    by_position = Policy(2, 3, 0.5, 10.0, (KeyError,), False, True, "skip")
+
+    assert by_position == Policy(
+        concurrency=2,
+        retries=3,
+        retry_delay=0.5,
+        attempt_timeout=10.0,
+        retry_on=(KeyError,),
+        reuse_when_inputs_match=False,
+        costs_nothing=True,
+        on_failure="skip",
+    )
+
+
 def test_a_deprecation_is_kept_as_written_and_is_never_a_problem():
     @node("old", title="Old", description="For a test.", deprecation=Deprecation())
     def old(x: str) -> str:
