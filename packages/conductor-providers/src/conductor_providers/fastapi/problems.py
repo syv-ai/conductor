@@ -5,8 +5,8 @@ a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole num
 own errors. A kind is a function that writes the message, declared the way conductor declares its own. Calling it
 makes the ``Problem``::
 
-    run_not_resumable(status="waiting")
-    # Problem(type="run_not_resumable", loc=(), msg="The run is waiting, ...", ctx={"status": "waiting"})
+    run_not_resumable(status="cancelled")
+    # Problem(type="run_not_resumable", loc=(), msg="The run is cancelled, ...", ctx={"status": "cancelled"})
 
 Each one is about a run as a whole, so its ``loc`` is ``()``, but for ``no_such_run`` about the ``previous`` a new
 run names, whose ``loc`` is ``("previous",)``. ``STATUS`` sits beside the codes, so a new code gets
@@ -34,10 +34,12 @@ def no_such_run(*loc: str | int) -> str:
 
 @SERVING_PROBLEMS.problem
 def run_not_resumable(*, status: RunStatus) -> str:
-    """A resume was asked of a run that didn't end early, such as one that waits, or was cancelled or declined.
+    """A resume was asked of a run that was cancelled or declined, or a new item limit was given to one that waits or is
+    complete.
 
-    A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. A ``running`` run is taken or
-    left as it is, but it is refused a new item limit (``new_item_limit_while_running``).
+    A resume goes on only from a run that ended early, a status of ``RUN_ENDED_EARLY``. With no new item limit, a run
+    that is running, waits or is complete is no error: it needs no resume, and is given as it is. A ``running`` run
+    refuses a new limit as ``new_item_limit_while_running``.
 
     Args:
         status: The run's status.

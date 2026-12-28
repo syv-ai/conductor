@@ -86,6 +86,20 @@ class MemoryStore:
                 self.written[run_id].append(write.event)
             return True
 
+    async def commit(
+        self, run_id: str, work_out: Callable[[StoredRun], RunWrite | None]
+    ) -> StoredRun:
+        """Makes a host's write to the run in a transaction of its own, and returns the row it leaves.
+
+        Args:
+            run_id: The run's id.
+            work_out: One of ``worker.writes``' methods, given all its arguments but the row.
+        """
+        write = work_out(self.rows[run_id])
+        assert write is not None
+        assert await self.update(run_id, write.rev, write.changes, write.event)
+        return self.rows[run_id]
+
     async def expired(self, now: float) -> list[StoredRun]:
         self.swept.set()
         return [

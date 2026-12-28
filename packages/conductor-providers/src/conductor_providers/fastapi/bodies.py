@@ -106,6 +106,31 @@ class StartRun(BaseModel):
             ) from None
 
 
+class Answers(BaseModel):
+    """The body of ``POST /runs/{run_id}/answers``: the answers to what waits in the run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answers: dict[str, Any] = Field(
+        description="An answer for each waiting call, by its `id` in the run's `waiting`."
+    )
+
+
+class Again(BaseModel):
+    """The body of ``POST /runs/{run_id}/again``: what the new run changes, and which nodes it calls again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: dict[str, Any] = Field(
+        default={},
+        description="The inputs to change, each by its name; the rest stay as the run had them.",
+    )
+    forget: list[str] = Field(
+        default=[],
+        description="The ids of the nodes to call again, though what they get didn't change.",
+    )
+
+
 class Decline(BaseModel):
     """The body of ``POST /runs/{run_id}/declines``: the question a person declines to answer, and why."""
 

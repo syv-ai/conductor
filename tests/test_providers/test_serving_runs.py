@@ -293,7 +293,9 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
 
             (waiting_call,) = (await b.read(run_id))["waiting"]
             assert (
-                await b.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: True})
+                await b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+                )
             ).json()["status"] == "running"
             done = await a.until_status(run_id, "complete")
             assert done["outputs"] == {"result": True}
@@ -310,8 +312,12 @@ def test_two_workers_answering_one_run_at_once_start_one_resume_call(served: Ser
             (waiting_call,) = (await a.until_status(run_id, "waiting"))["waiting"]
 
             first, second = await asyncio.gather(
-                a.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: True}),
-                b.client.post(f"/runs/{run_id}/answers", json={waiting_call["id"]: False}),
+                a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+                ),
+                b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: False}}
+                ),
             )
             # The worker whose answer lost reads the run again. If the run is still running, the answer is queued and
             # refused when the run stops. If the run has already completed, the answer is refused at once.
@@ -406,7 +412,8 @@ def test_a_cancel_sent_to_one_worker_while_the_other_answers_the_run_ends_it_can
                 waiting = await a.until_status(run_id, "waiting")
                 answered, cancelled = await asyncio.gather(
                     a.client.post(
-                        f"/runs/{run_id}/answers", json={waiting["waiting"][0]["id"]: True}
+                        f"/runs/{run_id}/answers",
+                        json={"answers": {waiting["waiting"][0]["id"]: True}},
                     ),
                     b.client.post(f"/runs/{run_id}/cancel"),
                 )
@@ -432,7 +439,7 @@ def test_a_run_that_timed_out_is_resumed_by_its_route_until_it_completes(served:
             assert sorted(served.calls) == sorted(
                 f"work {i}" for i in range(30)
             )  # a resume call that timed out keeps the calls it made
-            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 409
+            assert (await a.client.post(f"/runs/{run_id}/resume", json={})).status_code == 202
 
     _run(scenario)
 
@@ -443,11 +450,15 @@ def test_answers_sent_while_a_resume_call_runs_are_applied_when_it_ends(served: 
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             assert (
-                await b.client.post(f"/runs/{run_id}/answers", json={second["id"]: False})
+                await b.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {second["id"]: False}}
+                )
             ).json()["status"] == "running"
             served.open_the_gate()
             done = await b.until_status(run_id, "complete")
@@ -464,12 +475,14 @@ def test_a_wrong_answer_sent_while_a_resume_call_runs_is_refused_alone_and_the_o
             run_id = await a.start(_APPROVE, {"n": 3})
             first, second, third = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             queued = await b.client.post(
                 f"/runs/{run_id}/answers",
-                json={second["id"]: False, third["id"]: "not a yes or no"},
+                json={"answers": {second["id"]: False, third["id"]: "not a yes or no"}},
             )
             assert queued.json()["status"] == "running"
             served.open_the_gate()
@@ -495,12 +508,14 @@ def test_an_answer_sent_while_a_resume_call_runs_to_an_id_nothing_waits_on_is_re
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
-            assert (await b.client.post(f"/runs/{run_id}/answers", json={"nobody": True})).json()[
-                "status"
-            ] == "running"
+            assert (
+                await b.client.post(f"/runs/{run_id}/answers", json={"answers": {"nobody": True}})
+            ).json()["status"] == "running"
             served.open_the_gate()
             row = await b.until_refused(run_id)
             assert row["status"] == "waiting" and [
@@ -519,12 +534,16 @@ def test_a_second_answer_to_a_call_answered_while_a_resume_call_runs_is_refused_
             run_id = await a.start(_APPROVE, {"n": 2})
             first, second = (await a.until_status(run_id, "waiting"))["waiting"]
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={first["id"]: True})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {first["id"]: True}}
+                )
             ).json()["status"] == "running"
             await served.until_calls(1)
             for worker, answer in ((a, False), (b, True)):
                 assert (
-                    await worker.client.post(f"/runs/{run_id}/answers", json={second["id"]: answer})
+                    await worker.client.post(
+                        f"/runs/{run_id}/answers", json={"answers": {second["id"]: answer}}
+                    )
                 ).json()["status"] == "running"
             served.open_the_gate()
             assert (await b.until_status(run_id, "complete"))["outputs"] == {
@@ -543,9 +562,9 @@ def test_an_answer_sent_while_the_last_resume_call_runs_is_refused_when_the_run_
         async with _workers(served) as (a, b):
             run_id = await a.start(_graph({"gate": {}}))
             await served.until_calls(1)
-            assert (await b.client.post(f"/runs/{run_id}/answers", json={"nobody": True})).json()[
-                "status"
-            ] == "running"
+            assert (
+                await b.client.post(f"/runs/{run_id}/answers", json={"answers": {"nobody": True}})
+            ).json()["status"] == "running"
             served.open_the_gate()
             row = await a.until_refused(run_id)
             assert row["status"] == "complete"
@@ -604,7 +623,9 @@ def test_a_run_is_seen_only_by_the_user_who_started_it(served: Served) -> None:
                     await a.client.get(f"/runs/{run_id}{route}", headers={"X-User": "bo"})
                 ).status_code == 404
             assert (
-                await a.client.post(f"/runs/{run_id}/answers", json={}, headers={"X-User": "bo"})
+                await a.client.post(
+                    f"/runs/{run_id}/answers", json={"answers": {}}, headers={"X-User": "bo"}
+                )
             ).status_code == 404
 
     _run(scenario)
@@ -634,7 +655,7 @@ def test_an_edited_input_runs_again_calling_only_the_items_that_changed(served: 
         async with _workers(served, count=1) as (a,):
             run_id = await a.start(_WORK, {"n": 3})
             await a.until_status(run_id, "complete")
-            again = await a.client.post(f"/runs/{run_id}/again", json={"n": 4})
+            again = await a.client.post(f"/runs/{run_id}/again", json={"inputs": {"n": 4}})
             assert again.status_code == 202
             assert (await a.until_status(again.json()["id"], "complete"))["outputs"] == {
                 "result": [0, 1, 2, 3]
@@ -684,7 +705,7 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
                 await b.client.get(f"/runs/{run_id}", headers={"x-user": "bob"})
             ).status_code == 404
             answered = await b.client.post(
-                f"/runs/{run_id}/answers", json={waiting_call["id"]: True}
+                f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
             )
             assert answered.json()["status"] == "running"
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}

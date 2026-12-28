@@ -8,14 +8,14 @@ It reads and writes nothing itself, and the same arguments always give the same 
 again just calls it again. The worker's own ``create``, ``answer``, ``decline``, ``cancel`` and ``admit`` call the same
 functions, so each rule is written once.
 
-A run is held when the host stores it with ``start=False``: it is ``running``, with no lease at all, so no worker
-takes it until the host admits it. That is how a host starts runs under limits of its own, such as so many at once
-per user.
+With the worker's ``hold_runs``, each write that would start a run holds it instead: the run is ``running``, with no
+lease at all, so no worker takes it until the host admits it. That is how a host starts runs under limits of its own,
+such as so many at once per user.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Generic
 
 from conductor import (
@@ -61,9 +61,9 @@ _CANCELLED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text":
 class HostWrites(Generic[M]):
     """The writes a host makes to a run's row in its own transaction, as functions with no I/O (provisional).
 
-    The worker makes it, with its own ``nodes_for``, ``metadata_type`` and ``max_items``, and gives it as
-    ``worker.writes``. A host gets it there and never makes one itself: what it is made with is the worker's own. Each method takes the action's arguments and, but for ``create``, the row the host read, and
-    returns the write:
+    The worker makes it, with its own ``nodes_for``, ``metadata_type``, ``max_items`` and ``hold_runs``, and gives it
+    as ``worker.writes``. A host gets it there and never makes one itself: what it is made with is the worker's own.
+    Each method takes the action's arguments and, but for ``create``, the row the host read, and returns the write:
 
     - ``create`` and ``again`` return the ``StoredRun`` to insert.
     - ``answer``, ``decline``, ``cancel`` and ``admit`` return a ``RunWrite`` to apply at the row's ``rev``, or
@@ -74,18 +74,28 @@ class HostWrites(Generic[M]):
     worked out again: read the row again and call the method again. ``create`` and ``again`` compile the run's graph,
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
 
+    Nothing here resumes a run. Once the host has committed, ``Worker.resume`` with the run's id goes on with it, or the
+    next sweep of any serving worker does.
+
     Args:
         settings: What the worker's resume calls are made with; its ``nodes_for`` gives a run's registry.
         metadata: Reads and writes a run's metadata: the worker's ``metadata_type``.
         max_items: The item limit a new run starts with.
+        hold_runs: Whether a run these writes would start is held for the host to admit.
     """
 
     def __init__(
-        self, settings: ResumeSettings, metadata: TypeAdapter[M], max_items: int | None
+        self,
+        settings: ResumeSettings,
+        metadata: TypeAdapter[M],
+        max_items: int | None,
+        hold_runs: bool,
     ) -> None:
         self._settings = settings
         self._metadata = metadata
         self._max_items = max_items
+        # the owner and lease of a run a write makes running: held for the host, or free for any worker
+        self._started_lease = HELD if hold_runs else ANY_WORKER
 
     def create(
         self,
@@ -95,7 +105,6 @@ class HostWrites(Generic[M]):
         *,
         run_id: str,
         previous: StoredRun | None = None,
-        start: bool = True,
     ) -> StoredRun:
         """The row of a new run, ready for its first resume call, as ``Worker.create`` stores it.
 
@@ -106,10 +115,10 @@ class HostWrites(Generic[M]):
             run_id: The new run's id, which no run has yet.
             previous: The row of a run whose work the new run reuses, as ``Worker.create`` takes its id. Check that
                 the request may see it before you pass it.
-            start: Whether a worker may take the run at once. ``False`` stores it held, for ``admit`` to let go.
 
         Returns:
-            The row to insert: ``running``, at ``rev`` 0, held by no worker.
+            The row to insert: ``running``, at ``rev`` 0, with no ``owner``. It is free for any worker to take, or,
+            under the worker's ``hold_runs``, held for ``admit`` to let go.
 
         Raises:
             InvalidCallError: As ``Worker.create`` refuses the same call.
@@ -117,7 +126,7 @@ class HostWrites(Generic[M]):
         metadata, run = new_run(
             self._settings, self._metadata, self._max_items, graph, inputs, metadata, previous
         )
-        return self._stored(run_id, run.graph.record.model_dump_json(), metadata, run, start)
+        return self._stored(run_id, run.graph.record.model_dump_json(), metadata, run)
 
     def again(
         self,
@@ -126,7 +135,7 @@ class HostWrites(Generic[M]):
         metadata: M,
         *,
         run_id: str,
-        start: bool = True,
+        forget: Collection[str] = (),
     ) -> StoredRun:
         """The row of a run of ``stored``'s graph with some inputs changed, as ``Worker.again`` stores it.
 
@@ -135,33 +144,29 @@ class HostWrites(Generic[M]):
             inputs: The inputs to change, by name; the rest stay as the run had them.
             metadata: The new run's metadata, stored with it; the run is loaded on its nodes.
             run_id: The new run's id, which no run has yet.
-            start: Whether a worker may take the run at once. ``False`` stores it held, for ``admit`` to let go.
+            forget: The ids of the nodes to call again, as ``Worker.again`` takes them.
 
         Returns:
-            The row to insert: ``running``, at ``rev`` 0, held by no worker.
+            The row to insert, as ``create`` returns one.
 
         Raises:
             InvalidCallError: As ``Worker.again`` refuses the same call.
         """
         metadata = self._metadata.validate_python(metadata)
-        again = self._settings.loaded(stored, metadata).with_inputs(inputs)
-        return self._stored(run_id, stored.graph, metadata, again, start)
+        again = self._settings.loaded(stored, metadata).with_inputs(inputs, forget=forget)
+        return self._stored(run_id, stored.graph, metadata, again)
 
-    def answer(
-        self, stored: StoredRun, answers: Mapping[str, object], *, start: bool = True
-    ) -> RunWrite | None:
+    def answer(self, stored: StoredRun, answers: Mapping[str, object]) -> RunWrite | None:
         """The write that answers what waits in the run ``stored`` is, as ``Worker.answer`` writes it.
 
         A run a worker holds, or one that already holds replies, queues the answers (``RunRow.queues``). Any other run
         takes them at once, and is written running with the outcome of the answered run, so no answered question
-        shows as waiting. A run that was already running keeps its lease, so a held run stays held and an admitted
-        one stays admitted.
+        shows as waiting. Under the worker's ``hold_runs`` it is held then. A run that was already running keeps its
+        lease, so a held run stays held and an admitted one stays admitted.
 
         Args:
             stored: The run's row as read.
             answers: An answer for each waiting call, by its waiting id.
-            start: Whether a worker may take a run the answers make running, one that was waiting. ``False`` writes
-                it held.
 
         Returns:
             The write; ``None`` for no answers at all, which change nothing.
@@ -180,13 +185,13 @@ class HostWrites(Generic[M]):
             return run_write(stored.rev, state=queued)
         answered = self._settings.loaded(stored, row.metadata, graph).with_answers(answers)
         running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
-        held = row.held if row.state.is_running else not start
         return run_write(
             stored.rev,
             state=running,
             run=answered.to_json(),
             outcome=RunOutcome.of(answered, running.status),
-            lease=HELD if held else ANY_WORKER,
+            # a run that takes its answer at once has no owner, so one that is running keeps the lease it has
+            lease=None if row.state.is_running else self._started_lease,
         )
 
     def decline(self, stored: StoredRun, waiting_id: str, *, reason: str | None = None) -> RunWrite:
@@ -260,18 +265,16 @@ class HostWrites(Generic[M]):
             return None
         return run_write(stored.rev, lease=ANY_WORKER)
 
-    def _stored(
-        self, run_id: str, graph: str, metadata: M, run: Run[Any], start: bool
-    ) -> StoredRun:
-        """The row of a new run: ``running``, with nothing queued, held by no worker, held for the host unless
-        ``start``."""
+    def _stored(self, run_id: str, graph: str, metadata: M, run: Run[Any]) -> StoredRun:
+        """The row of a new run: ``running``, with nothing queued and no owner, held for the host under
+        ``hold_runs``."""
         state = RunState.new(run.progress)
         written = run_write(
             0,
             state=state,
             run=run.to_json(),
             outcome=RunOutcome.of(run, state.status),
-            lease=ANY_WORKER if start else HELD,
+            lease=self._started_lease,
         )
         return StoredRun(
             id=run_id,

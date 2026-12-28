@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import json
 import time
+from functools import partial
 from threading import Event as ThreadEvent
 from typing import Any
 
@@ -147,7 +148,6 @@ async def test_after_every_write_a_reader_is_shown_what_the_rows_run_says(last: 
 
     async with first.serving():
         created = await first.create(graph, {"text": "x", "n": 6}, ANNA, allows=EVERY_RUN)
-        await first.resume(created.id, allows=EVERY_RUN)
         await store.until(created.id, lambda row: _finished(row, "c_each") >= 3)
         asyncio.get_running_loop().call_later(0.05, gate.set)
     (asked,) = (await store.view(created.id)).waiting
@@ -208,8 +208,8 @@ async def test_a_checkpoint_writes_the_outcome_only_when_it_is_the_calls_first_o
     store = _KeepsWhatCheckpointsList()
     worker = _worker(store, registry)
 
-    created = await worker.create(graph, {"text": "x", "n": 6}, ANNA, allows=EVERY_RUN)
-    ended = await resume_here(worker, created.id)
+    await store.create(worker.writes.create(graph, {"text": "x", "n": 6}, ANNA, run_id="run"))
+    ended = await resume_here(worker, "run")
 
     first, second = (each.id for each in ended.waiting)
     assert store.listed[0] is not None and None in store.listed
@@ -290,7 +290,6 @@ async def test_a_run_cancelled_while_a_worker_holds_it_ends_with_no_question_sho
 
     async with worker.serving():
         created = await worker.create(graph, {"text": "x", "n": 6}, ANNA, allows=EVERY_RUN)
-        await worker.resume(created.id, allows=EVERY_RUN)
         await store.until(created.id, lambda row: _finished(row, "c_each") >= 3)
         asked = await worker.cancel(created.id, allows=EVERY_RUN)
         gate.set()
@@ -338,7 +337,8 @@ async def test_a_waiting_run_2_x_saved_shows_its_question_and_no_progress_until_
         cancelled = await worker.cancel("run", allows=EVERY_RUN)
         assert (cancelled.status, cancelled.waiting, cancelled.progress) == ("cancelled", [], None)
         return
-    answered = await worker.answer("run", {waiting_id: True}, allows=EVERY_RUN, resume=False)
+    await store.commit("run", partial(worker.writes.answer, answers={waiting_id: True}))
+    answered = await store.view("run")
     assert answered.progress is not None and answered.progress.waiting == 0
     ended = await resume_here(worker, "run")
     assert (ended.status, ended.outputs) == ("complete", {"busy": "x", "after": True})
