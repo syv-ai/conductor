@@ -15,7 +15,7 @@ its own record declares. Its record is compiled once, on its own, and none of it
 An edge reads one of its outputs, like ``loud.result``, and never a node inside it.
 
 This module and ``run/`` need each other. ``run/`` sits above this package and imports it when it loads. So this
-module imports from ``run/`` only inside the methods that need it (``with_inputs``, ``_blueprint`` and
+module imports from ``run/`` only inside the methods that need it (such as ``with_inputs``, ``_blueprint`` and
 ``_codec``), and under ``TYPE_CHECKING`` for its annotations. The layer contract in ``pyproject.toml`` allows
 that. ``subgraphs.py``, which compiles a record, imports this module, so ``Graph.compile`` imports it inside its body.
 
@@ -186,6 +186,39 @@ class Graph(Generic[C]):
         The mapping is read-only, since every caller shares it: copy it with ``dict(graph.inputs)`` to change it.
         """
         return MappingProxyType({name: port.description for name, port in self._inputs.items()})
+
+    def inputs_up_to(self, up_to: Collection[str] | None) -> Mapping[str, PortDescription]:
+        """Returns the graph inputs that a run up to the nodes ``up_to`` takes, by name, described as in ``inputs``.
+
+        An editor shows these fields for the node a person is about to run, and gives no other::
+
+            fields = graph.inputs_up_to(["answer"])
+            graph.run({name: typed[name] for name in fields if name in typed}, up_to=["answer"])
+
+        They are the graph inputs that the named nodes and every node they read take, one with a default too. A value
+        for each that is ``required`` is enough for ``with_inputs(..., up_to=)``. What only a node switched off takes
+        isn't here, nor what only a part of a subgraph takes that no named node reads.
+
+        It calls no node, and the graph may have problems. A node that can't be called takes the graph inputs its
+        record names. A graph input that ``inputs`` doesn't have, since no node that takes it compiled, isn't here either.
+
+        Args:
+            up_to: The ids of the nodes, as ``run.resume`` takes them. ``None`` means all of the graph, which gives
+                what ``inputs`` does.
+
+        Returns:
+            The graph inputs, in the order ``inputs`` has them. The mapping is read-only, as ``inputs`` is.
+
+        Raises:
+            InvalidCallError: ``up_to`` isn't a list of ids (``invalid_argument``), or names a node this graph
+                doesn't have (``node_not_in_graph``).
+        """
+        from conductor._internal.run import HowFar
+
+        how_far = HowFar(self, up_to, function="graph.inputs_up_to")
+        return MappingProxyType(
+            {name: port for name, port in self.inputs.items() if how_far.needs(name)}
+        )
 
     @functools.cached_property
     def outputs(self) -> Mapping[str, PortDescription]:

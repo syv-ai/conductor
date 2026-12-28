@@ -6,7 +6,8 @@ and that ``fetch``'s graph input has a value. Whatever ``mail`` lacks doesn't ma
 all of it.
 
 ``graph.with_inputs`` asks before there is a run, and ``run.resume`` and ``run.stream`` ask again. A run doesn't keep
-``up_to``, so what they ask for may be more.
+``up_to``, so what they ask for may be more. ``graph.inputs_up_to`` says which graph inputs that is, and asks for
+nothing. So it has an answer also when one of the nodes can't be called.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any
 
 from conductor._internal.graph import Graph
 from conductor._internal.problem import InvalidCallError, call_problems
+from conductor._internal.record import NodeRecord, graph_inputs_taken, sources_read
 
 from .blueprint import BlueprintFunctionNode, with_all_upstream
 from .validator import NodeIdsValidator
@@ -55,20 +57,29 @@ class HowFar:
     def nodes(self) -> frozenset[BlueprintFunctionNode] | None:
         """The function nodes named and every one they need. ``None`` means every node.
 
-        A subgraph node that a named one reads is gone into only as far as the nodes behind the outputs read.
+        A subgraph node that a named one reads is gone into only as far as the nodes behind the outputs read. A node
+        that can't be called has no function node, but those it reads are here.
         """
         if self.up_to is None:
             return None
-        named = {(node_id,) for node_id in self.up_to}
-        return with_all_upstream(self._graph._blueprint.function_nodes_of(named))
+        blueprint = self._graph._blueprint
+        named = blueprint.function_nodes_of({(node_id,) for node_id in self.up_to})
+        read = map(blueprint.function_node_returning, sources_read(self._uncallable))
+        return with_all_upstream([*named, *(node for node in read if node is not None)])
+
+    @functools.cached_property
+    def _uncallable(self) -> list[NodeRecord]:
+        """The record of each node that can't be called, of those named and those they need. A run is refused then."""
+        return self._graph._unfinished.records_for(self.up_to or ())
 
     @functools.cached_property
     def _graph_inputs(self) -> frozenset[str]:
-        """The names of the graph inputs that ``nodes`` take."""
-        return frozenset(name for node in self.nodes or () for _, name in node.graph_inputs)
+        """The names of the graph inputs that ``nodes`` take, and that the records of the nodes that can't be called name."""
+        taken = frozenset(name for node in self.nodes or () for _, name in node.graph_inputs)
+        return taken | graph_inputs_taken(self._uncallable)
 
     def needs(self, graph_input: str) -> bool:
-        """Returns whether the graph input ``graph_input`` must have a value to get this far."""
+        """Returns whether a node takes the graph input ``graph_input`` on the way, so it must have a value."""
         return self.nodes is None or graph_input in self._graph_inputs
 
     def check_problems(self) -> None:

@@ -342,6 +342,19 @@ class RunBlueprint:
         """
         return [node for path, node in self.function_nodes.items() if is_within(path, paths)]
 
+    def function_node_returning(self, source: Source) -> BlueprintFunctionNode | None:
+        """Returns the function node that returns the output ``source`` of a node of the outer graph.
+
+        In the example, ``loud.result`` gives ``loud/shout``. It is ``None`` when the graph lacks the node, when the
+        node can't be called, and when it is a subgraph node without that output.
+        """
+        node = self.nodes.get((source.node,))
+        if isinstance(node, BlueprintFunctionNode):
+            return node
+        if isinstance(node, BlueprintSubgraphNode) and source.output in node.compiled_node.outputs:
+            return self.function_nodes[node.compiled_node.edge_reading(source.output).node]
+        return None
+
     @functools.cached_property
     def threads(self) -> int:
         """How many calls may run on threads at once during one ``resume()``.
