@@ -149,7 +149,8 @@ def upgrade_broken(
     compiles the result. The node's inputs get the first example's values, or made-up ones, and each required input
     left without a value is a graph input. Either step can fail. ``registry.upgrade`` refuses the graph when an
     ``Upgrade``'s rewrite raises or returns a value it can't write, and compiling reports the problems of the graph it
-    returns. In the example below, the rewrite gives ``first`` a number, but the newest version takes a text.
+    returns. A newest version that no graph can use is no fault of the upgrade. It is told at that version alone, by
+    ``subgraph_broken`` or ``context_does_not_fit``. In the example below, the rewrite gives ``first`` a number, but the newest version takes a text.
 
     To fix it, fix the ``Upgrade`` the problem behind it names, so a graph saved with the older version compiles
     cleanly after the upgrade.

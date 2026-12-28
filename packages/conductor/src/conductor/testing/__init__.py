@@ -29,7 +29,8 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
 - ``subgraph_broken``: a subgraph's own graph doesn't compile on the registry's nodes, so ``registry.describe()``
   leaves it out.
 - ``upgrade_broken``: ``registry.upgrade`` refuses to move a graph saved with an older version of the node to the
-  newest, or the graph it returns doesn't compile.
+  newest, or the graph it returns doesn't compile. A newest version that no graph can use is told at that version
+  alone, by ``subgraph_broken`` or the codes about the context.
 - ``changed_its_inputs``: the node changed a value it was given.
 - ``example_run_failed``: an example didn't run to the end, or to a pause for a person. ``example_not_compiled``: its graph
   of one node doesn't compile. ``example_refused``: running it is refused, as for a missing context.
@@ -229,14 +230,13 @@ def _version_problems(
 ) -> list[Problem]:
     """Checks one version of a node.
 
-    A subgraph's own graph is compiled first, as it is. One with problems is ``subgraph_broken``, and its examples
+    A subgraph's own graph is compiled first (``_own_graph_problems``). One with problems is ``subgraph_broken``, and its examples
     aren't run, since each would fail on the same problems. Nor are those of a node whose ``Context`` doesn't fit
     (``_context_problem``). Then, with no examples, only a function's hooks are
     checked. With examples, each one is run.
     """
     if isinstance(version, SubgraphDefinition):
-        graph_problems = Graph.compile(version.graph, registry).problems
-        if graph_problems:
+        if graph_problems := _own_graph_problems(version, registry):
             return [
                 problems.subgraph_broken(
                     version.id, version.version, reason=_reason(p), problem=p.type, loc=list(p.loc)
@@ -252,6 +252,18 @@ def _version_problems(
         for example in given
         for problem in _run_problems(version, registry, example, context)
     ]
+
+
+def _own_graph_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list[Problem]:
+    """Returns the problems of a subgraph's own graph on the registry's nodes.
+
+    With any, no graph can use the subgraph. A function has no graph of its own, so it has none.
+    """
+    match version:
+        case SubgraphDefinition():
+            return Graph.compile(version.graph, registry).problems
+        case FunctionDefinition():
+            return []
 
 
 def _context_problem(
@@ -333,10 +345,13 @@ def _upgrade_problems(
 
     The node is put in a graph at the older version, with ``values``, an example's or made-up ones, as constants.
     Each required input that gets no value, such as one of type ``T`` that no value can be made up for, is a graph
-    input. Then ``registry.upgrade`` moves it to the newest version, and the result is compiled. A ``Context`` that
-    doesn't fit is no fault of the upgrade, and is left out here (``_context_problem``).
+    input. Then ``registry.upgrade`` moves it to the newest version, and the result is compiled.
+
+    A newest version that no graph can use is no fault of the upgrade, and ``_version_problems`` tells it. So the
+    result isn't compiled when the newest is a subgraph whose own graph has problems, and a ``Context`` that doesn't
+    fit is left out.
     """
-    newest = registry[older.id].version
+    newest = registry[older.id]
     try:
         record = _one_node_graph(older, values, required_inputs(older))
     except InvalidCallError:
@@ -346,12 +361,14 @@ def _upgrade_problems(
     except InvalidCallError as refused:
         behind = refused.problems
     else:
+        if _own_graph_problems(newest, registry):
+            return []
         behind = Graph.compile(upgraded, registry).problems
     return [
         problems.upgrade_broken(
             older.id,
             older.version,
-            newest=newest,
+            newest=newest.version,
             reason=_reason(p),
             problem=p.type,
             loc=list(p.loc),
@@ -364,11 +381,14 @@ def _upgrade_problems(
 def _run_problems(
     version: NodeDefinition, registry: NodeRegistry[Any], example: Mapping[str, Any], context: Any
 ) -> list[Problem]:
-    """Runs one example of a node through the engine, and returns what went wrong."""
+    """Runs one example of a node through the engine, and returns what went wrong.
+
+    The example's graph names the version, so a subgraph runs on the registry itself. Its graph may use any node there,
+    at any version, a newer one of the subgraph itself too.
+    """
     match version:
-        case SubgraphDefinition():  # a subgraph needs the registry's other nodes to run
-            definitions, changed = registry.filter(lambda held: held.id != version.id), list[str]()
-            definitions.add(version)
+        case SubgraphDefinition():
+            definitions, changed = registry, list[str]()
         case FunctionDefinition():
             watched, changed = _watched(version)
             definitions = registry.filter(lambda held: held.id == version.id)

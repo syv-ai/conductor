@@ -273,8 +273,9 @@ class Graph(Generic[C]):
         that didn't compile has it too, when its definition was found at that version, as an old release of a
         subgraph whose graph no longer compiles.
 
-        A subgraph node is one node, with its subgraph's inputs and outputs. A problem inside the subgraph is a
-        problem of this graph too. Its ``loc`` starts with the subgraph node's id, followed by the place inside.
+        A subgraph node is one node, with its subgraph's inputs and outputs. A problem inside the subgraph is in
+        the subgraph's own graph. The subgraph node has one ``subgraph_has_problems``, whose message has the line that
+        lists them.
         """
         problems_of: dict[
             Loc, list[Problem]

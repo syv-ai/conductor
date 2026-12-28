@@ -767,18 +767,32 @@ def test_the_line_in_the_message_leads_through_the_levels_to_the_problem():
     ]
 
 
-def test_the_line_in_the_message_reads_the_version_the_graph_uses():
-    """The registry's newest version of the subgraph compiles, and the graph uses the one before it."""
-    wrong = subgraph("loud", title="Loud", description="For a test.")(
-        '{"nodes": {"gone": {"node": "nowhere"}}}'
+def _wraps(node_ids: str, used: str, version: int = 1) -> GraphRecord:
+    """A graph with a node per letter of ``node_ids``, in that order. Each uses ``used`` at ``version``."""
+    fed = {"text": {"graph_input": "text"}}
+    return GraphRecord.model_validate(
+        {
+            "inputs": {"text": {}},
+            "nodes": {
+                node_id: {"node": used, "version": version, "inputs": fed} for node_id in node_ids
+            },
+            "outputs": {"result": {"node": node_ids[0], "output": "result"}},
+        }
     )
-    fixed = subgraph("loud", title="Loud", description="For a test.", replaces=wrong)(
-        make_graph(upper)
-    )
-    registry = registry_of(upper, fixed)
-    (problem,) = Graph.compile(make_graph(wrong), registry).problems
 
-    assert problem.ctx["version"] == 1
+
+@pytest.mark.parametrize("wrong", [1, 2])
+def test_the_line_in_the_message_reads_the_version_the_graph_uses(wrong: int):
+    """The subgraph has two versions. One of them compiles, and the graph uses the other."""
+    used = {1: "upper", 2: "upper", wrong: "nowhere"}
+    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(_wraps("x", used[1]))
+    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
+        _wraps("x", used[2])
+    )
+    registry = registry_of(upper, loud_v2)
+    (problem,) = Graph.compile(make_graph(loud_v2.versions[wrong]), registry).problems
+
+    assert problem.ctx["version"] == wrong
     assert [p.type for p in _run_the_line_in(problem.msg, registry)] == ["unknown_node"]
 
 
@@ -951,6 +965,18 @@ def test_a_subgraph_that_contains_its_own_version_is_still_refused():
     loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(looping)
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
     assert problems(graph) == [("subgraph_contains_itself", ("loud",))]
+
+
+def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_leads_back():
+    """The record lists ``b`` first, and ``a`` leads back too. The version before it is on no circle."""
+    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
+    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
+        _wraps("bac", "loud", 2)
+    )
+    (problem,) = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2)).problems
+
+    assert problem.type == "subgraph_contains_itself"
+    assert problem.ctx == {"node": "loud", "version": 2, "through": "a"}
 
 
 def test_a_subgraph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
