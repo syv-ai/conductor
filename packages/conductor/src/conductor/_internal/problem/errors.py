@@ -54,7 +54,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
-from conductor._internal.base import place_text, plain_json
+from conductor._internal.base import place_text, plain_json, writable_text
 
 from .run_problems import external_failed, node_error
 from .type import Problem
@@ -548,6 +548,10 @@ class InvalidCallError(ValidationError, ConductorError):
     value, and its ``input`` is always ``None``. Neither ``NodeDeclarationError`` nor ``NodeError`` is a
     ``ValidationError``: one is a developer's fault and the other a node's failure, not a refused value.
 
+    What it carries can always be written as JSON. A name or an id a caller gives may have half of an emoji's pair in
+    it, a lone surrogate, which JSON can't write. The problem that names it has it as its escape: ``"a\\ud83d"``, a
+    backslash and five characters after the ``a``.
+
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
     ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
     (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
@@ -575,9 +579,11 @@ class InvalidCallError(ValidationError, ConductorError):
                     # pydantic fills an error's message in from its ctx, so a message with braces in it is
                     # kept only as the last ctx value, filled into a template that reads nothing else
                     "type": PydanticCustomError(
-                        problem.type, "{msg}", {**problem.ctx, "msg": problem.msg}
+                        _writable(problem.type),
+                        "{msg}",
+                        _writable({**problem.ctx, "msg": problem.msg}),
                     ),
-                    "loc": problem.loc,
+                    "loc": tuple(_writable(step) for step in problem.loc),
                     "input": None,
                 }
                 for problem in problems
@@ -615,6 +621,20 @@ class InvalidCallError(ValidationError, ConductorError):
                 ),
             ]
         )
+
+
+def _writable(value: Any) -> Any:
+    """Returns a part of a problem with each lone surrogate in its texts written as its escape, such as ``\\ud83d``.
+
+    Neither JSON nor pydantic's errors can hold a lone surrogate. Any other value is returned as it is.
+    """
+    if isinstance(value, str):
+        return writable_text(value)
+    if isinstance(value, Mapping):
+        return {_writable(key): _writable(part) for key, part in value.items()}
+    if isinstance(value, list):
+        return [_writable(part) for part in value]
+    return value
 
 
 class NodeError(ConductorError):

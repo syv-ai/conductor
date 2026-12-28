@@ -1287,16 +1287,18 @@ def series_beside_another_type() -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def type_not_supported(*, type: str) -> str:
+def type_not_supported(*, type: str, reason: str) -> str:
     """An input's or output's type is one pydantic can't validate or write as JSON, such as a hint that is no type at all,
-    like ``-> 5`` or ``-> [int]``, or a ``TypedDict`` field written as text that names nothing.
+    like ``-> 5`` or ``-> [int]``, or one with a field written as text that names nothing.
 
-    To fix it, use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a subclass of a
-    builtin such as ``class Text(str)``. A class that needs a way of its own can give its own
+    To fix it, mend what ``reason`` names. A name that isn't defined may be misspelt, or defined further down than the
+    node that uses the type. Else use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a
+    subclass of a builtin such as ``class Text(str)``. A class that needs a way of its own can give its own
     ``__get_pydantic_core_schema__``.
 
     Args:
         type: The type's id.
+        reason: Why pydantic can't, such as the name in it that isn't defined.
 
     Example:
         def handles() -> [int]:  # type: ignore[valid-type]
@@ -1306,8 +1308,8 @@ def type_not_supported(*, type: str) -> str:
         declaration_refused(lambda: node("handles", title="Handles", description="Lists the open handles.")(handles))
     """
     return (
-        f"conductor can't check {type} or write it as JSON. Use a type pydantic knows, such as a pydantic model or a dataclass, "
-        "or give the class its own __get_pydantic_core_schema__."
+        f"conductor can't check {type} or write it as JSON: {reason.rstrip('.')}. Mend the type where it is declared. A class can say "
+        "how it is checked and written with a __get_pydantic_core_schema__ of its own."
     )
 
 

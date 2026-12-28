@@ -10,6 +10,8 @@ installed pydantic, and fails naming the one that changed.
   like ``ge=0``, that a schema has no key of its own for.
 - ``guessed_limit`` and ``without_guessed_key`` read the key pydantic guesses for such a limit in a JSON schema, from
   its private ``pydantic_js_updates``.
+- ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
+  in a schema's private ``pydantic_js_functions``.
 """
 
 from __future__ import annotations
@@ -77,6 +79,25 @@ def without_guessed_key(schema: Any) -> Any:
     metadata = schema["metadata"]
     updates = {k: v for k, v in metadata["pydantic_js_updates"].items() if k != guessed}
     return {**schema, "metadata": {**metadata, "pydantic_js_updates": updates}}
+
+
+def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
+    """Returns ``schema`` so that ``change`` is called with each JSON schema a class in it writes of itself.
+
+    That is what a class's ``__get_pydantic_json_schema__`` returns. Pydantic looks a ``$ref`` in it up at once, so it
+    can only be changed there, not once pydantic has written the whole.
+    """
+    metadata = schema.get("metadata", {})
+    if not (functions := metadata.get("pydantic_js_functions")):
+        return schema
+
+    def changed(function: Callable[..., Any]) -> Callable[..., Any]:
+        return lambda described, handler: change(function(described, handler))
+
+    return {
+        **schema,
+        "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
+    }
 
 
 def _wrong_guess(schema: Mapping[str, Any]) -> str | None:

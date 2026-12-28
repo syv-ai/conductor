@@ -1081,7 +1081,7 @@ def test_an_edge_naming_a_field_of_an_output_that_has_none_is_told_to_wire_the_w
     (found,) = Graph.compile(record, REGISTRY).problems
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output_field",
-        {"source": "a.result.zz", "field": "zz"},
+        {"node_id": "u", "input": "text", "source": "a.result.zz", "field": "zz"},
         "'a.result.zz' reads the field 'zz', which that output's value doesn't have. "
         "Read a field its type declares, or wire the whole output.",
     )

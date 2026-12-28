@@ -15,13 +15,13 @@ import asyncio
 import json
 import subprocess
 import sys
-import threading
 import time
 from asyncio import Event
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Any
 
 import polars as pl
@@ -64,7 +64,7 @@ from tests.test_core.nodes import input_entry, registry_of
 
 CALLS: Counter[str] = Counter()
 AT_ONCE = {"now": 0, "peak": 0}
-_LOCK = threading.Lock()
+_LOCK = Lock()
 _FAILED_ONCE: set[str] = set()
 
 

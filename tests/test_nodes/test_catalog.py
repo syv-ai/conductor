@@ -69,6 +69,14 @@ def test_the_whole_registry_passes_check_registry() -> None:
     assert check_registry(conductor_nodes.registry, examples=EXAMPLES) == []
 
 
+def test_a_host_that_adds_the_nodes_needs_no_example_for_them() -> None:
+    """A host's one test of its own registry checks the ready-made nodes too, which it has no examples for."""
+    for ready_made in REGISTRIES:
+        host = NodeRegistry()
+        host.add_subregistry(ready_made)
+        assert check_registry(host) == []
+
+
 def test_every_node_has_an_example_so_no_body_goes_untried() -> None:
     assert {definition.id for definition in conductor_nodes.registry} == set(EXAMPLES)
 

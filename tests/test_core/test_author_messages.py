@@ -155,6 +155,8 @@ def test_a_field_named_on_a_whole_table_is_no_output_and_says_to_make_a_series()
         ("send", "to"),
     )
     assert found.ctx == {
+        "node_id": "send",
+        "input": "to",
         "source": "read.result.email",
         "field": "email",
         "kind": "table",

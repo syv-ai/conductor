@@ -11,6 +11,7 @@ For example, ``call(shout, {"line": "b", "mark": "!"}, None, None)`` returns ``(
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from pydantic_core import PydanticSerializationError
@@ -101,7 +102,7 @@ def call(
         )
 
 
-def jsonable(arguments: dict[str, Any]) -> Any:
+def jsonable(arguments: dict[str, Any]) -> dict[str, object]:
     """Returns a call's arguments as JSON values, to show the person a node asks.
 
     For example, ``jsonable({"line": "b", "mark": "!"})`` returns the same dict. ``inf`` and ``nan`` become the
@@ -111,23 +112,17 @@ def jsonable(arguments: dict[str, Any]) -> Any:
         InvalidCallError: ``question_unwritable`` if an argument can't be turned into JSON. The problem names the
             first input that can't, and the exception's class. Its text goes to the ``conductor`` logger.
     """
-    try:
-        return plain_json(arguments, fallback=json_fallback)
-    except (TypeError, ValueError, PydanticSerializationError) as error:
-        for name, value in arguments.items():
-            try:
-                plain_json(value, fallback=json_fallback)
-            except (TypeError, ValueError, PydanticSerializationError) as unwritable:
-                raise InvalidCallError(
-                    [
-                        author_code_problem(
-                            unwritable,
-                            "the input %r of a call that asks can't be written as JSON",
-                            name,
-                            raised=lambda error: run_problems.question_unwritable(
-                                error=error, input=name
-                            ),
-                        )
-                    ]
-                ) from None
-        raise error
+    written: dict[str, object] = {}
+    # each on its own: in one text, a value as deep as JSON is read would be one level deeper than that
+    for name, value in arguments.items():
+        try:
+            written[name] = plain_json(value, fallback=json_fallback)
+        except (TypeError, ValueError, PydanticSerializationError) as unwritable:
+            problem = author_code_problem(
+                unwritable,
+                "the input %r of a call that asks can't be written as JSON",
+                name,
+                raised=functools.partial(run_problems.question_unwritable, input=name),
+            )
+            raise InvalidCallError([problem]) from None
+    return written

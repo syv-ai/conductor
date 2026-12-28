@@ -20,16 +20,17 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.errors import PydanticInvalidForJsonSchema
-from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import PydanticOmit
 from pydantic_core.core_schema import IsSubclassSchema, ModelFieldsSchema, ModelSchema
 
 from conductor._internal.utils import comma_separated, qualified_name
 
 from .json import JSON_CONFIG
+from .json_schema import JsonSchemaOfParts
 
 
-class _JsonFormSchema(GenerateJsonSchema):
+class _JsonFormSchema(JsonSchemaOfParts):
     """Pydantic's JSON schema generator, changed to refuse a ``type[X]`` and to note which fields it refuses.
 
     Pydantic writes ``{}`` as the schema of a ``type[X]``, but a class can't be written as JSON, so this refuses it.

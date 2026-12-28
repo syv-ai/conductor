@@ -87,6 +87,14 @@ def _found(value: Any, *, is_fields: bool) -> Iterator[tuple[dict[str, Any], str
                 yield from _found(one, is_fields=False)
 
 
+def enum_members(schema: Mapping[str, Any]) -> list[Any]:
+    """Returns the members of an ``enum`` core schema, each once.
+
+    An enum may give one member two names, as ``A = 1`` and ``B = 1`` do, and pydantic lists it under each.
+    """
+    return list({id(member): member for member in schema["members"]}.values())
+
+
 def with_schemas_in(
     schema: Mapping[str, Any], replace: Callable[[dict[str, Any], str], Any]
 ) -> dict[str, Any]:

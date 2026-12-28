@@ -14,7 +14,7 @@ from conductor._internal.base import ConductorModel, Name
 from conductor._internal.problem import conductor_error
 from conductor._internal.types import NotBlank
 
-from .node import CARRIED, JSON_ONLY, GraphInputEntry, NodeRecord, empty
+from .node import CARRIED, JSON_ONLY, WRITABLE, GraphInputEntry, NodeRecord, empty
 
 
 class _GraphPortRecord(ConductorModel):
@@ -32,11 +32,13 @@ class _GraphPortRecord(ConductorModel):
 
     model_config = ConductorModel.model_config | JSON_ONLY
 
-    title: NotBlank | None = Field(default=None, exclude_if=lambda title: title is None)
-    description: NotBlank | None = Field(
+    title: Annotated[NotBlank, WRITABLE] | None = Field(
+        default=None, exclude_if=lambda title: title is None
+    )
+    description: Annotated[NotBlank, WRITABLE] | None = Field(
         default=None, exclude_if=lambda description: description is None
     )
-    display: Annotated[Mapping[str, JsonValue], CARRIED] = Field(
+    display: Annotated[Mapping[str, JsonValue], CARRIED, WRITABLE] = Field(
         default_factory=dict, exclude_if=empty
     )
 

@@ -1655,6 +1655,28 @@ def test_a_question_on_inputs_with_no_json_form_fails_its_node_naming_the_input(
     )
 
 
+def test_a_person_is_shown_an_input_as_deep_as_json_is_read():
+    """JSON is read back at most 200 lists deep. A question's input of exactly that depth waits, one deeper fails."""
+
+    @node("nest", title="Nest", description="For a test.")
+    def nest(depth: int) -> Any:
+        value: Any = "in"
+        for _ in range(depth):
+            value = [value]
+        return value
+
+    @node("approve", title="Approve", description="For a test.", asks=True)
+    def approve(value: Any) -> bool:
+        raise Ask("ok?")
+
+    graph = Graph.compile(make_graph(nest, approve), registry_of(nest, approve))
+
+    waiting = graph.run({"depth": 200})
+    assert waiting.waiting[0].inputs == {"value": nest(200)}
+    assert waiting.with_answers("approve", True).status == "complete"
+    assert graph.run({"depth": 201}).cause.type == "question_unwritable"
+
+
 @pytest.mark.parametrize(
     ("ask", "error"),
     [

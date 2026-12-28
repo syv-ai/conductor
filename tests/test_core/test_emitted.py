@@ -11,7 +11,7 @@ import warnings
 from asyncio import Event as AsyncioEvent
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event as ThreadEvent
-from threading import Lock, Thread
+from threading import RLock, Thread
 from typing import Annotated, Any, Literal
 
 import polars as pl
@@ -289,7 +289,7 @@ class Money:
 
 @pytest.mark.parametrize(
     "event_type",
-    [Lock, Money, pl.DataFrame, "Undefined"],
+    [RLock, Money, pl.DataFrame, "Undefined"],
     ids=["lock", "no_json_form", "frame", "forward_ref"],
 )
 def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_registry_is_declared(

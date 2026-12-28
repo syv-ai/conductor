@@ -19,10 +19,12 @@ import pytest
 httpx = pytest.importorskip("httpx")
 
 from conductor import (  # noqa: E402
+    Ask,
     Context,
     Graph,
     GraphRecord,
     InvalidCallError,
+    NodeError,
     NodeRegistry,
     Policy,
     Problem,
@@ -1441,3 +1443,98 @@ async def test_a_route_reads_the_run_once_to_check_the_filter_and_answer() -> No
             reads[name] = store.reads
 
     assert reads == {"read": 1, "events": 1, "hidden": 1}
+
+
+#: Half of an emoji's pair, as a body writes it. Python reads it from JSON, and no JSON or UTF-8 can write it.
+_HALF = "\\ud83d"
+_UPPER = '"node": "upper", "inputs": {"text": {"constant": "a"}}'
+
+
+@pytest.mark.parametrize("path", ["/compile", "/estimate", "/runs"])
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [
+        (f'{{"nodes": {{"{_HALF}": {{{_UPPER}}}}}}}', "not_a_name"),
+        (
+            f'{{"nodes": {{"a": {{"node": "upper", "inputs": {{"{_HALF}": {{"constant": 1}}}}}}}}}}',
+            "not_a_name",
+        ),
+        (
+            f'{{"nodes": {{"a": {{"node": "upper", "inputs": {{"text": {{"sources": [{{"node": "{_HALF}", "output": "result"}}]}}}}}}}}}}',
+            "not_a_name",
+        ),
+        (
+            f'{{"nodes": {{"a": {{"node": "upper", "inputs": {{"text": {{"sources": [{{"node": "b", "output": "result", "field": "{_HALF}"}}]}}}}}}}}}}',
+            "not_a_field",
+        ),
+        (
+            f'{{"nodes": {{"a": {{"node": "upper", "inputs": {{"text": {{"graph_input": "{_HALF}"}}}}}}}}}}',
+            "not_a_name",
+        ),
+        (f'{{"inputs": {{"{_HALF}": {{}}}}}}', "not_a_name"),
+        (
+            f'{{"nodes": {{"a": {{{_UPPER}}}}}, "outputs": {{"{_HALF}": {{"node": "a", "output": "result"}}}}}}',
+            "not_a_name",
+        ),
+        (f'{{"outputs": {{"o": {{"node": "a", "output": "{_HALF}"}}}}}}', "not_a_name"),
+        (f'{{"nodes": {{"a": {{"node": "{_HALF}"}}}}}}', "no_json_form"),
+        (f'{{"nodes": {{"a": {{{_UPPER}, "display": {{"x": "{_HALF}"}}}}}}}}', "no_json_form"),
+        (f'{{"nodes": {{"a": {{{_UPPER}, "display": {{"{_HALF}": 1}}}}}}}}', None),
+        (f'{{"inputs": {{"t": {{"title": "{_HALF}"}}}}}}', "no_json_form"),
+        (f'{{"inputs": {{"t": {{"description": "{_HALF}"}}}}}}', "no_json_form"),
+        (f'{{"inputs": {{"t": {{"display": {{"x": "{_HALF}"}}}}}}}}', "no_json_form"),
+    ],
+    ids=[
+        "node-id",
+        "input-name",
+        "edge-source",
+        "edge-field",
+        "graph-input-taken",
+        "graph-input",
+        "graph-output",
+        "graph-output-source",
+        "node-type",
+        "display",
+        "display-key",
+        "title",
+        "description",
+        "graph-inputs-display",
+    ],
+)
+async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
+    path: str, record: str, code: str | None
+) -> None:
+    """A name with one was taken, and then no answer that named it could be written, a 500."""
+    app = _app(registry=lambda metadata: asking(), store=MemoryStore())
+    body = record if path == "/compile" else f'{{"graph": {record}}}'
+    async with _serving(app) as client:
+        answer = await client.post(path, content=body)
+
+    assert answer.status_code == 422, answer.text
+    (problem,) = answer.json()["detail"]
+    assert problem["type"] == "invalid_record"
+    if code is not None:  # pydantic names a key that isn't UTF-8 with a code of its own
+        assert problem["ctx"]["errors"][0]["type"] == code
+
+
+@pytest.mark.parametrize(
+    "raises", [NodeError("half \ud83d"), Ask("half \ud83d")], ids=["error", "ask"]
+)
+async def test_a_run_whose_node_says_half_an_emoji_fails_and_can_be_read(
+    raises: BaseException,
+) -> None:
+    registry = NodeRegistry()
+
+    @registry.node("say", title="Say", description="For a test.", asks=True)
+    def say() -> str:
+        raise raises
+
+    store = MemoryStore()
+    app = _app(registry=lambda metadata: registry, store=store)
+    async with _serving(app) as client:
+        started = await client.post("/runs", json={"graph": {"nodes": {"s": {"node": "say"}}}})
+        assert started.status_code == 202, started.text
+        await store.ended(started.json()["id"])
+        read = await client.get(f"/runs/{started.json()['id']}")
+
+    assert (read.status_code, read.json()["status"]) == (200, "failed")
