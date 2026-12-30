@@ -4,6 +4,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`graph.schemas` gives one JSON schema of a graph's inputs, and one of its outputs (additive, provisional).** `graph.schemas.inputs_schema()` is the schema of the object `graph.with_inputs` takes, and `graph.schemas.outputs_schema()` that of the object `run.outputs_to_json()` writes. A host gives them as they are, to a model as a tool's parameters or in an HTTP API. Each has its `$defs` at the root, a list for a `Series`, and `null` for an output a run may leave out. No port's own `json_schema` changes.
+- **The guide to a node that runs graphs makes its tool's parameters right (docs fix).** Its `tool_spec` put the `json_schema` of each input inside one schema. For an input with definitions of its own, as a model of a host's, every `$ref` then led nowhere, and a `Series` was described as one item. It now uses `graph.schemas.inputs_schema()`. A host that copied it does the same.
+
 ## [4.5.0]
 
 - **`graph.node_count` says how many function nodes a graph comes to, those inside its subgraphs too (additive).** A small record can be a huge graph: 17 graphs inside one another, each using the next one twice, compile at once, and the first run lays out 131,072 nodes. The count lays nothing out. So a host that takes graphs from people reads it first, and sets a limit of its own; conductor sets none. A node switched off counts, and a node that didn't compile counts as one.

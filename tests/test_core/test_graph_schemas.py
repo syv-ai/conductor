@@ -1,0 +1,341 @@
+"""Tests for ``graph.schemas``: one JSON schema of a graph's inputs, and one of its outputs.
+
+A host gives one to a model as a tool's parameters, or serves it over HTTP. So each is read here as such a reader
+does, by a JSON Schema validator, and held against what ``graph.with_inputs`` takes and ``run.outputs_to_json`` writes.
+"""
+
+import json
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal
+
+import pytest
+from conductor import (
+    SKIPPED,
+    Graph,
+    InvalidCallError,
+    NodeRegistry,
+    Param,
+    Series,
+    Table,
+    host_type,
+    make_graph,
+)
+from jsonschema import Draft202012Validator
+from pydantic import BaseModel, WithJsonSchema
+from pydantic_core import core_schema
+
+
+class _City(BaseModel, frozen=True):
+    name: str
+
+
+@host_type("graph-schemas-person", title="Person")
+class _Person(BaseModel, frozen=True):
+    name: str
+    city: _City
+    friends: "list[_Person]" = []
+
+
+def _another_city() -> type[BaseModel]:
+    @host_type("graph-schemas-city", title="City")
+    class _City(BaseModel, frozen=True):
+        code: Literal["x", "y"]
+
+    return _City
+
+
+def _graph_of(*functions: Callable[..., Any], **wiring: Any) -> Graph[None]:
+    """Returns the graph ``make_graph`` makes of ``functions``, each a node with its own name as its id."""
+    registry: NodeRegistry[None] = NodeRegistry()
+    nodes = [
+        registry.node(function.__name__, title="Node", description="For a test.")(function)
+        for function in functions
+    ]
+    graph = Graph.compile(make_graph(*nodes, **wiring), registry)
+    assert graph.is_runnable, graph.problems
+    return graph
+
+
+def _refs(schema: Any) -> Iterator[str]:
+    """Yields every ``$ref`` in ``schema``, which has no port and no field of that name."""
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            yield schema["$ref"]
+        for part in schema.values():
+            yield from _refs(part)
+    elif isinstance(schema, list):
+        for part in schema:
+            yield from _refs(part)
+
+
+def _takes(schema: dict[str, Any], value: object) -> bool:
+    """Says whether ``schema``, a valid one, takes ``value``."""
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema).is_valid(value)
+
+
+ADA = {
+    "name": "Ada",
+    "city": {"name": "Rome"},
+    "friends": [{"name": "Bo", "city": {"name": "Oslo"}}],
+}
+GIVEN = {
+    "owner": ADA,
+    "people": [ADA],
+    "place": {"code": "x"},
+    "rows": {"columns": [{"name": "n", "type": "int", "values": [1]}]},
+}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {},
+        {"times": 2},
+        {"guests": [ADA]},
+        {"guests": None},
+        {"times": 0},
+        {"guests": ADA},
+        {"owner": {"name": "Ada", "city": {}}},
+        {"owner": {**ADA, "friends": [{"name": "Bo"}]}},
+        {"place": {"name": "Rome"}},
+        {"rows": {"columns": [{"name": "n"}]}},
+        {"unknown": 1},
+        {"owner": None},
+    ],
+    ids=str,
+)
+def test_inputs_schema_takes_what_with_inputs_takes(changed):
+    def visit(
+        owner: _Person,
+        people: list[_Person],
+        place: _another_city(),  # type: ignore[valid-type]
+        rows: Table,
+        guests: Series[_Person] | None = None,
+        times: Annotated[int, Param(ge=1)] = 1,
+    ) -> str:
+        return owner.name
+
+    graph = _graph_of(visit, inputs={"guests": "visit.guests", "times": "visit.times"})
+    given = {**GIVEN, **changed}
+    try:
+        graph.with_inputs(given)
+        taken = True
+    except InvalidCallError:
+        taken = False
+    schema = graph.schemas.inputs_schema()
+    assert _takes(schema, given) is taken
+    # each class is one definition however many inputs use it, and two classes that share a name are told apart
+    assert set(_refs(schema)) == {f"#/$defs/{name}" for name in schema["$defs"]}
+    assert "_Person" in schema["$defs"]
+    assert len(schema["$defs"]) == 3
+
+
+def test_a_property_has_the_title_the_description_and_the_default_of_its_port():
+    def greet(
+        who: Annotated[_Person, Param(title="Who", description="The guest.")], mark: str = "!"
+    ) -> str:
+        return who.name + mark
+
+    schema = _graph_of(greet, inputs={"mark": "greet.mark"}).schemas.inputs_schema()
+    del schema["$defs"]
+    assert schema == {
+        "type": "object",
+        "properties": {
+            "who": {
+                "allOf": [{"$ref": "#/$defs/_Person"}],
+                "title": "Who",
+                "description": "The guest.",
+            },
+            "mark": {"type": "string", "default": "!"},
+        },
+        "required": ["who"],
+        "additionalProperties": False,
+    }
+
+
+def test_a_port_may_be_named_as_a_keyword_of_json_schema():
+    def visit(guest: _Person, other: _Person) -> _Person:
+        return guest
+
+    names = ["$defs", "$ref", "properties", "default", "enum", "required"]
+    registry: NodeRegistry[None] = NodeRegistry()
+    registry.node("visit", title="Visit", description="For a test.")(visit)
+    given = {name: {"graph_input": name} for name in names}
+    record = {
+        "inputs": {name: {} for name in names},
+        "nodes": {
+            f"n{number}": {"node": "visit", "inputs": {"guest": given[a], "other": given[b]}}
+            for number, (a, b) in enumerate(zip(names[::2], names[1::2], strict=True))
+        },
+        "outputs": {"$ref": {"node": "n0", "output": "result"}},
+    }
+    graph = Graph.compile(record, registry)
+    inputs, outputs = graph.schemas.inputs_schema(), graph.schemas.outputs_schema()
+    assert inputs["properties"] == dict.fromkeys(names, {"$ref": "#/$defs/_Person"})
+    assert outputs["properties"] == {"$ref": {"$ref": "#/$defs/_Person"}}
+    assert inputs["$defs"].keys() == outputs["$defs"].keys() == {"_Person", "_City"}
+
+
+@dataclass
+class _Parity:
+    even: int = SKIPPED
+    odd: int = SKIPPED
+
+
+def test_outputs_schema_takes_what_a_complete_run_writes():
+    """An output a run left out is ``null``, and a node inside loops gives lists inside one another."""
+
+    def groups(count: int) -> Series[int]:
+        return range(count)
+
+    def items(group: int) -> Series[int] | None:
+        return [group, 0] if group else None
+
+    def parity(item: int) -> _Parity:
+        return _Parity(odd=item) if item % 2 else _Parity(even=item)
+
+    def first(count: int) -> _Parity:
+        return _Parity(odd=count) if count % 2 else _Parity(even=count)
+
+    def found(count: int) -> int | None:
+        return None
+
+    def twice(number: int) -> int:
+        return 2 * number
+
+    def listed(number: int) -> Series[int]:
+        return [number]
+
+    def rows(count: int) -> Table:
+        return [{"n": count}]
+
+    def host(count: int) -> _Person:
+        return _Person(name="Ada", city=_City(name="Rome"))
+
+    graph = _graph_of(
+        *(groups, items, parity, first, found, twice, listed, rows, host),
+        edges=[
+            ("groups.result", "items.group"),
+            ("items.result", "parity.item"),
+            ("found.result", "twice.number"),
+            ("found.result", "listed.number"),
+        ],
+        inputs={
+            "count": [f"{node}.count" for node in ("groups", "first", "found", "rows", "host")]
+        },
+        outputs={
+            "items": "items.result",
+            "odd": "parity.odd",
+            "evens": "parity.even",
+            "even": "first.even",
+            "uneven": "first.odd",
+            "twice": "twice.result",
+            "listed": "listed.result",
+            "rows": "rows.result",
+            "host": "host.result",
+            "groups": "groups.result",
+        },
+    )
+    run = graph.run({"count": 3})
+    written = json.loads(run.outputs_to_json())
+    assert written["items"] == [None, [1, 0], [2, 0]]
+    assert written["odd"] == [None, [1, None], [None, None]]
+    assert [written[name] for name in ("even", "twice", "listed")] == [None, None, None]
+    schema = graph.schemas.outputs_schema()
+    assert _takes(schema, written)
+    assert list(schema["properties"]) == list(written)
+    # null only where the graph says a value may be missing
+    assert set(schema["required"]) == {"groups", "host", "rows", "items", "odd", "evens"}
+    for name, wrong in {
+        "groups": [None],
+        "host": None,
+        "odd": None,
+        "items": [["a"]],
+        "twice": "a",
+        "rows": [],
+    }.items():
+        assert not _takes(schema, {**written, name: wrong}), name
+
+
+def test_a_graph_with_problems_has_the_schemas_of_the_ports_it_has():
+    registry: NodeRegistry[None] = NodeRegistry()
+
+    @registry.node("shout", title="Shout", description="For a test.")
+    def shout(text: str, mark: str) -> str:
+        return text + mark
+
+    record = {
+        "inputs": {"text": {}},
+        "nodes": {
+            "a": {"node": "shout", "inputs": {"text": {"graph_input": "text"}}},
+            "b": {"node": "gone"},
+        },
+        "outputs": {"a": {"node": "a", "output": "result"}, "b": {"node": "b", "output": "result"}},
+    }
+    unfinished = Graph.compile(record, registry)
+    assert unfinished.problems
+    assert unfinished.schemas.inputs_schema()["properties"].keys() == {"text"}
+    assert unfinished.schemas.outputs_schema()["properties"].keys() == {"a"}
+    nothing = {"type": "object", "properties": {}, "additionalProperties": False}
+    assert Graph.compile({"nodes": {}}, registry).schemas.inputs_schema() == nothing
+
+
+def test_a_schema_is_the_callers_to_change():
+    own = {"type": "object", "properties": {"a": {"enum": [[1]]}}}
+
+    def keep(value: Annotated[dict[str, Any], WithJsonSchema(own)], tags: list[str] = ["a"]) -> str:  # noqa: B006
+        return ""
+
+    graph = _graph_of(keep, inputs={"tags": "keep.tags"})
+    before = graph.schemas.inputs_schema()
+    changed = graph.schemas.inputs_schema()
+    changed["properties"]["tags"]["default"].append("b")
+    changed["properties"]["value"]["properties"]["a"]["enum"][0].append(2)
+    assert graph.schemas.inputs_schema() == before
+    assert graph.inputs["tags"].default == ["a"]
+
+
+def test_an_input_with_no_json_schema_takes_any_value_and_leaves_the_others_theirs():
+    @host_type("graph-schemas-handle", title="Handle")
+    class Handle:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> core_schema.CoreSchema:
+            return core_schema.no_info_plain_validator_function(
+                lambda value: value,
+                serialization=core_schema.plain_serializer_function_ser_schema(str),
+            )
+
+    def read(handle: Handle, times: int) -> str:
+        return ""
+
+    schema = _graph_of(read).schemas.inputs_schema()
+    assert schema["properties"] == {"handle": {}, "times": {"type": "integer"}}
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        {"$ref": "#/definitions/Even", "definitions": {"Even": {"multipleOf": 2}}},
+        {"allOf": [{"$ref": "#"}], "multipleOf": 2},
+    ],
+    ids=["a definition elsewhere", "the root"],
+)
+def test_a_ref_only_the_hosts_own_schema_can_follow_is_kept_as_it_is_written(own):
+    def halve(number: Annotated[int, WithJsonSchema(own)], owner: _Person) -> int:
+        return number // 2
+
+    schema = _graph_of(halve).schemas.inputs_schema()
+    assert schema["properties"] == {"number": own, "owner": {"$ref": "#/$defs/_Person"}}
+
+
+def test_a_definition_a_host_wrote_that_leads_back_to_itself_stays():
+    own = {"$ref": "#/$defs/Loop", "$defs": {"Loop": {"$ref": "#/$defs/Loop"}}}
+
+    def halve(number: Annotated[int, WithJsonSchema(own)]) -> int:
+        return number // 2
+
+    schema = _graph_of(halve).schemas.inputs_schema()
+    assert schema["properties"] == {"number": {"$ref": "#/$defs/Loop"}}
+    assert schema["$defs"] == own["$defs"]
