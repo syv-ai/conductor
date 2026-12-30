@@ -274,6 +274,40 @@ def test_without_labels_leaves_out_what_only_a_person_or_the_host_reads_and_noth
     )
 
 
+def test_without_labels_shares_no_value_with_the_record():
+    record = GraphRecord.model_validate(
+        {
+            "inputs": {"text": {"default": {"tags": ["a"]}}},
+            "nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": {"tags": ["a"]}}}}},
+        }
+    )
+    without = record.without_labels()
+    record.inputs["text"].default["tags"].append("b")
+    record.nodes["u"].inputs["text"].constant["tags"].append("b")
+
+    assert without.inputs["text"].default == {"tags": ["a"]}
+    assert without.nodes["u"].inputs["text"].constant == {"tags": ["a"]}
+
+
+def test_a_hosts_own_record_class_with_a_typed_display_has_the_fingerprint_of_a_plain_record():
+    """The host's ``display`` is written even when empty, and is still no part of the fingerprint."""
+
+    class Placed(NodeRecord):
+        display: dict[str, int] = {}
+
+    class PlacedGraph(GraphRecord):
+        nodes: dict[str, Placed] = {}
+
+    written = {"nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": "a"}}}}}
+    placed = {"nodes": {"u": written["nodes"]["u"] | {"display": {"x": 1}}}}
+    record = PlacedGraph.model_validate(placed)
+    plain = Graph.compile(GraphRecord.model_validate(written), REGISTRY).fingerprint
+
+    assert Graph.compile(record, REGISTRY).fingerprint == plain
+    assert Graph.compile(record.without_labels(), REGISTRY).fingerprint == plain
+    assert type(record.without_labels()) is PlacedGraph
+
+
 def test_a_record_saved_without_labels_reads_as_before():
     """A record saved before graph ports had labels reads as one with none, and a ``"field"`` of ``null`` names no
     field."""

@@ -47,7 +47,7 @@ from conductor._internal.context import C, ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import LABELS, ConstantEntry, GraphRecord, RecordValidator
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -117,6 +117,7 @@ class Graph(Generic[C]):
         outputs: The graph outputs the record offers (``GraphRecord.outputs_offered``) whose node compiled, by name.
             These are what a complete run gives. One whose node didn't compile isn't here, as with ``inputs``.
         asks: Whether a node of the graph, or of a subgraph in it at any depth, may stop to ask a person.
+        node_count: How many function nodes the graph comes to, those inside its subgraphs too.
     """
 
     record: GraphRecord
@@ -547,7 +548,7 @@ class Graph(Generic[C]):
 
         It stays the same across the releases of one major version: a release that changes it is a major one.
         """
-        own = self.record.without_labels().model_dump(mode="json")
+        own = self.record.model_dump(mode="json", exclude=LABELS)
         subgraph_fingerprints = {
             p.id: p.inner.fingerprint
             for p in self._nodes.values()

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Final, Self
 
 from pydantic import MISSING, Field, JsonValue, model_validator
 
@@ -50,14 +50,18 @@ class _GraphPortRecord(ConductorModel):
         default_factory=dict, exclude_if=empty
     )
 
-    def _without_labels(self) -> Self:
-        """Returns the graph input or output with each label as it is when left out."""
-        return self.model_copy(update=dict(_GraphPortRecord()))
-
 
 #: The names of a graph input's or output's labels, the fields only a person or the host reads: ``title``,
 #: ``description`` and ``display``. They never decide whether two inputs agree on one graph input.
 PORT_LABELS = frozenset(_GraphPortRecord.model_fields)
+
+#: The labels of a whole graph record, as ``model_dump(exclude=)`` takes them: those of its graph inputs and outputs,
+#: and each node's ``display``. ``GraphRecord.without_labels`` and a graph's fingerprint leave them out.
+LABELS: Final[Any] = {
+    "inputs": {"__all__": set(PORT_LABELS)},
+    "nodes": {"__all__": {"display"}},
+    "outputs": {"__all__": set(PORT_LABELS)},
+}
 
 
 class GraphInputRecord(_GraphPortRecord):
@@ -177,16 +181,7 @@ class GraphRecord(ConductorModel):
 
         A node names its subgraph by id and version, so the subgraph's own record isn't covered. Nor is the nodes' code.
         """
-        return self.model_copy(
-            update={
-                "inputs": {name: port._without_labels() for name, port in self.inputs.items()},
-                "nodes": {
-                    node_id: node_record.model_copy(update={"display": {}})
-                    for node_id, node_record in self.nodes.items()
-                },
-                "outputs": {name: port._without_labels() for name, port in self.outputs.items()},
-            }
-        )
+        return self.model_validate(self.model_dump(exclude=LABELS))
 
 
 def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:
