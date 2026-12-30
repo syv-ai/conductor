@@ -929,15 +929,7 @@ assert all(tool.is_runnable and not tool.asks for tool in TOOLS.values())
 
 
 def tool_spec(name: str, graph: Graph[Session]) -> dict[str, Any]:
-    ports = graph.inputs.values()
-    return {
-        "name": name,
-        "parameters": {
-            "type": "object",
-            "properties": {port.name: port.json_schema for port in ports},
-            "required": [port.name for port in ports if port.required],
-        },
-    }
+    return {"name": name, "parameters": graph.schemas.inputs_schema()}
 
 
 ToolName = Annotated[str, Param(choices=[Choice("count_words", "Count words")])]
@@ -975,7 +967,7 @@ session = Session(scripted)
 print(answered.run({"question": "How many words is this?"}, context=session, cancel=session.cancel).outputs)  # {'result': 'It has 5 words.'}
 ```
 
-The tool graphs are compiled once, outside the function, and the agent offers only one that can run and never asks a person, since nothing outside the call could answer. `graph.inputs` has each input's JSON schema, which makes the tool's parameters. The agent reads each run as a host does, and gives the model what it finds: arguments the graph refuses raise `InvalidCallError`, a run that ended early has its `Problem` in `run.cause`, and a complete run has its values in `run.outputs`. The outer run gets the cancel event of the context too, so setting it stops both. The rules, with how reuse treats the inner graph, are in `python -m conductor.about retries-and-timeouts`, under "A node that runs a graph".
+The tool graphs are compiled once, outside the function, and the agent offers only one that can run and never asks a person, since nothing outside the call could answer. `graph.schemas.inputs_schema()` is one JSON schema of all the graph's inputs, which is what a model takes as a tool's parameters. Use it rather than put the `json_schema` of each input in one yourself: each is a document of its own, so a `$ref` in one, as a model of yours has, leads nowhere inside another. The agent reads each run as a host does, and gives the model what it finds: arguments the graph refuses raise `InvalidCallError`, a run that ended early has its `Problem` in `run.cause`, and a complete run has its values in `run.outputs`. The outer run gets the cancel event of the context too, so setting it stops both. The rules, with how reuse treats the inner graph, are in `python -m conductor.about retries-and-timeouts`, under "A node that runs a graph".
 
 ## A node that costs nothing
 

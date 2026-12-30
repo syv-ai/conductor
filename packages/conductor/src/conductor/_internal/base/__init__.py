@@ -50,7 +50,7 @@ from .json import (
     without_root,
     writable_text,
 )
-from .json_schema import JsonSchemaOfParts, with_keys
+from .json_schema import JsonSchemaOfParts, with_keys, without_aliases
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -139,5 +139,6 @@ __all__ = [
     "pydantic_error_keys",
     "with_described_classes",
     "with_keys",
+    "without_aliases",
     "without_guessed_key",
 ]
