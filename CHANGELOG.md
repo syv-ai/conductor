@@ -4,6 +4,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`graph.node_count` says how many function nodes a graph comes to, those inside its subgraphs too (additive).** A small record can be a huge graph: 17 graphs inside one another, each using the next one twice, compile at once, and the first run lays out 131,072 nodes. The count lays nothing out. So a host that takes graphs from people reads it first, and sets a limit of its own; conductor sets none. A node switched off counts, and a node that didn't compile counts as one.
+- **`record.without_labels()` gives a `GraphRecord` without what only a person or the host reads (additive).** Those are the `title`, `description` and `display` of each graph input and output, and each node's `display`. A host tells by it whether an edit changed what a graph does, or hashes it as what somebody approved, and needn't keep its own list of these fields. Compare or hash its JSON, and not the records with `==`, since `1 == True == 1.0` in Python. Every `graph.fingerprint` is as it was.
+
 ## [4.4.0]
 
 - **`graph.inputs_up_to(["answer"])` gives the graph inputs that a run up to those nodes takes (additive).** It is what `graph.inputs` gives, for a part of the graph: a read-only mapping by name, in the same order, with the same descriptions. An editor shows these fields for the node a person is about to run, and gives no other. A host needn't work out itself which nodes are switched off or which part of a subgraph is read.

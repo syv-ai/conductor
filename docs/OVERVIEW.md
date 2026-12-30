@@ -137,6 +137,35 @@ print(pressed.results["answer"])  # {'result': 'What is it about? See the page a
 
 This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
+### Whether an edit changed what a graph does
+
+A person who moves a node or gives an input a new title changes the record, and not what the graph does. `record.without_labels()` is the record without what only a person or your host reads: each graph input's and output's `title`, `description` and `display`, and each node's `display`. Compare it to tell the one kind of edit from the other, or keep its hash as what somebody approved:
+
+```python
+import hashlib
+import json
+
+from conductor import GraphRecord
+
+
+def digest(record: GraphRecord) -> str:
+    written = json.dumps(record.without_labels().model_dump(mode="json"), sort_keys=True)
+    return hashlib.sha256(written.encode()).hexdigest()
+
+
+data = drawn.record.model_dump(mode="json")
+data["nodes"]["fetch"]["display"] = {"x": 120, "y": 40}
+moved = GraphRecord.model_validate(data)
+data["inputs"]["question"]["default"] = "Who wrote it?"
+edited = GraphRecord.model_validate(data)
+print(digest(moved) == digest(drawn.record))  # True
+print(digest(edited) == digest(drawn.record))  # False
+```
+
+Compare the JSON and not the records with `==`. In Python `1 == True == 1.0`, so two records with these constants are equal, and do different things. The hash covers neither the subgraphs' own records nor your functions' code.
+
+With a compiled graph at hand, `graph.fingerprint` leaves out the same labels and covers the subgraphs' records too. It's short, which is enough to tell a change by, but not for an approval.
+
 ## When something fails
 
 Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes by `type`, and may [word it itself](#in-your-own-words).

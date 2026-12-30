@@ -889,10 +889,10 @@ def _graph_port(
 def _same_graph_input(first: Port, other: Port) -> bool:
     """Whether two inputs that name one graph input agree, so they can share the caller's one value.
 
-    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor do what
-    only a person reads or the host keeps (``PORT_LABELS``): a title, a description and a subgraph record's
-    ``display``. Nor do the titles of the choices, which a registry may give anew (``registry.with_titles``): the
-    choices themselves are in the hint.
+    ``Compiler._graph_input`` says what agreeing means. The inputs' own names and defaults play no part, nor do their
+    labels (``PORT_LABELS``): a title, a description and a subgraph record's ``display``. Nor do
+    the titles of the choices, which a registry may give anew (``registry.with_titles``): the choices themselves are
+    in the hint.
 
     Args:
         first: The first input that takes the graph input.

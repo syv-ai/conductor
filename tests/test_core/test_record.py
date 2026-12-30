@@ -244,6 +244,36 @@ def test_a_graph_input_and_output_save_their_labels_only_when_given_and_read_the
     }
 
 
+def test_without_labels_leaves_out_what_only_a_person_or_the_host_reads_and_nothing_else():
+    """The words ``title`` and ``display`` inside a default or a constant are values, so they stay. The record it is
+    called on keeps its labels, and both compile to graphs with one fingerprint."""
+    value = {"title": "a title", "description": "words", "display": {"x": 1}}
+    unlabelled = {
+        "inputs": {"text": {"default": "a"}, "unused": {}, "any": {"default": value}},
+        "nodes": {
+            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}, "off": True},
+            "gone": {"node": "gone", "version": 2, "inputs": {"value": {"constant": value}}},
+        },
+        "outputs": {"result": {"node": "u", "output": "result"}},
+    }
+    labels = {"title": "T", "description": "D", "display": {"x": 1}}
+    labelled = {
+        "inputs": {name: port | labels for name, port in unlabelled["inputs"].items()},
+        "nodes": {
+            node_id: each | {"display": {"x": 1}} for node_id, each in unlabelled["nodes"].items()
+        },
+        "outputs": {name: port | labels for name, port in unlabelled["outputs"].items()},
+    }
+    record = GraphRecord.model_validate(labelled)
+    without = record.without_labels()
+
+    assert without.model_dump(mode="json") == unlabelled
+    assert record.model_dump(mode="json") == labelled
+    assert (
+        Graph.compile(without, REGISTRY).fingerprint == Graph.compile(record, REGISTRY).fingerprint
+    )
+
+
 def test_a_record_saved_without_labels_reads_as_before():
     """A record saved before graph ports had labels reads as one with none, and a ``"field"`` of ``null`` names no
     field."""
