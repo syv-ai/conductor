@@ -64,6 +64,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
 )
+from .schemas import GraphSchemas
 from .unfinished import Unfinished
 from .validator import InputsValidator, LimitsValidator
 
@@ -284,6 +285,16 @@ class Graph(Generic[C]):
                 changed["json_schema"] = dict(port.type.or_none.json_schema)
             described[name] = port.description.model_copy(update=changed)
         return MappingProxyType(described)
+
+    @property
+    def schemas(self) -> GraphSchemas:
+        """One JSON schema of all the graph's inputs, and one of all its outputs.
+
+        A host that offers the graph as a model's tool, or over HTTP, gives them as they are::
+
+            {"name": "count_words", "parameters": graph.schemas.inputs_schema()}
+        """
+        return GraphSchemas(self)
 
     @functools.cached_property
     def asks(self) -> bool:

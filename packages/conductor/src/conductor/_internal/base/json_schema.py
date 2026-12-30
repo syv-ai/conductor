@@ -88,6 +88,36 @@ def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False
     return changed
 
 
+def without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns the JSON schema ``written`` without each definition that is only a ``$ref`` to another.
+
+    ``{"Boss": {"$ref": "#/$defs/Person"}}`` says nothing that ``Person`` doesn't, so each ``$ref`` to ``Boss``
+    becomes one to ``Person``. Pydantic writes such a definition for a type alias.
+    """
+    definitions = written.get("$defs", {})
+    leads_to = {
+        f"{_DEFINITIONS}{name}": definition["$ref"]
+        for name, definition in definitions.items()
+        if isinstance(definition, dict) and definition.keys() == {"$ref"}
+    }
+
+    def followed(ref: str) -> str:
+        # definitions a host wrote may lead back to themselves, and those stay
+        seen: set[str] = set()
+        while ref in leads_to and ref not in seen:
+            seen.add(ref)
+            ref = leads_to[ref]
+        return ref
+
+    kept = {
+        name: definition
+        for name, definition in definitions.items()
+        if followed(ref := f"{_DEFINITIONS}{name}") == ref
+    }
+    changed: JsonSchemaValue = _with_refs({**written, "$defs": kept} if kept else written, followed)
+    return changed
+
+
 class JsonSchemaOfParts(GenerateJsonSchema):
     """Pydantic's JSON schema generator, changed to take a schema a host wrote with ``$ref``s of its own.
 
