@@ -4,6 +4,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.5.0]
+
+- **`graph.node_count` says how many function nodes a graph comes to, those inside its subgraphs too (additive).** A small record can be a huge graph: 17 graphs inside one another, each using the next one twice, compile at once, and the first run lays out 131,072 nodes. The count lays nothing out. So a host that takes graphs from people reads it first, and sets a limit of its own; conductor sets none. A node switched off counts, and a node that didn't compile counts as one.
+- **`record.without_labels()` gives a `GraphRecord` without what only a person or the host reads (additive).** Those are the `title`, `description` and `display` of each graph input and output, and each node's `display`. A host tells by it whether an edit changed what a graph does, or hashes it as what somebody approved, and needn't keep its own list of these fields. Compare or hash its JSON, and not the records with `==`, since `1 == True == 1.0` in Python. Every `graph.fingerprint` is as it was.
+- **Each package links to this changelog (additive).** The link is on its page on PyPI and in its metadata, and the reference (`python -m conductor.about`) has it too. So a host finds what changed between two versions from the package it installed.
+
 ## [4.4.0]
 
 - **`graph.inputs_up_to(["answer"])` gives the graph inputs that a run up to those nodes takes (additive).** It is what `graph.inputs` gives, for a part of the graph: a read-only mapping by name, in the same order, with the same descriptions. An editor shows these fields for the node a person is about to run, and gives no other. A host needn't work out itself which nodes are switched off or which part of a subgraph is read.
@@ -1231,7 +1237,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/syv-ai/conductor/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/syv-ai/conductor/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/syv-ai/conductor/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/syv-ai/conductor/compare/v4.1.0...v4.2.0

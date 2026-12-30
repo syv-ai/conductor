@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Annotated, Any
+from typing import Annotated, Any, Final, Self
 
 from pydantic import MISSING, Field, JsonValue, model_validator
 
@@ -51,10 +51,17 @@ class _GraphPortRecord(ConductorModel):
     )
 
 
-#: The names of the fields a graph input or output carries only for a person to read or the host to keep:
-#: ``title``, ``description`` and ``display``. Conductor never reads them, so a graph's fingerprint leaves them out
-#: (``GraphRecord.shape``), and they never decide whether two inputs agree on one graph input.
+#: The names of a graph input's or output's labels, the fields only a person or the host reads: ``title``,
+#: ``description`` and ``display``. They never decide whether two inputs agree on one graph input.
 PORT_LABELS = frozenset(_GraphPortRecord.model_fields)
+
+#: The labels of a whole graph record, as ``model_dump(exclude=)`` takes them: those of its graph inputs and outputs,
+#: and each node's ``display``. ``GraphRecord.without_labels`` and a graph's fingerprint leave them out.
+LABELS: Final[Any] = {
+    "inputs": {"__all__": set(PORT_LABELS)},
+    "nodes": {"__all__": {"display"}},
+    "outputs": {"__all__": set(PORT_LABELS)},
+}
 
 
 class GraphInputRecord(_GraphPortRecord):
@@ -124,8 +131,8 @@ class GraphRecord(ConductorModel):
         outputs: Each graph output, by name, with the node output it is, as in ``{"result": {"node": "join",
             "output": "result"}}``. Empty for a graph that returns nothing.
 
-    A graph input or output may also carry a ``title``, a ``description`` and the host's ``display``. None of them
-    changes what the graph does, so a graph's fingerprint leaves them out, as it does each node's ``display``.
+    A graph input or output may also carry a ``title``, a ``description`` and the host's ``display``, and a node a
+    ``display``. These are labels: none of them changes what the graph does (``without_labels``).
     """
 
     model_config = ConductorModel.model_config | JSON_ONLY
@@ -158,6 +165,23 @@ class GraphRecord(ConductorModel):
             for name, declared in self.outputs.items()
             if declared.node not in self.nodes or not self.nodes[declared.node].off
         }
+
+    def without_labels(self) -> Self:
+        """Returns the record without what only a person or the host reads, to tell whether two records do the same.
+
+        It has no ``title``, ``description`` or ``display`` on its graph inputs and outputs, and no ``display`` on its
+        nodes. Everything else is as it was, and the record it is called on isn't changed. It compiles to a graph with
+        the same ``fingerprint``.
+
+        Compare or hash its JSON, with sorted keys, and not the records with ``==``. In Python ``1 == True == 1.0``,
+        so two records with these constants are equal and do different things::
+
+            written = json.dumps(record.without_labels().model_dump(mode="json"), sort_keys=True)
+            hashlib.sha256(written.encode()).hexdigest()
+
+        A node names its subgraph by id and version, so the subgraph's own record isn't covered. Nor is the nodes' code.
+        """
+        return self.model_validate(self.model_dump(exclude=LABELS))
 
 
 def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:
