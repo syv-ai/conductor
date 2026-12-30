@@ -37,6 +37,7 @@ all = ["syv-conductor-nodes==4.4.0", "syv-conductor-providers[fastapi]==4.4.0"]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"
+Changelog = "https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]

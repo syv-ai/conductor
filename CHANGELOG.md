@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **Each package links to this changelog (additive).** The link is on its page on PyPI and in its metadata, and the reference (`python -m conductor.about`) has it too. So a host finds what changed between two versions from the package it installed.
+
 ## [4.4.0]
 
 - **`graph.inputs_up_to(["answer"])` gives the graph inputs that a run up to those nodes takes (additive).** It is what `graph.inputs` gives, for a part of the graph: a read-only mapping by name, in the same order, with the same descriptions. An editor shows these fields for the node a person is about to run, and gives no other. A host needn't work out itself which nodes are switched off or which part of a subgraph is read.
