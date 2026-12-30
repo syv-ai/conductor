@@ -292,20 +292,20 @@ def test_without_labels_shares_no_value_with_the_record():
 def test_a_hosts_own_record_class_with_a_typed_display_has_the_fingerprint_of_a_plain_record():
     """The host's ``display`` is written even when empty, and is still no part of the fingerprint."""
 
-    class Placed(NodeRecord):
+    class NodeWithTypedDisplay(NodeRecord):
         display: dict[str, int] = {}
 
-    class PlacedGraph(GraphRecord):
-        nodes: dict[str, Placed] = {}
+    class GraphWithTypedDisplay(GraphRecord):
+        nodes: dict[str, NodeWithTypedDisplay] = {}
 
     written = {"nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": "a"}}}}}
-    placed = {"nodes": {"u": written["nodes"]["u"] | {"display": {"x": 1}}}}
-    record = PlacedGraph.model_validate(placed)
+    labelled = {"nodes": {"u": written["nodes"]["u"] | {"display": {"x": 1}}}}
+    record = GraphWithTypedDisplay.model_validate(labelled)
     plain = Graph.compile(GraphRecord.model_validate(written), REGISTRY).fingerprint
 
     assert Graph.compile(record, REGISTRY).fingerprint == plain
     assert Graph.compile(record.without_labels(), REGISTRY).fingerprint == plain
-    assert type(record.without_labels()) is PlacedGraph
+    assert type(record.without_labels()) is GraphWithTypedDisplay
 
 
 def test_a_record_saved_without_labels_reads_as_before():
