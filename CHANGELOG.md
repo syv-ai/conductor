@@ -4,6 +4,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.6.0]
+
+- **`graph.schemas` gives one JSON schema of a graph's inputs, and one of its outputs (additive, provisional).** `graph.schemas.inputs_schema()` is the schema of the object `graph.with_inputs` takes, and `graph.schemas.outputs_schema()` that of the object `run.outputs_to_json()` writes. A host gives them as they are, to a model as a tool's parameters or in an HTTP API. Each has its `$defs` at the root, a list for a `Series`, and `null` for an output a run may leave out. No port's own `json_schema` changes.
+- **The guide to a node that runs graphs makes its tool's parameters right (docs fix).** Its `tool_spec` put the `json_schema` of each input inside one schema. For an input with definitions of its own, as a model of a host's, every `$ref` then led nowhere, and a `Series` was described as one item. It now uses `graph.schemas.inputs_schema()`. A host that copied it does the same.
+
 ## [4.5.0]
 
 - **`graph.node_count` says how many function nodes a graph comes to, those inside its subgraphs too (additive).** A small record can be a huge graph: 17 graphs inside one another, each using the next one twice, compile at once, and the first run lays out 131,072 nodes. The count lays nothing out. So a host that takes graphs from people reads it first, and sets a limit of its own; conductor sets none. A node switched off counts, and a node that didn't compile counts as one.
@@ -1237,7 +1242,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/syv-ai/conductor/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/syv-ai/conductor/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/syv-ai/conductor/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/syv-ai/conductor/compare/v4.2.0...v4.3.0

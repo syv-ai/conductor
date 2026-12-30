@@ -135,6 +135,13 @@ print(graph.describe().nodes["approve"].per_item_of)  # read.result
 
 `graph.outputs` describes what a complete run gives: an output that may be `None`, because a node on the way to it may be left out, says so in its `json_schema` and its `default`. An output that may be skipped isn't `required`. One that joins every branch of a node is, though a call that gives none of them a value skips it.
 
+To offer the graph as a model's tool, or over HTTP, `graph.schemas.inputs_schema()` gives one JSON schema of all its inputs, and `graph.schemas.outputs_schema()` one of what a complete run gives:
+
+```python
+print(graph.schemas.inputs_schema())
+# {'type': 'object', 'properties': {'csv': {'type': 'string'}}, 'required': ['csv'], 'additionalProperties': False}
+```
+
 Each node has an id of its own in the graph, and `node` says which of your functions it uses. They're often the same, but a graph that uses `approve` twice needs two ids.
 
 Each input gets one of three things:

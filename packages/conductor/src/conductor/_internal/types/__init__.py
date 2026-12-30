@@ -57,6 +57,7 @@ from .hint import (
     union_members,
 )
 from .host_type import NAMES, NotBlank, host_type, is_declared
+from .json_schema import takes_null
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
@@ -112,6 +113,7 @@ __all__ = [
     "read_as_output",
     "retitled_choices",
     "split_hint",
+    "takes_null",
     "type_fields",
     "union_members",
     "written_as_json",
