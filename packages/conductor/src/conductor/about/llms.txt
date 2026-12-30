@@ -10,6 +10,8 @@ A `Graph` runs. A node wired to a series, a list that a node returns as `Series[
 
 The host is the application that uses conductor. It declares its own types and nodes.
 
+This reference describes the version installed. What changed in each version is in the changelog: https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md
+
 ## Quick Start
 
 One node returns many values, one takes a single value, and one takes them all. That is all there is to iteration.
