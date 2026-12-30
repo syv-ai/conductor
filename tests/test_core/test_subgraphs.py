@@ -920,7 +920,7 @@ def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already
     def ask_everything() -> dict[str, Any]:
         graph, registry = _chain(50, "question")
         assert graph.problems == [] and graph.asks
-        assert len(graph.fingerprint) == 16
+        assert len(graph.fingerprint) == 16 and graph.node_count == 51
         assert GraphRecord.model_validate_json(graph.record.model_dump_json()) == graph.record
         assert GraphDescription.model_validate_json(graph.describe().model_dump_json())
         assert len(registry.describe().nodes) == 52
@@ -934,6 +934,46 @@ def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already
         return graph.run({"text": "a"}, previous=run.again()).outputs
 
     assert _called_deep(600, ask_everything) == {"result": "A"}
+
+
+def test_node_count_is_the_function_nodes_a_run_has_each_use_of_a_subgraph_counted():
+    """A subgraph node counts as what is inside it and not itself, and a node switched off counts."""
+    levels = [
+        {"pair": {"x": "upper", "y": "upper"}},
+        {"outer": {"p": "pair", "q": "pair", "own": "upper"}},
+    ]
+    registry = _nested(levels, upper)
+    record = _a_and_b(registry, "outer", "pair").record.model_dump(mode="json")
+    record["nodes"]["b"]["off"] = True
+    graph = Graph.compile(record, registry)
+
+    counted = graph.with_inputs({"text": "a"}).progress.nodes
+    subgraph_nodes = {"a", "a/p", "a/q", "b"}
+    assert graph.is_runnable and graph.node_count == len(counted.keys() - subgraph_nodes) == 7
+
+
+def test_node_count_counts_a_node_that_didnt_compile_as_one():
+    """No run lays out a node nobody can find, nor the inside of a subgraph with problems. A subgraph node that
+    compiled counts as usual, though it lacks an input here."""
+    levels = [
+        {"pair": {"x": "upper", "y": "upper"}},
+        {"broken": {"x": "upper", "y": "upper", "z": "gone"}},
+    ]
+    nodes = {"found": "pair", "broken": "broken", "gone": "gone"}
+    record = {"nodes": {node_id: {"node": used} for node_id, used in nodes.items()}}
+    graph = Graph.compile(record, _nested(levels, upper))
+
+    assert [each.found for each in graph.describe().nodes.values()].count(False) == 2
+    assert graph.node_count == 2 + 1 + 1
+
+
+def test_node_count_lays_nothing_out():
+    """48 graphs inside one another that each use the next one twice come to 2**48 nodes, which no computer lays out."""
+    levels = [{"s1": {"x": "upper", "y": "upper"}}]
+    levels += [{f"s{n}": {"x": f"s{n - 1}", "y": f"s{n - 1}"}} for n in range(2, 48)]
+    registry = _nested(levels, upper)
+
+    assert _a_and_b(registry, "s47", "s47").node_count == 2**48
 
 
 async def _streamed(graph: Graph[None]) -> None:
