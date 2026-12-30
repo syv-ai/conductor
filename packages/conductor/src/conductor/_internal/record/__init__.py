@@ -30,6 +30,7 @@ full rules are in the reference: ``python -m conductor.about the-graph-record``.
 """
 
 from .graph import (
+    LABELS,
     PORT_LABELS,
     GraphInputRecord,
     GraphOutputRecord,
@@ -41,6 +42,7 @@ from .node import ConstantEntry, GraphInputEntry, InputEntry, NodeRecord, Source
 from .validator import RecordValidator, WrittenValuesValidator, read_json, refused_record
 
 __all__ = [
+    "LABELS",
     "PORT_LABELS",
     "ConstantEntry",
     "GraphInputEntry",

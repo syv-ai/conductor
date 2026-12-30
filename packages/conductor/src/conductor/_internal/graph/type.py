@@ -47,7 +47,7 @@ from conductor._internal.context import C, ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import PORT_LABELS, ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import LABELS, ConstantEntry, GraphRecord, RecordValidator
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -117,6 +117,7 @@ class Graph(Generic[C]):
         outputs: The graph outputs the record offers (``GraphRecord.outputs_offered``) whose node compiled, by name.
             These are what a complete run gives. One whose node didn't compile isn't here, as with ``inputs``.
         asks: Whether a node of the graph, or of a subgraph in it at any depth, may stop to ask a person.
+        node_count: How many function nodes the graph comes to, those inside its subgraphs too.
     """
 
     record: GraphRecord
@@ -292,6 +293,30 @@ class Graph(Generic[C]):
         nodes that compiled are read, so it is certain only for a graph with no problems.
         """
         return any(node.asks for node in self._nodes.values() if not node.off)
+
+    @functools.cached_property
+    def node_count(self) -> int:
+        """How many function nodes the graph comes to, those inside its subgraphs at any depth too.
+
+        A small record can be a huge graph: 17 graphs inside one another, each using the next one twice,
+        come to 131,072 nodes. The first run lays every one of them out, and so does ``inputs_up_to``. So a host that
+        takes graphs from people reads the count first, and sets a limit of its own::
+
+            if graph.node_count > 10_000:
+                ...  # tell the person the graph is too big
+
+        Reading it lays nothing out, so it is quick however big the graph is.
+
+        A subgraph node counts as the nodes inside it, each time the subgraph is used, and not itself. A node switched
+        off counts. A node that didn't compile, which ``describe()`` shows with ``found`` false, counts as one. A node
+        whose subgraph has problems is such a node, since no run lays out what is inside it.
+
+        It doesn't say how many calls a run makes: a node called once per item is one node.
+        """
+        return sum(
+            node.inner.node_count if isinstance(node, CompiledSubgraphNode) else 1
+            for node in map(self._nodes.get, self.record.nodes)
+        )
 
     def describe(self) -> GraphDescription:
         """Returns the graph as an editor draws it.
@@ -512,10 +537,9 @@ class Graph(Generic[C]):
     def fingerprint(self) -> str:
         """A short hash of the graph's shape.
 
-        It covers the graph record, without what only a person reads or only the host keeps: each node's
-        ``display``, and the ``title``, ``description`` and ``display`` of each graph input and output. It covers the
-        fingerprint of every subgraph used in it too. Keys are sorted first. So a record that comes back from a JSON
-        store with its keys in another order has the same fingerprint.
+        It covers the graph record without its labels (``GraphRecord.without_labels``), and the fingerprint of every
+        subgraph used in it. Keys are sorted first. So a record that comes back from a JSON store with its keys in
+        another order has the same fingerprint.
 
         A saved run stores the fingerprint. Loading a saved run into a graph with a different one is refused.
 
@@ -524,11 +548,7 @@ class Graph(Generic[C]):
 
         It stays the same across the releases of one major version: a release that changes it is a major one.
         """
-        every = {"__all__": set(PORT_LABELS)}
-        own = self.record.model_dump(
-            mode="json",
-            exclude={"inputs": every, "nodes": {"__all__": {"display"}}, "outputs": every},
-        )
+        own = self.record.model_dump(mode="json", exclude=LABELS)
         subgraph_fingerprints = {
             p.id: p.inner.fingerprint
             for p in self._nodes.values()

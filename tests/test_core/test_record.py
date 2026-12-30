@@ -244,6 +244,70 @@ def test_a_graph_input_and_output_save_their_labels_only_when_given_and_read_the
     }
 
 
+def test_without_labels_leaves_out_what_only_a_person_or_the_host_reads_and_nothing_else():
+    """The words ``title`` and ``display`` inside a default or a constant are values, so they stay. The record it is
+    called on keeps its labels, and both compile to graphs with one fingerprint."""
+    value = {"title": "a title", "description": "words", "display": {"x": 1}}
+    unlabelled = {
+        "inputs": {"text": {"default": "a"}, "unused": {}, "any": {"default": value}},
+        "nodes": {
+            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}, "off": True},
+            "gone": {"node": "gone", "version": 2, "inputs": {"value": {"constant": value}}},
+        },
+        "outputs": {"result": {"node": "u", "output": "result"}},
+    }
+    labels = {"title": "T", "description": "D", "display": {"x": 1}}
+    labelled = {
+        "inputs": {name: port | labels for name, port in unlabelled["inputs"].items()},
+        "nodes": {
+            node_id: each | {"display": {"x": 1}} for node_id, each in unlabelled["nodes"].items()
+        },
+        "outputs": {name: port | labels for name, port in unlabelled["outputs"].items()},
+    }
+    record = GraphRecord.model_validate(labelled)
+    without = record.without_labels()
+
+    assert without.model_dump(mode="json") == unlabelled
+    assert record.model_dump(mode="json") == labelled
+    assert (
+        Graph.compile(without, REGISTRY).fingerprint == Graph.compile(record, REGISTRY).fingerprint
+    )
+
+
+def test_without_labels_shares_no_value_with_the_record():
+    record = GraphRecord.model_validate(
+        {
+            "inputs": {"text": {"default": {"tags": ["a"]}}},
+            "nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": {"tags": ["a"]}}}}},
+        }
+    )
+    without = record.without_labels()
+    record.inputs["text"].default["tags"].append("b")
+    record.nodes["u"].inputs["text"].constant["tags"].append("b")
+
+    assert without.inputs["text"].default == {"tags": ["a"]}
+    assert without.nodes["u"].inputs["text"].constant == {"tags": ["a"]}
+
+
+def test_a_hosts_own_record_class_with_a_typed_display_has_the_fingerprint_of_a_plain_record():
+    """The host's ``display`` is written even when empty, and is still no part of the fingerprint."""
+
+    class NodeWithTypedDisplay(NodeRecord):
+        display: dict[str, int] = {}
+
+    class GraphWithTypedDisplay(GraphRecord):
+        nodes: dict[str, NodeWithTypedDisplay] = {}
+
+    written = {"nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": "a"}}}}}
+    labelled = {"nodes": {"u": written["nodes"]["u"] | {"display": {"x": 1}}}}
+    record = GraphWithTypedDisplay.model_validate(labelled)
+    plain = Graph.compile(GraphRecord.model_validate(written), REGISTRY).fingerprint
+
+    assert Graph.compile(record, REGISTRY).fingerprint == plain
+    assert Graph.compile(record.without_labels(), REGISTRY).fingerprint == plain
+    assert type(record.without_labels()) is GraphWithTypedDisplay
+
+
 def test_a_record_saved_without_labels_reads_as_before():
     """A record saved before graph ports had labels reads as one with none, and a ``"field"`` of ``null`` names no
     field."""

@@ -346,7 +346,7 @@ print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknow
 So an editor marks the subgraph node in the outer graph, and shows the problems themselves where a person opens the subgraph. A subgraph that uses a broken one has `subgraph_has_problems` in its own graph too, so follow it one graph further in.
 
 - A subgraph that contains itself is [`subgraph_contains_itself`](problems.md#subgraph_contains_itself), on each node that uses it.
-- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep).
+- At most 50 subgraphs may be inside one another. A graph with more has the problem [`subgraphs_nested_too_deep`](problems.md#subgraphs_nested_too_deep). There's no limit on how many nodes a graph comes to: [`graph.node_count`](#how-big-a-graph-is) says how many it is.
 - What only the outer graph can get wrong, such as an input of the subgraph node with no value, is a problem of that node, as on any other.
 - `check_registry(registry)` from `conductor.testing` finds every broken subgraph in a test.
 
@@ -402,3 +402,23 @@ request_registry.add(*(
 `add` raises on an id that's already there. The `if name not in request_registry` skips a saved graph whose id is already a node of the shared registry.
 
 Compile the graphs of that request with `request_registry`. A compiled `Graph` keeps its own copy of every node definition it uses, so the request's registry can go away when the request ends.
+
+### How big a graph is
+
+A small record can be a huge graph. Take 17 graphs inside one another, where each uses the next one twice. They compile at once, and the first run lays out 131,072 nodes. `graph.node_count` says how many function nodes a graph comes to, those inside its subgraphs too, and lays nothing out. So if people draw the graphs, read it before you run one, and set a limit that suits your host:
+
+```python
+level = make_graph(upper, exclaim)
+for number in range(1, 13):
+    twice = subgraph(f"level-{number}", title=f"Level {number}", description="Uses the level below twice.")(level)
+    request_registry.add(twice)
+    level = make_graph(("first", twice), ("second", twice))
+
+big = Graph.compile(level, request_registry)
+print(len(big.record.nodes), big.node_count)  # 2 8192
+if big.node_count > 5_000:
+    print("This graph is too big. Use fewer subgraphs inside one another.")
+# This graph is too big. Use fewer subgraphs inside one another.
+```
+
+A subgraph node counts as the nodes inside it, each time the subgraph is used. A node switched off counts, and a node that didn't compile counts as one. It doesn't say how many calls a run makes: a node that runs once per item is one node.
