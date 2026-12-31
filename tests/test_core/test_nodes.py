@@ -1874,13 +1874,11 @@ def test_a_hook_gets_the_constant_or_else_the_declared_default():
     def fan(n: int = 2) -> dict:
         return {f"o{i}": i for i in range(n)}
 
-    assert (
-        compiled_graph(fan, outputs={"o0": "fan.o0"}).describe().nodes["fan"].outputs[1].name
-        == "o1"
-    )
-    assert seen == [2]
-    compiled_graph(fan, constants={"fan.n": 3}, outputs={"o0": "fan.o0"})
-    assert seen == [2, 3]
+    assert compiled_graph(fan).describe().nodes["fan"].outputs[1].name == "o1"
+    assert set(seen) == {2}
+    seen.clear()
+    compiled_graph(fan, constants={"fan.n": 3})
+    assert set(seen) == {3}
 
 
 def test_a_hook_is_not_called_when_a_value_it_needs_has_none():
@@ -2008,9 +2006,9 @@ def test_a_hook_gets_any_for_an_unwired_any_input_even_with_a_constant():
     def f(x: Any) -> dict:
         return {"result": 1}
 
-    compiled_graph(f, outputs={"result": "f.result"})
-    compiled_graph(f, constants={"f.x": "typed"}, outputs={"result": "f.result"})
-    assert seen == [Any, Any]
+    compiled_graph(f)
+    compiled_graph(f, constants={"f.x": "typed"})
+    assert set(seen) == {Any}
 
 
 def test_a_node_whose_hook_gives_no_outputs_leaves_the_graph_runnable():
