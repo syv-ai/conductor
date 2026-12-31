@@ -38,8 +38,8 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 **Id, title and description.**
 - The id is required, since stored graphs hold it.
-- The title and description are what a person reads in the palette. By default the title is the id written out ("split-lines" gives "Split lines"), and the description is the function's docstring.
-- `title=` and `description=` win. Give `description=` when the docstring holds what only a developer needs, such as its `Args:`.
+- The title and description are what a person reads in the palette. By default the title is the id written out ("split-lines" gives "Split lines"), and the description is the first paragraph of the function's docstring.
+- `title=` and `description=` win. Give `description=` when the docstring's first paragraph is written for a developer.
 - A port's title is its `Param(title=)`, and `None` without one.
 
 **Inputs.**

@@ -841,8 +841,8 @@ def invalid_declaration_argument(
     checker finds most of these faults too.
 
     Some text has a rule of its own. A node's id is a name, as a node's id in a graph record is: not empty, and none of
-    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A
-    type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
+    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). With
+    no id, as in ``@registry.node`` or ``@registry.node()``, it is ``id_not_given``. A type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
     ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a

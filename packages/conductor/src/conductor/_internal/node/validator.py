@@ -39,6 +39,7 @@ from typing import Annotated, Any, TypedDict
 from annotated_types import Ge
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     InstanceOf,
     JsonValue,
@@ -69,6 +70,7 @@ from conductor._internal.port import (
     outputs_schema,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     NodeDeclarationError,
     argument_errors,
@@ -408,6 +410,18 @@ def node_definition(given: Any) -> NodeDefinition:
     )
 
 
+def _given_id(given: Any) -> Any:
+    """Returns the id ``@node`` is given, to be checked as a name.
+
+    Raises:
+        PydanticCustomError: ``id_not_given`` if there is none, as in ``@registry.node()``, or if the function is in its
+            place, as in ``@registry.node`` with no call.
+    """
+    if given is REQUIRED or callable(given):
+        raise conductor_error("id_not_given", ConstantMessage.ID_NOT_GIVEN)
+    return given
+
+
 def _a_function(given: Any) -> Callable[..., Any]:
     """Takes what ``@node`` is put above, which has a name, as every function and method has.
 
@@ -449,7 +463,7 @@ class DeclarationArguments(TypedDict, total=False):
     title and description are text a person reads, so one that is given isn't blank.
     """
 
-    id: Name
+    id: Annotated[Name, BeforeValidator(_given_id)]
     title: NotBlank | None
     description: NotBlank | None
     version: Annotated[int, Ge(1)] | None

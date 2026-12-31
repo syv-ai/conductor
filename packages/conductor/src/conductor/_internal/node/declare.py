@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import Field as DataclassField
@@ -73,7 +74,7 @@ class NodeDecorator(Protocol):
 
 
 def node(
-    id: str,
+    id: str = REQUIRED,  # type: ignore[assignment]  # refused, with how to write one
     /,
     *,
     title: str | None = None,
@@ -106,8 +107,8 @@ def node(
         id: The node's id. A graph record names the node by it.
         title: The node's name, as a person reads it in a palette. By default it is the id written out:
             ``"split-lines"`` is "Split lines".
-        description: What the node does, for a person. By default it is the function's docstring, up to a form feed
-            (``\\f``) if it has one, as in FastAPI. Give it where the docstring says what only a developer needs.
+        description: What the node does, for a person. By default it is the first paragraph of the function's
+            docstring, joined to one text. Give it where a person should read something else.
         version: The version number. By default it is one more than the version ``replaces`` names, or 1.
         category: A group to show the node under in a palette.
         tags: Words to find the node by in a palette.
@@ -207,7 +208,7 @@ def node(
                     port.default,
                     is_output=False,
                 )
-            described = {**shared, "description": shared["description"] or _docstring_of(target)}
+            described = {**shared, "description": shared["description"] or _summary_of(target)}
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
@@ -255,7 +256,7 @@ def subgraph(
     ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
     change to the caller's ``GraphRecord`` doesn't reach it.
 
-    The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it is empty.
+    The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it has none.
     There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
     ``registry.add(enrich)`` offers it, and ``registry.subgraph`` takes the same arguments and also adds it.
@@ -339,7 +340,7 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         "id": id,
         "version": number,
         "title": read["title"] or written_out(id),
-        "description": read["description"] or "",
+        "description": read["description"],
         "category": read["category"],
         "tags": tuple(read["tags"]),
         "extra": MappingProxyType(dict(read["extra"])),
@@ -350,13 +351,14 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
     }
 
 
-def _docstring_of(function: Callable[..., Any]) -> str:
-    """Returns a function's own docstring as a node's description, or ``""`` if it has none.
+def _summary_of(function: Callable[..., Any]) -> str | None:
+    """Returns the first paragraph of a function's own docstring as one text, or ``None`` if it has none.
 
-    It is read as FastAPI reads a route's: without the indentation, and up to a form feed, after which a developer may
-    write what a person isn't shown. A method that overrides another doesn't take the other's docstring.
+    What comes after the first blank line, such as ``Args:``, is for a developer. A method that overrides another
+    doesn't take the other's docstring.
     """
-    return inspect.cleandoc(function.__doc__ or "").split("\f")[0].strip()
+    lines = (line.strip() for line in (function.__doc__ or "").strip().splitlines())
+    return " ".join(itertools.takewhile(bool, lines)) or None
 
 
 def _read_signature(

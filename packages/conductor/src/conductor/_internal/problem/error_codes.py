@@ -46,6 +46,7 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "columns_without_a_table": (),
         "conductors_own_type": ("cls",),
         "conductors_own_type_id": ("text",),
+        "id_not_given": (),
         "limit_value_invalid": (),
         "loops_without_series": (),
         "no_json_form": (),
@@ -96,6 +97,7 @@ class ConstantMessage(StrEnum):
         " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
         " give its rows as a list with one object per row"
     )
+    ID_NOT_GIVEN = 'there is none; write the node\'s id, as in @registry.node("greet")'
     JSON_WOULD_CHANGE = "a check made the table of a value that is neither its rows nor its JSON, and that JSON would change"
     KEY_TWICE = "a key is written twice in one object"
     LOOPS_WITHOUT_SERIES = (

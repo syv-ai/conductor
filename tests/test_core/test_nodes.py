@@ -219,6 +219,24 @@ def _whispered(text: str) -> str:
 
 
 @pytest.mark.parametrize(
+    "declare",
+    [
+        lambda: node(_whispered),
+        lambda: node(),
+        lambda: NodeRegistry().node(_whispered),
+        lambda: NodeRegistry().node(),
+        lambda: NodeRegistry().node(title="Whisper"),
+    ],
+)
+def test_node_without_an_id_says_how_to_write_one(declare: Callable[[], object]):
+    with pytest.raises(NodeDeclarationError) as raised:
+        declare()
+    (problem,) = raised.value.problems
+    assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [("id_not_given", ["id"])]
+    assert """write the node's id, as in @registry.node("greet")""" in problem.msg
+
+
+@pytest.mark.parametrize(
     ("given", "named"),
     [
         (node("inner", title="Inner", description="For a test.")(_whispered), "FunctionDefinition"),
@@ -380,12 +398,37 @@ def _greet(name: str) -> str:
     return f"hello {name}"
 
 
-def test_a_node_with_no_description_is_described_by_its_docstring_without_the_indentation():
-    definition = node("greet")(_greet)
+def _described_as(docstring: str | None) -> str | None:
+    def greet(name: str) -> str:
+        return name
 
-    assert definition.describe().description == (
-        'Greets a person.\n\nThe name is taken as it is:\n    "ida" stays "ida".'
-    )
+    greet.__doc__ = docstring
+    return node("greet")(greet).describe().description
+
+
+@pytest.mark.parametrize(
+    ("docstring", "description"),
+    [
+        ("Greets a person.", "Greets a person."),
+        ("Greets a person.\n\n    Args:\n        name: Who to greet.\n    ", "Greets a person."),
+        ("Greets a person\n    by name.\n    \n    More.", "Greets a person by name."),
+        ("\n    Greets a person.\n\t\n    More.", "Greets a person."),
+        (None, None),
+        ("", None),
+        (" \n ", None),
+    ],
+)
+def test_a_node_is_described_by_the_first_paragraph_of_its_docstring_as_one_text(
+    docstring: str | None, description: str | None
+):
+    """A person reads it in a palette, so what a developer needs, such as ``Args:``, isn't shown."""
+    assert _described_as(docstring) == description
+
+
+def test_a_description_that_is_given_is_shown_whole():
+    text = "Greets a person.\n\nThe name is taken as it is."
+
+    assert node("greet", description=text)(_greet).description == text
 
 
 def test_a_title_and_a_description_on_the_decorator_win():
@@ -394,18 +437,7 @@ def test_a_title_and_a_description_on_the_decorator_win():
     assert (definition.title, definition.description) == ("Hello", "Says hello.")
 
 
-def test_a_docstring_is_shown_up_to_a_form_feed_as_fastapi_shows_one():
-    def greet(name: str) -> str:
-        """Greets a person.
-        \f
-        Called by the mailer.
-        """
-        return name
-
-    assert node("greet")(greet).description == "Greets a person."
-
-
-def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_an_empty_one():
+def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_none():
     registry = NodeRegistry()
 
     @registry.node("whisper")
@@ -414,7 +446,14 @@ def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_an_emp
 
     registry.subgraph("quiet")(make_graph(whisper))
 
-    assert [each.description for each in registry.describe().nodes] == ["", ""]
+    described = registry.describe()
+    assert [each.description for each in described.nodes] == [None, None]
+    assert [each["description"] for each in described.model_dump(mode="json")["nodes"]] == [
+        None,
+        None,
+    ]
+    danish = registry.with_titles(nodes={"quiet": {"description": "Hvisker."}})
+    assert [each.description for each in danish.describe().nodes] == [None, "Hvisker."]
 
 
 def test_each_version_of_a_node_is_described_by_its_own_docstring():
@@ -429,7 +468,7 @@ def test_each_version_of_a_node_is_described_by_its_own_docstring():
 
     assert {number: each.description for number, each in greet.versions.items()} == {
         1: "Greets a person by name.",
-        2: "",
+        2: None,
     }
 
 
@@ -456,7 +495,7 @@ def test_a_method_with_no_docstring_of_its_own_doesnt_take_its_parents():
             return name.upper()
 
     assert node("greet")(Greeter().greet).description == "Greets a person."
-    assert node("greet")(Shouter().greet).description == ""
+    assert node("greet")(Shouter().greet).description is None
 
 
 def test_a_translation_stands_in_place_of_a_title_and_a_description_nobody_wrote():

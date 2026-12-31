@@ -4,9 +4,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-- **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the function's docstring, as in FastAPI. `title=` and `description=` win where they are given. With neither a docstring nor a `description=`, as on a subgraph without one, the description is `""`. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
+- **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. `title=` and `description=` win where they are given. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
   - The docstring was never shown. No node there is today changes, since each has a `description=`.
+  - **A node's description may be `None` (breaking).** It is with neither a docstring nor a `description=`, as a port's is, in `registry.describe()`, its JSON and `definition.description`. **What a host changes:** let what reads a palette take `null` there.
   - `title=None` and `description=None` were refused, and mean not given.
+  - `@registry.node` with no call and `@registry.node()` say to write the id, as in `@registry.node("greet")`. The fault in `ctx.errors` is the new `id_not_given`.
 - **Pydantic's `Field` in a hint is read as a `Param` (breaking only in the codes).** `Annotated[int, Field(title="Times", gt=0)]` is `Annotated[int, Param(title="Times", gt=0)]` on an input or an output, at any depth. What else a `Field` checks, such as `max_digits` or `discriminator`, is checked as in pydantic. With a `Param` on the same hint, the later of the two wins, argument by argument. `Param` is for what `Field` lacks: `widget`, `choices` and `constant_only`.
   - An argument an input or output doesn't take, such as `alias`, `default`, `exclude` or `examples`, is refused by name: the new problem `field_argument_not_supported`, with `ctx.arguments`.
   - `strict=False` and `coerce_numbers_to_str=True` are the new problem `lax_reading_in_hint`, since values are read strictly. `Strict(False)` in a hint was taken, and did nothing.

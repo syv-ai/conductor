@@ -29,7 +29,7 @@ print(shout("hello"))  # HELLO!
 
 The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
 
-In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the docstring. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring, so a person never reads its `Args:`. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
 
 ```python
 @registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")
