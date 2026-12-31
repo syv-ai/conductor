@@ -1057,7 +1057,7 @@ Person -&gt; Named []
       <div class="section-head">
     <p class="eyebrow">From Python</p>
     <h2 id="make-h"><code>make_graph</code> writes the same record <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>make_graph(*nodes, edges=None, constants={}, defaults={}, inputs={}, outputs={})</code> writes a <code>GraphRecord</code>. It follows scikit-learn's <code>make_pipeline</code>. With no <code>edges</code>, the nodes form a chain. It declares the graph's inputs and outputs, and compiles nothing.</p>
+    <p class="muted"><code>make_graph(*nodes, edges=None, constants={}, defaults={}, inputs={}, outputs={})</code> writes a <code>GraphRecord</code>. It follows scikit-learn's <code>make_pipeline</code>. With no <code>edges</code>, the nodes form a chain. It declares the graph's inputs and outputs, and returns the record for you to compile.</p>
   </div>
       <pre data-lang="py">record = make_graph(lines, shout, join)
 print(dumps(json.loads(record.model_dump_json())))
@@ -1078,8 +1078,8 @@ except InvalidCallError as error:
     print([(p.type, p.loc) for p in error.problems])</pre>
     </div>
     <div class="stack">
-      <p><b>A chain.</b> Between two nodes, the edge goes from the one output of the first into the one required input of the second that <code>constants=</code>, <code>defaults=</code> and <code>inputs=</code> don't name. A <a href="subgraphs.html#open">subgraph node</a> is chained by the graph inputs and outputs its record declares, so <code>make_graph(lines, loud, join)</code> chains through the subgraph <code>loud</code>. A node whose ports a <a href="nodes-and-types.html#hooks">hook</a> works out takes <code>edges=</code>.</p>
-      <p><b>Graph inputs and outputs.</b> Each required input that gets nothing becomes a graph input under its own name (<code>text</code>), unless it <a href="nodes-and-types.html#hooks">takes only a constant</a>. So does each key of <code>defaults</code>. Each output of a node that no edge leaves becomes a graph output (<code>result</code>). <code>inputs=</code> and <code>outputs=</code> name others. An optional input that <code>inputs=</code> names keeps its own default, so <code>m</code> above defaults to <code>"!"</code> and isn't required. A key of <code>defaults</code> gives its own. A node with a <code>compute_outputs</code> hook that no edge leaves needs <code>outputs=</code> to name what the graph returns from it. Without that, <code>make_graph</code> raises <code>hook_outputs_not_named</code>.</p>
+      <p><b>A chain.</b> Between two nodes, the edge goes from the one output of the first into the one required input of the second that <code>constants=</code>, <code>defaults=</code> and <code>inputs=</code> don't name. A <a href="subgraphs.html#open">subgraph node</a> is chained by the graph inputs and outputs its record declares, so <code>make_graph(lines, loud, join)</code> chains through the subgraph <code>loud</code>. A node with <a href="nodes-and-types.html#hooks">hooks</a> is chained by the ports they give.</p>
+      <p><b>Graph inputs and outputs.</b> Each required input that gets nothing becomes a graph input under its own name (<code>text</code>), unless it <a href="nodes-and-types.html#hooks">takes only a constant</a>. So does each key of <code>defaults</code>. Each output of a node that no edge leaves becomes a graph output (<code>result</code>). <code>inputs=</code> and <code>outputs=</code> name others. An optional input that <code>inputs=</code> names keeps its own default, so <code>m</code> above defaults to <code>"!"</code> and isn't required. A key of <code>defaults</code> gives its own. The ports a <a href="nodes-and-types.html#hooks">hook</a> gives count too: <code>make_graph</code> calls it to learn them. Only the types a subgraph gives aren't known here, so outputs that a hook names by such a type are named in <code>outputs=</code>. If the hook then gives no outputs at all, <code>make_graph</code> raises <code>hook_outputs_not_named</code>.</p>
       <p><b>Ids.</b> A definition used twice gets <code>shout-1</code> and <code>shout-2</code>, so no node keeps the bare id <code>shout</code> for another to take over.</p>
       <p><b>What it raises.</b> <code>make_graph</code> raises one <a href="problems.html#moments"><code>InvalidCallError</code></a> with every fault it can see while writing. In the last call, <code>"lines"</code> isn't <code>"node.name"</code>, so it is <code>invalid_place</code> and that edge isn't written. With an edge left out, <code>make_graph</code> makes no automatic graph inputs or outputs, so a name clash that would only follow from the gap isn't listed.</p>
       <p><b>What it leaves to compiling.</b> It writes some faults as given: an input a node doesn't have, a value its type refuses, types that don't fit. <code>Graph.compile(...).problems</code> reports them.</p>
@@ -1161,7 +1161,7 @@ except InvalidCallError as error:
     <h2 id="hooks-h">Compiling works out the inputs and outputs a graph decides <span class="lvl pub">Public</span></h2>
     <p class="muted">A node can have a <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a> or <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a> <a href="nodes-and-types.html#hooks">hook</a>. Compiling calls it with the constant, or else the declared default, of each input it names. For a parameter annotated <code>type</code>, <code>compute_outputs</code> gets the type the edge into that input carries. A hook that raises an exception is a <a href="problems.html">problem</a> on its node, not an exception from <code>Graph.compile</code>. The hooks themselves are on <a href="nodes-and-types.html">the page about nodes</a>.</p>
   </div>
-      <p class="muted">The hook ran once, while compiling, with the constant <code>"small,big"</code> and the type <code>int</code> that <code>count.result</code> carries. Each output it returns defaults to <code>SKIPPED</code>, so the two are <a href="nodes-and-types.html#outputs">branches</a> and not required.</p>
+      <p class="muted">The hook ran twice, once for <code>make_graph</code> to learn the outputs and once while compiling. Each time it got the constant <code>"small,big"</code> and the type <code>int</code> that <code>count.result</code> carries. Each output it returns defaults to <code>SKIPPED</code>, so the two are <a href="nodes-and-types.html#outputs">branches</a> and not required.</p>
     </div>
     <div class="stack">
       <pre data-lang="py">calls = []
@@ -1178,13 +1178,12 @@ def route(value: Any, names: str, chosen: str) -> dict[str, Any]:
     return {chosen: value}
 
 graph = Graph.compile(make_graph(count, route,
-    edges=[("count.result", "route.value")], constants={"route.names": "small,big"},
-    outputs={"small": "route.small", "big": "route.big"}), registry)
+    edges=[("count.result", "route.value")], constants={"route.names": "small,big"}), registry)
 print(calls)
 print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs])
 print(graph.run({"text": "hello", "chosen": "big"}).outputs)
 </pre>
-      <pre class="out">[('small,big', &lt;class 'int'&gt;)]
+      <pre class="out">[('small,big', &lt;class 'int'&gt;), ('small,big', &lt;class 'int'&gt;)]
 [('small', 'int', False), ('big', 'int', False)]
 {'small': None, 'big': 5}</pre>
     </div>
@@ -1201,7 +1200,7 @@ print(graph.run({"text": "hello", "chosen": "big"}).outputs)
         <p class="eyebrow">Hooks</p>
         <h2 id="hook-raises-h">A hook that raises is a problem of its node</h2>
       </div>
-      <pre data-lang="py">broken = Graph.compile({"inputs": {"text": {}, "chosen": {}}, "nodes": {   # the record by hand: no graph outputs
+      <pre data-lang="py">broken = Graph.compile({"inputs": {"text": {}, "chosen": {}}, "nodes": {   # the record by hand
     "count": {"node": "count", "inputs": {"text": {"graph_input": "text"}}},
     "route": {"node": "route", "inputs": {
         "value": {"sources": [{"node": "count", "output": "result"}]},

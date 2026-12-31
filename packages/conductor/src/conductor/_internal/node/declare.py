@@ -114,9 +114,9 @@ def node(
         policy: How the engine calls the node: how many calls at once, retries and a time limit.
         deprecation: A notice that this version is going away.
         compute_added_inputs: A hook that adds inputs, which the function takes as ``**kwargs``. It runs when a
-            graph is compiled.
-        compute_outputs: A hook that gives every output, when a graph is compiled. The function then returns its
-            outputs as a mapping by name.
+            graph is compiled, or written by ``make_graph``.
+        compute_outputs: A hook that gives every output. It runs when ``compute_added_inputs`` does. The function
+            then returns its outputs as a mapping by name.
         replaces: The older version this one replaces, a ``@node`` with the same id.
         upgrade: How a graph that uses the older version moves to this one.
         asks: Whether the function may raise ``Ask`` to ask a person. Without it, a ``raise Ask(...)`` in the

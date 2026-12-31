@@ -51,7 +51,7 @@ def test_a_models_field_written_as_text_is_not_found_among_conductors_own_names(
 
     with pytest.raises(NodeDeclarationError) as raised:
         type_fields(Odd)
-    assert raised.value.problems[0].type == "type_not_supported"
+    assert raised.value.problems[0].type == "type_not_supported_name_not_defined"
 
 
 def test_a_models_discriminator_stays_on_its_field():
