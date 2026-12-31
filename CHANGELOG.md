@@ -131,6 +131,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - A registry that names no `event_type` is logged by every run whose nodes emit, once at `INFO`, where only a stream logged it.
 - **The `context` of a `Worker` is an async context manager (breaking).** It is entered on the event loop for each resume call, and left once the call's nodes are done, so it can open a session for them and close it. It was a plain function, called on a thread. What it raises, as it closes too, ends the run with `raised_outside_a_node`, and the calls the run made are kept. A cancel, a decline of a question that waits, or another worker taking the run over cancels the calls of `async def` nodes, and a shutdown waits for them.
   - **What a host changes:** put `@asynccontextmanager` above an `async def context(run_id, metadata, stop)` that yields what the function returned, or let the function return `contextlib.nullcontext(...)` with it. Reads that block go in `asyncio.to_thread`. An event loop kept for the nodes is no longer needed.
+- **A definition shows nothing of conductor's own (breaking).** `definition.outputs`, `definition.return_shape`, `definition.compute_added_inputs` and `definition.compute_outputs` are gone. They gave classes no host can import.
+  - **What a host changes:** read `definition.describe()`, whose `outputs` are `PortDescription`s, and whose `takes_added_inputs` and `computes_outputs` say which hooks the node has. A subgraph's are in `registry.describe()`, since they depend on the registry's nodes.
 
 ## [4.7.0]
 

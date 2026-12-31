@@ -72,6 +72,7 @@ from conductor._internal.node import (
     NodeDefinition,
     SubgraphDefinition,
     context_parameter,
+    hooks_of,
     input_ports,
     is_async,
     required_constants,
@@ -335,7 +336,7 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     The node is compiled in a graph of its own, which calls its hooks. Its inputs keep their defaults. Each
     required input that takes only a constant gets a made-up value, so the hooks have a value to read.
     """
-    if version.compute_added_inputs is None and version.compute_outputs is None:
+    if isinstance(version, SubgraphDefinition) or not hooks_of(version):
         return []
     values = _made_up_values(
         {name: input_ports(version)[name] for name in required_constants(version)}

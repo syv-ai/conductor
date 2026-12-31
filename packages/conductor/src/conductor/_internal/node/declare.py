@@ -54,12 +54,14 @@ from .policy import Policy
 from .source import read_code
 from .type import (
     FunctionDefinition,
+    HookName,
     NodeDefinition,
     NodeFunction,
     SubgraphDefinition,
     Upgrade,
     gone_inputs,
     gone_outputs,
+    hooks_of,
     input_names,
     output_names,
     version_number,
@@ -181,40 +183,30 @@ def node(
                 )
             if compute_added_inputs is None and takes_kwargs:
                 raise NodeDeclarationError(declaration_problems.var_keyword_without_hook())
-            added_inputs_hook = None
-            if compute_added_inputs is not None:
-                added_inputs_hook = Hook.read(
-                    compute_added_inputs, "compute_added_inputs", inputs, context, adds_inputs=True
-                )
-            outputs_hook = None
-            if compute_outputs is not None:
-                outputs_hook = Hook.read(
-                    compute_outputs,
-                    "compute_outputs",
-                    inputs,
-                    context,
-                    adds_inputs=added_inputs_hook is not None,
-                )
-            # An input a hook reads takes only a constant, since the hook reads it when the graph is compiled.
-            read_by_a_hook = {
-                name
-                for hook in (added_inputs_hook, outputs_hook)
-                if hook is not None
-                for name in hook.value_inputs
+            given_hooks: dict[HookName, Callable[..., Mapping[str, object]] | None] = {
+                "compute_added_inputs": compute_added_inputs,
+                "compute_outputs": compute_outputs,
             }
+            adds_inputs = compute_added_inputs is not None
+            hooks = {
+                name: Hook.read(hook, name, inputs, context, adds_inputs=adds_inputs)
+                for name, hook in given_hooks.items()
+                if hook is not None
+            }
+            # An input a hook reads takes only a constant, since the hook reads it when the graph is compiled.
+            read_by_a_hook = {name for hook in hooks.values() for name in hook.value_inputs}
             for name in read_by_a_hook:
                 inputs[name] = _with_param(inputs[name], Param(constant_only=True))
             node_description, inputs = _described(target, shared["description"], inputs)
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
-                outputs=outputs,
-                return_shape=return_shape,
+                _outputs=outputs,
+                _return_shape=return_shape,
                 _code_text=code_text,
                 _context=context,
                 policy=policy,
-                compute_added_inputs=added_inputs_hook,
-                compute_outputs=outputs_hook,
+                _hooks=hooks,
                 asks=asks,
                 **{**shared, "description": node_description},
             )
@@ -535,24 +527,24 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
         *(
             name
             for name in (*upgrade.renamed_inputs, *upgrade.dropped_inputs)
-            if older.compute_added_inputs is None and name not in input_names(older)
+            if "compute_added_inputs" not in hooks_of(older) and name not in input_names(older)
         ),
         *(
             name
             for name in (*upgrade.renamed_outputs, *upgrade.dropped_outputs)
-            if older.compute_outputs is None and name not in output_names(older)
+            if "compute_outputs" not in hooks_of(older) and name not in output_names(older)
         ),
     ]
     unknown_new = [
         *(
             name
             for name in upgrade.renamed_inputs.values()
-            if newer.compute_added_inputs is None and name not in input_names(newer)
+            if "compute_added_inputs" not in hooks_of(newer) and name not in input_names(newer)
         ),
         *(
             name
             for name in upgrade.renamed_outputs.values()
-            if newer.compute_outputs is None and name not in output_names(newer)
+            if "compute_outputs" not in hooks_of(newer) and name not in output_names(newer)
         ),
     ]
     if unknown_old or unknown_new:

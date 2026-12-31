@@ -34,6 +34,7 @@ from conductor._internal.node import (
     Hook,
     NodeDefinition,
     SubgraphDefinition,
+    hooks_of,
     input_default,
     input_names,
     output_names,
@@ -327,7 +328,7 @@ def _with_added_inputs(
     Returns:
         ``parts`` with those inputs, and for each node whose hook gives none, by id, the problems that say why.
     """
-    hooked = [id for id, given in parts.given.items() if given.compute_added_inputs is not None]
+    hooked = [id for id, given in parts.given.items() if "compute_added_inputs" in hooks_of(given)]
     if not hooked:
         return parts, {}
     try:
@@ -368,7 +369,9 @@ def _outputs_of(
         The names, by node id, and for each node whose hook gives none, the problems that say why.
     """
     names = {node_id: output_names(parts.given[node_id]) for node_id in node_ids}
-    hooks = {id: hook for id in node_ids if (hook := parts.given[id].compute_outputs) is not None}
+    hooks = {
+        id: hook for id in node_ids if (hook := hooks_of(parts.given[id]).get("compute_outputs"))
+    }
     if not hooks:
         return names, {}
     try:
@@ -396,8 +399,7 @@ def _why_no_ports(definition: NodeDefinition, problems: Iterable[Problem]) -> li
 
     They are a hook's own failure, and a fault at an input whose constant a hook reads.
     """
-    hooks = [hook for hook in (definition.compute_added_inputs, definition.compute_outputs) if hook]
-    read = {name for hook in hooks for name in hook.value_inputs}
+    read = {name for hook in hooks_of(definition).values() for name in hook.value_inputs}
     return [
         problem
         for problem in problems

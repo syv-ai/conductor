@@ -1582,7 +1582,7 @@ def test_a_dict_returned_is_one_output_and_a_dataclass_that_is_not_frozen_lists_
         return x
 
     for one in (summary, anything):
-        assert list(declared(one).outputs) == ["result"], one
+        assert [port.name for port in declared(one).describe().outputs] == ["result"], one
     assert compiled_graph(declared(summary)).run_sync({"labels": ["a", "b", "a"]}).outputs == {
         "result": {"a": 2, "b": 1}
     }
@@ -1595,7 +1595,7 @@ def test_a_dict_returned_is_one_output_and_a_dataclass_that_is_not_frozen_lists_
     def loose(x: int) -> Loose:
         return Loose(x)
 
-    assert list(declared(loose).outputs) == ["a"]
+    assert [port.name for port in declared(loose).describe().outputs] == ["a"]
     assert compiled_graph(declared(loose)).run_sync({"x": 2}).outputs == {"a": 2}
 
 
@@ -1701,7 +1701,7 @@ def test_a_sink_node_declares_no_outputs_and_runs():
         seen.append(text)
 
     graph = compiled_graph(log)
-    assert log.outputs == {} and graph.problems == [] and list(graph.outputs) == []
+    assert log.describe().outputs == [] and graph.problems == [] and list(graph.outputs) == []
     assert graph.run_sync({"text": "hi"}).status == "complete" and seen == ["hi"]
 
 

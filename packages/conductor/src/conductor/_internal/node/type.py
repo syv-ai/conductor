@@ -164,22 +164,8 @@ class FunctionDefinition[**P, R](_Version):
 
     Attributes:
         function: The function each call runs.
-        outputs: Each output by name: ``result`` for one value, or one per field of a returned dataclass
-            with no ``@host_type``. Each value is conductor's own and not public: a host reads ``describe().outputs``
-            and ``registry.types``.
-        return_shape: How the function returns its outputs: the dataclass of outputs it declares, ``"mapping"`` when
-            its ``compute_outputs`` hook gives them, ``"nothing"`` for ``-> None``, and ``"value"`` for one value,
-            the output ``result`` (a dataclass declared with ``@host_type`` is one value).
         policy: How the engine calls the node: how many calls at once, retries, a time limit, and whether it
             reuses earlier results.
-        compute_added_inputs: The hook that adds inputs from the node's constants, when a graph is compiled, or
-            ``None``. It holds the hook as conductor read it from ``@node(compute_added_inputs=...)``, with what each
-            of its parameters gets, and the function given there is its ``.function``. The node's function takes the
-            added inputs as ``**kwargs``.
-        compute_outputs: The hook that gives every output, from the node's constants and the types its edges bring,
-            when a graph is compiled, or ``None``. Like ``compute_added_inputs``, it holds the hook as conductor read
-            it, and the function given to ``@node`` is its ``.function``. The node's function returns the outputs
-            as a mapping.
         asks: Whether the function may raise ``Ask`` to wait for a person, as ``@node(asks=True)`` says. The answer
             then becomes its outputs. Without it, ``@node`` or the run refuses the ``Ask``
             (``python -m conductor.about asking-a-person``).
@@ -188,13 +174,15 @@ class FunctionDefinition[**P, R](_Version):
     function: NodeFunction[P, R]
     #: Each input by name, as the signature declares it (``input_ports``).
     _inputs: Mapping[str, Port]
-    outputs: Mapping[str, Port]
-    return_shape: ReturnShape
+    #: Each output by name, as the return type declares it (``output_ports``).
+    _outputs: Mapping[str, Port]
+    #: How the function returns its outputs (``return_shape``).
+    _return_shape: ReturnShape
     #: The function's code as text (``code_text``).
     _code_text: str
     policy: Policy = Policy()
-    compute_added_inputs: Hook | None = None
-    compute_outputs: Hook | None = None
+    #: The node's hooks, by name (``hooks_of``).
+    _hooks: Mapping[HookName, Hook] = dataclasses.field(default_factory=dict[HookName, "Hook"])
     #: The first parameter, when it is ``Context[X]`` (``context_parameter``).
     _context: ContextParameter | None = None
     asks: bool = False
@@ -211,9 +199,9 @@ class FunctionDefinition[**P, R](_Version):
         return description_of(
             self,
             inputs=[port.description for port in self._inputs.values()],
-            outputs=[port.description for port in self.outputs.values()],
-            takes_added_inputs=self.compute_added_inputs is not None,
-            computes_outputs=self.compute_outputs is not None,
+            outputs=[port.description for port in self._outputs.values()],
+            takes_added_inputs="compute_added_inputs" in self._hooks,
+            computes_outputs="compute_outputs" in self._hooks,
             asks=self.asks,
         )
 
@@ -230,13 +218,9 @@ class SubgraphDefinition(_Version):
 
     Attributes:
         graph: The graph record this subgraph is.
-        compute_added_inputs: Always ``None``. A subgraph has no hooks: its inputs and outputs are all in its record.
-        compute_outputs: Always ``None``, like ``compute_added_inputs``.
     """
 
     graph: GraphRecord
-    compute_added_inputs: ClassVar[None] = None
-    compute_outputs: ClassVar[None] = None
 
 
 def graph_as_code(definition: SubgraphDefinition) -> str:
@@ -327,7 +311,7 @@ def output_names(definition: NodeDefinition) -> tuple[str, ...]:
     """
     match definition:
         case FunctionDefinition():
-            return tuple(definition.outputs)
+            return tuple(definition._outputs)
         case SubgraphDefinition():
             return tuple(sorted(definition.graph.outputs_offered))
 
@@ -339,6 +323,37 @@ def input_ports(definition: FunctionDefinition[..., object]) -> Mapping[str, Por
     it exists only on the node in a compiled graph.
     """
     return definition._inputs
+
+
+def output_ports(definition: FunctionDefinition[..., object]) -> Mapping[str, Port]:
+    """Returns the outputs of a node's function by name, in the order its return type declares them.
+
+    That is ``result`` for one value, or one per field of a returned dataclass with no ``@host_type``. It is empty for
+    a node with a ``compute_outputs`` hook, whose outputs exist only on the node in a compiled graph.
+    """
+    return definition._outputs
+
+
+def return_shape(definition: FunctionDefinition[..., object]) -> ReturnShape:
+    """Returns how a node's function returns its outputs.
+
+    It is the dataclass of outputs the function declares, ``"mapping"`` when a ``compute_outputs`` hook gives them,
+    ``"nothing"`` for ``-> None``, and ``"value"`` for one value, the output ``result``. A dataclass declared with
+    ``@host_type`` is one value.
+    """
+    return definition._return_shape
+
+
+def hooks_of(definition: NodeDefinition) -> Mapping[HookName, Hook]:
+    """Returns the hooks of a version, by name, each as conductor read it from ``@node``.
+
+    A subgraph has none: its inputs and outputs are all in its record.
+    """
+    match definition:
+        case FunctionDefinition():
+            return definition._hooks
+        case SubgraphDefinition():
+            return {}
 
 
 def with_added_inputs(
@@ -488,16 +503,22 @@ def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
     description = titles.get("description", definition.description)
     replaces = None if definition.replaces is None else retitled(definition.replaces, titles)
     match definition:
-        case FunctionDefinition(compute_added_inputs=added_inputs, compute_outputs=outputs):
+        case FunctionDefinition():
             input_titles, output_titles = titles.get("inputs", {}), titles.get("outputs", {})
+            titles_by_hook: dict[HookName, Mapping[str, PortTitles]] = {
+                "compute_added_inputs": input_titles,
+                "compute_outputs": output_titles,
+            }
             return dataclasses.replace(
                 definition,
                 title=title,
                 description=description,
                 _inputs=_retitled_ports(definition._inputs, input_titles),
-                outputs=_retitled_ports(definition.outputs, output_titles),
-                compute_added_inputs=added_inputs and added_inputs.retitled(input_titles),
-                compute_outputs=outputs and outputs.retitled(output_titles),
+                _outputs=_retitled_ports(definition._outputs, output_titles),
+                _hooks={
+                    name: hook.retitled(titles_by_hook[name])
+                    for name, hook in definition._hooks.items()
+                },
                 replaces=replaces,
             )
         case SubgraphDefinition():

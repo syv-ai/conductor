@@ -69,7 +69,7 @@ def _sharing(*nodes: Any, others: dict[str, Any] | None = None) -> Graph:
     outputs = {
         one.id: {"node": f"n{i}", "output": "result"}
         for i, one in enumerate(nodes)
-        if "result" in one.outputs
+        if one.describe().outputs
     }
     return Graph.compile(
         {

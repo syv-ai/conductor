@@ -47,6 +47,7 @@ from conductor import (
     Waiting,
     make_graph,
     node,
+    subgraph,
 )
 from conductor.events import (
     Event,
@@ -102,6 +103,32 @@ def test_a_node_prints_what_it_declares():
         repr(greet)
         == "FunctionDefinition(id='greet', version=1, title='Greeting', category='text')"
     )
+
+
+def test_a_definition_hands_out_nothing_a_host_cannot_import():
+    """A class of conductor's own on a public attribute is one a host would rely on and can't name."""
+
+    def names_added(names: str) -> dict[str, Any]:
+        return {name: (str, "") for name in names.split(",")}
+
+    def names_given(names: str) -> dict[str, Any]:
+        return dict.fromkeys(names.split(","), str)
+
+    @node("hooked", compute_added_inputs=names_added, compute_outputs=names_given)
+    def hooked(names: str, **values: str) -> dict[str, str]:
+        return values
+
+    loud = subgraph("loud", make_graph(raised))
+    public = set(map(id, vars(conductor).values()))
+    for definition in (raised, hooked, loud):
+        for name in dir(definition):
+            if name.startswith("_") or callable(value := getattr(definition, name)):
+                continue
+            values = [*value.keys(), *value.values()] if isinstance(value, Mapping) else [value]
+            for part in values:
+                made_of = type(part)
+                own = made_of.__module__.startswith("conductor.")
+                assert not own or id(made_of) in public, (definition, name, made_of)
 
 
 def test_a_node_prints_its_tags_only_when_it_has_them():

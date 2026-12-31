@@ -95,7 +95,9 @@ def _run(definition: Any, *more: Any, edges: list[list[str]] | None = None, **va
     for source, target in edges or []:
         (source_node, output), (target_node, name) = source.split("."), target.split(".")
         nodes[target_node]["inputs"][name] = {"sources": [{"node": source_node, "output": output}]}
-    outputs = {name: {"node": "q", "output": name} for name in definition.outputs}
+    outputs = {
+        port.name: {"node": "q", "output": port.name} for port in definition.describe().outputs
+    }
     graph = Graph.compile(
         {"nodes": nodes, "outputs": outputs},
         registry_of(definition, *more),

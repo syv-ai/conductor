@@ -737,7 +737,7 @@ literal str [('s', 's'), ('m', 'm')] {'enum': ['s', 'm'], 'type': 'string'}</pre
       <p class="eyebrow">The return type</p>
       <h2 id="out-h">Four shapes of output <span class="lvl pub">Public</span></h2>
     </div>
-    <p class="muted">The return type says what the outputs are, and what the function must hand back on each call. Pick a shape. Each prints its <code>return_shape</code>, how the function returns its outputs, <code>describe()</code>'s <code>computes_outputs</code>, and its outputs as <code>describe()</code> lists them.</p>
+    <p class="muted">The return type says what the outputs are, and what the function must hand back on each call. Pick a shape. Each prints <code>describe()</code>'s <code>computes_outputs</code>, whether a hook gives the outputs, and its outputs as <code>describe()</code> has them.</p>
   </div>
   <div class="tabs" role="tablist" id="shape-tabs" aria-label="Shapes of output"></div>
   <div class="shape" id="shape" role="tabpanel" aria-labelledby="shape-tab-0" data-tab="one value">
@@ -747,9 +747,9 @@ def upper(text: str) -&gt; str:
     return text.upper()
 
 
-print(upper.return_shape, upper.describe().computes_outputs)
+print(upper.describe().computes_outputs)
 print([(f.name, f.type, f.required) for f in upper.describe().outputs])</pre>
-<pre class="out">value False
+<pre class="out">False
 [('result', 'str', True)]</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>One value of the type, as the type's own check gives it. Only a value of exactly one of Python's own classes, like a str for str, is kept as it is without a check. The check is strict, so "12" is never an int.</dd></div></dl></div>
@@ -769,10 +769,10 @@ def route(amount: int) -&gt; Routed:
     return Routed(small=amount)
 
 
-print(route.return_shape.__name__, route.describe().computes_outputs)
+print(route.describe().computes_outputs)
 print([(f.name, f.type, f.required) for f in route.describe().outputs])
 print(route(5))</pre>
-<pre class="out">Routed False
+<pre class="out">False
 [('large', 'int', False), ('small', 'int', False)]
 Routed(large=SKIPPED, small=5)</pre>
     </div>
@@ -789,9 +789,9 @@ def cells(line: str, names: list[str]) -&gt; dict[str, str]:
     return dict(zip(names, line.split(",")))
 
 
-print(cells.return_shape, cells.describe().computes_outputs)
+print(cells.describe().computes_outputs)
 print([(f.name, f.type, f.required) for f in cells.describe().outputs])</pre>
-<pre class="out">mapping True
+<pre class="out">True
 []</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>A mapping by output name, with every output the hook gave and no others. The definition declares no outputs. Each compiled node gets them from its hook.</dd></div></dl></div>
@@ -803,9 +803,9 @@ def log(line: str) -&gt; None:
     return None
 
 
-print(log.return_shape, log.describe().computes_outputs)
+print(log.describe().computes_outputs)
 print([(f.name, f.type, f.required) for f in log.describe().outputs])</pre>
-<pre class="out">nothing False
+<pre class="out">False
 []</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>None, or SKIPPED. Any other value fails the call as invalid_output.</dd></div></dl></div>
@@ -978,9 +978,8 @@ def sum_of(count: int, **values: float) -> float:
 def pick(value: Any, names: str, chosen: str) -> dict[str, Any]: ...
 
 
-print(sum_of.compute_added_inputs.value_inputs)
-print(pick.compute_outputs.value_inputs)
 print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
+print([(f.name, f.constant_only) for f in pick.describe().inputs])
 
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
     defaults={"sum.value_0": 0.0, "sum.value_1": 0.0, "sum.value_2": 0.0}), registry)
@@ -988,10 +987,9 @@ print([i.port.name for i in graph.describe().nodes["sum"].inputs])
 print(graph.run_sync({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
-      <p class="label">printed &middot; the <code class="int" title="Internal">value_inputs</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
-      <pre class="out">frozenset({'count'})
-frozenset({'names'})
-[('count', True)]
+      <p class="label">printed &middot; an input a hook reads takes only a constant</p>
+      <pre class="out">[('count', True)]
+[('value', False), ('names', True), ('chosen', False)]
 ['count', 'value_0', 'value_1', 'value_2']
 {'result': 6.5}</pre>
       <pre data-lang="py">def failing(names: str) -&gt; dict[str, type]:

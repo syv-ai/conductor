@@ -552,8 +552,8 @@ def test_a_nodes_inputs_are_its_parameters_with_their_titles():
 
 
 def test_a_return_type_that_is_not_a_record_is_the_one_output_result():
-    assert list(echo.outputs) == ["result"]
-    assert echo.outputs["result"].description.title == "Output"
+    assert [port.name for port in echo.describe().outputs] == ["result"]
+    assert echo.describe().outputs[0].title == "Output"
 
 
 def test_the_inputs_keep_the_order_of_the_parameters():

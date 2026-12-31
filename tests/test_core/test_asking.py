@@ -115,7 +115,7 @@ def _once(definition: Any, **values: Any) -> Any:
 
 def _outputs_of(definition: Any) -> dict[str, Any]:
     """Returns a graph output for each output of ``definition``, placed as node ``q``, under the same name."""
-    return {name: {"node": "q", "output": name} for name in definition.outputs}
+    return {port.name: {"node": "q", "output": port.name} for port in definition.describe().outputs}
 
 
 def _refused(call: Any) -> list[Any]:

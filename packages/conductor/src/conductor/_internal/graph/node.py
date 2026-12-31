@@ -32,6 +32,7 @@ from conductor._internal.node import (
     ReturnValidator,
     SubgraphDefinition,
     code_text,
+    return_shape,
 )
 from conductor._internal.port import Port, PortDescription
 
@@ -235,7 +236,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
 
         For ``shout`` returning ``"B!"``, it gives ``{"result": "B!"}``. Built on the node's first call.
         """
-        return ReturnValidator(self.definition.return_shape, self.outputs)
+        return ReturnValidator(return_shape(self.definition), self.outputs)
 
     @functools.cached_property
     def outputs_when_skipped(self) -> dict[str, Any]:
