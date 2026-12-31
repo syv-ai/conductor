@@ -165,18 +165,24 @@ def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:
     """Returns the refusal of a type with a part written as text that can't be read.
 
     Python reads such a text as code, so it may raise anything: a ``NameError`` for a name that isn't defined, or a
-    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type.
+    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type. The first is
+    ``type_not_supported_name_not_defined``, and any other ``type_not_supported``.
 
     Args:
         type_name: The type, as the refusal names it.
         error: What reading the text raised. Its own text may quote anything, so only its class is said.
     """
     if isinstance(error, NameError) and error.name:
-        reason = f"it names '{error.name}', which isn't defined there"
-    else:
-        reason = f"a part of it is written as text, and reading that raised {type(error).__name__}"
+        return NodeDeclarationError(
+            declaration_problems.type_not_supported_name_not_defined(
+                type=type_name, name=error.name
+            )
+        )
     return NodeDeclarationError(
-        declaration_problems.type_not_supported(type=type_name, reason=reason)
+        declaration_problems.type_not_supported(
+            type=type_name,
+            reason=f"a part of it is written as text, and reading that raised {type(error).__name__}",
+        )
     )
 
 
@@ -246,8 +252,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
     bound, or ``Any``.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
-            read, such as one that names nothing.
+        NodeDeclarationError: ``type_not_supported_name_not_defined`` for a field written as text that names
+            nothing, and ``type_not_supported`` for one Python can't read otherwise.
     """
     origin, arguments = get_origin(hint) or hint, get_args(hint)
     if not declares_fields(origin):
@@ -327,8 +333,8 @@ def type_fields(hint: object) -> dict[str, object]:
     every value has it.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
-            read, such as one that names nothing.
+        NodeDeclarationError: ``type_not_supported_name_not_defined`` for a field written as text that names
+            nothing, and ``type_not_supported`` for one Python can't read otherwise.
     """
     return {name: field for name, (field, _) in types_and_left_out(field_hints(hint)).items()}
 
@@ -432,8 +438,8 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
             itself ends.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a ``TypedDict`` field written as text that names nothing
-            Python can find.
+        NodeDeclarationError: As ``field_hints`` does, for a ``TypedDict`` field written as text that Python can't
+            read.
     """
     yield hint
     parts: list[Any] = list(get_args(hint))

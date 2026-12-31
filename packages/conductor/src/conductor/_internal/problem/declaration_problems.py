@@ -1302,16 +1302,15 @@ def series_beside_another_type() -> str:
 @DECLARATION_PROBLEMS.problem
 def type_not_supported(*, type: str, reason: str) -> str:
     """An input's or output's type is one pydantic can't validate or write as JSON, such as a hint that is no type at all,
-    like ``-> 5`` or ``-> [int]``, or one with a field written as text that names nothing.
+    like ``-> 5`` or ``-> [int]``, or one with a field written as text that is no type.
 
-    To fix it, mend what ``reason`` names. A name that isn't defined may be misspelt, or defined further down than the
-    node that uses the type. Else use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a
+    To fix it, mend what ``reason`` names, or use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a
     subclass of a builtin such as ``class Text(str)``. A class that needs a way of its own can give its own
     ``__get_pydantic_core_schema__``.
 
     Args:
         type: The type's id.
-        reason: Why pydantic can't, such as the name in it that isn't defined.
+        reason: Why pydantic can't.
 
     Example:
         def handles() -> [int]:  # type: ignore[valid-type]
@@ -1324,6 +1323,39 @@ def type_not_supported(*, type: str, reason: str) -> str:
         f"conductor can't check {type} or write it as JSON: {reason.rstrip('.')}. Mend the type where it is declared. A class can say "
         "how it is checked and written with a __get_pydantic_core_schema__ of its own."
     )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_not_supported_name_not_defined(*, type: str, name: str) -> str:
+    """An input's or output's type has a part written as text, such as a field typed ``"Adress"``, that names what isn't
+    defined.
+
+    Python reads such a text in the module of the class it is in, once the class is used. A name in the node
+    function's own signature that isn't defined is Python's ``NameError`` instead.
+
+    To fix it, spell the name as it is defined. If it is spelt right, import it, or define it above the node that uses
+    the type.
+
+    Args:
+        type: The class or the type alias the name is in, or else the whole type.
+        name: The name that isn't defined.
+
+    Example:
+        from pydantic import BaseModel
+
+
+        @host_type("letter", title="Letter")
+        class Letter(BaseModel, frozen=True):
+            to: "Adress"  # type: ignore[name-defined]
+
+
+        def weigh(letter: Letter) -> float:
+            return 1.0
+
+
+        declaration_refused(lambda: node("weigh", title="Weigh", description="Weighs a letter.")(weigh))
+    """
+    return f"{type} names '{name}', which isn't defined there. Spell it as it is defined, or define or import it above the node."
 
 
 @DECLARATION_PROBLEMS.problem

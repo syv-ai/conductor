@@ -1711,6 +1711,15 @@ def _check_is_type(hint: Any) -> None:
         )
 
 
+#: The codes of a part that is no type, and of one written as text that can't be read.
+_NO_TYPE = frozenset(
+    {
+        declaration_problems.type_not_supported.code,
+        declaration_problems.type_not_supported_name_not_defined.code,
+    }
+)
+
+
 def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> None:
     """Refuses a hint with a part that is no type, or with one written as text that can't be read.
 
@@ -1723,12 +1732,12 @@ def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> N
         walked: The classes already looked at on the way down (by ``id``), so one that holds itself ends.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported``.
+        NodeDeclarationError: One of ``_NO_TYPE``.
     """
     try:
         _ = Type(hint).id  # naming a type checks each part of it
     except NodeDeclarationError as refused:
-        if refused.problems[0].type == declaration_problems.type_not_supported.code:
+        if refused.problems[0].type in _NO_TYPE:
             raise
     for part in hint_parts(hint):
         if declares_fields(part) and id(part) not in walked:
