@@ -19,9 +19,18 @@ name you list in ``columns`` or ``constant_columns`` adds an input with that nam
 """
 
 import typing
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 
-from conductor import NodeError, NodeRegistry, Policy, ProblemCatalogue, Series, Table, type_fields
+from conductor import (
+    NodeError,
+    NodeRegistry,
+    Param,
+    Policy,
+    ProblemCatalogue,
+    Series,
+    Table,
+    type_fields,
+)
 
 from conductor_nodes._cells import table_of
 
@@ -100,7 +109,11 @@ def _column_inputs(columns: list[str], constant_columns: list[str]) -> dict[str,
     twice = [name for name in names if names.count(name) > 1]
     if twice:
         raise NodeError.from_problem(column_named_twice(column=twice[0]))
-    return {**{name: Series[Any] for name in columns}, **{name: Any for name in constant_columns}}
+    per_row = Annotated[
+        Series[Any], Param(description="The values of this new column, one for each row.")
+    ]
+    constant = Annotated[Any, Param(description="The value this new column has in every row.")]
+    return {**dict.fromkeys(columns, per_row), **dict.fromkeys(constant_columns, constant)}
 
 
 def _refuse_taken(new_columns: list[str], columns_of_rows: list[str]) -> None:
@@ -154,7 +167,22 @@ def _table(rows: type, columns: list[str], **added: type) -> dict[str, Any]:
     policy=Policy(costs_nothing=True),
 )
 def collect(
-    rows: Table, columns: list[str] = [], constant_columns: list[str] = [], **values: Any
+    rows: Annotated[
+        Table, Param(description="The rows to put into the table, such as the ones 'Split' gave.")
+    ],
+    columns: Annotated[
+        list[str],
+        Param(
+            description="The names of new columns that get a value of their own in each row. Each name adds an input to wire those values to."
+        ),
+    ] = [],
+    constant_columns: Annotated[
+        list[str],
+        Param(
+            description="The names of new columns that get the same value in every row. Each name adds an input for that value."
+        ),
+    ] = [],
+    **values: Any,
 ) -> dict[str, Any]:
     """Returns the table of ``rows`` with the new columns added after its own.
 

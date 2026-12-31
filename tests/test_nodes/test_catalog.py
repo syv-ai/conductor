@@ -3,8 +3,10 @@
 import re
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import conductor_nodes
+import pytest
 from conductor import Graph, NodeRegistry, make_graph
 from conductor.testing import check_registry
 
@@ -85,6 +87,31 @@ def test_a_host_that_adds_the_nodes_needs_no_example_for_them() -> None:
         host = NodeRegistry()
         host.add_subregistry(ready_made)
         assert check_registry(host) == []
+
+
+@pytest.mark.parametrize(
+    ("node_id", "constants", "added"),
+    [
+        ("control-if", {}, ["then"]),
+        ("logic-all", {"count": 3}, ["value_1", "value_2", "value_3"]),
+        (
+            "table-collect",
+            {"columns": ["greeting"], "constant_columns": ["file"]},
+            ["greeting", "file"],
+        ),
+    ],
+)
+def test_an_input_that_a_constant_adds_says_what_to_give_it(
+    node_id: str, constants: dict[str, Any], added: list[str]
+) -> None:
+    """A person reads it in an editor, and a model that is given the node as a tool. No test asks for a text on every
+    input: some need none beside their name, and one written for a test would say nothing."""
+    registry = conductor_nodes.registry
+    places = {f"{node_id}.{name}": value for name, value in constants.items()}
+    graph = Graph.compile(make_graph(registry[node_id], constants=places), registry)
+
+    described = {each.port.name: each.port for each in graph.describe().nodes[node_id].inputs}
+    assert all(described[name].description for name in added)
 
 
 def test_every_node_has_an_example_so_no_body_goes_untried() -> None:
