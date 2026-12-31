@@ -1327,17 +1327,17 @@ def type_not_supported(*, type: str, reason: str) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def type_not_supported_name_not_defined(*, type: str, name: str) -> str:
-    """An input's or output's type has a part written as text, such as a field typed ``"Adress"``, that names what isn't
-    defined.
+    """An input's or output's type has a part that names what isn't defined, such as a field written as the text
+    ``"Adress"``.
 
-    Python reads such a text in the module of the class it is in, once the class is used. A name in the node
-    function's own signature that isn't defined is Python's ``NameError`` instead.
+    Python reads such a part once the type is used, in the module of the class or the type alias it is in. A name in
+    the node function's own signature that isn't defined is Python's ``NameError`` instead.
 
     To fix it, spell the name as it is defined. If it is spelt right, import it, or define it above the node that uses
     the type.
 
     Args:
-        type: The class or the type alias the name is in, or else the whole type.
+        type: The type that holds the name: the class or the type alias it is in, or the id of a type around it.
         name: The name that isn't defined.
 
     Example:

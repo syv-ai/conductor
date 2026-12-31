@@ -269,7 +269,7 @@ def host_type[C: type](
             itself (``conductors_own_type``) or a dataclass or pydantic model that isn't frozen (``type_not_frozen``),
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
-            pydantic can't check its values, and ``type_not_supported`` if a field's type is no type, or ``type_not_supported_name_not_defined`` if it names nothing.
+            pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
     """
     try:
         stored = TypeDeclaration(

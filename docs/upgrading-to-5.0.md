@@ -16,7 +16,7 @@ This page is for a host that runs conductor 4.7: a registry with nodes of its ow
 | `text-join` | with no `separator`, the parts are joined by `", "` | by a blank line |
 | | any `separator` | one of `"\n\n"`, `"\n"`, `" "`, `", "` and `""` |
 
-`control-choose` keeps `if_true` and `if_false`. This rewrites a record from 4.7, as the JSON you stored. Run it once on each graph, also on those you use as subgraphs, since `text-join` with no `separator` is a right graph in both:
+`control-choose` keeps `if_true` and `if_false`. This rewrites a record from 4.7, as the JSON you stored. Run it on each graph, also on those you use as subgraphs. A graph with `text-join` needs it too, though it compiles without, since the default is another:
 
 ```python
 from copy import deepcopy
@@ -29,22 +29,32 @@ OUTPUTS = {
 
 
 def for_5_0(record: dict[str, Any]) -> dict[str, Any]:
-    """Returns a graph record of conductor 4.7 as 5.0 reads it."""
+    """Returns a graph record of conductor 4.7 as 5.0 reads it.
+
+    Raises:
+        ValueError: A ``control-switch`` has a case called ``else``, the name of its last output in 5.0.
+    """
     new = deepcopy(record)
-    used = {node_id: node["node"] for node_id, node in record["nodes"].items()}
+    nodes = new.get("nodes", {})
+    used = {node_id: node["node"] for node_id, node in nodes.items()}
 
     def rename(source: dict[str, Any]) -> None:
         names = OUTPUTS.get(used.get(source["node"], ""), {})
         source["output"] = names.get(source["output"], source["output"])
 
-    for node in new["nodes"].values():
+    for node_id, node in nodes.items():
         inputs = node.setdefault("inputs", {})
+        cases = inputs.get("cases", {}).get("constant")
         if node["node"] == "control-decide":
             node["node"] = "control-if"
             if "when" in inputs:
                 inputs["then"] = inputs.pop("when")
-        elif node["node"] == "control-switch" and "constant" in inputs.get("cases", {}):
-            inputs["cases"] = {"constant": [{"name": case} for case in inputs["cases"]["constant"]]}
+        elif node["node"] == "control-switch" and isinstance(cases, list):
+            if "else" in cases:
+                raise ValueError(f"{node_id} has a case called 'else'. Give it another name first.")
+            inputs["cases"] = {
+                "constant": [{"name": case} if isinstance(case, str) else case for case in cases]
+            }
         elif node["node"] == "text-join":
             inputs.setdefault("separator", {"constant": ", "})
         for entry in inputs.values():
@@ -55,20 +65,24 @@ def for_5_0(record: dict[str, Any]) -> dict[str, Any]:
     return new
 ```
 
+A case called `else` is refused, since its edges would become those of the output that was `other`. Rename the case in the 4.7 record first, in `cases`, in the edges and graph outputs that read it, and in whatever gives `case`.
+
 Then compile each graph and look at its `problems`. Three things need a person:
 
 - A `separator` that isn't one of the five is `invalid_value`. Pick one of them, or use a node of your own.
-- A case called `else` is `case_name_taken`, and one with a `.`, `/`, `@` or `~` in it is `case_name_invalid`. Both are the `ctx.error` of a `compute_hook_failed`. Give the case another name, and put what a person reads in its `title`.
-- A graph input or an edge that gives `separator` compiles, and a text off the list is refused when the graph runs.
+- An empty `cases` is `invalid_value`, where it ran. Every value went to `other`, so wire what gives `value` past the node.
+- A graph input or an edge that gives `separator` may bring a text off the list. No problem says so, and it is refused when the graph runs.
 
 ## Saved runs
 
-A run belongs to the graph it was made from. One saved from a graph you rewrote is `saved_run_of_another_graph`, as after any edit, so finish or cancel the runs that wait before you deploy. The runs of every other graph carry on: fingerprints and the saved form are the same.
+A run belongs to the graph it was made from. One saved from a graph you rewrote, or from a graph that uses it as a subgraph at any depth, is `saved_run_of_another_graph`, as after any edit. So finish or cancel the runs that wait before you deploy. The runs of every other graph carry on: fingerprints and the saved form are the same.
 
 ## The rest
 
 | What changes | What to do |
 |---|---|
 | In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. `make_graph` finds the ports of `control-if` only when the graph is compiled, so name them in `inputs=` and `outputs=`. |
+| Titles you give `control-decide`, or the output `other` of `control-switch`, in `registry.with_titles`. | Give them to `control-if`, by the names above. An old id is refused where the registry is built, but an old name of a port of these two nodes isn't: it titles nothing. |
+| A parameter annotated `type` of your own `compute_outputs` hook gets the type of a graph input too, where it got `Any`. | Nothing, unless the hook relies on `Any`: its outputs may have a type now, so an edge from them that doesn't fit is a problem of the graph. |
 | `case_named_other` is gone. | `case_name_taken` stands for it, with the name in `ctx.case`. |
-| A type with a field written as text that names nothing is `type_not_supported_name_not_defined`. | Look for `type_not_supported` in your own words for problems. The name is in `ctx.name`. |
+| A type with a part that names what isn't defined, such as a field `to: "Adress"`, is `type_not_supported_name_not_defined`. | Look for `type_not_supported` in your own words for problems. The name is in `ctx.name`. |
