@@ -63,7 +63,7 @@ EXAMPLES = {
         },
     ],
     "control-switch": [
-        {"value": 1, "case": "b", "cases": [{"name": "a"}, {"name": "b"}]},
+        {"value": 1, "case": "3.5", "cases": [{"name": "a"}, {"name": "b", "equals": "3.5"}]},
         {"value": 1, "case": "z", "cases": [{"name": "a"}]},
     ],
     "control-choose": [{"when": True, "then": "a", "otherwise": "b"}],

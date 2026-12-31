@@ -414,6 +414,74 @@ def test_cases_of_another_shape_are_an_invalid_value_when_compiled(
     assert [error["type"] for error in problem.ctx["errors"]] == [fault]
 
 
+def _switched(cases: list[dict[str, str]], case: str) -> list[str]:
+    """The ways that get the value of a ``control-switch`` with ``cases`` when it is given the text ``case``."""
+    record = {
+        "inputs": {"case": {}},
+        "nodes": {
+            "way": {
+                "node": "control-switch",
+                "inputs": {
+                    "value": {"constant": "x"},
+                    "case": {"graph_input": "case"},
+                    "cases": {"constant": cases},
+                },
+            }
+        },
+    }
+    graph = Graph.compile(record, conductor_nodes.registry)
+    assert graph.problems == []
+    return [name for name, value in graph.run({"case": case}).results["way"].items() if value]
+
+
+@pytest.mark.parametrize(
+    ("case", "taken"),
+    [("3.5", "v3_5"), ("else", "no"), ("plain", "plain"), ("v3_5", "else"), ("no", "else")],
+)
+def test_a_case_of_a_switch_matches_its_equals_or_else_its_name(case: str, taken: str) -> None:
+    """A case with an ``equals`` does not match its name, so ``v3_5`` and ``no`` go to ``else``."""
+    cases = [
+        {"name": "v3_5", "equals": "3.5"},
+        {"name": "no", "equals": "else"},
+        {"name": "plain"},
+    ]
+
+    assert _switched(cases, case) == [taken]
+
+
+def test_a_case_may_be_named_as_the_text_another_matches_when_it_matches_another_text() -> None:
+    swapped = [{"name": "a", "equals": "b"}, {"name": "b", "equals": "a"}]
+
+    assert (_switched(swapped, "a"), _switched(swapped, "b")) == (["b"], ["a"])
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        [{"name": "a", "equals": "3.5"}, {"name": "b", "equals": "3.5"}],
+        [{"name": "a", "equals": "b"}, {"name": "b"}],
+        [{"name": "b"}, {"name": "a", "equals": "b"}],
+    ],
+    ids=["one-equals-twice", "the-name-of-a-later-case", "the-name-of-an-earlier-case"],
+)
+def test_two_cases_of_a_switch_that_match_one_text_are_a_problem_when_compiled(
+    cases: list[dict[str, str]],
+) -> None:
+    (problem,) = _if_or_switch("control-switch", cases).problems
+
+    assert (problem.type, problem.loc) == ("compute_hook_failed", ("way",))
+    assert problem.ctx["error"] == "case_text_given_twice"
+    assert problem.ctx["error_ctx"] == {"text": cases[0].get("equals", cases[0]["name"])}
+
+
+def test_a_case_of_an_if_takes_no_equals() -> None:
+    graph = _if_or_switch("control-if", [{"name": "a", "equals": "3.5"}], a=True)
+
+    (problem,) = [p for p in graph.problems if p.type == "invalid_value"]
+    assert problem.loc == ("way", "cases")
+    assert [error["type"] for error in problem.ctx["errors"]] == ["extra_forbidden"]
+
+
 @pytest.mark.parametrize("name", ["value", "cases"])
 def test_a_case_named_as_an_input_of_its_node_is_refused_by_the_if_and_taken_by_the_switch(
     name: str,

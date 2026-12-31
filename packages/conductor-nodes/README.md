@@ -84,7 +84,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 **`conductor_nodes.control`** (category `control`): send a value one way or another.
 
 - `control-if`, If / else if / else: Sends the value down the way of the first case that is yes, or down 'else' when none is.
-- `control-switch`, Switch: Sends the value down the branch named by the case, or down 'else' when no branch has that name.
+- `control-switch`, Switch: Sends the value down the way of the case that matches, or down 'else' when none does.
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
 
@@ -162,13 +162,13 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 A condition that is `None` isn't yes, so the next case is tried, and `else` gets the value when none is yes. `logic-not`, `logic-all` and `logic-any` aren't called with a `None` and give `None` themselves, so that goes to `else` too: when an answer is missing, both it and its `logic-not` do. A condition from a branch not taken skips the node, as it skips any node.
 
-`control-switch` has the same `cases`, one output each and one more called `else`, and takes the case whose name is its `case`.
+`control-switch` has the same `cases`, one output each and one more called `else`, and takes the case that matches the text it gets as `case`.
 
 A case is `{"name": "large", "title": "More than 1.5 million"}`:
 
 - Edges are wired to the `name`. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
 - The `title` is what a person sees, on each port of the case. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
-- `control-switch` matches the `name`, never the `title`. A value like `"3.5"` can't be a name. For such values, use `control-if` with a `logic-compare` for each case.
+- `control-switch` matches the `name`, never the `title`. For a text that can't be a name, such as `3.5`, or that isn't a good one, say it in `equals`: `{"name": "v3_5", "equals": "3.5"}` matches `3.5` alone. No two cases match one text. A case of `control-if` takes no `equals`.
 
 You can wire several branches into one input, and that node takes whichever one has the value.
 
