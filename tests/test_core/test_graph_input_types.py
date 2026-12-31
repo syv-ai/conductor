@@ -447,3 +447,20 @@ def test_a_type_with_a_variable_and_extra_keys_binds_what_its_keys_say() -> None
     graph = Graph.compile(make_graph(opened, values), registry_of(opened, values))
 
     assert graph.outputs["result"].type == "int"
+
+
+type _Name = str
+
+
+def test_a_variable_in_two_members_of_a_union_is_bound_by_the_member_that_fits() -> None:
+    @node("pair", title="Pair", description="For a test.")
+    def pair() -> tuple[_Name, str]:
+        return ("a", "b")
+
+    @node("first", title="First", description="For a test.")
+    def first[T](value: tuple[T, int] | tuple[T, str]) -> T:
+        return value[0]
+
+    graph = Graph.compile(make_graph(pair, first), registry_of(pair, first))
+
+    assert graph.outputs["result"].type == "str"

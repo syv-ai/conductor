@@ -112,7 +112,7 @@ class NoValues:
         Args:
             nodes: The graph's nodes, each after the nodes it reads from.
             graph_inputs: What each graph input may get, by name. One a caller gives isn't here: its value is of its
-                type, and every input that takes it has that type.
+                type, and every input it feeds takes each value of that type.
         """
         self._nodes, self._graph_inputs = nodes, graph_inputs
         #: The same for the graph of each subgraph node, by node id. They come first, so a subgraph far inside others

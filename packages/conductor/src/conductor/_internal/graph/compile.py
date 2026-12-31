@@ -810,7 +810,8 @@ class Compiler:
 
         A constant the record gives an input typed by a type variable is read again by the type the variable is bound to,
         as a graph input's default is. Where binding left the type as it was, the first read stands. In
-        ``first(one: T, other: T)``, with ``one`` wired from a ``str`` output, the constant ``5`` for ``other`` is ``invalid_value``. Wired from a ``float``, the constant ``2`` becomes ``2.0``.
+        ``first(one: T, other: T)``, with ``one`` wired from a ``str`` output, the constant ``5`` for ``other`` is
+        ``invalid_value``. Wired from a ``float``, the constant ``2`` becomes ``2.0``.
         """
         match made, node_record.inputs.get(port.name):
             case ConstantInput(port=unbound), ConstantEntry(constant=value) if (

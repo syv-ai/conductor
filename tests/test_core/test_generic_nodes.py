@@ -2,7 +2,8 @@
 
 Take ``def keep[T](value: T) -> T``. When the graph is compiled, ``T`` becomes the type that arrives on the edge
 into ``value``. Wire a ``str`` output into it, and the node's input and output are both ``str``. A graph input
-whose type another input says sets a type variable the same way. Once the graph is compiled, the node's inputs and outputs have ordinary types.
+whose type another input says sets a type variable the same way. Once the graph is compiled, the node's inputs and
+outputs have ordinary types.
 """
 
 import asyncio
