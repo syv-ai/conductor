@@ -443,7 +443,7 @@ def test_a_call_that_was_retried_gives_its_last_exception() -> None:
     assert _raised_in(_refused(run)).endswith("ExternalError: Attempt 2")
 
 
-def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_exception() -> None:
+def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_traceback() -> None:
     nodes = NodeRegistry()
     nodes.add_subregistry(registry)
     inner = nodes.subgraph("inner", title="Inner", description="For a test.")(
@@ -475,8 +475,8 @@ def test_a_call_past_its_attempt_timeout_raised_nothing_so_there_is_no_cause() -
     assert refused.problems[0].type == "timeout" and refused.__cause__ is None
 
 
-def test_a_run_read_back_has_the_problem_and_no_exception() -> None:
-    """Only the process the node failed in has its exception. A saved run has nothing of it."""
+def test_a_run_read_back_has_the_problem_and_no_traceback() -> None:
+    """Only the process the node failed in has the traceback. A saved run has nothing of it."""
     run = WORDS.run({"text": "a bad"})
     saved = run.to_json()
     read_back = Run.from_json(saved, WORDS)
@@ -496,7 +496,7 @@ def test_each_run_made_from_a_failed_one_has_its_own_failure() -> None:
     assert _raised_in(_refused(failed)) == "ValueError: private bad"  # the first run is as it was
 
 
-def test_a_failed_run_keeps_its_exception_through_an_answer() -> None:
+def test_a_failed_run_keeps_its_traceback_through_an_answer() -> None:
     """The run is ``failed`` until a ``resume()`` tries again, so what it failed with is still why."""
     run = Graph.compile(
         make_graph(
@@ -510,7 +510,7 @@ def test_a_failed_run_keeps_its_exception_through_an_answer() -> None:
     assert _raised_in(_refused(answered)) == "ValueError: private bad"
 
 
-def test_the_run_a_stream_ends_with_has_the_exception_and_its_event_has_nothing_of_it() -> None:
+def test_the_run_a_stream_ends_with_has_the_traceback_and_its_event_has_nothing_of_it() -> None:
     async def last_event() -> RunEnd:
         events = [event async for event in WORDS.with_inputs({"text": "bad"}).stream()]
         assert isinstance(events[-1], RunEnd)

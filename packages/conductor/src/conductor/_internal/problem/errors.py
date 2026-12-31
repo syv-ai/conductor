@@ -22,7 +22,7 @@ The two exceptions a caller meets are told apart by whose fault it is. What the 
     ├── NodeDeclarationError    a node was declared wrong; also a TypeError
     ├── InvalidCallError        a call on a graph or a run was given a value it can't use; also pydantic's
     │                           ValidationError, and so a ValueError
-    ├── RunError                a run can't give what was read of it: it isn't complete, or JSON can't write a value in it
+    ├── RunError                a run can't give what was read of it: it isn't complete, or a node spoiled a value in it
     └── NodeError               a node failed, with a message for people; not retried
         └── ExternalError         the outside world failed; retried
 
