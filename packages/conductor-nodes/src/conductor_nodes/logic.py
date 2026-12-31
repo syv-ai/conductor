@@ -282,8 +282,8 @@ def all_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Al
     """Whether every one of ``value_1`` to ``value_<count>`` is true: "this and that".
 
     ``count`` says how many inputs the node has, so it is a constant written in the graph. Each input must be wired
-    or given. A value missing on one of them, ``None`` or a branch not taken, means the node isn't called, so no way
-    of a ``control-if`` after it is taken.
+    or given. When one of them is ``None`` the node isn't called and gives ``None``, whatever the others are, and a
+    ``control-if`` after it doesn't count that as yes. A branch not taken on one of them skips the node.
     """
     return all(values.values())
 
@@ -298,7 +298,8 @@ def all_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Al
 def any_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Any yes")]:
     """Whether at least one of ``value_1`` to ``value_<count>`` is true: "this or that".
 
-    ``count`` says how many inputs the node has, as for ``logic-all``, and a missing value means the same here.
+    ``count`` says how many inputs the node has, as for ``logic-all``, and a ``None`` on one of them means the same
+    here, also when another is yes.
     """
     return any(values.values())
 
@@ -310,5 +311,8 @@ def any_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="An
     policy=Policy(costs_nothing=True),
 )
 def negate(value: bool) -> Annotated[bool, Param(title="Negated")]:
-    """Turns yes into no and no into yes."""
+    """Turns yes into no and no into yes.
+
+    ``None`` isn't no, so it isn't turned into yes: the node isn't called and gives ``None``.
+    """
     return not value

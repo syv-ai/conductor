@@ -85,6 +85,10 @@ COMPILE_FAILURES: dict[str, GraphRecord] = {
         control.switch,
         constants={"control-switch.cases": [{"name": "a"}, {"name": "b"}, {"name": "a"}]},
     ),
+    "two cases that match one text": make_graph(
+        control.switch,
+        constants={"control-switch.cases": [{"name": "a"}, {"name": "b", "equals": "a"}]},
+    ),
     "a column named twice": make_graph(
         tables.collect,
         constants={"table-collect.columns": ["t"], "table-collect.constant_columns": ["t"]},
