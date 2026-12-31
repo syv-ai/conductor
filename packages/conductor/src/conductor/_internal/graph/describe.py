@@ -22,9 +22,9 @@ from .input import (
     CollectingInput,
     ConstantInput,
     EdgeInput,
-    GraphInput,
     Input,
     MissingInput,
+    reads_whole_graph_input,
 )
 
 
@@ -39,14 +39,15 @@ class InputSource(ConductorModel):
         mode: One of seven:
             ``constant``: a value written in the graph record, or the input's default. It's the same on every call
             of every run.
-            ``graph_input``: the caller gives it when a run starts.
+            ``graph_input``: the caller gives it when a run starts, the whole value on every call.
             ``one_value``: an output of a node that's called once, going to a node that's called once too.
             ``item``: one item of the list ``series``. The node is called once per item.
             ``outer_value``: an output of a node outside the innermost loop this node is in. Every call in that
             loop gets the same value.
             ``collected``: every item of ``series``, as one list.
             ``missing``: no value. One of the graph's problems says why.
-        series: A ``Series`` output, written like ``"lines.result"`` (see ``innermost_series``).
+        series: A ``Series`` output, written like ``"lines.result"``, or a graph input of a ``Series``, written by its
+            name, ``"texts"`` (see ``innermost_series``).
             For ``item`` and ``collected``, it's the list the items come from.
             For ``outer_value``, it's the list of the loop the value's own node is in, or ``None`` when that node
             is in no loop, so the value is the same for every call.
@@ -84,8 +85,8 @@ class GraphNodeDescription(ConductorModel):
         problems: The problems on this node. A node that compiled can have some too. For example, an input that
             gets no value because of a problem has the source ``missing``.
         per_item_of: The ``Series`` output this node is called once per item of, or ``None`` for a node called
-            once. It's the list of the innermost loop the node is in, like ``"lines.result"``. A list returned
-            inside the subgraph node ``per-word`` is written ``"per-word/split.result"``.
+            once. It's the list of the innermost loop the node is in, like ``"lines.result"``, or ``"texts"`` for a
+            graph input of a ``Series``. A list returned inside the subgraph node ``per-word`` is written ``"per-word/split.result"``.
             It's also ``None`` for a node that didn't compile. Whether an edge from a list puts a node in a loop
             depends on the type of the input it reaches: a ``Series[str]`` input collects the list, and a ``str``
             input loops over it. A node that didn't compile has no input types to go by.
@@ -144,10 +145,10 @@ def input_source_of(loops: tuple[tuple[NodePath, str], ...], node_input: Input) 
     match node_input:
         case ConstantInput():
             return InputSource(mode="constant")
-        case GraphInput():
-            return InputSource(mode="graph_input")
         case MissingInput():
             return InputSource(mode="missing")
+        case _ if reads_whole_graph_input(node_input):
+            return InputSource(mode="graph_input")
         case CollectingInput(series=series):
             return InputSource(mode="collected", series=innermost_series((series,)))
         case EdgeInput(loops=value_loops):

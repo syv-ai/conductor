@@ -75,7 +75,10 @@ class HowFar:
     @functools.cached_property
     def _graph_inputs(self) -> frozenset[str]:
         """The names of the graph inputs that ``nodes`` take, and that the records of the nodes that can't be called name."""
-        taken = frozenset(name for node in self.nodes or () for _, name in node.graph_inputs)
+        blueprint = self._graph._blueprint
+        taken = frozenset(
+            name for node in self.nodes or () for name in blueprint.graph_inputs_read_by(node)
+        )
         return taken | graph_inputs_taken(self._uncallable)
 
     def needs(self, graph_input: str) -> bool:

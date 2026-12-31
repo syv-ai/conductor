@@ -58,6 +58,7 @@ from conductor._internal.problem import (
     ProblemKind,
 )
 from conductor._internal.record import (
+    ColumnRecord,
     ConstantEntry,
     GraphInputEntry,
     GraphInputRecord,
@@ -119,6 +120,7 @@ __all__ = [
     # A graph
     "GraphRecord",
     "GraphInputRecord",
+    "ColumnRecord",
     "GraphOutputRecord",
     "NodeRecord",
     "InputEntry",

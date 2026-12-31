@@ -258,7 +258,7 @@ class Graph(Generic[C]):
         The mapping is read-only, since every caller shares it, ``describe()`` and a subgraph node that uses this
         graph included: copy it with ``dict(graph.outputs)`` to change it.
         """
-        no_values = NoValues(self._nodes, {})
+        no_values = self._no_values(in_subgraph=False)
         described: dict[str, PortDescription] = {}
         for name, port in self._outputs.items():
             node, output = self._node_returning(name)
@@ -520,8 +520,16 @@ class Graph(Generic[C]):
         It is worked out once, for every subgraph node that uses this graph, and only when a graph around it is asked
         for its ``outputs``.
         """
+        return self._no_values(in_subgraph=True)
+
+    def _no_values(self, *, in_subgraph: bool) -> NoValues:
+        """Works out where this graph may have no value, when it is run, or when it is used as a subgraph."""
         return NoValues(
-            self._nodes, {name: WhyNoValue.of_graph_input(name) for name in self._inputs}
+            self._nodes,
+            {
+                name: WhyNoValue.of_graph_input(port, in_subgraph=in_subgraph)
+                for name, port in self._inputs.items()
+            },
         )
 
     def _node_returning(self, output: str) -> tuple[CompiledNode, str]:
