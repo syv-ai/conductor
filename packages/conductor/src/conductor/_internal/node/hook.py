@@ -11,7 +11,7 @@ takes a list of column names as a constant, and needs one input per column::
 
 ``@node`` reads the hook's parameters once, into a ``Hook``. ``names`` names an input, so the hook gets that input's
 constant, and the input takes only a constant. A parameter annotated ``type`` gets the type arriving on the input
-of its name instead. When a graph is compiled, the compiler calls ``hook.call(...)``, which gives each parameter its
+of its name instead, by an edge or as a graph input. When a graph is compiled, the compiler calls ``hook.call(...)``, which gives each parameter its
 value, calls the function and checks what it returns.
 
 The rules are in the reference: ``python -m conductor.about hooks``.

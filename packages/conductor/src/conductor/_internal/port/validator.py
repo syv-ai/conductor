@@ -165,8 +165,8 @@ class BoundDefaultValidator(Validator[Port, Port]):
     """A validator that checks a port's default again, once a graph has fixed its type variables.
 
     A node can use a type variable, as in ``same(value: T = "-")``. When a graph is compiled, the edges into the
-    node decide what ``T`` is. Wired from an output of type ``str``, ``T`` is ``str``, and the default ``"-"`` still
-    fits. Wired from an ``int``, it doesn't. A variable no edge decides becomes its bound, or ``Any`` if it has none.
+    node, and the graph inputs it takes, decide what ``T`` is. Wired from an output of type ``str``, ``T`` is ``str``, and the default ``"-"`` still
+    fits. Wired from an ``int``, it doesn't. A variable nothing decides becomes its bound, or ``Any`` if it has none.
 
     The compiler builds one for each node and calls it with each of the node's ports.
 
@@ -180,7 +180,7 @@ class BoundDefaultValidator(Validator[Port, Port]):
 
         Args:
             node_id: The node's id. The problem names it.
-            bound: What the edges into the node fix each type variable to.
+            bound: The type each type variable gets from what arrives at the node.
         """
         self._node_id = node_id
         self._bound = bound

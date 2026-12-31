@@ -1,7 +1,7 @@
 """``Column[R]``, the name of one column of ``Table[R]``, as a type.
 
 A type is a ``Literal`` or ``str`` as soon as its row is known, so the rest of conductor never meets a ``Column``.
-Only one whose row is still a type variable is kept as it is written, until an edge fills the variable in.
+Only one whose row is still a type variable is kept as it is written, until a graph fills the variable in.
 """
 
 from __future__ import annotations

@@ -451,7 +451,7 @@ def invalid_value(
     """A constant in the graph record, or a graph input's default, isn't a value of its input's type.
 
     The value is read strictly from its JSON form, as a caller's graph input is, so ``"3"`` is no ``int``. For an
-    input typed by a type variable, it is read by the type the edges bind (``python -m conductor.about
+    input typed by a type variable, it is read by the type the variable is bound to (``python -m conductor.about
     a-node-for-any-type``). A value ``make_graph`` or an upgrade's rewrite can't write as JSON is this problem too, at the
     call, with ``no_json_form`` or ``set_has_no_order`` in ``ctx.errors``.
 
@@ -488,19 +488,20 @@ def invalid_value_bound_default(
     errors: list[dict[str, Any]],
     column: str | None = None,
 ) -> str:
-    """A default an input declares doesn't fit the type its edges give a type variable.
+    """A default an input declares doesn't fit the type that a type variable gets in the graph.
 
-    Take ``first(one: T, other: T = 0)``. Wired from a ``str`` output, ``T`` becomes ``str``, and ``0`` isn't a ``str``.
-    This only matters for an input that uses its default. The default of an input the record gives a constant, a
-    graph input or edges is checked too, but it is never used, so no problem is reported for it. An output's default is ``output_default_bound_invalid``.
+    Take ``first(one: T, other: T = 0)``. Wired from a ``str`` output, or given a graph input of ``str``,
+    ``T`` becomes ``str``, and ``0`` isn't a ``str``. This only matters for an input that uses its default. The default
+    of an input the record gives a constant, a graph input or edges is checked too, but it is never used, so no problem
+    is reported for it. An output's default is ``output_default_bound_invalid``.
 
-    To fix it, give the input a default that fits every type its edges may give ``T``. Or give it a constant or an edge
+    To fix it, give the input a default that fits every type ``T`` may get. Or give it a constant or an edge
     in the graph, or declare it with no default.
 
     Args:
         node_id: The node.
         input: The input.
-        type: The type its edges give the type variable.
+        type: The type the input has with the type variable filled in.
         reason: Why that type refuses the default, without quoting it.
         errors: pydantic's list of what it refused, without the value.
         column: For a table, the column of the first value refused.
@@ -516,7 +517,7 @@ def invalid_value_bound_default(
             "f": {"node": "first", "inputs": {"one": {"sources": [{"node": "u", "output": "result"}]}}}
         }})
     """
-    return f"The edges into '{node_id}' make '{input}' of type {type}, and its default doesn't fit: {reason.rstrip('.')}. Give it a constant or an edge, or change its default."
+    return f"What arrives at '{node_id}' makes '{input}' of type {type}, and its default doesn't fit: {reason.rstrip('.')}. Give it a constant or an edge, or change its default."
 
 
 @COMPILE_PROBLEMS.problem
@@ -530,18 +531,18 @@ def output_default_bound_invalid(
     errors: list[dict[str, Any]],
     column: str | None = None,
 ) -> str:
-    """A default an output declares doesn't fit the type its node's edges give a type variable.
+    """A default an output declares doesn't fit the type that a type variable gets in the graph.
 
     Take a generic dataclass of outputs, ``Halves[T]``, whose field ``second: T = 0`` has a default. Wired from a
     ``str`` output, ``T`` becomes ``str``, and ``0`` isn't a ``str``, so a call that leaves the field out would
     return a value its type refuses. An output gets no constant or edge, so its default is the only place to fix.
 
-    To fix it, give the output a default that fits every type the edges may give ``T``, or declare it with no default.
+    To fix it, give the output a default that fits every type ``T`` may get, or declare it with no default.
 
     Args:
         node_id: The node.
         output: The output.
-        type: The type its node's edges give the type variable.
+        type: The type the output has with the type variable filled in.
         reason: Why that type refuses the default, without quoting it.
         errors: pydantic's list of what it refused, without the value.
         column: For a table, the column of the first value refused.
@@ -563,7 +564,7 @@ def output_default_bound_invalid(
             "h": {"node": "halve", "inputs": {"whole": {"sources": [{"node": "u", "output": "result"}]}}}
         }})
     """
-    return f"The edges into '{node_id}' make the output '{output}' of type {type}, and its default doesn't fit: {reason.rstrip('.')}. Change its default, or declare it with no default."
+    return f"What arrives at '{node_id}' makes the output '{output}' of type {type}, and its default doesn't fit: {reason.rstrip('.')}. Change its default, or declare it with no default."
 
 
 @COMPILE_PROBLEMS.problem
@@ -958,25 +959,26 @@ def input_takes_only_a_constant(
 
 @COMPILE_PROBLEMS.problem
 def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) -> str:
-    """Two inputs take the same graph input, and they don't agree on it.
+    """An input takes a graph input, and doesn't take every value that another input of the same graph input has.
 
-    A caller gives a graph input one value, and a host shows it once. So every input it feeds must agree on two
-    things:
+    A caller gives a graph input one value, and each input it feeds gets that very value. So the graph input has the
+    narrowest type of those inputs: the one whose every value each of the others takes as it is. ``int`` beside
+    ``int | None``, ``Any`` or a type variable is ``int``, and ``int`` beside ``Annotated[int, Param(ge=0)]`` is the
+    one with the limit.
 
-    - The type, as written in its hint, with its limits, choices and validators. ``int`` and
-      ``Annotated[int, Param()]`` agree, and so do ``Annotated[int, annotated_types.Ge(0)]`` and
-      ``Annotated[int, Param(ge=0)]``.
-    - How a person edits it: the same widget, and taking only a constant or not.
+    This problem says that the inputs have no such type. ``int`` and ``str`` have none. Nor do ``ge=0`` and ``le=9``,
+    or ``Literal["a", "b"]`` and ``Literal["b", "c"]``, since each has values the other refuses. Nor do ``int`` and
+    ``float``, since a ``float`` input takes an ``int`` only by converting it.
 
-    A title or a description is never in question: the graph input shows the one they agree on, if any.
+    The first input, in the order the nodes run in, is taken as right, or the narrowest of those that fit it. The
+    problem is on each input that doesn't fit that one. A title, a description or a widget is never in question, and
+    nor is the default, which is the record's.
 
-    The default is the record's, declared once under ``inputs``, so it is never in question.
-
-    To fix it, give each input a graph input of its own, or make them agree.
+    To fix it, give each input a graph input of its own, or change their types so that one of them fits the others.
 
     Args:
-        node_id: The node of the second input.
-        input: The second input.
+        node_id: The node of the input that doesn't fit.
+        input: The input that doesn't fit.
         graph_input: The graph input's name.
 
     Example:
@@ -985,7 +987,7 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"'{input}' and another input both take the graph input '{graph_input}', but they don't agree on its type or how it's edited. Give each input a graph input of its own."
+    return f"The graph input '{graph_input}' feeds another input too, and '{input}' doesn't take all of that one's values as they are. Give each input a graph input of its own."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1034,20 +1036,20 @@ def graph_input_not_used(*, graph_input: str) -> str:
 def union_members_alike_bound(
     node_id: str, /, *, variable: str, type: str, member: str, alike: str
 ) -> str:
-    """The edges into a node bind one of its type variables to a union with two members JSON can't tell apart.
+    """A type variable of a node becomes a union with two members JSON can't tell apart.
 
     Take ``either[T](a: T, b: T) -> T``. Wired from a ``str`` output and a ``date`` output, ``T`` becomes
     ``str | date``. A run keeps every value as JSON, so a ``date`` it returned would read back from a saved run as
     a ``str``. Two models that both declare only ``name`` would read back as the first. It is the rule a declared
-    type is held to (``union_members_alike``), for the union the edges make.
+    type is held to (``union_members_alike``), for the union of what arrives at the node.
 
-    To fix it, wire edges of one type into the inputs that share the variable, or of types JSON writes as different
+    To fix it, give the inputs that share the variable values of one type, or of types JSON writes as different
     kinds, like ``int`` and ``str``.
 
     Args:
         node_id: The node.
         variable: The type variable, such as ``T``.
-        type: The union the edges bind it to, or the field of a class in it that holds the alike union.
+        type: The union it becomes, or the field of a class in it that holds the alike union.
         member: One of the two members, such as ``str``.
         alike: The other, such as ``date``.
 
@@ -1075,8 +1077,8 @@ def union_members_alike_bound(
         }})
     """
     return (
-        f"The edges into '{node_id}' make {variable} of type {type}, whose members {member} and {alike} a saved run "
-        "can't tell apart, since JSON writes them alike. Wire edges of one type, or of types JSON writes as different kinds."
+        f"What arrives at '{node_id}' makes {variable} of type {type}, whose members {member} and {alike} a saved run "
+        "can't tell apart, since JSON writes them alike. Give it values of one type, or of types JSON writes as different kinds."
     )
 
 

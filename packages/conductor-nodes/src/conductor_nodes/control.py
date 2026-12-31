@@ -16,7 +16,7 @@ into it and into a ``control-if``, and each way gets a value of its own, such as
 
 ``control-if``, ``control-switch`` and ``control-default`` pass ``value`` on, so it can be anything.
 ``control-default`` only checks whether it is ``None``. Its type is a type variable, and the outputs take the type of
-whatever is wired to it. Wire in an ``int`` from ``text-length`` and the outputs are ``int`` too.
+what arrives at it. Wire in an ``int`` from ``text-length`` and the outputs are ``int`` too.
 """
 
 from collections import Counter
