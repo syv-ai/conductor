@@ -427,7 +427,7 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
     """Yields ``hint`` and every hint inside it, as its author wrote them.
 
     It walks a union's members, a generic's arguments, ``Annotated``'s type, what a ``type X = ...`` alias stands
-    for, a type variable's bound, which a variable no edge fills in becomes, and a ``TypedDict``'s fields, a generic
+    for, a type variable's bound, which a variable nothing fills in becomes, and a ``TypedDict``'s fields, a generic
     one's too. A host's own model or dataclass is its own, so its fields
     are not walked. ``list[Table[Row]] | None`` yields itself, ``list[Table[Row]]``, ``Table[Row]``, ``Row``, each of
     ``Row``'s field hints and ``None``.

@@ -112,7 +112,7 @@ class NoValues:
         Args:
             nodes: The graph's nodes, each after the nodes it reads from.
             graph_inputs: What each graph input may get, by name. One a caller gives isn't here: its value is of its
-                type, and every input that takes it has that type.
+                type, and every input it feeds takes each value of that type.
         """
         self._nodes, self._graph_inputs = nodes, graph_inputs
         #: The same for the graph of each subgraph node, by node id. They come first, so a subgraph far inside others
@@ -133,11 +133,7 @@ class NoValues:
                     self._inputs[node.id, depth] = inputs
                 else:
                     self._calls[node.id, depth] = WhyNoValue(
-                        none=_union(
-                            inputs[name].none
-                            for name, each in node.inputs.items()
-                            if inputs[name].none and not each.port.whole.optional
-                        ),
+                        none=_union(each.none for each in inputs.values()),
                         skipped=_union(each.skipped for each in inputs.values()),
                     )
 
@@ -178,7 +174,18 @@ class NoValues:
         return WhyNoValue(returned, call.skipped | call.none | not_taken | failed)
 
     def _input(self, node_input: Input, depth: int) -> WhyNoValue:
-        """Returns why an input may get no value for one call, when the item is known in ``depth`` loops."""
+        """Returns why an input may get no value for one call, when the item is known in ``depth`` loops.
+
+        A ``None`` that the input takes is a value. The input that an edge leads to decides that, by its own type. A
+        node inside a subgraph gets what the subgraph node's input took, so a graph input's reasons are passed on.
+        """
+        found = self._arriving(node_input, depth)
+        if node_input.sources and node_input.port.whole.optional:
+            return found._replace(none=frozenset())
+        return found
+
+    def _arriving(self, node_input: Input, depth: int) -> WhyNoValue:
+        """Returns why what arrives at an input may be no value, whether or not the input takes a ``None``."""
         match node_input:
             case ConstantInput() | MissingInput():
                 return WhyNoValue()

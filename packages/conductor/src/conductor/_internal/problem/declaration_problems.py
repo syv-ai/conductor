@@ -1644,7 +1644,7 @@ def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
 def type_variable_constrained(*, variable: str) -> str:
     """A type variable is constrained to a few types, like ``T: (int, str)``.
 
-    A bound says what may arrive on the edge, and the variable is then whatever type does arrive.
+    A bound says what may arrive, and the variable is then whatever type does arrive.
 
     To fix it, give the variable a bound, like ``T: int | str``. Or write the union in the signature.
 
