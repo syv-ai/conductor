@@ -153,11 +153,14 @@ def _by_name(cases: list[Case], *taken: str) -> dict[str, Param]:
 def _conditions(cases: list[Case]) -> dict[str, Any]:
     """Works out the inputs ``control-if`` gets beside ``value`` and ``cases``: a yes or no for each case, by its name.
 
+    Each takes ``None`` too, so a missing answer doesn't keep the node from being called.
+
     Raises:
         NodeError: As ``_by_name`` does. ``value`` and ``cases`` are taken, since the node has those inputs already.
     """
     return {
-        name: Annotated[bool, param] for name, param in _by_name(cases, "value", "cases").items()
+        name: Annotated[bool | None, param]
+        for name, param in _by_name(cases, "value", "cases").items()
     }
 
 
@@ -189,7 +192,9 @@ def _sent(value: object, taken: str, cases: list[Case]) -> dict[str, Any]:
     compute_outputs=_ways,
     policy=Policy(costs_nothing=True),
 )
-def if_[T](value: T, cases: _Cases = [{"name": "then"}], **conditions: bool) -> dict[str, Any]:
+def if_[T](
+    value: T, cases: _Cases = [{"name": "then"}], **conditions: bool | None
+) -> dict[str, Any]:
     """Sends ``value`` to the output of the first of ``cases`` whose condition is true, or to ``else`` when none is.
 
     ``cases`` decides which ports the node has, so it must be a constant written in the graph. Each case is a yes-or-no
@@ -197,8 +202,11 @@ def if_[T](value: T, cases: _Cases = [{"name": "then"}], **conditions: bool) -> 
     if/else: the input ``then``, and the outputs ``then`` and ``else``.
 
     No condition has a default, so a graph must wire each one or give it a value. One that doesn't is
-    ``input_has_no_value`` when it is compiled. A condition missing on a call, ``None`` or from a branch not taken,
-    means the node isn't called, so no way is taken, not even ``else``.
+    ``input_has_no_value`` when it is compiled.
+
+    A condition that is ``None`` isn't yes, so the next case is tried, and ``else`` gets ``value`` when none is yes.
+    ``logic-not``, ``logic-all`` and ``logic-any`` give ``None`` when they get one, so that goes to ``else`` too. A
+    condition from a branch not taken skips the node, as it skips any node.
     """
     holds = (case["name"] for case in cases if conditions[case["name"]])
     return _sent(value, next(holds, _ELSE), cases)
@@ -235,6 +243,9 @@ def choose[T](when: bool, if_true: T, if_false: T) -> Annotated[T, Param(title="
     Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
     makes it no branch: wire the outputs of a ``control-if`` into it and it is always skipped. Give it values from
     before the ``control-if`` instead, such as a fixed text for each way.
+
+    ``when`` is a plain yes or no. When it is ``None`` the node isn't called and gives ``None``, though a
+    ``control-if`` with the same answer takes ``else``.
     """
     return if_true if when else if_false
 

@@ -192,7 +192,7 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
     assert graph.run({"value": "hi", "holds": False}).outputs == {"result": None}
 
 
-def _if_or_switch(node_id: str, cases: object, **conditions: bool) -> Graph[None]:
+def _if_or_switch(node_id: str, cases: object, **conditions: bool | None) -> Graph[None]:
     """A graph of one ``control-if`` or ``control-switch`` with these cases, and the output of each way it has."""
     given = {"value": "x", "cases": cases, **conditions}
     if node_id == "control-switch":
@@ -235,28 +235,91 @@ def test_an_if_with_a_condition_nothing_is_wired_to_is_a_problem_when_compiled()
     assert [(p.type, p.loc) for p in graph.problems] == [("input_has_no_value", ("way", "seven"))]
 
 
-def test_a_condition_missing_or_from_a_way_not_taken_takes_no_way_at_all() -> None:
-    """The node isn't called, as no node is whose input has no value, so a missing yes or no isn't read as no."""
+@pytest.mark.parametrize(
+    ("large", "seven", "taken"),
+    [(None, True, "seven"), (None, False, "else"), (False, None, "else"), (True, None, "large")],
+)
+def test_a_condition_that_is_none_isnt_yes_so_the_next_case_is_tried_and_then_else(
+    large: bool | None, seven: bool | None, taken: str
+) -> None:
+    graph = _if_or_switch(
+        "control-if", [{"name": "large"}, {"name": "seven"}], large=large, seven=seven
+    )
+
+    assert graph.problems == []
+    assert graph.run().results["way"] == {
+        name: "x" if name == taken else None for name in ("large", "seven", "else")
+    }
+
+
+@pytest.mark.parametrize(
+    ("node_id", "inputs"),
+    [
+        ("logic-not", ["value"]),
+        ("logic-all", ["value_1", "value_2"]),
+        ("logic-any", ["value_1", "value_2"]),
+    ],
+)
+def test_a_none_that_reaches_the_if_through_not_all_or_any_goes_to_else_too(
+    node_id: str, inputs: list[str]
+) -> None:
+    """None of the three is called with a ``None``, so each gives ``None``, whatever its other input is."""
     registry = NodeRegistry()
     registry.add_subregistry(conductor_nodes.registry)
 
-    @registry.node("known", title="Known", description="Says yes, or nothing when it doesn't know.")
-    def known(knows: bool) -> bool | None:
-        return True if knows else None
+    @registry.node("unknown", title="Unknown", description="Says neither yes nor no.")
+    def unknown() -> bool | None:
+        return None
 
-    graph = Graph.compile(
-        make_graph(
-            known,
-            control.if_,
-            edges=[("known.result", "control-if.then")],
-            constants={"control-if.value": "x"},
-            outputs={"then": "control-if.then", "else": "control-if.else"},
-        ),
-        registry,
-    )
+    missing, *others = inputs
+    record = {
+        "nodes": {
+            "unknown": {"node": "unknown"},
+            "joined": {
+                "node": node_id,
+                "inputs": {
+                    missing: {"sources": [{"node": "unknown", "output": "result"}]},
+                    **{name: {"constant": True} for name in others},
+                },
+            },
+            "way": {
+                "node": "control-if",
+                "inputs": {
+                    "value": {"constant": "x"},
+                    "then": {"sources": [{"node": "joined", "output": "result"}]},
+                },
+            },
+        }
+    }
 
-    assert graph.run({"knows": True}).outputs == {"then": "x", "else": None}
-    assert graph.run({"knows": False}).outputs == {"then": None, "else": None}
+    run = Graph.compile(record, registry).run()
+
+    assert run.results["joined"] == {"result": None}
+    assert run.results["way"] == {"then": None, "else": "x"}
+
+
+def test_a_condition_from_a_way_not_taken_skips_the_if() -> None:
+    record = {
+        "nodes": {
+            "outer": {
+                "node": "control-if",
+                "inputs": {"value": {"constant": True}, "then": {"constant": False}},
+            },
+            "inner": {
+                "node": "control-if",
+                "inputs": {
+                    "value": {"constant": "x"},
+                    "then": {"sources": [{"node": "outer", "output": "then"}]},
+                },
+            },
+        },
+        "outputs": {"else": {"node": "inner", "output": "else"}},
+    }
+
+    run = Graph.compile(record, conductor_nodes.registry).run()
+
+    assert run.status == "complete"
+    assert run.results["inner"] == {"then": None, "else": None}
 
 
 def test_if_else_if_else_by_the_length_of_a_text() -> None:

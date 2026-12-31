@@ -748,7 +748,7 @@ from conductor.widgets import Dropdown, Textarea</pre>
     </div>
     <div class="stack">
       <h3><code class="id">control-if</code> is if / else if / else</h3>
-      <p class="muted">Each of its <code>cases</code> is a yes-or-no input and an output of the same name. The first case that is yes gets <code>value</code>, and <code>else</code> gets it when none is. With no <code>cases</code> given there is one, <code>then</code>. Another node works out the yes or no, and you wire it in. It has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
+      <p class="muted">Each of its <code>cases</code> is a yes-or-no input and an output of the same name. The first case that is yes gets <code>value</code>, and <code>else</code> gets it when none is. With no <code>cases</code> given there is one, <code>then</code>. Another node works out the yes or no, and you wire it in. It has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. One that is <code>None</code> on a call isn't yes, so the next case is tried, and then <code>else</code>. <code>logic-not</code>, <code>logic-all</code> and <code>logic-any</code> give <code>None</code> when they get one, so that goes to <code>else</code> too. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
     </div>
   </div>
   <div class="ctrl-row three">
@@ -783,7 +783,7 @@ from conductor.widgets import Dropdown, Textarea</pre>
         <pre data-lang="py" data-run="no">@registry.node("control-if", ...,
     compute_added_inputs=_conditions, compute_outputs=_ways)
 def if_[T](value: T, cases: _Cases = [{"name": "then"}],
-           **conditions: bool) -> dict[str, Any]:
+           **conditions: bool | None) -> dict[str, Any]:
     holds = (case["name"] for case in cases
              if conditions[case["name"]])
     return _sent(value, next(holds, "else"), cases)</pre>
