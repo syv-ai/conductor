@@ -715,12 +715,12 @@ print(categories["logic"], categories["control"], categories["math"])</pre>
       <p class="eyebrow">What it's built on</p>
       <h2 id="surf-h">The package imports only public names <span class="lvl pub">Public</span></h2>
       <p class="muted">Conductor's rules say the companion packages import only its <a href="overview.html#map">five public modules</a>. <code>conductor_nodes</code> imports these names from two of them.</p>
-      <p class="small">Besides those, the package uses <code>pydantic</code> (for <code>JsonValue</code>), <code>polars</code>, the <code>regex</code> package and <code>typing-extensions</code>, which its <code>pyproject.toml</code> lists beside <code>syv-conductor</code>. <code>Textarea</code> is its one widget, on the long text inputs only (<a href="#widgets">see below</a>).</p>
+      <p class="small">Besides those, the package uses <code>pydantic</code> (for <code>JsonValue</code>), <code>polars</code>, the <code>regex</code> package and <code>typing-extensions</code>, which its <code>pyproject.toml</code> lists beside <code>syv-conductor</code>. It gives two widgets, <code>Textarea</code> to the long text inputs and <code>Dropdown</code> to one that is picked from a list (<a href="#widgets">see below</a>).</p>
     </div>
     <div class="sample">
       <pre data-lang="py">from conductor import (SKIPPED, Choice, Name, NodeError, NodeRegistry, Param, Policy,
     ProblemCatalogue, Series, Table, type_fields)
-from conductor.widgets import Textarea</pre>
+from conductor.widgets import Dropdown, Textarea</pre>
       <p class="muted">Each node is a typed function under <a href="nodes-and-types.html#signature"><code>@registry.node</code></a>, with <a href="nodes-and-types.html#hint"><code>Param</code></a> where a port needs more than its type. The two pages on <a href="nodes-and-types.html">a node and its types</a> and on <a href="series-and-tables.html">Series and tables</a> explain these names.</p>
     </div>
   </div>
@@ -1033,9 +1033,10 @@ print([(p.type, p.loc, p.ctx["got"], p.ctx["expected"]) for p in graph.problems]
 <section id="widgets" aria-labelledby="w-h">
   <div class="section-head prose">
     <p class="eyebrow">Widgets</p>
-    <h2 id="w-h">The one widget is for long texts <span class="lvl pub">Public</span></h2>
+    <h2 id="w-h">Widgets for a long text and for a list <span class="lvl pub">Public</span></h2>
     <p class="muted">A <a href="nodes-and-types.html#hint">widget</a> tells a host's editor how to draw an input. <a href="graph-record-and-compiling.html#compiling">Compiling</a> and running never read one.</p>
-    <p class="muted">The package gives one widget, <code>Textarea()</code>, to the inputs below. Each is the main text a node works on, which may be long. In <code>describe()</code> it's written <code>{'type': 'textarea', 'rows': 4}</code>.</p>
+    <p class="muted">The package gives <code>Textarea()</code> to the inputs below. Each is the main text a node works on, which may be long. In <code>describe()</code> it's written <code>{'type': 'textarea', 'rows': 4}</code>.</p>
+    <p class="muted">It gives <code>Dropdown()</code> to <code>text-join.separator</code>: a blank line, a new line, a space, a comma or nothing. A person can't see which of them they typed, so each is a choice with a title, which a host can translate.</p>
   </div>
   <div class="wlist">
     <div>
@@ -1230,7 +1231,7 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>A widget is given only where it adds something.</h3>
-      <p>Without a <a href="nodes-and-types.html#hint">widget</a>, the editor picks a control from the input's type. The inputs that take a long text get a <code>Textarea</code>. The short ones keep the editor's default.</p>
+      <p>Without a <a href="nodes-and-types.html#hint">widget</a>, the editor picks a control from the input's type. The inputs that take a long text get a <code>Textarea</code>, and the separator of <code>text-join</code> a <code>Dropdown</code>. The others keep the editor's default.</p>
     </article>
     <article class="choice">
       <h3>A failure has a code of its own.</h3>

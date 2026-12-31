@@ -88,6 +88,10 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
 
+## Joining texts
+
+`text-join` puts the parts of a loop back into one text, with a blank line between them. Its `separator` is a list a person picks from: a blank line, a new line, a space, a comma or nothing. In a record it is the text itself, `"\n\n"`, `"\n"`, `" "`, `", "` or `""`, and any other is `invalid_value`. For a separator of your own, write a node of your own.
+
 ## Loops: one row at a time
 
 `series-split` takes a table or a list apart. Every node after it runs once for each row or item. `table-collect` then puts the rows back into one table, with a new column for what was worked out for each.

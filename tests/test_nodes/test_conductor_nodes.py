@@ -8,7 +8,18 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import SKIPPED, Graph, InvalidCallError, NodeRegistry, Table, make_graph
+from conductor import (
+    SKIPPED,
+    Graph,
+    GraphRecord,
+    InvalidCallError,
+    NodeDescription,
+    NodeRegistry,
+    PortDescription,
+    Run,
+    Table,
+    make_graph,
+)
 from conductor_nodes import control, json_ops, logic, regex_ops, series, text
 from conductor_nodes.control import Case
 from pytest import MonkeyPatch
@@ -34,7 +45,7 @@ def _run(node_id: str, **values: Any) -> dict[str, Any]:
         ("text-uppercase", {"text": "hello"}, "HELLO"),
         ("text-length", {"text": "hello"}, 5),
         ("text-concat", {"a": "foo", "b": "bar", "separator": "-"}, "foo-bar"),
-        ("text-join", {"parts": ["a", "b", "c"], "separator": "-"}, "a-b-c"),
+        ("text-join", {"parts": ["a", "b", "c"]}, "a\n\nb\n\nc"),
         ("math-add", {"a": 2, "b": 3}, 5),
         ("math-divide", {"a": 10, "b": 4}, 2.5),
         ("math-round", {"value": 3.7}, 4),
@@ -74,7 +85,11 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
                 ("text-split.result", "regex-extract.text"),
                 ("regex-extract.result", "text-join.parts"),
             ],
-            constants={"text-split.separator": ",", "regex-extract.pattern": r"\d+"},
+            constants={
+                "text-split.separator": ",",
+                "regex-extract.pattern": r"\d+",
+                "text-join.separator": ", ",
+            },
         ),
         conductor_nodes.registry,
     )
@@ -82,6 +97,77 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
     assert graph.describe().nodes["regex-extract"].per_item_of == "text-split.result"
     assert graph.describe().nodes["text-join"].per_item_of == "text-split.result"
     assert graph.run({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
+
+
+#: Each separator of ``text-join`` by its title, in the order a person sees them.
+SEPARATORS = {
+    "Blank line": "\n\n",
+    "New line": "\n",
+    "Space": " ",
+    "Comma": ", ",
+    "Nothing": "",
+}
+
+
+def test_the_separator_of_join_is_picked_from_a_list_a_host_can_title() -> None:
+    """Every id is only whitespace, a comma or nothing, so its title is all a person can go by."""
+
+    def separator(registry: NodeRegistry[None]) -> PortDescription:
+        described = registry["text-join"].describe().model_dump_json()
+        return NodeDescription.model_validate_json(described).inputs[1]
+
+    declared = separator(conductor_nodes.registry)
+    assert {choice.title: choice.id for choice in declared.choices or ()} == SEPARATORS
+    assert declared.json_schema["enum"] == list(SEPARATORS.values())
+    assert (declared.default, declared.widget) == ("\n\n", {"type": "dropdown"})
+
+    danish = {"\n\n": "Tom linje", " ": "Mellemrum", "": "Ingenting"}
+    titled = conductor_nodes.registry.with_titles(
+        nodes={"text-join": {"inputs": {"separator": {"choices": danish}}}}
+    )
+    assert [choice.title for choice in separator(titled).choices or ()] == [
+        "Tom linje",
+        "New line",
+        "Mellemrum",
+        "Comma",
+        "Ingenting",
+    ]
+
+
+@pytest.mark.parametrize("separator", SEPARATORS.values(), ids=SEPARATORS)
+def test_a_separator_is_kept_as_it_is_in_a_record_and_in_a_saved_run(separator: str) -> None:
+    """The parts are joined by it whether the graph gives it or the caller does, and a run read back says the same."""
+    given = make_graph(
+        text.text_list,
+        text.join,
+        edges=[("text-list.result", "text-join.parts")],
+        constants={"text-list.items": ["a", "b"]},
+        inputs={"between": "text-join.separator"},
+    )
+    fixed = make_graph(
+        text.text_list,
+        text.join,
+        edges=[("text-list.result", "text-join.parts")],
+        constants={"text-list.items": ["a", "b"], "text-join.separator": separator},
+    )
+    graph = Graph.compile(
+        GraphRecord.model_validate_json(given.model_dump_json()), conductor_nodes.registry
+    )
+    written = Graph.compile(
+        GraphRecord.model_validate_json(fixed.model_dump_json()), conductor_nodes.registry
+    )
+
+    run = graph.run({"between": separator})
+    assert run.outputs == written.run().outputs == {"result": f"a{separator}b"}
+    assert Run.from_json(run.to_json(), graph).again().outputs == run.outputs
+
+
+def test_a_separator_that_isnt_on_the_list_is_an_invalid_value() -> None:
+    record = make_graph(text.join, constants={"text-join.separator": " + "})
+
+    assert [(p.type, p.loc) for p in Graph.compile(record, conductor_nodes.registry).problems] == [
+        ("invalid_value", ("text-join", "separator"))
+    ]
 
 
 def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() -> None:
