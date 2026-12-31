@@ -45,6 +45,7 @@ NOT_INSIDE = -1
 
 class GraphInputGets(NamedTuple):
     """The reason "the graph input ``name`` gets ``None``, which it doesn't take", or "is skipped", for a subgraph's graph.
+    With ``in_item``, one item of its list does.
 
     A subgraph is worked out once, for every node that uses it. So its reasons name its graph inputs, and each such
     node looks up what its own inputs may get (``WhyNoValue.with_inputs``).
@@ -52,6 +53,7 @@ class GraphInputGets(NamedTuple):
 
     name: str
     gets: Literal["none", "skipped"]
+    in_item: bool = False
 
 
 #: Why there may be no value somewhere: a branch may not be taken, a graph input may get none, or ``"inside"``, anything
@@ -85,15 +87,31 @@ class WhyNoValue(NamedTuple):
             frozenset([GraphInputGets(port.name, "skipped")]),
         )
 
-    def with_inputs(self, inputs: Mapping[str, WhyNoValue]) -> WhyNoValue:
-        """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get.
+    @property
+    def of_item(self) -> WhyNoValue:
+        """The reasons of one item of a graph input's list, for the reasons of the graph input."""
+
+        def in_item(reasons: frozenset[Reason]) -> frozenset[Reason]:
+            return frozenset(
+                reason._replace(in_item=True)
+                for reason in reasons
+                if isinstance(reason, GraphInputGets)
+            )
+
+        return WhyNoValue(in_item(self.none), in_item(self.skipped))
+
+    def with_inputs(
+        self, inputs: Mapping[str, WhyNoValue], items: Mapping[str, WhyNoValue]
+    ) -> WhyNoValue:
+        """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get, and
+        each of the ``items`` of those that get a list.
 
         A branch inside is just ``"inside"`` there, since no edge of that graph can join it with the others.
         """
 
         def from_outside(reasons: frozenset[Reason]) -> frozenset[Reason]:
             return _union(
-                getattr(inputs[reason.name], reason.gets)
+                getattr((items if reason.in_item else inputs)[reason.name], reason.gets)
                 if isinstance(reason, GraphInputGets)
                 else _INSIDE
                 for reason in reasons
@@ -133,7 +151,13 @@ class NoValues:
         self._calls: dict[tuple[str, int], WhyNoValue] = {}
         #: What each input of each subgraph node may get, by node id and depth.
         self._inputs: dict[tuple[str, int], dict[str, WhyNoValue]] = {}
+        #: What one item of the list each input of each subgraph node gets may be, by node id.
+        self._items: dict[str, dict[str, WhyNoValue]] = {}
         for node in nodes.values():
+            if isinstance(node, CompiledSubgraphNode):
+                self._items[node.id] = {
+                    name: self._item(each) for name, each in node.inputs.items()
+                }
             for depth in range(NOT_INSIDE, len(node.loops) + 1):
                 inputs = {name: self._input(each, depth) for name, each in node.inputs.items()}
                 if isinstance(node, CompiledSubgraphNode):
@@ -163,7 +187,7 @@ class NoValues:
         if isinstance(node, CompiledSubgraphNode):
             inside = depth - len(node.loops) if around == len(node.loops) else NOT_INSIDE
             found = self._inside[node.id].output(path[1:], output, inside)
-            return found.with_inputs(self._inputs[node.id, around])
+            return found.with_inputs(self._inputs[node.id, around], self._items[node.id])
         port, call = node.outputs[output], self._calls[node.id, around]
         # a node decides what it returns, and which branch it takes, per call, and never for every item of a loop
         returned = (
@@ -191,8 +215,19 @@ class NoValues:
         either.
         """
         found = self._arriving(node_input, depth)
-        if not node_input.port.whole.optional:
-            return found
+        return self._read(node_input, found) if node_input.port.whole.optional else found
+
+    def _item(self, node_input: Input) -> WhyNoValue:
+        """Returns why one item of the list an input collects may be no value. An input that gets no list has none."""
+        if not isinstance(node_input, CollectingInput):
+            return WhyNoValue()
+        inside = len(node_input.loops) + 1
+        found = self._joined([self._edge(edge, inside) for edge in node_input.sources])
+        return self._read(node_input, found) if node_input.port.keeps_none_items else found
+
+    def _read(self, node_input: Input, found: WhyNoValue) -> WhyNoValue:
+        """Returns ``found`` as an input that takes a ``None`` has it: with those refused by the subgraph node's input
+        that the value came through."""
         refused_around = frozenset(
             reason
             for edge in node_input.sources
@@ -231,7 +266,11 @@ class NoValues:
                 if wired_to is None
                 else self._nodes[wired_to.node].outputs[wired_to.output].type
             )
-            return _TAKES_NONE if edge.type.gives_none or item.gives_none else WhyNoValue()
+            none = _INSIDE if edge.type.gives_none or item.gives_none else frozenset[Reason]()
+            if not edge.is_from_graph_input:
+                return WhyNoValue(none)
+            around = self._graph_inputs.get(edge.output, WhyNoValue()).of_item
+            return WhyNoValue(none | around.none, around.skipped)
         value = self.output(edge.node, edge.output, depth)
         if edge.per_item or depth < own_depth or edge.field is None:
             return value

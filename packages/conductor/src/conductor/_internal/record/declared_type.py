@@ -13,10 +13,10 @@ a list, so their order is kept in a store that sorts the keys of an object.
 
 from __future__ import annotations
 
-import functools
 import re
 from collections import deque
 from typing import Annotated, Any, TypedDict
+from weakref import WeakValueDictionary
 
 from pydantic import AfterValidator, Field
 from pydantic_core import PydanticCustomError, PydanticKnownError
@@ -36,8 +36,15 @@ NAMES: dict[str, Any] = {**{kind.__name__: kind for kind in CELLS}, "Any": Any}
 #: One word of a type's text, or one of the signs between them. The spaces between them mean nothing.
 _WORD = re.compile(r"\w+|\S")
 
+#: The most ``list[...]`` and ``Series[...]`` that may be inside one another. What reads a type calls itself once per
+#: level or more, so this leaves most of the 1,000 calls Python allows to the host.
+_MOST_NESTED = 20
+
 #: A table's columns, each its name and its type's text.
 _Columns = tuple[tuple[str, str], ...]
+
+#: The row type of each table, by its columns, for as long as something holds the type.
+_ROWS: WeakValueDictionary[_Columns, type] = WeakValueDictionary()
 
 
 def _not_a_type(text: str) -> PydanticCustomError:
@@ -50,11 +57,8 @@ def _not_a_type(text: str) -> PydanticCustomError:
     )
 
 
-@functools.lru_cache(maxsize=1024)
 def hint_of(text: str, columns: _Columns | None = None) -> Any:
     """Returns the type hint that ``text`` writes, such as ``int | None`` for ``"int | None"``.
-
-    The same text gives the same hint, so a graph compiled twice has one type for its table's row.
 
     Args:
         text: The type.
@@ -64,6 +68,8 @@ def hint_of(text: str, columns: _Columns | None = None) -> Any:
         PydanticCustomError: ``not_a_type`` if the text writes no type.
     """
     words = deque(_WORD.findall(text))
+    if words.count("[") > _MOST_NESTED:
+        raise _not_a_type(text)
 
     def take(*expected: str) -> None:
         for word in expected:
@@ -89,10 +95,7 @@ def hint_of(text: str, columns: _Columns | None = None) -> Any:
             hint = union_of((hint, type(None)))
         return hint
 
-    try:
-        hint = one()
-    except RecursionError:
-        raise _not_a_type(text) from None
+    hint = one()
     if words:
         raise _not_a_type(text)
     return hint
@@ -101,12 +104,15 @@ def hint_of(text: str, columns: _Columns | None = None) -> Any:
 def _row_of(columns: _Columns) -> Any:
     """Returns the row type of a table with ``columns``.
 
-    Its name says its columns, since a call is reused by the names of the classes in its node's types.
+    Its name says its columns, since a call is reused by the names of the classes in its node's types. The same columns
+    give the same type while anything holds it, so two graph inputs with the same columns have one row type.
     """
+    if (made := _ROWS.get(columns)) is not None:
+        return made
     written = ", ".join(f"{name}: {text}" for name, text in columns)
-    row = TypedDict(f"Row[{written}]", {name: hint_of(text) for name, text in columns})  # type: ignore[misc]
+    row: Any = TypedDict(f"Row[{written}]", {name: hint_of(text) for name, text in columns})  # type: ignore[misc]
     row.__module__ = "conductor"
-    return row
+    return _ROWS.setdefault(columns, row)
 
 
 def check_declared(hint: Any) -> None:
@@ -135,7 +141,16 @@ def _as_written(text: str) -> str:
 
 
 #: The text of a type, as a record declares it.
-DeclaredType = Annotated[str, AfterValidator(_as_written)]
+DeclaredType = Annotated[
+    str,
+    AfterValidator(_as_written),
+    Field(
+        description="A type written as in a Python signature: "
+        f"{comma_separated([*NAMES, 'Table'])}, or list[...] or Series[...] of a type, with | None after one that may "
+        "be None.",
+        examples=["str", "float | None", "list[int]", "Series[str]", "Table"],
+    ),
+]
 
 
 class ColumnRecord(ConductorModel):

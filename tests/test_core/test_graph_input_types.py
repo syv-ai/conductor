@@ -1028,3 +1028,240 @@ def test_an_upgrade_that_drops_the_only_taker_keeps_a_graph_input_with_a_type() 
         "name": GraphInputRecord(),
         "mark": GraphInputRecord(type="str"),
     }
+
+
+@node("number", title="Number", description="For a test.")
+def number(value: str) -> int | None:
+    return int(value) if value.isdigit() else None
+
+
+@node("zipped", title="Zipped", description="For a test.")
+def zipped(texts: Series[str], numbers: Series[int]) -> str:
+    return ", ".join(f"{text}={n}" for text, n in zip(texts, numbers, strict=True))
+
+
+_ZIPPED: dict[str, Any] = {
+    "inputs": {"texts": {}},
+    "nodes": {
+        "number": {"node": "number", "inputs": {"value": {"graph_input": "texts"}}},
+        "zipped": {
+            "node": "zipped",
+            "inputs": {
+                "texts": {"graph_input": "texts"},
+                "numbers": {"sources": [{"node": "number", "output": "result"}]},
+            },
+        },
+    },
+    "outputs": {"zipped": {"node": "zipped", "output": "result"}},
+}
+
+
+def test_a_list_stays_paired_with_what_a_node_made_of_its_items() -> None:
+    inner = subgraph("inner", title="Inner", description="For a test.")(_ZIPPED)
+    around = subgraph("around", title="Around", description="For a test.")(make_graph(inner))
+
+    @node("give", title="Give", description="For a test.")
+    def give() -> Series[str]:
+        return ["1", "x", "3"]
+
+    registry = registry_of(number, zipped, inner, around, give)
+    given = ["1", "x", "3"]
+
+    assert Graph.compile(_ZIPPED, registry).run({"texts": given}).outputs == {"zipped": "1=1, 3=3"}
+    for used in (inner, around):
+        by_constant = make_graph(used, constants={f"{used.id}.texts": given})
+        assert Graph.compile(by_constant, registry).run().outputs == {"zipped": "1=1, 3=3"}
+        by_edge = make_graph(give, used)
+        assert Graph.compile(by_edge, registry).run().outputs == {"zipped": "1=1, 3=3"}
+
+
+def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
+    @node("give", title="Give", description="For a test.")
+    def give() -> Series[int | None]:
+        return [1, None, 3]
+
+    @node("both", title="Both", description="For a test.")
+    def both(all: Series[int], halves: Series[float]) -> str:
+        return f"{all} {halves}"
+
+    record: dict[str, Any] = {
+        "inputs": {"x": {"type": "Series[int]"}, "beside": {"type": "Series[float]"}},
+        "nodes": {
+            "half": {"node": "half", "inputs": {"value": {"graph_input": "x"}}},
+            "both": {
+                "node": "both",
+                "inputs": {
+                    "all": {"graph_input": "x"},
+                    "halves": {"sources": [{"node": "half", "output": "result"}]},
+                },
+            },
+            "across": {
+                "node": "both",
+                "inputs": {"all": {"graph_input": "x"}, "halves": {"graph_input": "beside"}},
+            },
+        },
+        "outputs": {
+            name: {"node": name, "output": "result"} for name in ("half", "both", "across")
+        },
+    }
+    inner = subgraph("inner", title="Inner", description="For a test.")(record)
+    graph = Graph.compile(
+        make_graph(
+            give,
+            half,
+            inner,
+            edges=[
+                ("give.result", "half.value"),
+                ("give.result", "inner.x"),
+                ("half.result", "inner.beside"),
+            ],
+        ),
+        registry_of(give, half, both, inner),
+    )
+
+    assert graph.problems == []
+    run = graph.run()
+    assert run.outputs["half"] == [0.5, None, 1.5]
+    assert run.outputs["both"] == run.outputs["across"] == "[1, 3] [0.5, 1.5]"
+    assert ("inner", "half", 1) in [call.loc for call in run.none_input_calls]
+    schema = graph.outputs["half"].json_schema
+    assert schema == {"anyOf": [{"type": "number"}, {"type": "null"}]}
+
+
+_LEAVES_NONE_OUT = [
+    (Series[int | None], Series[int] | None),
+    (int | float, float | None),
+]
+
+
+@pytest.mark.parametrize("hints", [*_LEAVES_NONE_OUT, *(pair[::-1] for pair in _LEAVES_NONE_OUT)])
+def test_two_types_that_only_convert_each_others_values_cannot_share_a_graph_input(
+    hints: tuple[Any, Any],
+) -> None:
+    graph = _sharing(_seen("a", hints[0]), _seen("b", hints[1]))
+
+    assert [problem.type for problem in graph.problems] == ["graph_input_used_two_ways"]
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_a_type_variable_is_read_by_its_bound_whichever_node_comes_first(swapped: bool) -> None:
+    @node("bounded", title="Bounded", description="For a test.")
+    def bounded[B: float](value: B) -> B:
+        return value
+
+    nodes = [_seen("anything", Series[Any]), bounded]
+    graph = _sharing(*(nodes[::-1] if swapped else nodes))
+
+    assert [problem.type for problem in graph.problems] == ["graph_input_used_two_ways"]
+
+
+def test_the_items_of_a_list_only_a_switched_off_node_runs_over_are_not_limited() -> None:
+    record = make_graph(
+        total,
+        whole,
+        edges=[],
+        inputs={"x": ["total.value", "whole.value"]},
+        outputs={"total": "total.result", "whole": "whole.result"},
+    )
+    off = record.nodes["whole"].model_copy(update={"off": True})
+    graph = Graph.compile(
+        record.model_copy(update={"nodes": {**record.nodes, "whole": off}}),
+        registry_of(total, whole),
+    )
+
+    run = graph.run({"x": [1, 2, 3]}, max_items=2)
+
+    assert run.status == "complete"
+    assert run.results["total"] == {"result": 6}
+
+
+def test_the_first_input_that_got_a_none_is_named_wherever_it_came_from() -> None:
+    @node("add", title="Add", description="For a test.")
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    @node("nothing", title="Nothing", description="For a test.")
+    def nothing() -> int | None:
+        return None
+
+    graph = Graph.compile(
+        {
+            "inputs": {"b": {"type": "int | None"}},
+            "nodes": {
+                "nothing": {"node": "nothing"},
+                "add": {
+                    "node": "add",
+                    "inputs": {
+                        "a": {"sources": [{"node": "nothing", "output": "result"}]},
+                        "b": {"graph_input": "b"},
+                    },
+                },
+            },
+        },
+        registry_of(add, nothing),
+    )
+
+    assert [call.input for call in graph.run({"b": None}).none_input_calls] == ["a"]
+
+
+@pytest.mark.parametrize("other", ["Table | None", "Series[Table]"])
+def test_tables_with_the_same_columns_have_one_row_type(other: str) -> None:
+    @node("join", title="Join", description="For a test.")
+    def join[R](a: Table[R], b: Table[R]) -> Table[R]:
+        return a
+
+    graph = Graph.compile(
+        {
+            "inputs": {
+                "a": {"type": "Table", "columns": _REGION_AND_AMOUNT},
+                "b": {"type": other, "columns": _REGION_AND_AMOUNT},
+            },
+            "nodes": {
+                "join": {
+                    "node": "join",
+                    "inputs": {name: {"graph_input": name} for name in ("a", "b")},
+                }
+            },
+            "outputs": {"joined": {"node": "join", "output": "result"}},
+        },
+        registry_of(join),
+    )
+
+    assert graph.problems == []
+    assert graph.outputs["joined"].type == "Table[region: str, amount: float | None]"
+
+
+@pytest.mark.parametrize("deep", [21, 170, 900])
+def test_a_type_nested_too_deep_is_no_type(deep: int) -> None:
+    with pytest.raises(InvalidCallError) as refused:
+        _declared({"type": "list[" * deep + "int" + "]" * deep}, same)
+
+    assert refused.value.problems[0].ctx["errors"][0]["type"] == "not_a_type"
+
+
+def test_the_json_schema_tells_an_editor_how_a_type_is_written() -> None:
+    schema = GraphInputRecord.model_json_schema()["properties"]["type"]["anyOf"][0]
+
+    assert "Decimal" in schema["description"]
+    assert "Series[str]" in schema["examples"]
+
+
+def test_what_collects_from_a_subgraph_switched_off_is_skipped() -> None:
+    inner = subgraph("inner", title="Inner", description="For a test.")(
+        {
+            "inputs": {"x": {"type": "Series[int]"}},
+            "nodes": {"whole": {"node": "whole", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {"whole": {"node": "whole", "output": "result"}},
+        }
+    )
+    record = make_graph(inner, total)
+    off = record.nodes["inner"].model_copy(update={"off": True})
+    graph = Graph.compile(
+        record.model_copy(update={"nodes": {**record.nodes, "inner": off}}),
+        registry_of(whole, total, inner),
+    )
+
+    run = graph.run()
+
+    assert run.status == "complete"
+    assert run.outputs == {"result": None}

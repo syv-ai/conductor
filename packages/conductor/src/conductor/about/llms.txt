@@ -6,7 +6,7 @@ Conductor runs graphs of nodes. A node is a plain Python function, and its typed
 
 A graph is data, called a graph record. It lists the nodes, what each node's inputs get (a constant, a graph input, or edges from other nodes' outputs), and the graph's own outputs. `Graph.compile(record, registry)` turns a record into a `Graph`. It reports what is wrong with the graph instead of raising.
 
-A `Graph` runs. A node wired to a series, a list that a node returns as `Series[T]`, is called once per item. A run is one value, a `Run`. It can pause to ask a person, go on later, and write itself as JSON.
+A `Graph` runs. A node wired to a series, a list of the type `Series[T]` that a node returns or a caller gives, is called once per item. A run is one value, a `Run`. It can pause to ask a person, go on later, and write itself as JSON.
 
 The host is the application that uses conductor. It declares its own types and nodes.
 
@@ -519,13 +519,14 @@ assert digest(moved) == digest(shown) != digest(edited)
   - The default is the record's, declared with the graph input. One declared with no `default` is required, whatever the input's own default.
   - It is an output whose value the caller gives. It has one type, and each input it feeds reads the value by its own type, by the rules an edge from an output of that type has.
   - Its type is the one the record declares ("The type of a graph input" below). Where it declares none, it is that of one of the inputs that take it: the one whose every value each of the others takes, converting it where an edge would. `int` beside `float` is `int`, and the `float` input gets `2.0` for `2`. `int` beside `Any`, a type variable or `int | None` is `int`. `int` beside `Annotated[int, Param(ge=0)]` is the one with the limit, and `str` beside a `Literal` of texts is the `Literal`. A table that names its columns, beside a bare `Table`, a `Table[R]` or one that names fewer of them, is the one with the most. An input of a node switched off counts too.
-  - Where two inputs each take all the other's values, it is the one whose values the other takes as they are: `int` beside `int | None`. Only where that says nothing does the order of the nodes decide, as between `int | str` and `str | int`: the graph input has the type of the first node.
+  - Where two inputs each take all the other's values, it is the one whose values the other takes as they are: `int` beside `int | None`. Where neither does, they are `graph_input_used_two_ways`: `int | float` and `float | None`, or `Series[int | None]` and `Series[int] | None`. The order of the nodes decides only between types with the very same values, as `int | str` and `str | int`, or two tables with the same columns in another order: the graph input has the type of the first node.
+  - A type variable counts as its bound here, and as `Any` when it has none.
   - A `None` calls no node whose input doesn't take it, as on an edge. `int | None` beside `float` is `int | None`, and a `None` is a `None` input of the node with the `float`.
   - A `Series` starts a loop, as a `Series` output does ("One or many"). `Series[int]` beside `int`, `float` or `Any` is the `Series[int]`. The `Series` input gets the list, and each of the other nodes is called once per item.
   - It binds the type variables of those inputs, as an output does ("A node for any type").
   - Its default is read by that type. One the type refuses is `invalid_value` at the first input that has the type. If none has it, it is at the first input that takes the graph input, and with `loc` `()` if nothing does.
   - A run keeps the value the caller gave, by the graph input's type, in `run.inputs` and in a saved run. A call is matched for reuse by that value, and a waiting call shows it.
-  - Where some value of each type might be refused by another input, they are `graph_input_used_two_ways`, and the default isn't read: `int` and `str`, `ge=0` and `le=9`, `Literal["a", "b"]` and `Literal["b", "c"]`, a `datetime` and a `date`, or two hints with a validator of their own each. On an edge, such a value is found on the call. Limits and `Param(choices=)` are compared only for being the same, so `ge=0` and `ge=5` are refused too, and `choices=[1]` and `choices=[1, 2]`. The first of them in the order the nodes run in is taken as right, or the narrowest of those that fit it, and the problem is on each one that doesn't fit that.
+  - Where some value of each type might be refused by another input, they are `graph_input_used_two_ways`, and the default isn't read: `int` and `str`, `ge=0` and `le=9`, `Literal["a", "b"]` and `Literal["b", "c"]`, a `datetime` and a `date`, or two hints with a validator of their own each. On an edge, such a value is found on the call. Limits and `Param(choices=)` are compared only for being the same, so `ge=0` and `ge=5` are refused too, and `choices=[1]` and `choices=[1, 2]`. The first of them in the order the nodes run in is taken as right, unless it fits one further on, and the problem is on each one that doesn't fit that. To say which type is right, declare it.
   - A title, a description or a widget never makes them clash. The graph input shows the title they all give, and none where they differ ("The graph"). Its widget is the one that the inputs of its type have, and none where they differ.
   - `int` and `Annotated[int, Param()]` agree, and so do `Annotated[int, annotated_types.Ge(0)]` and `Annotated[int, Param(ge=0)]`.
   - An entry naming a graph input the record doesn't declare is `graph_input_not_declared`. One the record gives no type and no entry names is `graph_input_not_used`, with `loc` `()`, since it would have no type. An entry on a node that didn't compile still names its graph input.
@@ -543,7 +544,7 @@ assert digest(moved) == digest(shown) != digest(edited)
 }}
 ```
 
-- A type is written as in a node's Python signature. The names are `"bool"`, `"int"`, `"float"`, `"str"`, `"bytes"`, `"date"`, `"datetime"`, `"time"`, `"timedelta"`, `"Decimal"`, `"Any"` and `"Table"`. `list[...]` and `Series[...]` are of one of these, or of a `list[...]`. `| None` comes after a type that may be `None`: `int | None`, `list[int | None]`. There is no other union, no limit and no class of yours. Spaces mean nothing, and `record` keeps the text as Python code has it: `"int|None"` is `"int | None"`.
+- A type is written as in a node's Python signature. The names are `"bool"`, `"int"`, `"float"`, `"str"`, `"bytes"`, `"date"`, `"datetime"`, `"time"`, `"timedelta"`, `"Decimal"`, `"Any"` and `"Table"`. `list[...]` and `Series[...]` are of any of these types, at most 20 inside one another. What `@node` refuses is refused, such as a `Series` of `Series`. `| None` comes after a type that may be `None`: `int | None`, `list[int | None]`. There is no other union, no limit and no class of yours. Spaces mean nothing, and `record` keeps the text as Python code has it: `"int|None"` is `"int | None"`.
 - `columns` are those of the `Table` in the type, wherever it stands: `Table`, `Table | None`, `list[Table]` and `Series[Table]`. Each is `{"name": ..., "type": ...}` (`ColumnRecord`), in order, and its `type` is written as a graph input's. Without `columns`, a `Table` has any columns.
 - The graph input is an output of that type, so nothing narrows it. A node that doesn't take the type has the problem an edge gives, such as `type_mismatch` or `type_mismatch_missing_column`, at its input, with the graph input's name in `ctx.source`. What an edge checks on the call is checked on the call: `{"type": "int"}` into `Annotated[int, Param(ge=0)]` compiles, and `-1` is `invalid_edge_value` there. So `graph_input_used_two_ways` is only for a graph input with no declared type.
 - `Any` takes every value, and each input checks it on the call.
@@ -601,6 +602,7 @@ Branches and a subgraph.
 - An output that needs a branch inside may still be skipped, so it is described as one that may be skipped: `"required": false`, with no `default`. One that may be `None` for what happens inside is described so too (see "Compiling"). A skipped branch inside reaches the nodes after the subgraph node as a skip, and they are skipped.
 - Two `Series` inputs collected from two outputs of a subgraph node that come from different branches of one node inside are `series_from_different_branches`, as they are drawn flat.
 - Each of its inputs is a graph input of its graph, with one type ("The graph record"). What arrives there is read by that type first: checked, converted, made a table, a `Series`' `None` items kept or left out. Then each inner input wired to it reads the value that gives by its own type, as from any graph input. So a node inside acts as it would drawn in the outer graph, with the values the subgraph's inputs take.
+- A `None` item that an input's `Series[X]` leaves out keeps its place inside: a `Series` input there gets the list without it, and a node that runs per item isn't called for it, as for any `None` input. So two lists made of one series stay paired inside a subgraph too ("What collecting leaves out").
 - A `None` arriving at an input whose type doesn't take it is a `None` input of every inner node wired to it, which `run.none_input_calls` lists, one that takes `None` by its own type too: `fill(n: int | None)` and `req(n: int)` share an `int`, and neither is called. A skipped branch arriving there skips them.
 
 A subgraph is compiled on its own, apart from the graph it is used in, and once in each `Graph.compile`, however many nodes use it, at any depth. So what is wired to it outside never binds a type variable inside, and one that nothing inside binds reads as its bound, else `Any`.
@@ -867,7 +869,7 @@ A `Table` input collects rows the same way.
 
 1. A `Series` input gets the items that have a value, in order.
    - An item with none (`None`, or its branch skipped) is left out of every `Series` input of the node together. So two `Series` inputs wired to one loop stay paired. `Series[T | None]` keeps the item's place as `None`.
-   - A `Series` output passed whole lines up with them the same way.
+   - A `Series` passed whole lines up with them the same way: an output, a graph input, or a constant given to a subgraph node.
    - A `Table` input keeps no place, since a row is never `None`.
    - No items is an empty list, and the node is called with it.
    - Two `Series[X]` inputs wired to different branches of one node would lose every item: `series_from_different_branches`.
@@ -878,14 +880,14 @@ A `Table` input collects rows the same way.
    - When no item could have a value, the collecting node is treated like any node wired there, with two items as with none. It is skipped when the cause is a skipped branch, and a `None` input when the cause is a `None`. `Series[T] | None` then receives `None`. `Series[T | None]`, which takes `None` per item, is called with a `None` in each item's place.
    - A series that was never returned has no items, so it is the input's own `None`. A node that would take a branch for an item of it takes none, which skips what collects that branch. But downstream of a node that takes `None`, the branching node could be called, so what collects its branch isn't called, as for any `None`.
    - When an item could have a value, each item answers for itself by rule 1. A branch taken per item, or a `None` item, leaves only that item out.
-3. A collecting node waits until every item has an outcome.
+3. A collecting node waits until every item has an outcome. A subgraph node is never called itself, so a node inside it that runs per item of its list goes on with each item that is there.
 
 **Skipping one item.** `SKIPPED` for one item leaves a gap there (`None` in `run.results`), and the nodes wired to it are skipped for that item. Outside a loop, it skips the nodes wired to it.
 
 **The item limit.** `graph.run(max_items=1000)` limits how many items any one series a loop runs over may have.
 
 - It is checked when the series is returned, before any call for its items. A list the caller gives, or a constant on a subgraph node, is checked when the run starts.
-- A series that is only collected or passed whole is not counted.
+- A series that is only collected or passed whole is not counted, and nor is one that only nodes switched off run over.
 - Over the limit, the run stops (`status` `stopped`) with the problem `item_limit` (`series`, `items`, `max_items`). Its `loc` is the call that returned the series, the loc a failure of that call has: `("lines", 1)` for the second call of `lines`. For a list the caller gives it is `("inputs", name)`, and for a constant on a subgraph node `(node_id, input)`.
 - `run.with_max_items(...).resume()` goes on under a higher limit, calling nothing again.
 

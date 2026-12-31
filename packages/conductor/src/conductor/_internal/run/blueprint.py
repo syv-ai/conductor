@@ -85,13 +85,18 @@ class BlueprintInput:
 
     ``loud/strip``'s ``line`` gets the whole of ``loud``'s ``line``, which gets one item of ``lines.result``. So its value
     comes through the edge into ``loud``, and two inputs read it, each by its own type: ``loud``'s, then ``strip``'s. A
-    ``None`` that one of them doesn't take goes no further, and the node isn't called for it.
+    ``None`` that one of them doesn't take goes no further, and the node isn't called for it. That goes for an item too:
+    in a loop over a list that a subgraph node's input gets, no node is called for a ``None`` item it doesn't keep.
 
     Attributes:
         origin: Where the value comes from, with every node and loop in it named by its full path. An edge in it from
             ``GRAPH`` reads a graph input a caller gives. One from the path of a subgraph node reads one item of a
             ``Series`` that node's input gives.
-        ports: The inputs that read the value, in the order they do. The last is the node's own.
+        series: The list whose items the input's list has, place by place: the one returned by a function node, given by
+            a caller, or written as a constant. Every input that reads the list, or collects what was made of its items,
+            names it alike, however many subgraphs are in between. ``None`` for an input that gets no list.
+        takes_none: Whether every input that reads the value takes a ``None``.
+        keeps_none_items: Whether every input that reads the list keeps its ``None`` items (``Port.keeps_none_items``).
         checks: What the value is checked and converted by on each call, in order. Empty when the types promise that
             every value is one of each type already, as nearly all do.
         upstream: Each function node whose outcomes the value is worked out from, with how many item indexes of the call
@@ -99,19 +104,11 @@ class BlueprintInput:
     """
 
     origin: ConstantInput | EdgeInput | CollectingInput
-    ports: tuple[Port, ...]
+    series: tuple[NodePath, str] | None
+    takes_none: bool
+    keeps_none_items: bool
     checks: tuple[ValueCheck, ...]
     upstream: tuple[tuple[BlueprintFunctionNode, int], ...]
-
-    @property
-    def takes_none(self) -> bool:
-        """Whether every input that reads the value takes a ``None``."""
-        return all(port.whole.optional for port in self.ports)
-
-    @property
-    def keeps_none_items(self) -> bool:
-        """Whether every input that reads the list keeps its ``None`` items (``Port.keeps_none_items``)."""
-        return all(port.keeps_none_items for port in self.ports)
 
     @property
     def may_have_none_items(self) -> bool:
@@ -121,23 +118,21 @@ class BlueprintInput:
         no call looks for them.
         """
         origin = self.origin
-        if isinstance(origin, EdgeInput) or (
-            isinstance(origin, ConstantInput) and not origin.port.is_series
-        ):
+        if self.series is None:
             return False
         if isinstance(origin, CollectingInput) and not reads_whole_graph_input(origin):
             return True
         item = origin.port.type if isinstance(origin, ConstantInput) else origin.sources[0].type
         return item.optional
 
-    @property
-    def series_passed_on(self) -> tuple[NodePath, str] | None:
-        """The list whose items the input gets as they are, when it collects no more than that list. ``None`` for any
-        other input."""
-        if isinstance(self.origin, CollectingInput) and len(self.origin.sources) == 1:
-            (edge,) = self.origin.sources
-            return (edge.node, edge.output) if edge.per_item else None
-        return None
+    def read_whole_by(self, port: Port, checks: tuple[ValueCheck, ...]) -> BlueprintInput:
+        """Returns what an input ``port`` inside a subgraph reads, when it gets the whole of what this input gets."""
+        return dataclasses.replace(
+            self,
+            takes_none=self.takes_none and port.whole.optional,
+            keeps_none_items=self.keeps_none_items and port.keeps_none_items,
+            checks=(*self.checks, *checks),
+        )
 
 
 @dataclass(eq=False, slots=True, kw_only=True)
@@ -191,7 +186,8 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
             outputs of function nodes, or one item of a ``Series`` that a graph input or a subgraph node's input gives.
         without_none: The names of the inputs in ``constants`` and ``graph_inputs`` that may get a ``None`` they don't
             take. The node isn't called for one. Nearly always empty.
-        lists_from_same_loop: The inputs that get a list, grouped by the loop they collect. Each has its name and
+        lists_from_same_loop: The inputs that get a list, grouped by the list whose items theirs has
+            (``BlueprintInput.series``), for each such list where one may have a ``None`` item. Each has its name and
             whether it takes ``None`` items. An item that is ``None`` for an input that doesn't take it is left out
             of every list in its group, so the lists of one group keep the same items.
         edge_validator: Checks, before each call, the inputs whose type is stricter than what arrives there
@@ -390,27 +386,41 @@ class RunBlueprint:
 
     def graph_inputs_read_by(self, node: BlueprintFunctionNode) -> set[str]:
         """Returns the names of the graph inputs that a call of ``node`` reads, or that say how many calls it has."""
-        series = [
-            *node.loops,
-            *(each.series_passed_on for each in node.edge_inputs.values()),
+        lists = [
+            *map(self.list_named, node.loops),
+            *(each.series for each in node.edge_inputs.values()),
         ]
-        looped_over = {self.origin_of(one) for one in series if one is not None}
         return {
             *(name for _, name in node.graph_inputs),
-            *(name for path, name in looped_over if path == GRAPH),
+            *(series[1] for series in lists if series is not None and series[0] == GRAPH),
         }
 
-    def origin_of(self, series: tuple[NodePath, str]) -> tuple[NodePath, str]:
-        """Returns the list that ``series`` is, as what made it names it.
+    def list_named(self, loop: tuple[NodePath, str]) -> tuple[NodePath, str]:
+        """Returns the list that ``loop`` runs over, as what made it names it (``BlueprintInput.series``).
 
-        A list a subgraph node's input gives is the one wired to that input, where the input passes it on whole. Say
-        ``loud``'s input ``lines`` is a ``Series`` wired to ``split.result``, and a node inside loops over it. Then
-        ``(("loud",), "lines")`` is ``(("split",), "result")``.
+        Say ``loud``'s input ``lines`` is a ``Series`` wired to ``split.result``, and a node inside loops over it. That
+        loop is ``(("loud",), "lines")``, and the list is ``(("split",), "result")``.
         """
-        node = self.nodes.get(series[0])
-        if not isinstance(node, BlueprintSubgraphNode) or series[1] not in node.inputs:
-            return series
-        return node.inputs[series[1]].series_passed_on or series
+        return _list_named(loop, self.nodes)
+
+    @functools.cached_property
+    def lists_given(self) -> dict[tuple[NodePath, str], ConstantInput | None]:
+        """The lists some node loops over that no node returns, each with its constant, or ``None`` for one a caller
+        gives. They are there when a run starts."""
+        looped_over = {
+            self.list_named(loop) for node in self.function_nodes.values() for loop in node.loops
+        }
+        given: dict[tuple[NodePath, str], ConstantInput | None] = {}
+        for path, name in sorted(looped_over):
+            if path == GRAPH:
+                given[path, name] = None
+            elif (
+                isinstance(node := self.nodes[path], BlueprintSubgraphNode) and name in node.inputs
+            ):
+                origin = node.inputs[name].origin
+                assert isinstance(origin, ConstantInput), "any other list is named by what made it"
+                given[path, name] = origin
+        return given
 
     @functools.cached_property
     def depths(self) -> dict[NodePath, int]:
@@ -562,7 +572,7 @@ def _function_node(
         subgraphs: Every subgraph node made so far, by node path.
     """
     upstream: dict[BlueprintFunctionNode, int] = {}
-    collecting: dict[tuple[NodePath, str] | int, list[tuple[str, bool]]] = {}
+    lists: dict[tuple[NodePath, str], list[tuple[str, BlueprintInput]]] = {}
     constants: dict[str, Any] = {}
     graph_inputs: list[tuple[str, str]] = []
     edge_inputs: dict[str, BlueprintInput] = {}
@@ -571,10 +581,8 @@ def _function_node(
     for name, blueprint_input in inputs.items():
         origin = blueprint_input.origin
         constants[name] = None
-        if blueprint_input.may_have_none_items:
-            # a constant list is in no loop, so it is told apart by the input that has it
-            loop = origin.series if isinstance(origin, CollectingInput) else id(origin)
-            collecting.setdefault(loop, []).append((name, blueprint_input.keeps_none_items))
+        if blueprint_input.series is not None:
+            lists.setdefault(blueprint_input.series, []).append((name, blueprint_input))
         if isinstance(origin, ConstantInput):
             constants[name] = origin.value
             if origin.value is None and not blueprint_input.takes_none:
@@ -611,7 +619,11 @@ def _function_node(
         graph_inputs=tuple(graph_inputs),
         edge_inputs=edge_inputs,
         without_none=tuple(without_none),
-        lists_from_same_loop=tuple(map(tuple, collecting.values())),
+        lists_from_same_loop=tuple(
+            tuple((name, each.keeps_none_items) for name, each in inputs_of_list)
+            for inputs_of_list in lists.values()
+            if any(each.may_have_none_items for _, each in inputs_of_list)
+        ),
         edge_validator=EdgeValidator.of(inputs),
         upstream=upstream,
         position=len(functions),
@@ -634,7 +646,7 @@ def _inputs_of(
         return {}
     return {
         name: _blueprint_input(
-            place_text((*(parent.node_path if parent is not None else ()), compiled_node.id), name),
+            ((*(parent.node_path if parent is not None else ()), compiled_node.id), name),
             node_input,
             parent,
             functions,
@@ -645,7 +657,7 @@ def _inputs_of(
 
 
 def _blueprint_input(
-    place: str,
+    place: tuple[NodePath, str],
     node_input: Input,
     parent: BlueprintSubgraphNode | None,
     functions: Mapping[NodePath, BlueprintFunctionNode],
@@ -660,24 +672,27 @@ def _blueprint_input(
     ``looped_outputs`` of the function node that returns it, named by the output the edge is wired to.
 
     Args:
-        place: The input's place in the run's graph, for an error.
+        place: The input: the full path of its node, and its name.
         node_input: The input, as its graph compiled it.
         parent: The subgraph node its node is directly inside. ``None`` for a node of the outer graph.
         functions: Every function node made so far, by node path.
         subgraphs: Every subgraph node made so far, by node path.
     """
     if isinstance(node_input, MissingInput):
-        raise RuntimeError(f"'{place}' gets no value, and no problem of the graph says so")
+        raise RuntimeError(
+            f"'{place_text(*place)}' gets no value, and no problem of the graph says so"
+        )
     port = node_input.port
     if isinstance(node_input, ConstantInput):
-        return BlueprintInput(node_input, (port,), (), ())
+        series = place if port.is_series else None
+        # compiling checked the constant, so only a ``None`` it let through says anything of the type
+        takes_none = node_input.value is None
+        return BlueprintInput(node_input, series, takes_none, port.keeps_none_items, (), ())
+    takes_none, keeps_none_items = port.whole.optional, port.keeps_none_items
     check = ValueCheck.of(node_input)
     checks: tuple[ValueCheck, ...] = () if check is None else (check,)
     if parent is not None and reads_whole_graph_input(node_input):
-        around = parent.inputs[node_input.sources[0].output]
-        return BlueprintInput(
-            around.origin, (*around.ports, port), (*around.checks, *checks), around.upstream
-        )
+        return parent.inputs[node_input.sources[0].output].read_whole_by(port, checks)
     if parent is not None:
         node_input = node_input.in_outer_graph(parent.node_path, parent.loops)
     depth = len(node_input.loops)
@@ -700,13 +715,29 @@ def _blueprint_input(
         read += _upstream_of_series((edge.node, edge.output), depth - 1, functions, subgraphs)
         returned = edge
         if edge.node in subgraphs:
+            # A ``None`` item that the subgraph node's input leaves out keeps its place, and no node is called for it.
             around = subgraphs[edge.node].inputs[edge.output]
+            takes_none = takes_none and around.keeps_none_items
             checks = (*(one.of_item() for one in around.checks), *checks)
-            if around.series_passed_on is not None:
-                (returned,) = around.origin.sources
+            returned = next((each for each in around.origin.sources if each.per_item), edge)
         if returned.wired_to is not None and returned.node in functions:
             functions[returned.node].looped_outputs.setdefault(returned.output, returned.wired_to)
-    return BlueprintInput(node_input, (port,), checks, tuple(read))
+    series = None
+    if isinstance(node_input, CollectingInput):
+        series = _list_named(node_input.series, subgraphs)
+    return BlueprintInput(node_input, series, takes_none, keeps_none_items, checks, tuple(read))
+
+
+def _list_named(
+    loop: tuple[NodePath, str], nodes: Mapping[NodePath, BlueprintNode | UncallableNode]
+) -> tuple[NodePath, str]:
+    """Returns the list that ``loop`` runs over, as what made it names it (``RunBlueprint.list_named``)."""
+    path, name = loop
+    node = nodes.get(path)
+    # a subgraph node switched off reads no input
+    if isinstance(node, BlueprintSubgraphNode) and name in node.inputs:
+        return node.inputs[name].series or loop
+    return loop
 
 
 def _upstream_of_series(

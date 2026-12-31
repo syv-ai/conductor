@@ -962,19 +962,22 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
     """An input takes a graph input, and its type doesn't fit that of another input of the same graph input.
 
     Each input a graph input feeds reads the caller's value by its own type. So the graph input has the type of one of
-    those inputs: the one whose every value each of the others takes, converting it where an edge would. ``int`` beside
+    those inputs: one whose every value each of the others takes, converting it where an edge would. ``int`` beside
     ``float``, ``Any`` or ``int | None`` is ``int``, and ``int`` beside ``Annotated[int, Param(ge=0)]`` is the one with
     the limit.
 
     This problem says that the inputs have no such type. ``int`` and ``str`` have none. Nor do ``ge=0`` and ``le=9``,
     or ``Literal["a", "b"]`` and ``Literal["b", "c"]``, since each has values the other refuses. A limit and choices are
-    compared only for being the same, so ``ge=0`` and ``ge=5`` have none either.
+    compared only for being the same, so ``ge=0`` and ``ge=5`` have none either. ``Series[int | None]`` and
+    ``Series[int] | None`` do take each other's values, but only by leaving a ``None`` out, and nothing says whether a
+    caller may give a ``None`` item or no list.
 
-    The first input, in the order the nodes run in, is taken as right, or the narrowest of those that fit it. The
-    problem is on each input that doesn't fit that one. A title, a description or a widget is never in question, and
+    The first input, in the order the nodes run in, is taken as right, unless it fits one further on. The problem is on
+    each input that doesn't fit that one. A title, a description or a widget is never in question, and
     nor is the default, which is the record's.
 
-    To fix it, give each input a graph input of its own, or change their types so that one of them fits the others.
+    To fix it, give each input a graph input of its own, change their types so that one of them fits the others, or say
+    the graph input's type in the record, as in ``{"x": {"type": "int"}}``. Then each input is held to that type.
 
     Args:
         node_id: The node of the input that doesn't fit.
@@ -987,7 +990,7 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to take all the other's values. Give each input a graph input of its own."
+    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to suit both. Give each input a graph input of its own, or say the graph input's type in the graph record."
 
 
 @COMPILE_PROBLEMS.problem

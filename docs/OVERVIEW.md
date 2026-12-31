@@ -94,7 +94,7 @@ A node's types say how many values it deals with. `text: str` is one value, and 
 
 A node inside a loop can return a `Series` too. Say each document has lines of its own. That starts a second loop inside the first, and a call for one line has two item indexes: `(0, 3)` is document 0, line 3. Collecting ends only the inner loop, so a node that collects the lines is called once per document.
 
-A table is one value, and so is a `list`. Neither starts a loop by itself. To loop over one, use a node that returns a `Series`, such as Split in `syv-conductor-nodes`.
+A table is one value, and so is a `list`. Neither starts a loop by itself. To loop over one, use a node that returns a `Series`, such as Split in `syv-conductor-nodes`. A list the caller gives is looped over when its graph input is a `Series`.
 
 Two series that aren't one inside the other never pair up item by item. Compiling reports `series_not_nested` until you put one inside the other.
 

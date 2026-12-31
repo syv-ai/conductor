@@ -457,7 +457,8 @@ class Scheduler:
                 self.limited_series.update(
                     (node.node_path, output) for output in node.looped_outputs
                 )
-                self.limited_series.update(map(outcomes.blueprint.origin_of, node.loops))
+                if not node.off:  # a node switched off is called for no item
+                    self.limited_series.update(map(outcomes.blueprint.list_named, node.loops))
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         self.checkpoints = checkpoints
 
@@ -1517,11 +1518,13 @@ class Scheduler:
         """
         if self.max_items is None:
             return
-        for loop, given in self.outcomes.lists_there_from_the_start(self.limited_series):
-            if len(given) > self.max_items:
-                path, name = loop
+        for series, given in self.outcomes.lists_given.items():
+            if series in self.limited_series and length(given) > self.max_items:
+                path, name = series
                 loc = ("inputs", name) if path == GRAPH else (*path, name)
-                self._end_over_item_limit(loc, place_text(path, name), len(given), self.max_items)
+                self._end_over_item_limit(
+                    loc, place_text(path, name), length(given), self.max_items
+                )
                 return
         for node in self.nodes:
             if not node.looped_outputs:

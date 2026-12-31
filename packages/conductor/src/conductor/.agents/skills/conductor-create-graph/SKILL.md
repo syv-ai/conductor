@@ -104,7 +104,7 @@ The types decide how often a node runs:
 - A `Series` or `Table` input collects the items again.
 - A value from a node outside the loop is the same on every call.
 
-A list or a table is one value. So a list given as a graph input or a constant, at an input that takes one value, is refused (`invalid_input_list_for_one_value`, `invalid_value`). To make items from it, use a node that returns a `Series`, such as `series-split` in `syv-conductor-nodes`.
+A list or a table is one value. So a list given as a graph input or a constant, at an input that takes one value, is refused (`invalid_input_list_for_one_value`, `invalid_value`). To run once per item of it, declare the graph input a `Series` (`{"texts": {"type": "Series[str]"}}`), or use a node that returns a `Series`, such as `series-split` in `syv-conductor-nodes`.
 
 ## Writing a record from Python with `make_graph`
 

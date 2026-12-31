@@ -55,7 +55,6 @@ from conductor._internal.graph import (
     CollectingInput,
     ConstantInput,
     Edge,
-    reads_whole_graph_input,
 )
 from conductor._internal.problem import InvalidCallError, run_problems
 from conductor._internal.series import SeriesItems, StoredSeries
@@ -93,6 +92,8 @@ class RunOutcomes:
         constants: The constants of each function node, by node path: its blueprint node's ``constants``, copied for
             this run (``own_copy``) when the run is made. So a node that changes a constant, which it must not do,
             changes it only in its own run, never in a later run of the same compiled graph.
+        lists_given: The lists that nodes loop over and no node returns (``RunBlueprint.lists_given``): the caller's, and
+            this run's own copy of each constant. One the caller didn't give isn't here.
         for_any_item: Empty in the outcomes a run holds. The outcomes made to ask "could any item of this loop
             have a value?" (``_for_any_item_of``) have here what ``arguments_for`` returned for each node inside
             the loop.
@@ -100,12 +101,12 @@ class RunOutcomes:
 
     __slots__ = (
         "_by_node",
-        "_lists_given",
         "_out_of_order",
         "blueprint",
         "constants",
         "for_any_item",
         "graph_inputs",
+        "lists_given",
     )
 
     def __init__(self, blueprint: RunBlueprint, graph_inputs: Mapping[str, Any]) -> None:
@@ -117,6 +118,14 @@ class RunOutcomes:
                 path: {name: own_copy(value) for name, value in node.constants.items()}
                 for path, node in blueprint.function_nodes.items()
             },
+            {
+                series: None if given is None else SeriesItems(given)
+                for series, constant in blueprint.lists_given.items()
+                if constant is not None or series[1] in graph_inputs
+                for given in [
+                    graph_inputs[series[1]] if constant is None else own_copy(constant.value)
+                ]
+            },
             {path: {} for path in blueprint.function_nodes},
         )
 
@@ -125,6 +134,7 @@ class RunOutcomes:
         blueprint: RunBlueprint,
         graph_inputs: Mapping[str, Any],
         constants: Mapping[NodePath, dict[str, Any]],
+        lists_given: Mapping[tuple[NodePath, str], StoredSeries | None],
         by_node: dict[NodePath, dict[ItemIndexes, Outcome]],
     ) -> None:
         """Sets every attribute. ``__init__``, ``copy`` and ``sharing`` make their tables with it.
@@ -133,14 +143,13 @@ class RunOutcomes:
             blueprint: The blueprint of the run's graph.
             graph_inputs: The graph inputs, read-only.
             constants: The run's own constants of each function node, by node path.
+            lists_given: The lists looped over that no node returns.
             by_node: The outcomes of each function node, by node path and then by item indexes.
         """
         self.blueprint, self.graph_inputs, self._by_node = blueprint, graph_inputs, by_node
-        self.constants = constants
+        self.constants, self.lists_given = constants, lists_given
         #: The nodes whose outcomes ``record`` wrote out of item order. ``copy`` sorts them.
         self._out_of_order: set[NodePath] = set()
-        #: The lists that ``_list_given`` has worked out, by the path, the name and the item indexes.
-        self._lists_given: dict[tuple[NodePath, str, ItemIndexes], StoredSeries] = {}
         self.for_any_item: dict[
             BlueprintFunctionNode,
             dict[str, Any] | Skipped | NoneInput | Literal[NotReady.NOT_READY],
@@ -155,7 +164,11 @@ class RunOutcomes:
         """
         shared = object.__new__(cls)
         shared._shaped(
-            outcomes.blueprint, outcomes.graph_inputs, outcomes.constants, outcomes._by_node
+            outcomes.blueprint,
+            outcomes.graph_inputs,
+            outcomes.constants,
+            outcomes.lists_given,
+            outcomes._by_node,
         )
         return shared
 
@@ -210,6 +223,7 @@ class RunOutcomes:
             self.blueprint,
             self.graph_inputs,
             self.constants,
+            self.lists_given,
             {
                 path: dict(sorted(of_node.items()) if path in self._out_of_order else of_node)
                 for path, of_node in self._by_node.items()
@@ -287,80 +301,24 @@ class RunOutcomes:
         """
         path, output = loop
         of_node = self._by_node.get(path)
-        if of_node is None:
-            return self._list_given(path, output, item_indexes)
-        outcome = of_node.get(item_indexes)
-        if outcome is None or not outcome.has_outputs:
+        if of_node is not None:
+            outcome = of_node.get(item_indexes)
+            if outcome is None or not outcome.has_outputs:
+                return NotReady.NOT_READY
+            return outcome.outputs[output]
+        if loop in self.lists_given:
+            return self.lists_given[loop]
+        if path == GRAPH and output in self.blueprint.graph_inputs:
             return NotReady.NOT_READY
-        return outcome.outputs[output]
+        given = self._given_to_subgraph(path, output)
+        # only nodes switched off read one that isn't there, so it has no items
+        return SKIPPED if given is None else self._items_of(given, item_indexes)
 
-    def lists_there_from_the_start(
-        self, loops: Iterable[tuple[NodePath, str]]
-    ) -> Iterator[tuple[tuple[NodePath, str], list[Any]]]:
-        """Yields those of ``loops`` that run over a list no call returns, with the list: a caller's, or a constant."""
-        for path, name in sorted(loops):
-            node = None if path == GRAPH else self.blueprint.nodes[path]
-            if node is None:
-                given = self.graph_inputs.get(name)
-            elif isinstance(node, BlueprintSubgraphNode) and name in node.inputs:
-                origin = node.inputs[name].origin
-                given = origin.value if isinstance(origin, ConstantInput) else None
-            else:
-                given = None
-            if given is not None:
-                yield (path, name), given
-
-    def _list_given(self, path: NodePath, name: str, item_indexes: ItemIndexes) -> Any:
-        """Returns the list a graph input has, for ``series``: the caller's, or what the subgraph node at ``path`` gets
-        for its input ``name``.
-
-        No call returned it, so it isn't an outcome. It is worked out once and kept.
-        """
-        key = (path, name, item_indexes)
-        if key in self._lists_given:
-            return self._lists_given[key]
-        node = None if path == GRAPH else self.blueprint.nodes[path]
-        if node is None:
-            # one that only nodes switched off take is none of the graph's, so it has no items
-            missing = NotReady.NOT_READY if name in self.blueprint.graph_inputs else SKIPPED
-            given = self.graph_inputs.get(name, missing)
-        else:
-            assert isinstance(node, BlueprintSubgraphNode), (
-                "only a subgraph node has inputs to loop over"
-            )
-            if name not in node.inputs:
-                return SKIPPED
-            given = self._list_read(node.inputs[name], item_indexes)
-        if given is None or given is SKIPPED or given is NotReady.NOT_READY:
-            return given
-        if node is not None and not node.inputs[name].keeps_none_items:
-            given = [item for item in given if item is not None]
-        read = self._lists_given[key] = SeriesItems(given)
-        return read
-
-    def _list_read(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
-        """Returns the list the input of a subgraph node gets, for ``_list_given``.
-
-        An item may lack the field that an edge names. Then the error is kept in the item's place, and the call for
-        that item fails with it (``read_output``).
-        """
-        origin = blueprint_input.origin
-        if isinstance(origin, ConstantInput):
-            return own_copy(origin.value)
-        if reads_whole_graph_input(origin):
-            return self.graph_inputs.get(origin.sources[0].output, NotReady.NOT_READY)
-        assert isinstance(origin, CollectingInput), "a Series input that edges lead to collects"
-        try:
-            return RunOutcomes.collect(self, blueprint_input, item_indexes)
-        except UnreadableFieldError:
-            pass
-        items: list[Any] = []
-        for index in range(length(self.series(origin.series, item_indexes[: len(origin.loops)]))):
-            try:
-                items.append(self.read_edges(origin.sources, (*item_indexes, index)))
-            except UnreadableFieldError as unreadable:
-                items.append(unreadable)
-        return items
+    def _given_to_subgraph(self, path: NodePath, name: str) -> BlueprintInput | None:
+        """Returns the input ``name`` of the subgraph node at ``path``, or ``None`` where the node reads none, since it is
+        switched off."""
+        node = self.blueprint.nodes.get(path)
+        return node.inputs.get(name) if isinstance(node, BlueprintSubgraphNode) else None
 
     # -- the arguments of a call -------------------------------------------------------------------------------
 
@@ -400,11 +358,7 @@ class RunOutcomes:
                 arguments[name] = graph_inputs[graph_input]
             else:  # missing, in a run that goes up to other nodes
                 ready = False
-        none_input: str | None = None
-        for name in node.without_none:
-            if arguments[name] is None:
-                none_input = name
-                break
+        none_inputs = [name for name in node.without_none if arguments[name] is None]
         fault: InvalidCallError | None = None
         for name, blueprint_input in node.edge_inputs.items():
             try:
@@ -424,15 +378,16 @@ class RunOutcomes:
             # Keep going: a later input may get SKIPPED, which skips the call.
             if value is NotReady.NOT_READY:
                 ready = False
-            elif value is None and none_input is None and not blueprint_input.takes_none:
-                none_input = name
+            elif value is None and not blueprint_input.takes_none:
+                none_inputs.append(name)
             arguments[name] = value
         if not ready:
             return NotReady.NOT_READY
         if fault is not None:
             raise fault
-        if none_input is not None:
-            return NoneInput(node.compiled_node.outputs_when_none_input, none_input)
+        if none_inputs:
+            first = next(name for name in arguments if name in none_inputs)
+            return NoneInput(node.compiled_node.outputs_when_none_input, first)
         return self.align_lists(node, arguments) if node.lists_from_same_loop else arguments
 
     def read_input(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
@@ -488,8 +443,8 @@ class RunOutcomes:
         The edge into ``join.texts`` reads ``shout.result``. At ``(1,)`` it reads ``"B!"``.
 
         Args:
-            path: The path of the function node whose output it is. For one item of a list a graph input has, it is
-                ``GRAPH`` or the path of the subgraph node.
+            path: The path of the function node whose output it is. For a graph input it is ``GRAPH``, or the path of the
+                subgraph node when a node inside reads one item of its list.
             output: The output's name.
             item_indexes: The item indexes of the call that reads it.
             field: The field of the output that the edge reads. ``None`` for the whole value.
@@ -505,11 +460,16 @@ class RunOutcomes:
             UnreadableFieldError: The edge reads a field of a value, and the value has no such field, or the field
                 is ``SKIPPED``.
         """
+        if path and path not in self._by_node:
+            return self._read_item_given(path, output, item_indexes)
         depth = self.blueprint.depths[path]
         if (
             len(item_indexes) < depth
         ):  # asked about any item of a loop that the source node is inside
-            return self._for_any_item(path, output, item_indexes)
+            would_be = self.for_any_item[self.blueprint.function_nodes[path]]
+            if isinstance(would_be, dict):
+                return MAY_HAVE_VALUE
+            return would_be if would_be is NotReady.NOT_READY else would_be.outputs[output]
         value = self.series((path, output), item_indexes[:depth])
         if value is None or value is SKIPPED or value is NotReady.NOT_READY:
             return value
@@ -519,32 +479,23 @@ class RunOutcomes:
             index = item_indexes[depth]
         except IndexError:  # asked about any item of this list, which exists
             return MAY_HAVE_VALUE
-        item = value[index] if field is None else value.cell(field, index)
-        if type(item) is UnreadableFieldError:  # kept in its place by _list_read
-            raise item
-        return item
+        return value[index] if field is None else value.cell(field, index)
 
-    def _for_any_item(self, path: NodePath, output: str, item_indexes: ItemIndexes) -> Any:
-        """Returns what ``read_output`` gives when asked about any item, for the node at ``path``, which is inside loops
-        that ``item_indexes`` has no index for."""
-        function = self.blueprint.function_nodes.get(path)
-        if function is None:
-            node = self.blueprint.nodes[path]
-            assert isinstance(node, BlueprintSubgraphNode), (
-                "only a subgraph node has inputs to loop over"
-            )
-            if output not in node.inputs:
-                return SKIPPED
-            origin = node.inputs[output].origin
-            if isinstance(origin, ConstantInput) or reads_whole_graph_input(origin):
-                return MAY_HAVE_VALUE
-            value = self.read_input(node.inputs[output], item_indexes)
-            missing = value is None or value is SKIPPED or value is NotReady.NOT_READY
-            return value if missing else MAY_HAVE_VALUE
-        would_be = self.for_any_item[function]
-        if isinstance(would_be, dict):
-            return MAY_HAVE_VALUE
-        return would_be if would_be is NotReady.NOT_READY else would_be.outputs[output]
+    def _read_item_given(self, path: NodePath, name: str, item_indexes: ItemIndexes) -> Any:
+        """Returns what ``read_output`` gives for one item of the list that the subgraph node at ``path`` gets for its input
+        ``name``: what the edges into that input give for the item."""
+        given = self._given_to_subgraph(path, name)
+        if given is None:
+            return SKIPPED
+        origin, depth = given.origin, self.blueprint.depths[path]
+        if len(item_indexes) <= depth:  # asked about any item
+            items = self._items_of(given, item_indexes)
+            missing = items is None or items is SKIPPED or items is NotReady.NOT_READY
+            return items if missing else MAY_HAVE_VALUE
+        index = item_indexes[depth]
+        if isinstance(origin, ConstantInput):
+            return self._items_of(given, ())[index]
+        return self.read_edges(origin.sources, (*item_indexes[: len(origin.loops)], index))
 
     def collect(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
         """Returns the list an input that collects a loop gets for the call at ``item_indexes``.
@@ -561,25 +512,15 @@ class RunOutcomes:
         """
         node_input = blueprint_input.origin
         assert isinstance(node_input, CollectingInput)
-        depth, keeps_none_items = len(node_input.loops), blueprint_input.keeps_none_items
-        if len(item_indexes) < depth:
-            return _may_have_value(
-                self.read_edges(node_input.sources, item_indexes), keeps_none_items
-            )
-        item_indexes = item_indexes[:depth]
-        loop = node_input.series
-        # one that isn't a function node is the list itself, in no loop over it
-        sources = [
-            self.blueprint.function_nodes[edge.node]
-            for edge in node_input.sources
-            if edge.node in self.blueprint.function_nodes
-        ]
-        for_any_item = self._for_any_item_of(loop, sources, item_indexes).read_edges(
-            node_input.sources, item_indexes
-        )
-        series = self._list_looped_over(loop, for_any_item, keeps_none_items, item_indexes)
-        if series is None or series is SKIPPED or series is NotReady.NOT_READY:
+        series = self._items_of(blueprint_input, item_indexes)
+        if (
+            series is None
+            or series is SKIPPED
+            or series is NotReady.NOT_READY
+            or series is MAY_HAVE_VALUE
+        ):
             return series
+        item_indexes = item_indexes[: len(node_input.loops)]
         edges = node_input.sources
         if (
             len(edges) == 1 and edges[0].per_item
@@ -599,6 +540,33 @@ class RunOutcomes:
                 return NotReady.NOT_READY
             items.append(None if value is SKIPPED else value)
         return items
+
+    def _items_of(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
+        """Returns the list whose items the list of an input has, place by place, for the call at ``item_indexes``.
+
+        For ``join.texts``, it is the one ``lines`` returned. ``collect`` reads what the edges give for each item of it.
+
+        Returns:
+            The stored list. Otherwise what ``collect`` returns in place of the input's list.
+        """
+        node_input = blueprint_input.origin
+        if isinstance(node_input, ConstantInput):
+            assert blueprint_input.series is not None, "only a list has items"
+            return self.lists_given[blueprint_input.series]
+        assert isinstance(node_input, CollectingInput), "a Series input that edges lead to collects"
+        depth, keeps_none_items = len(node_input.loops), blueprint_input.keeps_none_items
+        if len(item_indexes) < depth:
+            return _may_have_value(
+                self.read_edges(node_input.sources, item_indexes), keeps_none_items
+            )
+        item_indexes = item_indexes[:depth]
+        loop, functions = node_input.series, self.blueprint.function_nodes
+        # a graph input isn't a function node: it is the list itself, in no loop over it
+        sources = [functions[edge.node] for edge in node_input.sources if edge.node in functions]
+        for_any_item = self._for_any_item_of(loop, sources, item_indexes).read_edges(
+            node_input.sources, item_indexes
+        )
+        return self._list_looped_over(loop, for_any_item, keeps_none_items, item_indexes)
 
     def _list_looped_over(
         self,
@@ -649,7 +617,6 @@ class RunOutcomes:
             item_indexes: The item indexes of the call that returned the list.
         """
         any_item = type(self).sharing(self)
-        any_item._lists_given = self._lists_given
         for node in loop_body_of(loop, sources):
             any_item.for_any_item[node] = any_item.arguments_for(node, item_indexes)
         return any_item
