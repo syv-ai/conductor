@@ -170,6 +170,24 @@ A case is `{"name": "large", "title": "More than 1.5 million"}`:
 
 You can wire several branches into one input, and that node takes whichever one has the value.
 
+A port with no title shows its name, `then` or `else`. A host shows its own words for them with `with_titles`, and a case the graph titles keeps that title:
+
+```python
+in_danish = conductor_nodes.registry.with_titles(
+    nodes={
+        "control-if": {
+            "title": "Hvis / ellers",
+            "inputs": {"then": {"title": "Hvis"}},
+            "outputs": {"then": {"title": "Så"}, "else": {"title": "Ellers"}},
+        }
+    }
+)
+plain = Graph.compile(
+    {"nodes": {"if": {"node": "control-if", "inputs": {"value": {"constant": 1}, "then": {"constant": True}}}}}, in_danish
+)
+print([port.title for port in plain.describe().nodes["if"].outputs])  # ['Så', 'Ellers']
+```
+
 `control-default` gives its `value`, or its `fallback` when the value is `None`.
 
 ## If, else if, else

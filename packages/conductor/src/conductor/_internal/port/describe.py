@@ -34,6 +34,14 @@ class PortTitles(TypedDict, total=False):
     choices: Mapping[str, NotBlank]
 
 
+def merged_titles(under: PortTitles, over: PortTitles) -> PortTitles:
+    """Returns the titles of ``under`` with those of ``over`` on top, each choice's title on its own."""
+    merged: PortTitles = {**under, **over}
+    if "choices" in under and "choices" in over:
+        merged["choices"] = {**under["choices"], **over["choices"]}
+    return merged
+
+
 class PortDescription(ConductorModel):
     """One input or output of a node, as JSON for an editor to show.
 

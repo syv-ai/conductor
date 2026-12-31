@@ -16,6 +16,7 @@ from conductor._internal.base import Validator, canonical_json
 from conductor._internal.node import (
     DeclarationValidator,
     FunctionDefinition,
+    Hook,
     NodeDefinition,
     NodeTitles,
     SubgraphDefinition,
@@ -54,9 +55,11 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
     It is called with every argument of ``with_titles`` by name, ``{"nodes": ..., "types": ..., "categories": ...}``,
     always all three, and returns them checked as ``GivenTitles``. Each key must name something the registry has. Under
     ``nodes`` that is a node by its id, under it a port some function version of the node declares, and under that a
-    choice of the port by its key (``choice_key``). A subgraph declares no ports of its own, since its ports are its
-    graph's inputs and outputs. Under ``types`` it is a type of the registry by its id, such as ``"str"``, and under
-    ``categories`` a category one of the nodes has, such as ``"logic"``.
+    choice of the port by its key (``choice_key``). A version with a hook may get a port of any other name once a graph
+    is compiled (``Hook.may_give``), so a title for such a name is taken unchecked, with its choices. A subgraph
+    declares no ports of its own, since its ports are its graph's inputs and outputs. Under ``types`` it is a type of
+    the registry by its id, such as ``"str"``, and under ``categories`` a category one of the nodes has, such as
+    ``"logic"``.
 
     Raises (when called):
         NodeDeclarationError: One ``invalid_declaration_argument``. A fault in the shape is refused as
@@ -117,8 +120,11 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
                 "inputs": node_titles.get("inputs", {}),
                 "outputs": node_titles.get("outputs", {}),
             }
+            hooks = _hooks(definition)
             for side, ports in named.items():
                 for name, port_titles in ports.items():
+                    if any(hook.may_give(name) for hook in hooks[side]):
+                        continue
                     if name not in declared[side]:
                         refuse(
                             ("nodes", node_id, side, name),
@@ -161,6 +167,16 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
                 )
             )
         return given
+
+
+def _hooks(definition: NodeDefinition) -> dict[str, list[Hook]]:
+    """Returns the hooks of the versions of ``definition``, by the side whose ports they give (``"inputs"`` or
+    ``"outputs"``)."""
+    versions = definition.versions.values()
+    return {
+        "inputs": [hook for version in versions if (hook := version.compute_added_inputs)],
+        "outputs": [hook for version in versions if (hook := version.compute_outputs)],
+    }
 
 
 def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str, set[str]]]]:

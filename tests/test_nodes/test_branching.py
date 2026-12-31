@@ -11,7 +11,7 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeDeclarationError, NodeError, NodeRegistry, Run, Table
+from conductor import Graph, NodeError, NodeRegistry, Run, Table
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -745,14 +745,52 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
     assert next(port for port in untitled.inputs if port.name == "relation").title == "Relation"
 
 
-@pytest.mark.parametrize("node_id", ["logic-all", "logic-any"])
-def test_the_inputs_a_hook_adds_to_logic_all_and_any_cant_be_titled(node_id):
-    """``value_1`` and the rest are made by the node's hook when a graph is compiled, so no title can name them."""
-    with pytest.raises(NodeDeclarationError) as refused:
-        conductor_nodes.registry.with_titles(
-            nodes={node_id: {"inputs": {"value_1": {"title": "Første"}}}}
-        )
+def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
+    """Only the words change: a case the graph's author titled keeps that title."""
+    danish = conductor_nodes.registry.with_titles(
+        nodes={
+            "control-if": {
+                "inputs": {"then": {"title": "Hvis"}},
+                "outputs": {"then": {"title": "Så"}, "else": {"title": "Ellers"}},
+            },
+            "logic-all": {"inputs": {"value_1": {"title": "Første"}}},
+        }
+    )
 
-    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
-        ("not_in_registry", ["nodes", node_id, "inputs", "value_1", "[key]"])
+    def titles(cases: list[dict[str, str]] | None) -> list[tuple[str, str | None]]:
+        given = {} if cases is None else {"cases": {"constant": cases}}
+        record = {
+            "nodes": {
+                "both": {
+                    "node": "logic-all",
+                    "inputs": {"value_1": {"constant": True}, "value_2": {"constant": True}},
+                },
+                "if": {
+                    "node": "control-if",
+                    "inputs": {
+                        "value": {"constant": "x"},
+                        "then": {"sources": [{"node": "both", "output": "result"}]},
+                        **given,
+                    },
+                },
+            }
+        }
+        graph = Graph.compile(record, danish)
+        assert graph.problems == []
+        nodes = graph.describe().nodes
+        ports = [
+            *(each.port for name in ("both", "if") for each in nodes[name].inputs),
+            *nodes["if"].outputs,
+        ]
+        return [
+            (p.name, p.title) for p in ports if p.name in ("value_1", "value_2", "then", "else")
+        ]
+
+    values = [("value_1", "Første"), ("value_2", None)]
+    assert titles(None) == [*values, ("then", "Hvis"), ("then", "Så"), ("else", "Ellers")]
+    assert titles([{"name": "then", "title": "Over 1.000"}]) == [
+        *values,
+        ("then", "Over 1.000"),
+        ("then", "Over 1.000"),
+        ("else", "Ellers"),
     ]
