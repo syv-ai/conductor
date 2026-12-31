@@ -52,7 +52,7 @@ class _GraphPortRecord(ConductorModel):
 
 
 #: The names of a graph input's or output's labels, the fields only a person or the host reads: ``title``,
-#: ``description`` and ``display``. They never decide whether two inputs agree on one graph input.
+#: ``description`` and ``display``. None of them changes what the graph does.
 PORT_LABELS = frozenset(_GraphPortRecord.model_fields)
 
 #: The labels of a whole graph record, as ``model_dump(exclude=)`` takes them: those of its graph inputs and outputs,

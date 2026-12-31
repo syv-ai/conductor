@@ -1,8 +1,9 @@
 """Generic nodes, whose signature uses a type variable.
 
 Take ``def keep[T](value: T) -> T``. When the graph is compiled, ``T`` becomes the type that arrives on the edge
-into ``value``. Wire a ``str`` output into it, and the node's input and output are both ``str``. Only an edge sets
-a type variable. Once the graph is compiled, the node's inputs and outputs have ordinary types.
+into ``value``. Wire a ``str`` output into it, and the node's input and output are both ``str``. A graph input
+whose type another input says sets a type variable the same way. Once the graph is compiled, the node's inputs and
+outputs have ordinary types.
 """
 
 import asyncio
@@ -162,7 +163,9 @@ def test_a_type_variable_is_what_arrives_on_the_edge_in_every_input_and_in_the_r
     assert graph.run().outputs == {"result": "A"}
 
 
-def test_only_an_edge_binds_a_type_variable_so_a_constant_and_a_graph_input_read_as_any() -> None:
+def test_a_constant_and_a_graph_input_no_other_input_types_bind_no_type_variable_so_it_reads_as_any() -> (
+    None
+):
     with_constant = _compiled(keep, edges=[], constants={"keep": {"value": 3}})
     assert _types(with_constant, "keep") == {"value": (False, "Any"), "result": (False, "Any")}
     assert with_constant.run().outputs == {"result": 3}
@@ -454,7 +457,7 @@ def test_one_variable_bound_to_a_union_json_cant_tell_apart_is_a_problem_on_the_
         )
     ]
 
-    assert graph.problems[0].msg.startswith("The edges into 'either' make T of type str | date")
+    assert graph.problems[0].msg.startswith("What arrives at 'either' makes T of type str | date")
 
 
 def test_one_variable_bound_to_two_host_classes_with_the_same_fields_is_a_problem_on_the_node() -> (

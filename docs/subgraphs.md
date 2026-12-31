@@ -232,7 +232,7 @@ When you don't know the number before the graph is drawn, repeat inside one node
 
 ## A `None` or a skip coming in
 
-A `None` that reaches a subgraph isn't special. It goes to the inner nodes wired to that input, and they act as they would in the outer graph:
+A `None` that reaches a subgraph isn't special. The nodes inside act as they would drawn in the outer graph, with the values the subgraph's inputs take. An input whose type is `str` takes no `None`, so the inner nodes wired to it aren't called:
 
 ```python
 @registry.node("maybe", title="Maybe", description="Returns a word, or None for the word 'none'.")
@@ -253,7 +253,7 @@ for call in run.none_input_calls:
 # ('shout', 1, 'exclaim') text
 ```
 
-For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, it has the narrowest of their types, and that one type decides for all of them. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
 
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 

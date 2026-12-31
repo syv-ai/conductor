@@ -113,8 +113,8 @@ class _CompiledNodeBase:
         loops: The loops the node is in, outermost first. Each is named by the node path and output of the list it
             loops over.
         inputs: The compiled input of each input, by name. Each one's ``port`` is the input as compiled. Inputs a
-            ``compute_added_inputs`` hook added are included, and a type variable is replaced by the type its
-            edges carry.
+            ``compute_added_inputs`` hook added are included, and a type variable is replaced by the type
+            that arrives.
         outputs: Each output, by name, as compiled: as the definition declares it, or as a ``compute_outputs``
             hook returned it.
         off: Whether the record switches the node off (``NodeRecord.off``). A run then never calls it, or any node
