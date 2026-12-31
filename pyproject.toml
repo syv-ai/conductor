@@ -18,7 +18,7 @@ syv-conductor-providers = { workspace = true }
 line-length = 100
 target-version = "py312"
 # A stub in a syntax 3.13 has; only a type checker reads it.
-extend-exclude = ["**/table_as_a_type_checker_reads_it.pyi"]
+extend-exclude = ["**/*_as_a_type_checker_reads_it.pyi"]
 # Excluded paths stay excluded when pre-commit names them.
 force-exclude = true
 

@@ -269,6 +269,34 @@ def first_row(table: Table[Sale]) -> Table[Sale]:
 assert first_row(sales()).height == 1
 """
 
+_A_COLUMN_IS_TEXT = """
+from typing import Annotated, TypedDict, assert_type
+
+import polars as pl
+from conductor import Column, Param, Table, node
+
+
+class Sale(TypedDict):
+    region: str
+    amount: int
+
+
+@node("sort", title="Sort", description="For a test.")
+def sort[R](table: Table[R], by: Column[R], then: Annotated[list[Column[R]], Param(title="Then")]) -> Table[R]:
+    assert_type(by, str)
+    return table.sort(by, *then)
+
+
+@node("largest", title="Largest", description="For a test.")
+def largest(table: Table[Sale], by: Column[Sale] = "amount", named: Column | None = None) -> Column[Sale]:
+    return named or by
+
+
+sales = pl.DataFrame({"region": ["north", "south"], "amount": [9, 3]})
+name: str = largest(sales)
+assert sort(sales, name, ["region"])["amount"].to_list() == [3, 9]
+"""
+
 #: A table of one row type, asserted to be a table of another. pyright refuses the ``assert_type``, and mypy shows
 #: ``Sale`` for ``reveal_type``.
 _TWO_ROW_TYPES = """
@@ -343,6 +371,7 @@ def _programs() -> dict[str, str]:
         "a_frame_in_and_out.py": _A_FRAME_IN_AND_OUT,
         "a_subgraph.py": _A_SUBGRAPH,
         "a_table_keeps_its_row_type.py": _A_TABLE_KEEPS_ITS_ROW_TYPE,
+        "a_column_is_text.py": _A_COLUMN_IS_TEXT,
         "a_host.py": _A_HOST,
         "bare_names.py": _BARE_NAMES,
         "docs_custom_widget.py": next(
