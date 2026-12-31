@@ -19,7 +19,8 @@ node and input it's on, and the nodes it stops can't be called (``unfinished.py`
 
 The ``Compiler`` here walks one record twice. First it reads which inputs each node has. That gives the type of each
 graph input. Then it compiles each node, with the types that arrive at its inputs. It keeps what it has found so far:
-the nodes compiled, the inputs that take a graph input and the problems. ``compile_record`` in ``subgraphs.py`` makes one for the record and one for each subgraph in it.
+the nodes compiled, the inputs that take a graph input and the problems. ``compile_record`` in ``subgraphs.py``
+makes one for the record and one for each subgraph in it.
 """
 
 from __future__ import annotations
@@ -135,8 +136,8 @@ class _InputPlans:
         loops: The loops the node is in, outermost first. In the example, ``shout`` is in the loop over
             ``lines.result``.
         required: What each input needs to have a value, by name: branches taken upstream, and graph inputs.
-        bound: The type each type variable (like ``T``) of the node's inputs gets from what arrives at them. for a
-            node with no type variables, which is nearly every node.
+        bound: The type each type variable (like ``T``) of the node's inputs gets from what arrives at them.
+            ``None`` for a node with no type variables, which is nearly every node.
     """
 
     inputs: dict[str, Input]
