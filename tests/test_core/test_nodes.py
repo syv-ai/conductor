@@ -221,19 +221,16 @@ def _whispered(text: str) -> str:
 @pytest.mark.parametrize(
     "declare",
     [
-        lambda: node(_whispered),
-        lambda: node(),
-        lambda: NodeRegistry().node(_whispered),
-        lambda: NodeRegistry().node(),
-        lambda: NodeRegistry().node(title="Whisper"),
+        lambda: node(_whispered),  # type: ignore[arg-type]
+        lambda: NodeRegistry().node(_whispered),  # type: ignore[arg-type]
     ],
 )
-def test_node_without_an_id_says_how_to_write_one(declare: Callable[[], object]):
+def test_node_with_no_call_says_to_write_the_id(declare: Callable[[], object]):
     with pytest.raises(NodeDeclarationError) as raised:
         declare()
     (problem,) = raised.value.problems
-    assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [("id_not_given", ["id"])]
-    assert """write the node's id, as in @registry.node("greet")""" in problem.msg
+    assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [("string_type", ["id"])]
+    assert """write the node's id first, as in @registry.node("greet")""" in problem.msg
 
 
 @pytest.mark.parametrize(

@@ -74,7 +74,7 @@ class NodeDecorator(Protocol):
 
 
 def node(
-    id: str = REQUIRED,  # type: ignore[assignment]  # refused, with how to write one
+    id: str,
     /,
     *,
     title: str | None = None,

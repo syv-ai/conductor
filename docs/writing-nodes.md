@@ -29,7 +29,7 @@ print(shout("hello"))  # HELLO!
 
 The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
 
-In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring, so a person never reads its `Args:`. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring, up to its first blank line, so a person never reads an `Args:` after that. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
 
 ```python
 @registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")
@@ -244,6 +244,8 @@ print(city.describe().inputs[0].type)                       # Address
 ```
 
 The same goes for a dataclass and an enum, and for a class from a library. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A node never changes a value it is given, of any type, since every node that reads it gets the same object. It makes a new one with `model_copy(update=...)` or `dataclasses.replace`.
+
+Name the class you return, or a union with a discriminator: a saved run keeps what the port's type writes as JSON, so a subclass comes back as its parent, and a private attribute or an excluded field is gone. A model must also read back its own JSON, which one with a computed field and `extra="forbid"` can't. A model or a dataclass with no fields says nothing of its values, so it needs an `@host_type`.
 
 `@host_type` gives a class another id and title. Use it when a person should read other words, when two of your classes have one name, or when stored graphs name the type and the class may be renamed later:
 

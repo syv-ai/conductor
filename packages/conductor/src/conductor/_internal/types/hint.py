@@ -11,6 +11,7 @@ import functools
 import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
+from enum import Enum
 from ipaddress import (
     IPv4Address,
     IPv4Interface,
@@ -123,6 +124,19 @@ def declares_fields(cls: Any) -> bool:
     """Says whether ``cls`` declares its fields: a pydantic model, a dataclass or a ``TypedDict``."""
     return isinstance(cls, type) and (
         issubclass(cls, BaseModel) or dataclasses.is_dataclass(cls) or is_typed_dict(cls)
+    )
+
+
+def says_its_values(cls: type) -> bool:
+    """Whether ``cls`` says itself what its values are: a pydantic model or a dataclass with a field, or an enum.
+
+    A model with no fields, such as ``pydantic.BaseModel`` itself, says nothing: any subclass is one of its values, and
+    is written as ``{}``.
+    """
+    if issubclass(cls, BaseModel):
+        return bool(cls.model_fields)
+    return issubclass(cls, Enum) or (
+        dataclasses.is_dataclass(cls) and bool(dataclasses.fields(cls))
     )
 
 

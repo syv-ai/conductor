@@ -642,9 +642,15 @@ def _same(one: Any, other: Any) -> bool:
 
 
 def _fields(value: Any) -> dict[str, Any] | None:
-    """Returns the fields of a dataclass or a pydantic model by name, or ``None`` for any other value."""
+    """Returns the fields of a dataclass or a pydantic model by name, or ``None`` for any other value.
+
+    A model's extra fields and private attributes are among them, and a ``functools.cached_property`` it worked out
+    isn't, since reading one changes no value.
+    """
     if isinstance(value, BaseModel):
-        return dict(value)
+        extra, private = value.model_extra or {}, value.__pydantic_private__ or {}
+        own = {name: given for name, given in value if name in type(value).model_fields}
+        return {**own, **extra, **private}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     return None

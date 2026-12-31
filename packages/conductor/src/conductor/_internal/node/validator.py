@@ -70,7 +70,6 @@ from conductor._internal.port import (
     outputs_schema,
 )
 from conductor._internal.problem import (
-    ConstantMessage,
     InvalidCallError,
     NodeDeclarationError,
     argument_errors,
@@ -414,11 +413,13 @@ def _given_id(given: Any) -> Any:
     """Returns the id ``@node`` is given, to be checked as a name.
 
     Raises:
-        PydanticCustomError: ``id_not_given`` if there is none, as in ``@registry.node()``, or if the function is in its
-            place, as in ``@registry.node`` with no call.
+        PydanticCustomError: Pydantic's ``string_type`` if it is the function, as in ``@registry.node`` with no call.
     """
-    if given is REQUIRED or callable(given):
-        raise conductor_error("id_not_given", ConstantMessage.ID_NOT_GIVEN)
+    if callable(given):
+        raise in_conductors_words(
+            "string_type",
+            """this is the function; write the node's id first, as in @registry.node("greet")""",
+        )
     return given
 
 

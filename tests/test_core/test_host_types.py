@@ -1869,6 +1869,41 @@ def test_a_host_type_that_says_what_the_class_went_by_is_refused_if_it_listed_ou
     assert problem.type == "type_declared_too_late"
 
 
+class _Marker(BaseModel):
+    pass
+
+
+class _OpenMarker(BaseModel, extra="allow"):
+    pass
+
+
+@dataclasses.dataclass
+class _MarkerDataclass:
+    pass
+
+
+@pytest.mark.parametrize("cls", [BaseModel, _Marker, _OpenMarker, _MarkerDataclass])
+@pytest.mark.parametrize("used", [_an_input, _an_item_of_a_return])
+def test_a_class_with_no_fields_doesnt_say_what_its_values_are(cls: Any, used: Any) -> None:
+    """A subclass returned as one would be saved as ``{}``."""
+    (problem,) = _refused(lambda: declared(used(cls))).problems
+
+    assert problem.type == "type_not_named"
+    assert "has a field" in problem.msg
+
+
+def test_a_class_with_no_fields_is_a_type_when_host_type_declares_it() -> None:
+    @host_type("done", title="Done")
+    class Finished(BaseModel):
+        pass
+
+    assert declared(_an_input(Finished)).describe().inputs[0].type == "done"
+
+
+def test_a_dataclass_with_no_fields_as_the_return_type_lists_no_outputs() -> None:
+    assert declared(_the_return(_MarkerDataclass)).describe().outputs == []
+
+
 def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
     class Email(str):
         pass

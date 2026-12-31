@@ -841,8 +841,7 @@ def invalid_declaration_argument(
     checker finds most of these faults too.
 
     Some text has a rule of its own. A node's id is a name, as a node's id in a graph record is: not empty, and none of
-    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). With
-    no id, as in ``@registry.node`` or ``@registry.node()``, it is ``id_not_given``. A type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
+    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
     ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
@@ -1631,10 +1630,11 @@ def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
     """An input's or output's type is a class of the host's that needs an ``@host_type`` and has none.
 
     A pydantic model, a dataclass and an enum are types by their names, since each says itself what its
-    values are. Conductor can't see that of any other class, such as a subclass of ``str``, a ``NamedTuple`` or a class
+    values are, by its fields or its members. A model or a dataclass with no fields says nothing, as
+    ``pydantic.BaseModel`` itself, and a value of a subclass would be saved as ``{}``. Conductor can't see it of any other class, such as a subclass of ``str``, a ``NamedTuple`` or a class
     with a ``__get_pydantic_core_schema__`` of its own. A subclass doesn't inherit its parent's ``@host_type``.
 
-    To fix it, write ``@host_type`` above the class. The message suggests an id and a title made from the class's
+    To fix it, name a class with fields where the value has some. Otherwise write ``@host_type`` above the class. The message suggests an id and a title made from the class's
     name, such as ``@host_type("InvoiceNumber", title="Invoice number")``. Any other id and title are as good.
 
     Args:
@@ -1656,7 +1656,7 @@ def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
     return (
         f"{cls} is the type of a port, and it has no @host_type of its own. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
-        "has one, since a subclass doesn't inherit it."
+        "has one, since a subclass doesn't inherit it. A model or a dataclass that has a field needs none."
     )
 
 

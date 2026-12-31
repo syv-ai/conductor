@@ -27,7 +27,6 @@ import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
-from enum import Enum
 from fractions import Fraction
 from ipaddress import (
     IPv4Address,
@@ -84,7 +83,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.utils import qualified_name, written_out
 
-from .hint import READ_AS, declares_fields, is_typed_dict
+from .hint import READ_AS, is_typed_dict, says_its_values
 
 #: The id and title of each of Python's own classes that conductor names: the builtins, and the standard library's
 #: classes pydantic checks. Each id is the class's name as a host imports it. Every value of one of these is a value of
@@ -367,7 +366,8 @@ def declaration_of(cls: type) -> TypeDeclaration:
     ``@host_type``. A declaration counts for the class it is written on, not for a subclass of it.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, and ``type_name_not_an_id`` if the class's name can't be an id.
+        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, and ``type_name_not_an_id`` if
+            the class's name can't be an id.
     """
     declared = _own_declaration(cls) or _by_its_name(cls)
     _TAKEN.setdefault(cls, declared)
@@ -376,7 +376,7 @@ def declaration_of(cls: type) -> TypeDeclaration:
 
 def _by_its_name(cls: type) -> TypeDeclaration:
     """Returns the declaration of a class that has none of its own, as ``declaration_of`` says, or refuses the class."""
-    if not (declares_fields(cls) or issubclass(cls, Enum)):
+    if not says_its_values(cls):
         suggested_id, suggested_title = _suggested_declaration(cls)
         raise NodeDeclarationError(
             declaration_problems.type_not_named(
