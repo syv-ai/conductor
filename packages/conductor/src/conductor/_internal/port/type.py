@@ -29,7 +29,7 @@ from conductor._internal.types import (
 )
 from conductor._internal.widget import Widget
 
-from .describe import PortDescription, PortTitles
+from .describe import PortDescription, PortTitles, merged_titles
 
 
 @dataclass(frozen=True, eq=False)
@@ -152,10 +152,7 @@ class Port:
         Each title ``titles`` gives wins, a choice's included, and the port keeps every other one. So a registry's
         titles go over those of the subregistry its node came from.
         """
-        merged: PortTitles = {**self.titles, **titles}
-        if "choices" in self.titles and "choices" in titles:
-            merged["choices"] = {**self.titles["choices"], **titles["choices"]}
-        return dataclasses.replace(self, titles=merged)
+        return dataclasses.replace(self, titles=merged_titles(self.titles, titles))
 
     @functools.cached_property
     def description(self) -> PortDescription:

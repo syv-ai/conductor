@@ -818,7 +818,7 @@ def invalid_declaration_argument(
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
     ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
-    port that node declares or one choice of that port, under ``types`` a type, and under ``categories`` the category
+    port that node declares or a hook of it may give, or one choice of a port it declares, under ``types`` a type, and under ``categories`` the category
     of a node. A title or description is what a person reads in a palette, so it isn't empty or only whitespace
     (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
     (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your

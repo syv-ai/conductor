@@ -163,7 +163,7 @@ def _palette() -> list[dict[str, Any]]:
     """Every node of ``conductor_nodes``, as ``registry.describe()`` shows it, with one run of it.
 
     Each node runs alone in a graph, on its first example in ``tests/test_nodes/test_catalog.py`` (``EXAMPLES``),
-    the examples ``check_registry`` runs it on there. ``control-switch`` runs on its second, which takes ``other``.
+    the examples ``check_registry`` runs it on there. ``control-switch`` runs on its second, which takes ``else``.
     """
     examples = _catalog_examples()
     defined = {

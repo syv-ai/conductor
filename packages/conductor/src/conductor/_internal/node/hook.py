@@ -19,16 +19,17 @@ The rules are in the reference: ``python -m conductor.about hooks``.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from types import MappingProxyType
 from typing import Any, ClassVar
 
 from conductor._internal.base import forget_built_hints
 from conductor._internal.context import ContextParameter
-from conductor._internal.port import Port
+from conductor._internal.port import Port, PortTitles, merged_titles
 from conductor._internal.problem import (
     InvalidCallError,
     NodeDeclarationError,
@@ -53,6 +54,9 @@ class Hook:
         function: The function the node's developer wrote.
         value_inputs: The inputs whose values the hook gets, each by a parameter of the input's name. Each of them takes
             only a constant, since the hook reads it before any run.
+        titles: A registry's own words for the ports the hook gives, by name (``registry.with_titles``). The names a
+            hook gives are known only when a graph is compiled, so a title may name a port it never gives. Empty for
+            a hook of a node no registry titled.
         failure_codes: The codes of the problems a call of a hook can give: it raised a ``NodeError``, it raised any
             other exception, or it returned what compiling can't use.
     """
@@ -67,6 +71,9 @@ class Hook:
     #: The names the hook can't give, since the node declares them itself: its inputs and its ``Context``
     #: parameter, for ``compute_added_inputs``.
     _taken: frozenset[str]
+    titles: Mapping[str, PortTitles] = field(
+        default=MappingProxyType({}), compare=False, repr=False
+    )
 
     failure_codes: ClassVar[frozenset[str]] = frozenset(
         {
@@ -148,6 +155,18 @@ class Hook:
             name, function, frozenset(value_inputs), frozenset(types_of), types_of_added, taken
         )
 
+    def may_give(self, name: str) -> bool:
+        """Whether the hook may give a port called ``name``: any but one the node declares itself."""
+        return name not in self._taken
+
+    def retitled(self, titles: Mapping[str, PortTitles]) -> Hook:
+        """Returns the hook with ``titles``, by port name, over the ``titles`` it has, as ``Port.retitled`` does."""
+        merged = {
+            name: merged_titles(self.titles.get(name, {}), port_titles)
+            for name, port_titles in titles.items()
+        }
+        return dataclasses.replace(self, titles={**self.titles, **merged})
+
     def call(
         self,
         node_id: str,
@@ -156,6 +175,10 @@ class Hook:
         added: tuple[str, ...] = (),
     ) -> dict[str, Port]:
         """Calls the hook for one node of a graph, and returns the ports it gives, by name.
+
+        A port gets the hook's ``titles`` for its name, but keeps a title and a description the hook gives it. Those
+        may be what the graph's author wrote in a constant, and a record's own words come before a registry's on a graph
+        input too.
 
         Args:
             node_id: The node's id. The problems name it.
@@ -189,4 +212,18 @@ class Hook:
                     )
                 ]
             ) from None
-        return HookValidator(node_id, self.name, self._taken)(returned)
+        ports = HookValidator(node_id, self.name, self._taken)(returned)
+        return {
+            name: _titled_where_silent(port, self.titles[name]) if name in self.titles else port
+            for name, port in ports.items()
+        }
+
+
+def _titled_where_silent(port: Port, titles: PortTitles) -> Port:
+    """Returns ``port`` with ``titles``, but for a title or a description its hook gave it."""
+    left_out = titles.copy()
+    if port.param.title is not None:
+        left_out.pop("title", None)
+    if port.param.description is not None:
+        left_out.pop("description", None)
+    return port.retitled(left_out)

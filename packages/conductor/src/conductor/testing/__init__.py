@@ -61,7 +61,7 @@ from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ValidationError
-from typing_extensions import sentinel
+from typing_extensions import is_typeddict, sentinel
 
 from conductor._internal.context import ContextParameter
 from conductor._internal.graph import Graph
@@ -90,7 +90,7 @@ from conductor._internal.record import (
 from conductor._internal.registry import NodeRegistry
 from conductor._internal.run import CALL_SCOPE, CallScope
 from conductor._internal.table import own_copy
-from conductor._internal.types import Param
+from conductor._internal.types import Param, type_fields
 
 from . import problems
 from .problems import REGISTRY_CHECK_PROBLEMS
@@ -495,8 +495,8 @@ def _watched(
 def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     """Makes up a value for each port that one can be made up for.
 
-    A list is made up only where a constant has to give it. Any other list input may be a graph input, so a hook or an
-    ``Upgrade`` that wants certain items isn't failed for not getting them.
+    A list or a ``TypedDict`` is made up only where a constant has to give it. Any other such input may be a graph
+    input, so a hook or an ``Upgrade`` that wants certain items or values isn't failed for not getting them.
 
     Returns:
         The values, by name. Or, when a required port that takes only a constant gets none, the names of every
@@ -505,7 +505,7 @@ def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     values = {
         name: made
         for name, port in ports.items()
-        if (port.needs_a_constant or not _is_a_list(port))
+        if (port.needs_a_constant or not _has_parts(port))
         and (made := _made_up(port)) is not _CANNOT
     }
     missing = sorted(
@@ -516,20 +516,26 @@ def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     return values
 
 
-def _is_a_list(port: Port) -> bool:
-    """Whether a port's type is ``list[X]``, or ``list[X] | None``."""
-    return [typing.get_origin(option) for option in port.type.options] == [list]
+def _has_parts(port: Port) -> bool:
+    """Whether a port's type is ``list[X]`` or a ``TypedDict``, or one of them ``| None``."""
+    options = port.type.options
+    return len(options) == 1 and (typing.get_origin(options[0]) is list or is_typeddict(options[0]))
 
 
-def _made_up(port: Port) -> Any:
+def _made_up(port: Port, within: tuple[Any, ...] = ()) -> Any:
     """Makes up a value for a port, within its limits.
+
+    Args:
+        port: The port, or one part of a port's type.
+        within: Each ``TypedDict`` around this port that a value is being made up for. None can be made up for one that
+            requires itself, since the value would never end.
 
     Returns:
         The value, as the port's type reads it, or ``_CANNOT`` when no value can be made up.
     """
     read = port.whole.argument_validator.validate_python
     for item in _candidates(
-        port.type.options[0] if len(port.type.options) == 1 else None, port.param
+        port.type.options[0] if len(port.type.options) == 1 else None, port.param, within
     ):
         try:
             return read([item, item] if port.is_series else item)
@@ -539,18 +545,28 @@ def _made_up(port: Port) -> Any:
     return _CANNOT
 
 
-def _candidates(hint: Any, param: Param) -> list[Any]:
+def _candidates(hint: Any, param: Param, within: tuple[Any, ...]) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
     The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
-    allow, and at least one, since a hook that reads an empty list may have nothing to do.
+    allow, and at least one, since a hook that reads an empty list may have nothing to do. A ``TypedDict`` gets the keys
+    it can't leave out, and nothing when it is one of ``within``.
     """
     origin = typing.get_origin(hint)
     if origin is Literal:
         return [typing.get_args(hint)[0]]
     if origin is list:
-        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False), within)
         return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
+    if is_typeddict(hint):
+        if hint in within:
+            return []
+        fields = type_fields(hint)
+        given = {
+            name: _made_up(Port(name, fields[name], is_output=False), (*within, hint))
+            for name in hint.__required_keys__
+        }
+        return [] if any(value is _CANNOT for value in given.values()) else [given]
     if not isinstance(hint, type):
         return []
     if issubclass(hint, bool):
