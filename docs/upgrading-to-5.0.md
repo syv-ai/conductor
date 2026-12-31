@@ -71,18 +71,18 @@ Then compile each graph and look at its `problems`. Three things need a person:
 
 - A `separator` that isn't one of the five is `invalid_value`. Pick one of them, or use a node of your own.
 - An empty `cases` is `invalid_value`, where it ran. Every value went to `other`, so wire what gives `value` past the node.
-- A graph input or an edge that gives `separator` may bring a text off the list. No problem says so, and it is refused when the graph runs.
+- A graph input or an edge that gives `separator` may bring a text off the list. Where conductor can't know the text before a run, no problem says so, and it is refused when the graph runs.
 
 ## Saved runs
 
-A run belongs to the graph it was made from. One saved from a graph you rewrote, or from a graph that uses it as a subgraph at any depth, is `saved_run_of_another_graph`, as after any edit. So finish or cancel the runs that wait before you deploy. The runs of every other graph carry on: fingerprints and the saved form are the same.
+A run belongs to the graph it was made from. One saved from a graph you rewrote, or from a graph that uses it as a subgraph at any depth, is `saved_run_of_another_graph`, as after any edit. So finish or cancel the runs that wait before you deploy. A run whose `separator` is a text off the list can't be read either, whether the graph or the caller gave it. The runs of every other graph carry on: fingerprints and the saved form are the same.
 
 ## The rest
 
 | What changes | What to do |
 |---|---|
 | In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. `make_graph` finds the ports of `control-if` only when the graph is compiled, so name them in `inputs=` and `outputs=`. |
-| Titles you give `control-decide`, or the output `other` of `control-switch`, in `registry.with_titles`. | Give them to `control-if`, by the names above. An old id is refused where the registry is built, but an old name of a port of these two nodes isn't: it titles nothing. |
+| Titles you give `control-decide` in `registry.with_titles`. | Give them to `control-if`, by the names above. The old id is refused where the registry is built, but an old name of a port, such as `when`, isn't: it titles nothing. |
 | A parameter annotated `type` of your own `compute_outputs` hook gets the type of a graph input too, where it got `Any`. | Nothing, unless the hook relies on `Any`: its outputs may have a type now, so an edge from them that doesn't fit is a problem of the graph. |
 | `case_named_other` is gone. | `case_name_taken` stands for it, with the name in `ctx.case`. |
 | A type with a part that names what isn't defined, such as a field `to: "Adress"`, is `type_not_supported_name_not_defined`. | Look for `type_not_supported` in your own words for problems. The name is in `ctx.name`. |
