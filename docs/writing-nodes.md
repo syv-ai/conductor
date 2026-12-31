@@ -1029,14 +1029,13 @@ def summarize(name: str) -> str:
 
 
 ready = Graph.compile(make_graph(files, summarize), registry).with_inputs({"names": ["a.pdf", "b.pdf", "c.pdf"]})
-estimated = ready.resume(only_costs_nothing=True)
+estimated = ready.estimate()
 
-print(estimated.status)                       # ready
-print(estimated.progress.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
-print(estimated.resume().progress.finished)   # 4
+print(estimated.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
+print(ready.resume().status)         # complete
 ```
 
-`graph.with_inputs` makes a run without starting it. `resume(only_costs_nothing=True)` calls only the free nodes, and `run.progress` then says `summarize` will be called 3 times. The next `resume()` calls the rest, and doesn't call `files` again.
+`graph.with_inputs` makes a run without starting it. `estimate()` calls only the free nodes, and gives the run's progress after that: `summarize` will be called 3 times. It leaves the run as it was, so `resume()` calls `files` too.
 
 A node that takes the run's context (the next section) can't be marked: it uses the host's objects, so its call isn't free ([`costs_nothing_takes_context`](problems.md#costs_nothing_takes_context)). What `run.progress` counts is in `python -m conductor.about running`.
 

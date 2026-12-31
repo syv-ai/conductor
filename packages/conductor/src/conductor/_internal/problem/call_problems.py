@@ -864,8 +864,7 @@ def invalid_argument(
     a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
-    take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
-    ``False``. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
+    take node ids as a list, a tuple or a set, so one id alone is refused. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
     ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
     checker finds most of these faults too.
 
@@ -877,12 +876,12 @@ def invalid_argument(
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, a ``reason``, ``forget``, ``up_to``, ``only_costs_nothing``, ``registry``, ``graph`` or
+            waiting ids, a ``reason``, ``forget``, ``up_to``, ``registry``, ``graph`` or
             ``previous``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
             ``run.with_cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
             ``graph.with_inputs``, also when they were given to ``run.with_inputs``, ``run.again`` or ``graph.run``.
-            For ``only_costs_nothing``, and for ``up_to`` given to one of them, it is ``run.resume`` or ``run.stream``.
+            For ``up_to`` given to one of them, it is ``run.resume``, ``run.stream`` or ``run.estimate``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
         waiting_id: For the ``reason`` of a decline, the id the decline was given for.

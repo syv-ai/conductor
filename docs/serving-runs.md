@@ -38,7 +38,7 @@ class HostContext:
 
     user: str
     stop: Event
-    run_id: str  # in an estimate, a new id that no stored run has
+    run_id: str
 
 
 def current_user() -> str:
@@ -334,7 +334,7 @@ async_app.include_router(run_router(async_worker, metadata=run_metadata, run_fil
 
 ### The run's id
 
-Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run: its `context` is given a new id, which no stored run has. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
+Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run, and calls no `context`. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
 
 To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
 

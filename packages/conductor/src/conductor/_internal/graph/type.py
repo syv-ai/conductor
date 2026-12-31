@@ -787,7 +787,6 @@ class Graph(Generic[C]):
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
         up_to: Collection[str] | None = None,
-        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs the graph with these inputs until it's done, waits for a person, fails or stops.
 
@@ -804,7 +803,6 @@ class Graph(Generic[C]):
             timeout=timeout,
             cancel=cancel,
             up_to=up_to,
-            only_costs_nothing=only_costs_nothing,
         )
 
 

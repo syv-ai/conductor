@@ -1,15 +1,15 @@
-"""Tests for ``run.progress`` and for ``run.resume(only_costs_nothing=True)``.
+"""Tests for ``run.progress`` and for ``run.estimate()``.
 
 ``run.progress`` says how far a run has come: for each node, how many calls are finished, how many wait for a person,
-and how many are known so far. ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says they cost
-nothing.
+and how many are known so far. ``run.estimate()`` gives the same numbers once it has called only the nodes whose ``Policy``
+says they cost nothing.
 
 Most tests use the graph ``upload -> read -> approve``. ``upload`` costs nothing and returns the documents it is
 given. ``read`` finds the invoices in a document, and stands in for a call that costs something. ``approve`` asks a
 person about each invoice.
 """
 
-import asyncio
+import time
 from typing import Any
 
 import pytest
@@ -18,8 +18,10 @@ from conductor import (
     CallCount,
     Context,
     Graph,
+    InvalidCallError,
     NodeDeclarationError,
     NodeError,
+    NodeRegistry,
     Policy,
     Run,
     RunProgress,
@@ -67,13 +69,6 @@ def _invoices() -> Graph:
     )
 
 
-def _events(run: Run, **options: Any) -> list[Any]:
-    async def go() -> list[Any]:
-        return [event async for event in run.stream(**options)]
-
-    return asyncio.run(go())
-
-
 def test_a_run_nothing_was_called_for_knows_only_its_first_node() -> None:
     progress = _invoices().with_inputs({"files": ["d2", "d1"]}).progress
 
@@ -85,20 +80,24 @@ def test_a_run_nothing_was_called_for_knows_only_its_first_node() -> None:
     assert (progress.finished, progress.known, progress.total) == (0, 1, None)
 
 
-def test_only_costs_nothing_calls_the_free_nodes_and_leaves_the_run_ready() -> None:
+def test_an_estimate_calls_only_the_free_nodes_and_leaves_the_run_as_it_was() -> None:
     CALLS.clear()
-    run = _invoices().with_inputs({"files": ["d2", "d1"]}).resume(only_costs_nothing=True)
+    run = _invoices().with_inputs({"files": ["d2", "d1"]})
+    before = run.progress
+    estimated = run.estimate()
 
     assert CALLS == ["upload"]
-    assert run.status == "ready"
-    assert run.progress.nodes["read"] == CallCount(
+    assert estimated.nodes["read"] == CallCount(
         finished=0, waiting=0, skipped=0, none_input=0, known=2, total=2
     )
-    assert run.progress.nodes["approve"].total is None
+    assert estimated.nodes["approve"].total is None
+    assert run.progress == before and run.status == "ready"
+    run.resume()
+    assert CALLS == ["upload", "upload", "read", "read"]
 
 
 def test_the_total_is_a_floor_then_exact_with_the_waiting_calls_counted() -> None:
-    run = _invoices().with_inputs({"files": ["d2", "d1"]}).resume(only_costs_nothing=True).resume()
+    run = _invoices().with_inputs({"files": ["d2", "d1"]}).resume()
 
     assert run.status == "waiting"
     assert run.progress.nodes["approve"] == CallCount(
@@ -141,74 +140,73 @@ def test_a_run_read_back_has_the_same_progress_and_saves_none() -> None:
     assert Run.from_json(run.to_json(), graph).progress == run.progress
 
 
-def test_a_full_resume_after_it_repeats_no_call_and_no_event_of_the_free_nodes() -> None:
-    CALLS.clear()
-    graph = _graph(upload, read, edges=[("upload.result", "read.document")])
-    estimated = graph.with_inputs({"files": ["d2"]}).resume(only_costs_nothing=True)
-    events = _events(estimated)
+def test_an_estimate_needs_no_context_though_a_node_it_never_calls_takes_one() -> None:
+    """A node that takes the context can't cost nothing, so the calls left are counted before there is any context."""
 
-    assert {e.loc for e in events if hasattr(e, "loc")} == {("read",)}
-    assert CALLS == ["upload", "read"]
-    assert events[-1].run.status == "complete"
+    @node("mail", title="Mail", description="For a test.")
+    def mail(ctx: Context[int], document: str) -> str:
+        return document
+
+    registry = NodeRegistry(context_type=int)
+    registry.add(upload, mail)
+    record = make_graph(upload, mail, edges=[("upload.result", "mail.document")])
+    run = Graph.compile(record, registry).with_inputs({"files": ["d2", "d1"]})
+
+    assert run.estimate().nodes["mail"].total == 2
+    with pytest.raises(InvalidCallError) as refused:
+        run.resume()
+    assert refused.value.problems[0].type == "context_missing"
 
 
-def test_a_stream_calls_only_the_free_nodes_as_a_resume_does() -> None:
-    CALLS.clear()
-    events = _events(_invoices().with_inputs({"files": ["d2", "d1"]}), only_costs_nothing=True)
+def test_an_estimate_starts_no_call_once_its_timeout_has_passed() -> None:
+    @node("slow", title="Slow", description="For a test.", policy=FREE)
+    def slow(files: list[str]) -> list[str]:
+        time.sleep(0.05)
+        return files
 
-    assert CALLS == ["upload"]
-    assert {e.loc for e in events if hasattr(e, "loc")} == {("upload",)}
-    assert events[-1].run.status == "ready"
-    assert events[-1].run.progress.nodes["read"] == CallCount(
-        finished=0, waiting=0, skipped=0, none_input=0, known=2, total=2
+    graph = _graph(
+        slow,
+        upload,
+        read,
+        edges=[("slow.result", "upload.files"), ("upload.result", "read.document")],
     )
+    run = graph.with_inputs({"files": ["d2"]})
+
+    assert run.estimate(timeout=0.01).nodes["read"].total is None
+    assert run.estimate(timeout=60).nodes["read"].total == 1
+    with pytest.raises(InvalidCallError) as refused:
+        run.estimate(timeout=0)
+    assert refused.value.problems[0].type == "invalid_limit"
 
 
 @pytest.mark.parametrize(
-    ("raised", "status", "waiting"),
-    [(Ask("Which files?"), "waiting", 1), (NodeError("No files."), "failed", 0)],
+    ("raised", "waiting"), [(Ask("Which files?"), 1), (NodeError("No files."), 0)]
 )
-def test_a_free_node_that_asks_or_fails_does_so_with_only_costs_nothing_as_in_a_full_resume(
-    raised: Exception, status: str, waiting: int
+def test_a_free_node_that_asks_or_fails_ends_an_estimate_with_what_is_known(
+    raised: Exception, waiting: int
 ) -> None:
     @node("pick", title="Pick", description="For a test.", policy=FREE, asks=True)
     def pick(files: list[str]) -> Series[str]:
         raise raised
 
-    graph = _graph(pick, read, edges=[("pick.result", "read.document")])
-    estimated = graph.with_inputs({"files": ["d2"]}).resume(only_costs_nothing=True)
+    run = _graph(pick, read, edges=[("pick.result", "read.document")]).with_inputs({"files": []})
 
-    assert estimated.status == status
-    assert estimated.progress.nodes["pick"] == CallCount(
+    assert run.estimate() == run.resume().progress
+    assert run.estimate().nodes["pick"] == CallCount(
         finished=0, waiting=waiting, skipped=0, none_input=0, known=1, total=1
     )
-    assert estimated.resume().status == status
-    full, free = (
-        [
-            event.model_copy(update={"at": None})
-            for event in _events(graph.with_inputs({"files": ["d2"]}), **options)
-            if hasattr(event, "loc")
-        ]
-        for options in ({}, {"only_costs_nothing": True})
-    )
-    assert free == full
 
 
-def test_a_graph_of_free_nodes_only_is_complete() -> None:
-    graph = _graph(upload, edges=[])
+def test_an_estimate_of_free_nodes_only_finishes_every_call() -> None:
+    progress = _graph(upload, edges=[]).with_inputs({"files": ["a"]}).estimate()
 
-    assert graph.with_inputs({"files": ["a"]}).resume(only_costs_nothing=True).status == "complete"
+    assert (progress.finished, progress.total) == (1, 1)
 
 
-def test_the_item_limit_stops_it_as_it_stops_a_resume() -> None:
-    run = (
-        _invoices()
-        .with_inputs({"files": ["d2", "d1", "d3"]}, max_items=2)
-        .resume(only_costs_nothing=True)
-    )
+def test_an_estimate_counts_the_items_of_a_series_over_the_item_limit() -> None:
+    run = _invoices().with_inputs({"files": ["d2", "d1", "d3"]}, max_items=2)
 
-    assert run.status == "stopped"
-    assert run.progress.nodes["read"].total == 3
+    assert run.estimate().nodes["read"].total == 3
 
 
 def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
@@ -225,7 +223,7 @@ def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
         make_graph(numbers, twice, edges=[("numbers.result", "twice.value")]),
         registry_of(numbers, twice, double),
     )
-    progress = graph.with_inputs({"count": 3}).resume(only_costs_nothing=True).progress
+    progress = graph.with_inputs({"count": 3}).estimate()
 
     assert list(progress.nodes) == ["numbers", "twice/double-1", "twice/double-2", "twice"]
     assert progress.nodes["twice"] == CallCount(
@@ -235,7 +233,7 @@ def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
 
 
 def test_progress_is_json_a_host_reads_back() -> None:
-    progress = _invoices().with_inputs({"files": ["d1"]}).resume(only_costs_nothing=True).progress
+    progress = _invoices().with_inputs({"files": ["d1"]}).estimate()
 
     assert RunProgress.model_validate_json(progress.model_dump_json()) == progress
 

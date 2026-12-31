@@ -126,13 +126,10 @@ def test_an_estimate_counts_the_calls_after_a_split_before_any_costly_call() -> 
         ),
         registry,
     )
-    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).resume(only_costs_nothing=True)
+    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).estimate()
 
-    assert estimated.status == "ready"
-    assert (
-        estimated.progress.nodes["costly"].finished,
-        estimated.progress.nodes["costly"].total,
-    ) == (0, 3)
+    costly_calls = estimated.nodes["costly"]
+    assert (costly_calls.finished, costly_calls.total) == (0, 3)
 
 
 def test_the_readme_lists_every_node_of_each_module_as_the_package_describes_it() -> None:

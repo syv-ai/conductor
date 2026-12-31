@@ -26,8 +26,7 @@ The files, roughly in the order a run uses them:
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
-  ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``; and
-  ``YesOrNoValidator``, which checks ``only_costs_nothing=``.
+  and ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``.
 - ``json/``: saving a run as JSON and reading it back.
 
 Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's

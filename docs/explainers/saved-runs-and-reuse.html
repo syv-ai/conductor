@@ -971,7 +971,7 @@ complete ['A!', 'B!', 'C!']
       <p class="eyebrow">What a node says about itself</p>
       <h2 id="policy-h">Two settings on <code>Policy</code> <span class="lvl pub">Public</span></h2>
       <p class="muted"><code>reuse_when_inputs_match=False</code> is for a node that reads the outside world, not only its inputs, like a file read by its path or today's exchange rate. A run made from a previous one calls it for every item, once the <a href="nodes-and-types.html#context">policy</a> is in the graph the new run is made from. <code>Run.from_json</code> checks the policy too. It drops what a saved run could still reuse for a node whose policy says <code>False</code> now.</p>
-      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>run.resume(only_costs_nothing=True)</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
+      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>run.estimate()</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
     </div>
     <div class="stack right-tall">
       <pre data-lang="py">calls = []
@@ -990,8 +990,8 @@ def rate(name: str) -> str:
     return name + " rated"
 
 graph = Graph.compile(make_graph(files, rate), registry)
-first = graph.with_inputs({"names": "a.pdf,b.pdf"}).resume(only_costs_nothing=True)
-print(calls, first.status, first.progress.nodes["rate"].total)
+first = graph.with_inputs({"names": "a.pdf,b.pdf"})
+print(first.estimate().nodes["rate"].total, calls)
 calls.clear()
 done = first.resume()
 print(calls, done.status)
@@ -1000,9 +1000,9 @@ again = done.again()
 print(calls)</pre>
     </div>
     <div class="stack">
-      <p class="muted">The first resume calls only <code>files</code>, and the run already knows <code>rate</code> will have two calls. <code>again()</code> with nothing changed still calls <code>rate</code> for both files.</p>
-      <p class="out">['files'] ready 2
-['rate a.pdf', 'rate b.pdf'] complete
+      <p class="muted">The estimate calls only <code>files</code>, and says that <code>rate</code> will have two calls. <code>resume()</code> makes every call. <code>again()</code> with nothing changed still calls <code>rate</code> for both files.</p>
+      <p class="out">2 ['files']
+['files', 'rate a.pdf', 'rate b.pdf'] complete
 ['rate a.pdf', 'rate b.pdf']</p>
       <p class="muted">A node that takes the <a href="nodes-and-types.html#context">run's context</a> can't set <code>costs_nothing</code>. Declaring it is a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>costs_nothing_takes_context</code>.</p>
     </div>

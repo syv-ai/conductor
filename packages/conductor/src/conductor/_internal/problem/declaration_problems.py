@@ -529,7 +529,7 @@ def costs_nothing_takes_context() -> str:
     """A node whose ``Policy`` says ``costs_nothing`` takes the run's context.
 
     ``Policy(costs_nothing=True)`` is for a node whose call costs nothing and touches nothing outside the run.
-    ``run.resume(only_costs_nothing=True)`` calls only such nodes. A node that needs the host's objects isn't one of
+    ``run.estimate()`` calls only such nodes. A node that needs the host's objects isn't one of
     them.
 
     To fix it, drop ``costs_nothing``. Or give the node what it needs as an input.

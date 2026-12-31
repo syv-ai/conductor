@@ -84,7 +84,7 @@ from .state import (
     stop_check,
 )
 from .stream import stream
-from .validator import WaitingIdValidator, YesOrNoValidator
+from .validator import WaitingIdValidator
 from .waiting import Waiting, question_fingerprint, waiting_of
 
 
@@ -216,7 +216,6 @@ class Run(Generic[C]):
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
         up_to: Collection[str] | None = None,
-        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Calls every node that is ready, and returns a new run once it has to stop.
 
@@ -239,14 +238,6 @@ class Run(Generic[C]):
         It asks only for what those nodes need, so the graph may have problems elsewhere, and an input that only other
         nodes take may be missing. Such a run is never ``complete``. Without ``up_to``, ``resume`` asks for all of it.
 
-        ``only_costs_nothing=True`` calls only the nodes whose ``Policy`` says ``costs_nothing``, by the same rule. A
-        host uses it to learn how many calls each costly node will have, before any of them is made. Say only
-        ``files`` costs nothing in ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf",
-        "b.pdf"]}).resume(only_costs_nothing=True)`` calls only ``files``, and
-        ``progress.nodes["summarize"].total`` is 2. The run is ``ready`` afterwards, unless
-        one of these calls fails, asks, or meets a series over the item limit. The next ``resume()`` doesn't make those
-        calls again. With ``up_to`` as well, a node is called only if both allow it.
-
         Args:
             context: The run's context, given to every node that takes ``Context[...]``.
             timeout: The seconds after which no new call starts. ``None`` means no limit.
@@ -256,22 +247,21 @@ class Run(Generic[C]):
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
                 inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an
                 empty list calls nothing.
-            only_costs_nothing: Whether to call only the nodes whose ``Policy`` says ``costs_nothing``.
 
         Returns:
             A new run, after those calls. The run you called it on is left as it was, so keep this one.
 
         Raises:
             InvalidCallError: ``invalid_limit`` if ``timeout`` isn't a number of seconds above 0, or
-                ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids or
-                ``only_costs_nothing`` isn't a ``bool``, and ``node_not_in_graph`` for an id in ``up_to`` that the graph
+                ``cancel`` isn't an event. ``invalid_argument`` if ``up_to`` isn't a list of ids,
+                and ``node_not_in_graph`` for an id in ``up_to`` that the graph
                 has no node for. ``invalid_context`` if ``context`` isn't an instance of the registry's
                 ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it. The graph's
                 problems, or with ``up_to``, those of the nodes named and of the ones they read. ``missing_input`` for
                 a graph input that those nodes take and the run has no value for.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
-        not_called = self._not_called("run.resume", up_to, only_costs_nothing)
+        not_called = self._not_called("run.resume", up_to)
         return self._run_scheduler(
             not_called,
             self.graph._context_validator(context),
@@ -286,14 +276,13 @@ class Run(Generic[C]):
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
         up_to: Collection[str] | None = None,
-        only_costs_nothing: bool = False,
         hand_back: AsyncioEvent | ThreadEvent | None = None,
         checkpoint_every: float | None = None,
     ) -> AsyncGenerator[Event]:
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
-        ``cancel``, ``up_to`` and ``only_costs_nothing`` as ``resume`` does. The nodes are called on threads of the
+        ``cancel`` and ``up_to`` as ``resume`` does. The nodes are called on threads of the
         stream's own, so a slow node never blocks the event loop, and events and checkpoints come while it runs. The last
         event is a ``RunEnd``, whose ``run`` is the run as it ends.
 
@@ -312,7 +301,7 @@ class Run(Generic[C]):
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
           process. A host that shuts down does this. The calls on threads are waited for and kept. The last event is
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
-          wins. The run doesn't save ``up_to`` or ``only_costs_nothing``, so whoever goes on with it says them again.
+          wins. The run doesn't save ``up_to``, so whoever goes on with it says it again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. They count from when
           you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
@@ -339,11 +328,48 @@ class Run(Generic[C]):
         )
         run_scheduler = functools.partial(
             self._run_scheduler,
-            self._not_called("run.stream", up_to, only_costs_nothing),
+            self._not_called("run.stream", up_to),
             self.graph._context_validator(context),
             checkpoint_every=limits["checkpoint_every"],
         )
         return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
+
+    def estimate(
+        self, *, timeout: float | None = None, up_to: Collection[str] | None = None
+    ) -> RunProgress:
+        """Says how many calls each node will have, by calling only the nodes that cost nothing.
+
+        Those are the nodes whose ``Policy`` says ``costs_nothing``. Say only ``files`` costs nothing in
+        ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf", "b.pdf"]}).estimate()`` calls only
+        ``files``, and ``nodes["summarize"].total`` is 2.
+
+        What it gives is ``run.progress`` as it is after those calls. A call this run has an outcome for, or may reuse one
+        for, counts as finished, so the calls left are ``total - finished - waiting``. A node behind one that costs
+        something has the total ``None``, and so may one behind a call that failed.
+
+        No context is given, since a node that takes one can't cost nothing. This run is left as it was, and what the
+        calls returned isn't kept, so ``resume`` makes them again.
+
+        Args:
+            timeout: The seconds after which no new call starts. ``None`` means no limit.
+            up_to: The ids of the nodes to go up to, as ``resume`` takes them. A node is called only if it costs nothing
+                and one of these needs it.
+
+        Raises:
+            InvalidCallError: As ``resume`` raises it, but for the context.
+        """
+        limits = LimitsValidator()({"timeout": timeout})
+        costly = {
+            node
+            for node in self.graph._blueprint.function_nodes.values()
+            if not node.policy.costs_nothing
+        }
+        return self._run_scheduler(
+            self._not_called("run.estimate", up_to) | costly,
+            None,
+            None,
+            stop_check(limits["timeout"], None),
+        ).progress
 
     @property
     def _ended_for_good(self) -> bool:
@@ -351,36 +377,26 @@ class Run(Generic[C]):
         return isinstance(self._last_resume, EndedEarly) and self._last_resume.for_good
 
     def _not_called(
-        self, function: str, up_to: Collection[str] | None, only_costs_nothing: bool
+        self, function: str, up_to: Collection[str] | None
     ) -> frozenset[BlueprintFunctionNode]:
-        """Returns the function nodes that ``up_to`` or ``only_costs_nothing`` keeps a ``resume()`` from calling.
-
-        With ``up_to``, those are the nodes that aren't named and that no named one needs (``HowFar``). With ``only_costs_nothing``, they are
-        the nodes whose ``Policy`` doesn't say ``costs_nothing``.
+        """Returns the function nodes that ``up_to`` keeps from being called: those it doesn't name and that no named
+        one needs (``HowFar``).
 
         Args:
-            function: The function the two are given to, for a refusal's message.
+            function: The function it is given to, for a refusal's message.
             up_to: As ``resume`` takes it.
-            only_costs_nothing: As ``resume`` takes it.
 
         Raises:
             InvalidCallError: See ``resume``.
         """
-        blueprint = self.graph._blueprint
         how_far = HowFar(self.graph, up_to, function=function)
         # a run that ended for good calls nothing, so it needs nothing
         if not self._ended_for_good:
             how_far.check_problems()
             how_far.check_inputs(self._outcomes.missing_inputs)
-        not_called: set[BlueprintFunctionNode] = set()
-        if how_far.nodes is not None:
-            not_called.update(blueprint.function_nodes.values())
-            not_called -= how_far.nodes
-        if YesOrNoValidator(function=function, argument="only_costs_nothing")(only_costs_nothing):
-            not_called.update(
-                node for node in blueprint.function_nodes.values() if not node.policy.costs_nothing
-            )
-        return frozenset(not_called)
+        if how_far.nodes is None:
+            return frozenset()
+        return frozenset(self.graph._blueprint.function_nodes.values()) - how_far.nodes
 
     def _run_scheduler(
         self,
@@ -792,7 +808,6 @@ class Run(Generic[C]):
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
         up_to: Collection[str] | None = None,
-        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs again with some inputs changed and the rest as before, and returns the new run.
 
@@ -806,7 +821,6 @@ class Run(Generic[C]):
             timeout=timeout,
             cancel=cancel,
             up_to=up_to,
-            only_costs_nothing=only_costs_nothing,
         )
 
     # -- what a host reads ------------------------------------------------------
@@ -855,8 +869,8 @@ class Run(Generic[C]):
 
         The total of a node is ``None`` while the series that decides it doesn't exist yet. In the README graph, before
         any call, ``run.progress.nodes["approve"].total`` is ``None``: how many invoices there are is only known once
-        ``read`` has returned. If ``read``'s ``Policy`` says ``costs_nothing``, ``run.resume(only_costs_nothing=True)``
-        calls it first.
+        ``read`` has returned. If ``read``'s ``Policy`` says ``costs_nothing``, ``run.estimate()`` calls it and gives the
+        total.
         """
         return progress_of(self._outcomes)
 

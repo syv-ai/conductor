@@ -5,7 +5,6 @@ forget or go up to.
 ``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline`` and
 ``graph.answers_as_json``.
 ``NodeIdsValidator`` checks the node ids a host gives as ``forget=`` or ``up_to=``.
-``YesOrNoValidator`` checks ``only_costs_nothing=``.
 
 When a graph is compiled, each edge is checked: the output's type must fit the input's type. Often that's enough
 to know every value will be fine. Sometimes it isn't, and then the value is checked at run time, before the call.
@@ -36,7 +35,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, final
 
-from pydantic import StrictBool, StrictStr, TypeAdapter, ValidationError
+from pydantic import StrictStr, TypeAdapter, ValidationError
 
 from conductor._internal.base import (
     READ_BY_NAME,
@@ -283,29 +282,3 @@ class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
                 ]
             )
         return frozenset(paths.values())
-
-
-#: The argument that is a yes or no, by its name.
-_YES_OR_NO = TypeAdapter(dict[str, StrictBool])
-
-
-class YesOrNoValidator(Validator[Any, bool]):
-    """A validator for an argument that is ``True`` or ``False``: ``only_costs_nothing=``.
-
-    Anything else is refused, ``"no"``, ``1`` and ``None`` included.
-
-    Raises (when called):
-        InvalidCallError: One ``invalid_argument``.
-    """
-
-    def __init__(self, *, function: str, argument: str) -> None:
-        """Builds the validator for the argument ``argument`` of ``function``, for the refusal's message."""
-        self._function, self._argument = function, argument
-
-    def __call__(self, given: Any) -> bool:
-        """Returns ``given``, a ``bool``.
-
-        Raises:
-            InvalidCallError: See the class.
-        """
-        return _read_argument(_YES_OR_NO, self._function, self._argument, given)

@@ -1515,7 +1515,7 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 **Starting a run.** A graph's inputs are given as one mapping, by name: `graph.run({"text": "a b"})`. Every other argument is a setting of the call, by keyword.
 
-- `graph.run(inputs={}, *, max_items=None, previous=None, forget=(), context=None, timeout=None, cancel=None, up_to=None, only_costs_nothing=False)` calls every node that is ready, from the start, until the run is complete, waits or ends early. It returns the `Run`. A pause or a failure is a `status`, not an exception.
+- `graph.run(inputs={}, *, max_items=None, previous=None, forget=(), context=None, timeout=None, cancel=None, up_to=None)` calls every node that is ready, from the start, until the run is complete, waits or ends early. It returns the `Run`. A pause or a failure is a `status`, not an exception.
 - `graph.with_inputs(inputs={}, *, max_items=None, previous=None, forget=(), up_to=None)` is a `Run` with its inputs checked, not started. `previous=` reuses an earlier run's outcomes, but not those of the nodes in `forget=` (see "Running again"). `up_to=` asks only for what the named nodes need ("An unfinished graph").
   - It raises `InvalidCallError` with every fault in the inputs at once: a name it doesn't offer (`unknown_graph_input`), a required one left out (`missing_input`), and a value its type can't read (`invalid_input`). Inputs that aren't a mapping are `invalid_argument`.
   - One rule reads every value that enters a graph: a caller's graph input, a person's answer ("Answering"), a constant or a graph input's default in the record ("The graph record"), and a node's own default where it is declared ("Inputs"). Each value is read strictly, the way its JSON text would be; only a table has a rule of its own, so that a date in a cell stays one ("Types"). So a value given from Python, the same value sent over HTTP, the value a record holds and the value a saved run reads back all read alike. `3` is an `int`, but `"3"` and `3.0` are refused; `True` is a `bool`, but `"yes"` and `1` are refused; a `datetime` is not a `date`. A date may be given as a `date` or as its ISO text, a model or a dataclass as itself or as a mapping of its fields, a host's class as itself (written by its own schema) or as its JSON, and `None` where the type takes it. A host's own check that raises, such as a `TypeError`, refuses the value (`value_error` in `ctx.errors`).
@@ -1528,12 +1528,12 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 **Going on.**
 
-- `run.resume(*, context=None, timeout=None, cancel=None, up_to=None, only_costs_nothing=False)` goes on from where the run stopped, the same way.
+- `run.resume(*, context=None, timeout=None, cancel=None, up_to=None)` goes on from where the run stopped, the same way.
 - `run.stream(...)` takes the same arguments, plus `hand_back=` and `checkpoint_every=`. It does the same, and yields its events.
 - `run.with_max_items(n)` is the same run under another item limit, not started. A run `stopped` at its item limit goes on with `run.with_max_items(100).resume()`. `run.with_max_items(None)` removes the limit. It is the one way to change a run's limit: a run made with `run.with_inputs` or `run.again` keeps the run's own.
 - `run.with_answers(waiting, value)` or `run.with_answers({waiting_id: value})` answers waiting calls (see "Asking a person").
 - `run.with_inputs(inputs={}, *, forget=(), up_to=None)` is a run that reuses this one's outcomes, but not those of the nodes in `forget=`, to resume or stream. `up_to=` is as on `graph.with_inputs`.
-- `run.again(inputs={}, *, forget=(), context=None, timeout=None, cancel=None, up_to=None, only_costs_nothing=False)` is `run.with_inputs(...)` resumed.
+- `run.again(inputs={}, *, forget=(), context=None, timeout=None, cancel=None, up_to=None)` is `run.with_inputs(...)` resumed.
 
 **Saving.**
 
@@ -1610,10 +1610,11 @@ print(pressed.status, pressed.results["read"])  # ready {'result': ['a', 'b']}
 
 **Calls that cost nothing.** `Policy(costs_nothing=True)` marks a node whose call costs nothing and touches nothing outside the run. Such a node hands on an upload, splits a table, or returns a list given to it.
 
-- `run.resume(only_costs_nothing=True)` calls only those nodes, and leaves the run `ready` when another has calls left. The rule for the others is the one for a node outside `up_to`: never called, but reused and skipped. So the progress of a run made from another counts what is reused as `finished`, and the calls left are `total` less `finished` less `waiting`. With `up_to` too, a node is called only if both allow it. Anything but `True` or `False` is `invalid_argument`. So `graph.with_inputs({"files": files}).resume(only_costs_nothing=True).progress` gives every total the inputs decide, before any call that costs something.
+- `run.estimate(*, timeout=None, up_to=None)` calls only those nodes, and returns the `RunProgress` after those calls. So `graph.with_inputs({"files": files}).estimate()` gives every total the inputs decide, before any call that costs something. It takes no context, since no such node does.
+- The rule for the other nodes is the one for a node outside `up_to`: never called, but reused and skipped. So the progress of a run made from another counts what is reused as `finished`, and the calls left are `total` less `finished` less `waiting`. With `up_to` too, a node is called only if both allow it.
+- It leaves the run as it was and keeps nothing the calls returned, so `resume()` makes them again.
 - A node behind a call that costs something stays at `total: None`, with `known` as its floor. Conductor does not guess.
-- A call of one of these nodes that fails or asks does so as in `resume()`. The run is `failed` (and the next `resume()` calls it again) or `waiting`. The item limit stops it as it stops any `resume()`.
-- The next `resume()` makes none of its calls again, and doesn't announce again a node it completed.
+- A call of one of these nodes that fails or asks, a series over the item limit and the `timeout` each stop it, as in `resume()`. The progress is then of the calls made by then, and doesn't say why.
 - A node that takes `Context[...]` can't be marked `costs_nothing` (`costs_nothing_takes_context`).
 
 **Results.** `run.results` is every node's outputs so far, by node id.
@@ -1832,7 +1833,7 @@ The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, 
 
 - It is checked against `metadata_type` before a run is stored. A value of another type is the host's own bug, so pydantic's own validation error is raised, a 500.
 - It is written once as JSON, by alias, when the run starts, and never changed.
-- `nodes_for(metadata)` gives the registry a run's graph compiles on. `context(run_id, metadata, stop)` gives the run's context, an instance of the registry's `context_type`, from the run's id, as a view's `id` has it, its metadata and a stop event. A `context` that can't be called with those three is refused with a `TypeError` when the worker is made. Both are called again on every resume, on any worker. An estimate's `context` is given a new id, which no stored run has.
+- `nodes_for(metadata)` gives the registry a run's graph compiles on. `context(run_id, metadata, stop)` gives the run's context, an instance of the registry's `context_type`, from the run's id, as a view's `id` has it, its metadata and a stop event. A `context` that can't be called with those three is refused with a `TypeError` when the worker is made. Both are called again on every resume, on any worker. An estimate calls no `context`.
 - The worker calls both on a thread, never on the event loop, so either may do I/O. It is a behaviour change from 2.0: one that needs the running loop (`asyncio.get_running_loop()`, an object bound to the loop) fails, so a host captures its loop at startup. Several calls can run at once, so a cache `nodes_for` keeps must be safe across threads. `GET /nodes` and `POST /compile` call `nodes_for` on a thread too.
 - `conductor_providers.current_run_id()` gives the id of the run a worker is resuming: in `context` and in `nodes_for` called for that resume call, and in every node call, on any thread. Elsewhere, an estimate included, it is `None`. A host reads it where nothing gives it the id, such as in `nodes_for` or a library its nodes call.
 - `conductor_providers.run_id_filter` is a log filter for a host's handler, `handler.addFilter(run_id_filter)`. It gives each record without a `run_id` the `current_run_id()`, so the worker's, conductor's and the host's own records carry `record.run_id`. The worker's records about one run name it themselves (`extra`), and the worker adds no filter to any logger.
@@ -1855,7 +1856,7 @@ The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, 
 - `POST /compile` hands the body's text to `Graph.compile`, and answers `graph.describe()`.
 - `POST /runs` and `POST /estimate` take a body `{"graph", "inputs", "previous"}`, read once with `read_json`. So a key written twice is a 422 `invalid_record`, `repeated_key`, and a record's every fault is `invalid_record`. A fault in the rest of the body is FastAPI's own, such as `dict_type` at `["body", "inputs"]`. A key the body doesn't know is `extra_forbidden`, as it is in every other body.
 - `previous`, a run id, lends that run's work, as `graph.with_inputs(previous=)` does. A `previous` that no run has, or that the filter hides, is a 404 `no_such_run` with `loc` `["previous"]`; on a route's own run its `loc` is `[]`.
-- `/estimate` answers `run.progress` after `run.resume(only_costs_nothing=True)`, and stores nothing. With a `previous`, the calls it reuses are `finished`, and a question of it still waiting is `waiting`.
+- `/estimate` answers `run.estimate()`, and stores nothing. With a `previous`, the calls it reuses are `finished`, and a question of it still waiting is `waiting`.
 - `GET /runs/{run_id}` answers the run.
 - `GET /runs/{run_id}/events` is server-sent events, each frame an event's JSON, from whichever worker runs the run. After a reconnect it goes on from the last event id the client has.
 - Each resume call stores its stream's events, `run_start` to `run_end`. So a stored log is a sequence of streams, each opened by `run_start`: after a takeover, a node whose call was going on gets a second `node_start`, and the values its call emitted may come again. The route forwards each stored body as it is, `node_emitted` values included, so a host that shows each reader a different view filters in a route of its own. So a host's write can add a `run_end` with no `run_start` before it. A `run_end` comes alone in three cases: a decline of a run that isn't running, which ends it `declined`, `answer_declined`, with no resume call; a cancel of a run that no worker holds, with nothing queued (one that waits, ended early, is held or is free and running), which ends it `cancelled`, `run_cancelled`; and a resume call that raised before its stream started.

@@ -10,7 +10,6 @@ import asyncio
 import dataclasses
 import json
 import logging
-import re
 import threading
 import time
 from asyncio import Event as AsyncioEvent
@@ -5806,13 +5805,13 @@ class _Traced:
     run_id: str
 
 
-async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_an_estimate_is_given_a_new_one() -> (
+async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_an_estimate_asks_for_no_context() -> (
     None
 ):
     """The host's ``context`` is given the run's id, and ``current_run_id`` gives it there and in every node call,
-    whether the node is called on the run's own thread or on a pool thread. An estimate is no stored run: its context
-    is given a new id, which no stored run has, and ``current_run_id`` is ``None`` there, as it is in the code that
-    calls the worker."""
+    whether the node is called on the run's own thread or on a pool thread. An estimate is no stored run, and calls no node
+    that takes a context: ``context`` isn't called, and ``current_run_id`` is ``None`` in its calls, as it is in the
+    code that calls the worker."""
     registry: NodeRegistry[_Traced] = NodeRegistry(context_type=_Traced)
     seen: list[tuple[str, str | None]] = []
 
@@ -5845,13 +5844,11 @@ async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_a
     worker = _worker(store, registry, context=traced)
     async with worker.serving():
         await worker.estimate(graph, {"text": "x", "word": "y"}, ANNA, allows=EVERY_RUN)
-        estimated, seen[:] = dict(seen), []
+        estimated, seen[:] = list(seen), []
         run_id = await _started(worker, graph, {"text": "x", "word": "y"})
         assert (await store.ended(run_id)).status == "complete"
 
-    assert (estimated["in context"], estimated["on threads"]) == (None, None)
-    assert re.fullmatch("[0-9a-f]{32}", str(estimated["context"]))
-    assert estimated["context"] not in store.rows
+    assert estimated == [("on threads", None)]
     assert sorted(seen) == [
         ("context", run_id),
         ("in context", run_id),

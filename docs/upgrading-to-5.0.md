@@ -108,3 +108,5 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `PROBLEMS.codes` and `kind.code` are `PROBLEMS.types` and `kind.type`. | Rename them. The JSON of a problem is the same. |
 | A loop over a registry gives ids: `for node in registry` is `for node in registry.values()`, or `for id, node in registry.items()`. | Change each loop. A forgotten one fails on `.id` of a text. |
 | Two registries of the same nodes are equal, and a registry can't be hashed. | Compare with `is` where you meant the same object. Don't use a registry as a key, or as an argument of a function under `functools.cache`. |
+| `only_costs_nothing=True` of `graph.run`, `run.resume`, `run.stream` and `run.again` is `run.estimate()`. | `graph.with_inputs(inputs).estimate()` is what `graph.run(inputs, only_costs_nothing=True).progress` was. Give it no context. To go on, `resume()` the run you estimated: it makes the free calls again. |
+| An estimate of a worker doesn't call your `context`. | Take out what your `context` does only for an estimate. |

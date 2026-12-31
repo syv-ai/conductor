@@ -324,7 +324,7 @@ def test_a_problem_stops_its_node_and_those_after_it_and_no_other(kind: str) -> 
         run.stream,
         run.again,
         run.with_inputs,
-        lambda: run.resume(only_costs_nothing=True),
+        run.estimate,
     ):
         assert _refused(call) == [(problem.type, problem.loc) for problem in graph.problems]
     _saved_and_read(run)
@@ -468,7 +468,7 @@ def test_a_run_with_an_input_missing_is_saved_and_goes_on_once_it_is_given() -> 
     run = _saved_and_read(_two_inputs().run(TEXT, up_to=["a"]))
 
     assert dict(run.inputs) == TEXT and run.status == "ready"
-    assert run.resume(up_to=["a"], only_costs_nothing=True).status == "ready"
+    assert run.estimate(up_to=["a"]).nodes["a"].total == 1
     assert _refused(lambda: run.resume(up_to=["b"])) == [("missing_input", ("inputs", "n"))]
     assert _called() == [("upper", "hej du")]
     assert run.again({"n": 2}).results["b"] == {"result": 4} and _called() == [("double", 2)]
@@ -684,12 +684,12 @@ def test_an_empty_up_to_asks_for_nothing_and_shows_what_still_holds() -> None:
     assert run.results == {"a": {"result": "HEJ DU"}, "b": {"result": None}} and _called() == []
 
 
-def test_with_only_costs_nothing_a_node_is_called_only_if_both_allow_it() -> None:
+def test_in_an_estimate_up_to_a_node_one_is_called_only_if_both_allow_it() -> None:
     nodes = {"f": _node("free", text=_given("text")), "a": _node("upper", text=_from("f.result"))}
     graph = _graph({**nodes, "g": _node("free", text=_given("text")), **NO_VALUE})
 
-    run = graph.run(TEXT, up_to=["a"], only_costs_nothing=True)
-    assert _called() == [("free", "hej du")] and run.status == "ready"
+    progress = graph.with_inputs(TEXT, up_to=["a"]).estimate(up_to=["a"])
+    assert _called() == [("free", "hej du")] and progress.nodes["a"].finished == 0
 
 
 def _streamed(run: Run[None], **options: Any) -> list[Any]:

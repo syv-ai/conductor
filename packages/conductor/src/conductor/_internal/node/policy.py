@@ -41,7 +41,7 @@ class Policy:
     every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
 
     ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
-    ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can see how many calls the costly nodes
+    ``run.estimate()`` calls only such nodes, so a host can see how many calls the costly nodes
     will make before any of them runs.
 
     Only a function node has a policy. A subgraph is never called itself, and each node inside it has its own. The
@@ -69,7 +69,7 @@ class Policy:
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops
             the outcomes a saved run could still reuse for a node that says ``False`` now.
-        costs_nothing: Whether a call is cheap enough for ``run.resume(only_costs_nothing=True)`` to make. A node
+        costs_nothing: Whether a call is cheap enough for ``run.estimate()`` to make. A node
             that takes the run's context can't set it.
         on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
             ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it

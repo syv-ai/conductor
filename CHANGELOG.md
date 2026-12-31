@@ -83,6 +83,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - A loop over a registry gives the ids, where it gave the nodes.
   - `==` compares the ids and their nodes, where a registry was equal only to itself. So a registry can't be hashed.
   - `other.add(*registry)` is refused. It added the nodes, but lost the types and the titles the registry names. `add_subregistry` is for that.
+- **`run.estimate()` says how many calls a run will make (breaking).** `graph.with_inputs(inputs).estimate()` calls only the nodes that cost nothing, and gives a `RunProgress`. It stands for `only_costs_nothing=True` on `graph.run`, `run.resume`, `run.stream` and `run.again`, which is gone.
+  - It needs no context. A run with a node that takes one was refused as `context_missing`, though such a node is never called.
+  - It takes `timeout=` and `up_to=`, as `resume` does. It leaves the run as it was, so a `resume()` after it makes the free calls again.
+  - `Worker.estimate` and `POST /estimate` give what `run.estimate()` gives. So an estimate no longer calls the worker's `context`.
 
 ## [4.7.0]
 

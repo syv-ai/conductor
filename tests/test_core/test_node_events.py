@@ -299,7 +299,7 @@ def test_an_outcome_reused_from_the_previous_run_starts_its_node_and_is_counted_
 
 
 def test_a_node_completed_by_an_earlier_resume_sends_no_events_again():
-    run = _lines_shout_join().resume(only_costs_nothing=True)
+    run = _lines_shout_join().resume(up_to=["shout"])
     assert _event_lines(run) == [
         "node_start join",
         "node_complete join finished=1 waiting=0 skipped=0 none_input=0 known=1 total=1",
