@@ -29,7 +29,29 @@ print(shout("hello"))  # HELLO!
 
 The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
 
-In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring, up to its first blank line, so a person never reads an `Args:` after that. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring. An `Args:` section in Google's style describes the inputs:
+
+```python
+from typing import Annotated
+
+from pydantic import Field
+
+
+@registry.node("cut-text")
+def cut_text(text: str, n: Annotated[int, Field(gt=0)] = 3) -> str:
+    """Keeps the first letters of a text.
+
+    Args:
+        text: The text to cut.
+        n: How many letters to keep.
+    """
+    return text[:n]
+
+
+print(cut_text.describe().inputs[1].description)  # How many letters to keep.
+```
+
+Or write the descriptions in the code, as when the docstring is written for developers. It is one or the other for each node: with a `description=` on the decorator, or on the `Param` or `Field` of any input, nothing is read from the docstring. Use the code too if you run Python with `-OO`, which takes docstrings away. An output is always described in its own `Param`. `title=` can be given either way:
 
 ```python
 @registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")

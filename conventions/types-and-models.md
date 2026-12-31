@@ -26,9 +26,11 @@ class SubgraphVersion: graph: GraphRecord
 
 ## What a person sees is declared
 
-Read text a person sees from the definition, never guess it where it is shown with a class name, a docstring or `getattr` with a default, and advise in a problem only what is right in every case. A title or description that isn't given has one default, worked out in one place. A node's is the id written out (`written_out`) and the first paragraph of the function's docstring. So has a type of a host's: its class's name written out (`declaration_of`).
+Read text a person sees from the definition, never guess it where it is shown with a class name, a docstring or `getattr` with a default, and advise in a problem only what is right in every case. A title or description that isn't given has one default, worked out in one place. A node's is the id written out (`written_out`) and the texts of the function's docstring (`read_docstring`). So has a type of a host's: its class's name written out (`declaration_of`).
 
 Why: a default made in one place is the same everywhere it is shown, and a host can read and replace it; one guessed where it is shown can't be.
+
+Write a node's descriptions in one place: all in its docstring, the first paragraph and `Args:`, or all in its code, `description=` and each input's `Param(description=)`, with the docstring for developers. The ready-made nodes have them in the code. Conductor reads one or the other for a node, never both.
 
 ```python
 title = getattr(definition, "title", None) or definition.id   # bad

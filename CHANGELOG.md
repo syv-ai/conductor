@@ -4,7 +4,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-- **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. `title=` and `description=` win where they are given. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
+- **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
+  - The `Args:` section of the docstring, in Google's style, describes the inputs.
+  - A node's descriptions have one source. With `description=` on the decorator, or a `Param`'s or `Field`'s on any input, all are from the code and the docstring isn't read. An output is described in its own `Param` either way.
   - The docstring was never shown. No node there is today changes, since each has a `description=`.
   - **A node's description may be `None` (breaking).** It is with neither a docstring nor a `description=`, as a port's is, in `registry.describe()`, its JSON and `definition.description`. **What a host changes:** let what reads a palette take `null` there.
   - `title=None` and `description=None` were refused, and mean not given.
