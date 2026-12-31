@@ -1845,6 +1845,17 @@ def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_litera
         assert child.stdout == printed
 
 
+def _no_m(value: str) -> str:
+    if value == "m":
+        raise ValueError("no m")
+    return value
+
+
+class _Size(Enum):
+    SMALL = "s"
+    MEDIUM = "m"
+
+
 _Letters = Annotated[
     str,
     Param(title="Size", choices=[Choice("s", "Small"), "m"], widget=Textarea(), constant_only=True),
@@ -1872,6 +1883,57 @@ def test_a_param_in_a_type_alias_is_the_ports_as_one_written_in_the_hint_is(hint
 def test_a_type_alias_of_a_literal_has_its_values_as_choices() -> None:
     (described,) = node("pick")(_returning_its_input(_NamedLetter)).describe().inputs
     assert described.choices == (Choice("s", "s"), Choice("m", "m"))
+
+
+type _OneOrText = Annotated[int, Param(choices=[1, 2])] | str
+type _TitledOneOrText = Annotated[_OneOrText, Param(title="Pick")]
+type _NotM = Annotated[_NamedLetter, AfterValidator(_no_m)]
+type _Lowered = Annotated[_NamedLetters, AfterValidator(str.lower)]
+type _SizeEnum = _Size
+
+
+@pytest.mark.parametrize("hint", [_OneOrText, _TitledOneOrText, _NamedLetter | int])
+def test_choices_on_one_member_of_an_alias_are_no_choices_of_the_port(hint: Any) -> None:
+    """A port shows as its choices every value it takes, and the other member takes more."""
+    definition = node("pick")(_returning_its_input(hint))
+
+    assert definition.describe().inputs[0].choices is None
+    for value in (1, "s"):
+        assert (
+            Graph.compile(make_graph(definition), registry_of(definition))
+            .run({"value": value})
+            .status
+            == "complete"
+        )
+
+
+@pytest.mark.parametrize("hint", [_SizeEnum, _SizeEnum | None])
+def test_a_type_alias_of_an_enum_has_its_members_as_choices(hint: Any) -> None:
+    (described,) = node("pick")(_returning_its_input(hint)).describe().inputs
+    assert described.choices == (Choice("s", "s"), Choice("m", "m"))
+
+
+def test_choices_inside_an_alias_under_a_check_are_the_ports() -> None:
+    (described,) = node("pick")(_returning_its_input(_Lowered)).describe().inputs
+    assert described.choices == (Choice("s", "Small"), Choice("m", "m"))
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[_NamedLetters, Param(min_length=2)],
+        Annotated[_NamedLetter, AfterValidator(_no_m)],
+        _NotM,
+        # as written out
+        Annotated[Literal["s", "m"], AfterValidator(_no_m)],
+    ],
+)
+def test_choices_of_an_alias_that_the_port_refuses_are_refused_where_it_is_declared(
+    hint: Any,
+) -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("pick")(_returning_its_input(hint))
+    assert raised.value.problems[0].type == "choices_invalid"
 
 
 def test_a_type_alias_that_is_a_member_of_itself_ends() -> None:

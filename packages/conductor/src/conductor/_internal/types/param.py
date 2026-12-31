@@ -422,8 +422,7 @@ def split_hint(hint: Any, inside: tuple[Any, ...] = ()) -> tuple[Any, Param, tup
     if is_alias(hint):
         if hint in inside:
             return hint, _NO_PARAM, ()
-        _, param, _ = split_hint(aliased(hint), (*inside, hint))
-        return hint, dataclasses.replace(param, choices=None, **dict.fromkeys(LIMITS)), ()
+        return hint, _param_in(hint, inside), ()
     members = union_members(hint)
     if len(members) == 1:
         if get_origin(hint) is not Annotated:
@@ -442,6 +441,13 @@ def split_hint(hint: Any, inside: tuple[Any, ...] = ()) -> tuple[Any, Param, tup
         on_member = (*kept, *param.limits)
         options.append(annotated(option, *on_member))
     return union_of_types(options), merged_param(*params), ()
+
+
+@functools.cache
+def _param_in(alias: Any, inside: tuple[Any, ...]) -> Param:
+    """Returns the ``Param`` in what a ``type`` alias stands for, without its limits and choices (``split_hint``)."""
+    _, param, _ = split_hint(aliased(alias), (*inside, alias))
+    return dataclasses.replace(param, choices=None, **dict.fromkeys(LIMITS))
 
 
 def _as_params(metadata: Iterable[Any]) -> Iterator[Any]:
