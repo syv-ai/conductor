@@ -84,6 +84,11 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 
 | What changes | What to do |
 |---|---|
+| `title` and `description` are optional on `@node` and `subgraph`. The title is the id written out, and the description is the docstring's first paragraph. With neither a docstring nor a `description=` it is `None`. | Those you give win. Let what reads a palette take `null` as a node's `description`. A node you take `description=` off shows the start of its docstring to a person, so read it first. |
+| Pydantic's `Field(gt=0)` in a node's hint is read as `Param(gt=0)`. `pydantic_field_in_hint` and `pydantic_discriminator_in_hint` are gone. | Nothing, unless your words for problems name the two. `field_argument_not_supported` and `default_not_a_value` are new. |
+| A pydantic model, a dataclass and an enum need no `@host_type`, and needn't be frozen. Without one, the id is the class's name. | Nothing: keep the `@host_type`s you have. Taking one off changes the type's id, which a host's titles in `with_titles(types=...)` and a graph input's `type` name. |
+| `@host_type` on a class a node was already built with, or a second one that says something else, is `type_declared_too_late`. | Declare a library's class once, in the module you import it from, before the nodes that use it. |
+| A check of pydantic's that doesn't fit the type itself is refused, though a validator or a union beside it made it work: `Annotated[float \| str, AllowInfNan(False)]`. | Put the check on the type it is for: `Annotated[float, AllowInfNan(False)] \| str`. |
 | In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. |
 | `make_graph` works out the ports a node's hooks give, and makes graph inputs and outputs of them. | Take out what you named in `inputs=` and `outputs=` only for that. A record written with some of a hook's outputs in `outputs=` has the others too. |
 | Titles you give `control-decide` in `registry.with_titles`. | Give them to `control-if`, by the names above. The old id is refused where the registry is built, but an old name of a port, such as `when`, isn't: it titles nothing. |

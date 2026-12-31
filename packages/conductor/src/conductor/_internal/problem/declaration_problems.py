@@ -89,14 +89,16 @@ def async_run() -> str:
 
 @DECLARATION_PROBLEMS.problem
 def param_limit_not_supported(*, unknown_limits: list[str], type: str) -> str:
-    """A ``Param``, or an annotated-types limit such as ``MaxLen(3)``, sets a limit that pydantic has no rule for on
-    the input's type.
+    """A ``Param``, or a check of pydantic's such as ``MaxLen(3)`` or ``Field(max_digits=2)``, sets a limit that pydantic
+    has no rule for on the input's type.
 
     Pydantic would build the type, then fail on every value it is given, or take ``True`` as a number. An
-    annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` as ``ge=0``, ``Len(1, 3)`` as
+    annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` and ``Field(ge=0)`` as ``ge=0``, ``Len(1, 3)`` as
     ``min_length=1, max_length=3``, ``StringConstraints(min_length=1, pattern="x")`` and ``constr(...)`` as
-    ``min_length=1, pattern="x"``), so the rule is the same for both. The rest of a ``StringConstraints``, such as
-    ``to_lower``, is held to it too.
+    ``min_length=1, pattern="x"``), so the rule is the same for both. Pydantic's other checks are held to it too:
+    ``to_lower`` of a ``StringConstraints``, and ``max_digits``, ``decimal_places`` and ``allow_inf_nan=False`` of a
+    ``Field``, or written alone as ``AllowInfNan(False)``. One pydantic itself refuses to build, such as ``FailFast()`` on
+    an ``int`` or a discriminator the models don't have, is ``type_not_supported`` with pydantic's reason.
 
     A type takes a limit where pydantic has a rule for it: ``ge`` on a number, a date or a duration, ``min_length``
     on a text, a list or a table, ``pattern`` on a text. A host's own type takes it when its schema converts a value
@@ -511,7 +513,7 @@ def event_type_differs() -> str:
     To fix it, name the same type on both, or none on the registry being added.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class StepDone:
             step: str
 
@@ -563,8 +565,7 @@ def default_invalid(
     An editor shows the default, and a saved graph stores it, both as JSON. ``ctx.reason`` and ``ctx.errors`` say what
     the type refused, as they do for ``invalid_value``.
 
-    To fix it, give a default of the input's type that can be written as JSON. A ``Param`` is no default: its limits and
-    its title go in the hint, as in ``n: Annotated[int, Param(ge=0)] = 1``.
+    To fix it, give a default of the input's type that can be written as JSON.
 
     Args:
         default: The default, as Python writes it.
@@ -597,6 +598,31 @@ def default_none_not_taken() -> str:
         declaration_refused(lambda: node("maybe", title="Maybe", description="Passes the text on as it is.")(maybe))
     """
     return "the default is None, but the type doesn't take None. Write the type with | None, like str | None."
+
+
+@DECLARATION_PROBLEMS.problem
+def default_not_a_value(*, default: str) -> str:
+    """An input or output has a ``Field(...)`` or a ``Param(...)`` as its default, as in ``n: int = Field(gt=0)``.
+
+    It says what values the input takes, and is no value itself. A node is still a function, so calling it without the
+    input, as a test does, would hand it the ``Field``.
+
+    To fix it, write it in the hint, and the default after it: ``n: Annotated[int, Field(gt=0)] = 3``.
+
+    Args:
+        default: What was written as the default, ``Field(...)`` or the ``Param``.
+
+    Example:
+        from pydantic import Field
+
+
+        def repeat_by_default(text: str, times: int = Field(default=1, gt=0)) -> str:
+            return text * times
+
+
+        declaration_refused(lambda: node("repeat")(repeat_by_default))
+    """
+    return f"the default is {default}, which says what values there may be and is no value. Write it in the hint, and a default after it, as in n: Annotated[int, Field(gt=0)] = 3."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -646,9 +672,12 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def duplicate_type_id(*, id: str, first: str, second: str) -> str:
-    """Two classes given to one registry are declared with the same type id.
+    """Two classes given to one registry have the same type id.
 
-    To fix it, give one of the classes another id in its ``@host_type``.
+    A class has the id its ``@host_type`` gives, or else its own name. So two models called ``Person``, in two
+    modules, have one id.
+
+    To fix it, give one of the classes another id with ``@host_type``.
 
     Args:
         id: The type id.
@@ -656,23 +685,20 @@ def duplicate_type_id(*, id: str, first: str, second: str) -> str:
         second: The other class.
 
     Example:
-        @host_type("money", title="Amount")
-        @dataclass(frozen=True)
+        @dataclass
         class Amount:
             kroner: int
 
 
-        @host_type("money", title="Price")
-        @dataclass(frozen=True)
+        @host_type("Amount", title="Price")
+        @dataclass
         class Price:
             kroner: float
 
 
         declaration_refused(lambda: NodeRegistry(types=[Amount, Price]))
     """
-    return (
-        f"the type id '{id}' is declared by both {first} and {second}. Give one of them another id."
-    )
+    return f"the type id '{id}' is that of both {first} and {second}. Give one of them another id with @host_type."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -802,8 +828,7 @@ def invalid_declaration_argument(
     *, declared_with: str, reason: str, errors: list[dict[str, Any]]
 ) -> str:
     """``@node``, ``subgraph``, ``NodeRegistry`` or a method of it, ``@host_type`` or ``Param`` is given an argument it
-    can't take, such as ``tags="text"``, ``version=True``, an id with a ``.``, a blank title or a dataclass that
-    isn't frozen.
+    can't take, such as ``tags="text"``, ``version=True``, an id with a ``.`` or a blank title.
 
     ``registry.add`` and ``registry.replace`` take nodes, and ``registry.add_subregistry`` a ``NodeRegistry``.
     ``@node(...)`` goes above a function or a method, never above a node that is made already.
@@ -816,8 +841,7 @@ def invalid_declaration_argument(
     checker finds most of these faults too.
 
     Some text has a rule of its own. A node's id is a name, as a node's id in a graph record is: not empty, and none of
-    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A
-    type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
+    ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
     ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
@@ -825,9 +849,7 @@ def invalid_declaration_argument(
     of a node. A title, a description and ``deprecated`` are what a person reads in a palette, so none is empty or only
     whitespace (``blank_text``), and neither is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
     (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your
-    own. So is ``@host_type`` put above a dataclass that isn't ``frozen=True``, or a pydantic model whose config
-    isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
-    is in ``python -m conductor.about types``.
+    own.
 
     ``ctx.errors`` has every fault of the arguments, and ``ctx.reason``, which the message quotes, names each after
     its argument, so one run finds them all. Each fault has pydantic's type, one of the types above, or ``not_a_node``
@@ -846,12 +868,11 @@ def invalid_declaration_argument(
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
     Example:
-        @dataclass
-        class Parcel:
-            weight: float
+        def counted_lines(text: str) -> int:
+            return len(text.splitlines())
 
 
-        declaration_refused(lambda: host_type("parcel", title="Parcel")(Parcel))
+        declaration_refused(lambda: node("counted.lines")(counted_lines))
     """
     return f"{declared_with} can't take its arguments: {reason.rstrip('.')}. Fix each argument as its fault says."
 
@@ -941,33 +962,37 @@ def parameter_not_by_name() -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def pydantic_field_in_hint() -> str:
-    """An input's or output's hint has pydantic's ``Field(...)`` in it.
+def field_argument_not_supported(*, arguments: list[str]) -> str:
+    """Pydantic's ``Field(...)`` on an input or output has an argument an input or output doesn't take.
 
-    On an input or an output, the title, the description and the limits are written one way: on ``Param``, which takes
-    them by the same names as ``Field``. So ``Field(...)`` is refused anywhere in the hint: on the parameter, on the
-    return type, on an item (``Series[Annotated[int, Field(ge=0)]]``), on a field of a ``TypedDict`` and on a column of a
-    table's row type.
+    ``Annotated[int, Field(title="Times", ge=0)]`` is read as ``Annotated[int, Param(title="Times", ge=0)]``, and what
+    else a ``Field`` checks, such as ``max_digits`` or ``discriminator``, is checked as in pydantic. The rest is refused,
+    at any depth of the hint. An alias, a default, ``exclude``, ``frozen`` and the like are about a field of a model.
+    ``examples``, ``json_schema_extra`` and ``deprecated`` would only be written into the JSON schema. That schema is part
+    of the type, so two inputs with different examples couldn't take one graph input. A ``Field(...)`` on a field of
+    your own model or dataclass takes everything, since it belongs to that class.
 
-    A type that carries its own limits is still fine. ``PositiveInt``, ``constr(min_length=1)`` and
-    ``Annotated[int, annotated_types.Gt(0)]`` are read just as pydantic reads them, the last as ``Param(gt=0)``. ``Field(...)`` on the fields of
-    your own model or dataclass is fine too, since it belongs to that class.
+    To fix it, take the argument off. An input or output is named by its parameter or field, so it has no alias. A
+    default is written after the type, as in ``times: Annotated[int, Field(ge=0)] = 1``. An example goes in the
+    ``description``, and what the host's editor reads goes in the ``@node``'s ``extra``.
 
-    To fix it, write the same thing on ``Param``, like ``Annotated[int, Param(ge=0)]``.
+    Args:
+        arguments: The arguments, by name.
 
     Example:
         from pydantic import Field
 
 
-        def repeat(text: str, times: Annotated[int, Field(ge=0)] = 1) -> str:
+        def repeat_by_alias(text: str, times: Annotated[int, Field(alias="n", ge=0)] = 1) -> str:
             return text * times
 
 
-        declaration_refused(lambda: node("repeat", title="Repeat", description="Repeats a text.")(repeat))
+        declaration_refused(lambda: node("repeat")(repeat_by_alias))
     """
     return (
-        "the hint uses pydantic's Field(...). An input or output takes its title, description and limits from Param, "
-        "so write Annotated[int, Param(ge=0)] where you had Annotated[int, Field(ge=0)]."
+        f"the hint's Field is given {comma_separated(arguments)}, which an input or output doesn't take. Take it off. An input or "
+        "output is named by its parameter or field, a default is written after the type, as in "
+        "n: Annotated[int, Field(gt=0)] = 3, and an example goes in the description."
     )
 
 
@@ -1015,6 +1040,32 @@ def unit_in_hint() -> str:
         declaration_refused(lambda: node("distance", title="Distance", description="Passes a distance on.")(distance))
     """
     return "pydantic ignores a Unit, so it checks nothing and no one sees it. Put the unit in the port's title instead."
+
+
+@DECLARATION_PROBLEMS.problem
+def lax_reading_in_hint(*, argument: str) -> str:
+    """An input's or output's hint asks pydantic to convert a value of another type, with ``strict=False`` or
+    ``coerce_numbers_to_str=True``.
+
+    What a caller, a graph record or a person gives, and what a node returns, is read strictly: ``"3"`` is no ``int``,
+    and ``3`` is no text. So the argument would do nothing.
+
+    To fix it, take it off. To take a number or a text, write ``int | str``, and convert it in the node.
+
+    Args:
+        argument: The argument, as Python writes it.
+
+    Example:
+        from pydantic import Field
+
+
+        def any_label(text: Annotated[str, Field(coerce_numbers_to_str=True)]) -> str:
+            return text
+
+
+        declaration_refused(lambda: node("any-label")(any_label))
+    """
+    return f"the hint has {argument}, which asks for a value to be converted, and values are read strictly. Take it off."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1066,40 +1117,6 @@ def predicate_refuses_every_number(*, predicate: str) -> str:
         declaration_refused(lambda: node("odd_ratio", title="Odd ratio", description="Passes a ratio on.")(odd_ratio))
     """
     return f"{predicate} asks for a number that isn't finite, and an input can never be given one. Remove it."
-
-
-@DECLARATION_PROBLEMS.problem
-def pydantic_discriminator_in_hint() -> str:
-    """An input's or output's hint has pydantic's ``Field(discriminator=...)`` on a union.
-
-    pydantic's ``Discriminator`` says which member of a union a value is, without ``Field``.
-
-    To fix it, write ``Annotated[Cat | Dog, Discriminator("kind")]``.
-
-    Example:
-        from typing import Literal
-
-        from pydantic import BaseModel, Field
-
-
-        class Cat(BaseModel):
-            kind: Literal["cat"]
-
-
-        class Dog(BaseModel):
-            kind: Literal["dog"]
-
-
-        def pet(animal: Annotated[Cat | Dog, Field(discriminator="kind")]) -> str:
-            return animal.kind
-
-
-        declaration_refused(lambda: node("pet", title="Pet", description="Says what kind of animal it is.")(pet))
-    """
-    return (
-        'the hint uses pydantic\'s Field(discriminator=...). Write Annotated[Cat | Dog, Discriminator("kind")] where you had '
-        'Annotated[Cat | Dog, Field(discriminator="kind")].'
-    )
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1182,7 +1199,7 @@ def table_row_not_a_typed_dict(*, row: str) -> str:
 
     Example:
         @host_type("spot", title="Spot")
-        @dataclass(frozen=True)
+        @dataclass
         class Spot:
             x: float
             y: float
@@ -1348,7 +1365,7 @@ def type_not_supported_name_not_defined(*, type: str, name: str) -> str:
 
 
         @host_type("letter", title="Letter")
-        class Letter(BaseModel, frozen=True):
+        class Letter(BaseModel):
             to: "Adress"  # type: ignore[name-defined]
 
 
@@ -1385,7 +1402,7 @@ def type_not_supported_set(*, type: str) -> str:
 
 
         @host_type("label-set", title="Label set")
-        class LabelSet(BaseModel, frozen=True):
+        class LabelSet(BaseModel):
             labels: set[str]
 
 
@@ -1439,12 +1456,12 @@ def union_members_alike(*, type: str, member: str, alike: str) -> str:
 
 
         @host_type("heron", title="Heron")
-        class Heron(BaseModel, frozen=True):
+        class Heron(BaseModel):
             name: str
 
 
         @host_type("egret", title="Egret")
-        class Egret(BaseModel, frozen=True):
+        class Egret(BaseModel):
             name: str
 
 
@@ -1567,7 +1584,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 
 
         @host_type("attachment", title="Attachment")
-        class Attachment(BaseModel, frozen=True):
+        class Attachment(BaseModel):
             name: str
             data: bytes
 
@@ -1588,8 +1605,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 def host_type_not_supported(*, id: str, cls: str) -> str:
     """``@host_type`` is put above a class that pydantic can't validate or write as JSON.
 
-    To fix it, make the class a frozen pydantic model or a frozen dataclass, with ``@host_type`` above
-    ``@dataclass(frozen=True)``. Or give the class its own ``__get_pydantic_core_schema__``.
+    To fix it, make the class a pydantic model or a dataclass, with ``@host_type`` above ``@dataclass``. Or give the class its own ``__get_pydantic_core_schema__``.
 
     Args:
         id: The id given.
@@ -1604,42 +1620,123 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
         declaration_refused(lambda: host_type("plain", title="Plain")(Plain))
     """
     return (
-        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a frozen pydantic model or a "
-        "frozen dataclass, with @host_type above @dataclass(frozen=True), or give it its own __get_pydantic_core_schema__."
+        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a pydantic model or a "
+        "dataclass, with @host_type above @dataclass, or give it its own __get_pydantic_core_schema__."
     )
 
 
 @DECLARATION_PROBLEMS.problem
 def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
-    """An input's or output's type is a class of the host's that has no ``@host_type`` of its own.
+    """An input's or output's type is a class of the host's that needs an ``@host_type`` and has none.
 
-    The id that ``@host_type`` gives is what an editor and a saved graph call the type. A subclass doesn't inherit its
-    parent's declaration, so it needs one of its own.
+    A pydantic model, a dataclass and an enum are types by their names, since each says itself what its
+    values are, by its fields or its members. A model or a dataclass with no fields says nothing, as
+    ``pydantic.BaseModel`` itself, and a value of a subclass would be saved as ``{}``. Conductor can't see it of any other class, such as a subclass of ``str``, a ``NamedTuple`` or a class
+    with a ``__get_pydantic_core_schema__`` of its own. A subclass doesn't inherit its parent's ``@host_type``.
 
-    To fix it, write ``@host_type`` above the class. The message suggests an id and a title made from the class's
-    name, such as ``@host_type("invoice-line", title="Invoice line")`` for ``InvoiceLine``.
+    To fix it, name a class with fields where the value has some. Otherwise write ``@host_type`` above the class. The message suggests an id and a title made from the class's
+    name, such as ``@host_type("InvoiceNumber", title="Invoice number")``. Any other id and title are as good.
 
     Args:
         cls: The class, by its module and name.
-        suggested_id: An id made from the class's name, such as ``"invoice-line"``.
-        suggested_title: A title made from the class's name, such as ``"Invoice line"``.
+        suggested_id: An id made from the class's name, such as ``"InvoiceNumber"``.
+        suggested_title: A title made from the class's name, such as ``"Invoice number"``.
 
     Example:
-        @dataclass
-        class Unnamed:
-            kroner: int
+        class Unnamed(str):
+            pass
 
 
         def unnamed_type(values: list[Unnamed]) -> str:
             return ""
 
 
-        declaration_refused(lambda: node("unnamed-type", title="Unnamed type", description="Hands back an empty text.")(unnamed_type))
+        declaration_refused(lambda: node("unnamed-type")(unnamed_type))
     """
     return (
         f"{cls} is the type of a port, and it has no @host_type of its own. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
-        "has one, since a subclass doesn't inherit it."
+        "has one, since a subclass doesn't inherit it. A model or a dataclass that has a field needs none."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_name_not_an_id(
+    *,
+    cls: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+    suggested_id: str,
+    suggested_title: str,
+) -> str:
+    """An input's or output's type is a class with no ``@host_type``, whose name can't be a type's id.
+
+    A pydantic model, a dataclass or an enum has its class's name as its id. The name can't be one when it
+    is the id of one of conductor's own types, such as ``Table`` or ``Path``, or when it isn't one word, as a class made
+    at run time may be named.
+
+    To fix it, give the class an id with ``@host_type``. The message suggests one. Or give the class another name.
+
+    Args:
+        cls: The class, by its module and name.
+        reason: Why its name can't be the id.
+        errors: pydantic's list of what it refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``:
+            ``conductors_own_type_id`` or ``type_id_not_one_word``.
+        suggested_id: An id made from the class's name, such as ``"Path-type"``.
+        suggested_title: A title made from the class's name, such as ``"Path"``.
+
+    Example:
+        @dataclass
+        class Path:
+            steps: list[str]
+
+
+        def walked(path: Path) -> int:
+            return len(path.steps)
+
+
+        declaration_refused(lambda: node("walked")(walked))
+    """
+    return (
+        f"{cls} is the type of a port, and its name can't be its id: {reason.rstrip('.')}. "
+        f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.'
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_declared_too_late(*, id: str, cls: str) -> str:
+    """``@host_type`` gives a class another id, title or ``accepts`` than a node or a type was already built with.
+
+    A pydantic model, a dataclass or an enum with no ``@host_type`` goes by its name, and a dataclass as a return type
+    lists the outputs. Another declaration after that would hold for the nodes declared later alone, so it would depend
+    on which module is imported first. The same declaration again, as when a module is loaded again, is fine.
+
+    To fix it, declare the class once, before the first node or type that uses it. Write ``@host_type`` right above the
+    class. For a library's class, call ``host_type(...)(TheClass)`` in one module, and import the class from there. In a
+    notebook, run the cell with the class again, which makes a new class, and then the cells of its nodes. A node that
+    was refused counts too.
+
+    Args:
+        id: The id given to ``@host_type``.
+        cls: The class.
+
+    Example:
+        @dataclass
+        class Shoe:
+            size: int
+
+
+        def polished(shoe: Shoe) -> int:
+            return shoe.size
+
+
+        node("polished")(polished)
+        declaration_refused(lambda: host_type("shoe", title="Shoe")(Shoe))
+    """
+    return (
+        f"@host_type('{id}') comes too late for {cls}: a node or a type was already built with the class, and it says "
+        "something else about it. Declare the class once, before the first node or type that uses it. In a notebook, "
+        "run the cell with the class again first."
     )
 
 
@@ -1887,9 +1984,8 @@ def version_not_after(*, declared_with: str, id: str, version: int, replaced: in
 def widget_outside_param() -> str:
     """A widget is written in ``Annotated`` next to the type, instead of on ``Param``.
 
-    Other metadata in ``Annotated`` belongs to pydantic, and is read the way pydantic reads it. The one exception is
-    ``Field(...)``, which is refused (see ``pydantic_field_in_hint``). A widget there would be ignored, and the input
-    would show no control.
+    Other metadata in ``Annotated`` belongs to pydantic, and is read the way pydantic reads it. A widget there would be
+    ignored, and the input would show no control.
 
     To fix it, put the widget on the input's ``Param``, like ``Annotated[str, Param(widget=Textarea())]``.
 

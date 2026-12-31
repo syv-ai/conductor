@@ -232,7 +232,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         ::
 
-            enrich = registry.subgraph("enrich", record, title="Enrich", description="Adds the company's details.")
+            enrich = registry.subgraph("enrich", record, description="Adds the company's details.")
 
         An id that is already here raises, as with ``registry.node``. What it returns is the node as this registry
         has it, with the registry's defaults applied.
@@ -357,7 +357,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         A type and a category are titled by id too, as ``types={"str": "Tekst"}`` and
         ``categories={"logic": "Logik"}``. ``describe().types`` and ``describe().categories`` show those titles. A type
-        left out keeps conductor's title or its ``@host_type``'s, and a category left out shows its id.
+        left out keeps its own title, and a category left out shows its id.
 
         This registry is left as it is, so one registry can serve several languages, and a module's registry is never
         retitled for the whole process. The new one has the same defaults, named types, ``context_type`` and
@@ -379,8 +379,8 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
             nodes: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
                 ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices'
                 titles by choice id (``PortTitles``).
-            types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one the host
-                declared with ``@host_type``.
+            types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one of a
+                host's class.
             categories: A title for each category, by the category's id.
 
         Raises:
@@ -514,7 +514,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
         subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
-        ``with_titles`` gives it, or else conductor's own or its ``@host_type``'s.
+        ``with_titles`` gives it, or else its own.
 
         The category of each node it lists is listed with its title: the one ``with_titles`` gives it, or else its
         id. So a subgraph left out adds no category, and an editor never draws an empty group.

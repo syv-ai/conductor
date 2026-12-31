@@ -719,9 +719,9 @@ def dumps(value):
 </script>
       <pre data-lang="py">registry = NodeRegistry()
 
-@registry.node("approve", title="Approve",
-                description="Approves an amount, or asks.", asks=True)
+@registry.node("approve", asks=True)
 def approve(amount: int) -> bool:
+    """Approves an amount, or asks."""
     if amount &lt; 1000:
         return True
     raise Ask(f"Approve {amount} kr.?")
@@ -1056,13 +1056,15 @@ from conductor import Series
 calls = []
 
 
-@registry.node("many", title="Many", description="Gives n numbers.")
+@registry.node("many")
 def many(n: int) -> Series[int]:
+    """Gives n numbers."""
     return list(range(n))
 
 
-@registry.node("slow", title="Slow", description="Takes its time.")
+@registry.node("slow")
 def slow(x: int) -> int:
+    """Takes its time."""
     time.sleep(0.02)
     calls.append(x)
     return x

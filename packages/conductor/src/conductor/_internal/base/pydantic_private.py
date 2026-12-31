@@ -13,16 +13,24 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``field_checks`` and ``checks_named_by`` read the metadata of pydantic's private ``PydanticMetadata``, such as the object a
+  ``Field`` keeps its pattern and its rarer checks in.
+- ``refused_by_pydantic`` tells the bare errors pydantic's private modules raise for a type from a host's own.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
 from __future__ import annotations
 
 import functools
+import traceback
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
+from pydantic import Field, StringConstraints
 from pydantic._internal import _validators
+from pydantic._internal._fields import PydanticMetadata
+from pydantic.errors import PydanticUserError
+from pydantic.fields import FieldInfo
 from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
@@ -121,6 +129,51 @@ def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
         **schema,
         "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
     }
+
+
+def field_checks(field: FieldInfo) -> Iterator[Any]:
+    """Yields what a ``Field`` checks a value with, each check as it is written in ``Annotated`` by itself.
+
+    A ``Field(ge=0, strict=True)`` keeps ``Ge(0)`` and ``Strict()`` in its ``metadata``. It keeps a pattern together with
+    ``max_digits`` and the like, in one object of a private class, so the pattern is given as pydantic's own
+    ``StringConstraints``.
+    """
+    for check in field.metadata:
+        pattern = getattr(check, "pattern", None)
+        if pattern is None:
+            yield check
+            continue
+        yield StringConstraints(pattern=pattern)
+        others: dict[str, Any] = {k: v for k, v in vars(check).items() if k != "pattern"}
+        yield from Field(**others).metadata
+
+
+def checks_named_by(metadata: object) -> dict[str, Any]:
+    """Returns the checks a piece of pydantic's own ``Annotated`` metadata sets, each by its name in ``Field``.
+
+    ``Strict()`` gives ``{"strict": True}``, ``AllowInfNan(False)`` gives ``{"allow_inf_nan": False}``, and a
+    ``StringConstraints`` those it sets. ``None`` is a check that isn't set, as ``condecimal(gt=0)`` keeps
+    ``max_digits=None``. It is empty for any other metadata, such as a validator.
+    """
+    if not isinstance(metadata, (StringConstraints, PydanticMetadata)):
+        return {}
+    return {name: value for name, value in vars(metadata).items() if value is not None}
+
+
+def refused_by_pydantic(error: Exception) -> str | None:
+    """Returns why pydantic refused to build a type, or ``None`` when ``error`` isn't its own refusal.
+
+    Pydantic raises a documented ``PydanticUserError`` for some mistakes and a bare ``TypeError`` or ``RuntimeError``
+    for others, such as a discriminator two models share a value of. It has no mark that tells such an error from one
+    a host's own ``__get_pydantic_core_schema__`` raises, so this looks at whose code raised it.
+    """
+    if isinstance(error, PydanticUserError):
+        return error.message  # its text ends with a link beside it
+    if not isinstance(error, (TypeError, RuntimeError)):
+        return None
+    *_, (frame, _) = traceback.walk_tb(error.__traceback__)
+    raised_in = str(frame.f_globals.get("__name__"))
+    return str(error) if raised_in.startswith("pydantic._internal.") else None
 
 
 @functools.cache

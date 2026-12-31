@@ -57,7 +57,7 @@ class NodeDescription(ConductorModel):
         version: The version described, which is the newest.
         versions: Every version there is, newest first.
         title: The node's name, as a person reads it.
-        description: What the node does, for a person who isn't a developer.
+        description: What the node does, for a person who isn't a developer. It is ``None`` when nobody wrote one.
         category: The group a palette lists the node under.
         tags: Words a palette can filter by.
         extra: The host's own data on the node. Conductor never looks at it.
@@ -76,7 +76,7 @@ class NodeDescription(ConductorModel):
     version: int
     versions: list[int]
     title: str
-    description: str
+    description: str | None
     category: str
     tags: list[str]
     extra: dict[str, JsonValue]

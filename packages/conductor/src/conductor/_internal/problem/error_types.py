@@ -73,7 +73,6 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "several_branches_given": ("given",),
         "skipped_not_a_branch": ("name",),
         "type_id_not_one_word": ("text",),
-        "type_not_frozen": ("cls",),
     }
 )
 

@@ -2,7 +2,7 @@
 
 ``@node`` turns a plain function into a node. Its typed signature is the node's interface::
 
-    @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+    @node("upper", description="Makes every letter a capital letter.")
     def upper(text: str) -> str:
         return text.upper()
 
@@ -10,8 +10,8 @@ The result is a frozen ``FunctionDefinition``. It registers nothing, and it can 
 is a unit test. A host offers the node by adding it to a ``NodeRegistry``.
 
 The parameters are the node's inputs. The return type gives its outputs. ``-> str`` is one output, ``result``. A
-dataclass gives one output per field, unless it is declared with ``@host_type``: then it is a type like
-``str``, and one output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
+dataclass gives one output per field, unless it is declared with ``@host_type``: then it is one value, and one
+output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
 
 ``@node`` checks the declaration when the module is imported. A parameter with no type, a default its type
 refuses, or a ``raise Ask(...)`` in its body without ``asks=True`` raises ``NodeDeclarationError`` right there.
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import Field as DataclassField
@@ -46,6 +47,7 @@ from conductor._internal.port import (
 from conductor._internal.problem import NodeDeclarationError, declaration_problems, run_problems
 from conductor._internal.record import GivenRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
+from conductor._internal.utils import written_out
 
 from .hook import Hook
 from .policy import Policy
@@ -75,8 +77,8 @@ def node(
     id: str,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
@@ -94,7 +96,7 @@ def node(
 
     ::
 
-        @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+        @node("upper", description="Makes every letter a capital letter.")
         def upper(text: str) -> str:
             return text.upper()
 
@@ -103,9 +105,10 @@ def node(
 
     Args:
         id: The node's id. A graph record names the node by it.
-        title: The node's name, as a person reads it in a palette.
-        description: What the node does, for a person. The function's docstring is for developers and is never
-            shown.
+        title: The node's name, as a person reads it in a palette. By default it is the id written out:
+            ``"split-lines"`` is "Split lines".
+        description: What the node does, for a person. By default it is the first paragraph of the function's
+            docstring, joined to one text. Give it where a person should read something else.
         version: The version number. By default it is one more than the version ``replaces`` names, or 1.
         category: A group to show the node under in a palette.
         tags: Words to find the node by in a palette.
@@ -206,6 +209,7 @@ def node(
                     port.default,
                     is_output=False,
                 )
+            described = {**shared, "description": shared["description"] or _summary_of(target)}
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
@@ -217,7 +221,7 @@ def node(
                 compute_added_inputs=added_inputs_hook,
                 compute_outputs=outputs_hook,
                 asks=asks,
-                **shared,
+                **described,
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
@@ -233,8 +237,8 @@ def subgraph(
     record: GivenRecord,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
@@ -248,13 +252,14 @@ def subgraph(
 
     ::
 
-        enrich = subgraph("enrich", record, title="Enrich", description="Adds the company's details.")
+        enrich = subgraph("enrich", record, description="Adds the company's details.")
 
     The record can be a ``GraphRecord``, its JSON text or that JSON as a dict, as for ``Graph.compile``. One of the
     wrong shape raises ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
     change to the caller's ``GraphRecord`` doesn't reach it.
 
-    The arguments mean the same as on ``@node``. There is no ``policy`` and there are no hooks, since the nodes
+    The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it has none.
+    There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
     ``registry.add(enrich)`` offers it, and ``registry.subgraph`` takes the same arguments and also adds it.
 
@@ -333,7 +338,7 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
     return {
         "id": id,
         "version": number,
-        "title": read["title"],
+        "title": read["title"] or written_out(id),
         "description": read["description"],
         "category": read["category"],
         "tags": tuple(read["tags"]),
@@ -343,6 +348,16 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         "replaces": replaces,
         "upgrade": upgrade or Upgrade(),
     }
+
+
+def _summary_of(function: Callable[..., Any]) -> str | None:
+    """Returns the first paragraph of a function's own docstring as one text, or ``None`` if it has none.
+
+    What comes after the first blank line, such as ``Args:``, is for a developer. A method that overrides another
+    doesn't take the other's docstring.
+    """
+    lines = (line.strip() for line in (function.__doc__ or "").strip().splitlines())
+    return " ".join(itertools.takewhile(bool, lines)) or None
 
 
 def _read_signature(
@@ -414,7 +429,7 @@ def _read_signature(
         isinstance(returned_class, type)
         and dataclasses.is_dataclass(returned_class)
         and not is_declared(returned_class)
-    ):  # a dataclass declared with @host_type is a type, so it is one value
+    ):  # a dataclass as the return type lists the outputs, and @host_type on it says it is one value
         # each field with what the signature fills in for the class's type variables, as in Pair[int]
         own = field_hints(returns)
         outputs = {

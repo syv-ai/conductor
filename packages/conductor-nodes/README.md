@@ -110,13 +110,15 @@ registry.add_subregistry(conductor_nodes.series.registry)
 registry.add_subregistry(conductor_nodes.tables.registry)
 
 
-@registry.node("read-contacts", title="Read contacts", description="Reads contacts from a CSV text.")
+@registry.node("read-contacts")
 def read_contacts(csv: str) -> Table:
+    """Reads contacts from a CSV text."""
     return pl.read_csv(io.StringIO(csv))
 
 
-@registry.node("greet", title="Greet", description="Greets a person by name.")
+@registry.node("greet")
 def greet(name: str) -> str:
+    """Greets a person by name."""
     return f"Hello {name}"
 
 

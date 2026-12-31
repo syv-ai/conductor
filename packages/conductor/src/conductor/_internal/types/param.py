@@ -33,6 +33,8 @@ from annotated_types import (
 )
 from pydantic import (
     ConfigDict,
+    Discriminator,
+    Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
     JsonValue,
@@ -42,6 +44,7 @@ from pydantic import (
     WrapValidator,
     create_model,
 )
+from pydantic.fields import FieldInfo
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import (
     CoreSchema,
@@ -53,6 +56,9 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     annotated,
     canonical_json,
+    checks_named_by,
+    checks_only_a_limit,
+    field_checks,
     limit_pydantic_compares,
     plain_json,
     union_of,
@@ -135,9 +141,9 @@ class Param:
         times: Annotated[int, Param(title="Times", ge=0)] = 1
 
     The limits and choices apply wherever pydantic checks the type, whether on a node's port or in a host's own
-    model. On a node's input or output, pydantic's ``Field(...)`` is refused (``pydantic_field_in_hint``). An
-    annotated-types limit written in the hint, like ``Ge(0)``, ``Interval(ge=0, le=8)`` or ``Len(1, 3)``, is read as
-    the same ``Param``.
+    model. Pydantic's ``Field(title="Times", ge=0)`` in the hint of an input or output is read as the same ``Param``,
+    and so is an annotated-types limit, like ``Ge(0)``, ``Interval(ge=0, le=8)`` or ``Len(1, 3)``. ``widget``,
+    ``constant_only`` and ``choices`` are ``Param``'s alone.
 
     Attributes:
         title: What a person sees for the port. ``None`` if not given, and nothing is guessed from the name.
@@ -376,8 +382,9 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
     that hint: a ``polars.DataFrame`` as ``Table``, pydantic's ``EmailStr`` as a ``str`` with its check, and
     ``typing.Tuple`` as ``tuple``.
 
-    An annotated-types limit, like ``Ge(0)`` or ``Len(1, 3)``, is read as the ``Param`` limit of the same name, so
-    ``Annotated[int, Ge(0)]`` and ``Annotated[int, Param(ge=0)]`` are one type, and a limit that doesn't fit its
+    An annotated-types limit, like ``Ge(0)`` or ``Len(1, 3)``, is read as the ``Param`` limit of the same name, and
+    pydantic's ``Field(ge=0)`` as the limits, title and description it has. So ``Annotated[int, Ge(0)]``,
+    ``Annotated[int, Field(ge=0)]`` and ``Annotated[int, Param(ge=0)]`` are one type, and a limit that doesn't fit its
     type is refused the same way (``param_limit_not_supported``).
 
     A ``Param`` is lifted from a union's member onto the whole, since the port has one title and one set of
@@ -402,7 +409,7 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
         if get_origin(hint) is not Annotated:
             return hint, _NO_PARAM, ()
         inner, *given = get_args(hint)
-        metadata = list(_limits_as_params(given))
+        metadata = list(_as_params(given))
         bare, inner_param, inner_others = split_hint(inner)
         params = [m for m in metadata if isinstance(m, Param)]
         own = [m for m in metadata if not isinstance(m, Param)]
@@ -417,22 +424,43 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
     return union_of_types(options), merged_param(*params), ()
 
 
-def _limits_as_params(metadata: Iterable[Any]) -> Iterator[Any]:
-    """Yields ``metadata`` with each limit in it as a ``Param`` of its limits, in its place.
+def _as_params(metadata: Iterable[Any]) -> Iterator[Any]:
+    """Yields ``metadata`` with each part of it that a ``Param`` can say as a ``Param``, in its place.
 
     An annotated-types limit, like ``Ge(0)``, is a ``Param`` of that one limit, and a group of them, like
     ``Len(1, 3)`` or ``Interval(ge=0, lt=5)``, is taken apart into its limits first. A ``StringConstraints``, which
     ``constr(...)`` writes, gives a ``Param`` of its lengths and pattern, and a ``StringConstraints`` of the rest,
     such as ``to_lower``, which is pydantic's. So ``constr(min_length=1)`` is ``Param(min_length=1)``, and of two
-    lengths the last one written wins wherever each is written. Any other metadata is yielded as it is.
+    lengths the last one written wins wherever each is written.
+
+    Pydantic's ``Field(...)`` is read as what it holds: a ``Param`` of its title and description, then each of its
+    checks as if it were written here itself, a discriminator among them. One with more in it, such as an alias
+    (``model_only_arguments``), is yielded after them, for ``Type.check_declared`` to refuse. Any other metadata is
+    yielded as it is.
     """
     for one in metadata:
-        if isinstance(one, StringConstraints):
-            given = {
-                f.name: value
-                for f in dataclasses.fields(one)
-                if (value := getattr(one, f.name)) is not None
-            }
+        if isinstance(one, FieldInfo):
+            try:
+                read = [
+                    Param(title=one.title, description=one.description),
+                    *_as_params(field_checks(one)),
+                ]
+            except (
+                NodeDeclarationError
+            ) as error:  # an argument a Param can't take, which a Field was given
+                (refused,) = error.problems
+                given_to_field: dict[str, Any] = {**refused.ctx, "declared_with": "Field"}
+                raise NodeDeclarationError(
+                    declaration_problems.invalid_declaration_argument(**given_to_field)
+                ) from None
+            yield from read
+            if one.discriminator is not None:
+                told_by = one.discriminator
+                yield Discriminator(told_by) if isinstance(told_by, str) else told_by
+            if model_only_arguments(one):
+                yield one
+        elif isinstance(one, StringConstraints):
+            given = checks_named_by(one)
             limits = {
                 name: given.pop(name)
                 for name in ("min_length", "max_length", "pattern")
@@ -443,9 +471,29 @@ def _limits_as_params(metadata: Iterable[Any]) -> Iterator[Any]:
         elif (keyword := _KEYWORDS.get(type(one))) is not None:
             yield Param(**{keyword: getattr(one, keyword)})
         elif isinstance(one, GroupedMetadata):
-            yield from _limits_as_params(one)
+            yield from _as_params(one)
         else:
             yield one
+
+
+#: What a ``Field`` keeps beside its checks that isn't about a field of a model alone: what a ``Param`` can say, the
+#: discriminator, and the priority pydantic itself gives any alias, which is named.
+_NOT_MODEL_ONLY = frozenset({"title", "description", "discriminator", "alias_priority"})
+
+
+def model_only_arguments(field: FieldInfo) -> list[str]:
+    """Returns the arguments given to a ``Field(...)`` that mean something only on a field of a model.
+
+    ``Field(alias="n", exclude=True, ge=0)`` gives ``["alias", "exclude"]``.
+    """
+    # an alias sets the other kinds of alias too, so they are compared with those of a Field with that alias alone
+    unset = Field(alias=field.alias).asdict()["attributes"]
+    given = [
+        name
+        for name, value in field.asdict()["attributes"].items()
+        if value is not unset[name] and name not in _NOT_MODEL_ONLY
+    ]
+    return given if field.alias is None else ["alias", *given]
 
 
 def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
@@ -456,12 +504,13 @@ def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
     in a function that compares each value with the limit. That comparison is taken over a host's own function,
     since only the host knows whether its values compare, and over a schema that says its values are sized, as a
     table's does, for a length. Over one of pydantic's own kinds, such as ``str`` or ``bool``, it would fail on every
-    value or take ``True`` as a number, so the limit is not taken. A limit that is nowhere in the schema, as when a
-    ``PlainValidator`` replaced the schema it was put on, is not taken either.
+    value or take ``True`` as a number, so the limit is not taken. A union keeps its ``union_mode`` as
+    ``mode``. A limit that is nowhere in the schema, as when a ``PlainValidator`` replaced the schema it was put on, is
+    not taken either.
 
     Args:
         limited: The schema pydantic built for a type with these limits.
-        names: The limits, by the ``Param`` keyword of each.
+        names: The limits, by the keyword of each on ``Param`` or ``Field``.
 
     Returns:
         The limits not taken, sorted.
@@ -469,7 +518,12 @@ def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
     limits, taken, layer = set(names), set[str](), limited
     while True:
         taken |= limits & layer.keys()
-        if (compared := limit_pydantic_compares(layer)) is not None:
+        if "mode" in layer and layer["type"] == "union":
+            taken.add("union_mode")
+        compared = limit_pydantic_compares(layer)
+        if compared is None and checks_only_a_limit(layer):
+            compared = "allow_inf_nan"  # the one check of a limit that isn't given it by name
+        if compared is not None:
             inner = layer["schema"]  # type: ignore[typeddict-item]  # a function after keeps the one it wraps here
             while limit_pydantic_compares(inner) is not None:
                 inner = inner["schema"]
