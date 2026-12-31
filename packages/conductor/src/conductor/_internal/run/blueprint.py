@@ -40,7 +40,7 @@ import dataclasses
 import functools
 import typing
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, assert_never
 
 from conductor._internal.base import (
@@ -440,9 +440,7 @@ def _function_node(
     """Returns the blueprint node of one function node.
 
     It works out where the node is, what each call of it reads, and which function nodes those values come from.
-    Each input that edges lead to is named by full paths here (``in_outer_graph``), once. An input of a node inside a
-    subgraph may read edges that lead to the subgraph node. It is checked by the inner node's own type, and takes
-    ``None`` or not by it, as it would drawn in the outer graph.
+    Each input that edges lead to is named by full paths here (``in_outer_graph``), once.
 
     A node switched off reads no input, since no call of it is made. Its graph inputs may be none of the graph's
     (``GraphRecord.inputs_offered``). It still waits for the list it loops over, which says how many calls it has.
@@ -469,12 +467,7 @@ def _function_node(
             isinstance(node_input, GraphInput) and subgraph is not None
         ):  # a graph input of a subgraph is the subgraph node's input
             node_input, subgraph = subgraph.compiled_node.inputs[node_input.name], subgraph.parent
-        if isinstance(node_input, (EdgeInput, CollectingInput)):
-            around = (subgraph.node_path, subgraph.loops) if subgraph is not None else ((), ())
-            # the edges may lead to a subgraph node, but it is this node that takes the value, by its own type
-            node_input = replace(
-                node_input.in_outer_graph(*around), port=compiled_node.inputs[name].port
-            )
+        around = (subgraph.node_path, subgraph.loops) if subgraph is not None else ((), ())
         constants[name] = None
         read: list[
             tuple[BlueprintFunctionNode, int]
@@ -492,6 +485,7 @@ def _function_node(
                     f"'{place_text(node_path, port.name)}' gets no value, and no problem of the graph says so"
                 )
             case EdgeInput():
+                node_input = node_input.in_outer_graph(*around)
                 sources = [functions[edge.node] for edge in node_input.sources]
                 read = [(source, len(source.loops)) for source in sources]
                 depth = len(node_input.loops)
@@ -499,6 +493,7 @@ def _function_node(
                     if edge.per_item:
                         functions[edge.node].looped_outputs.setdefault(edge.output, edge.wired_to)
             case CollectingInput(port=port):
+                node_input = node_input.in_outer_graph(*around)
                 looped_over = node_input.series
                 series_node = functions[looped_over[0]]
                 sources = [functions[edge.node] for edge in node_input.sources]

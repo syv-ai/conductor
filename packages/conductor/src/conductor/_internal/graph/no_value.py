@@ -34,7 +34,6 @@ from collections.abc import Iterable, Mapping
 from typing import Literal, NamedTuple, assert_never
 
 from conductor._internal.base import NodePath
-from conductor._internal.port import Port
 
 from .input import CollectingInput, ConstantInput, Edge, EdgeInput, GraphInput, Input, MissingInput
 from .node import CompiledNode, CompiledSubgraphNode, RequiredBranch
@@ -44,15 +43,14 @@ NOT_INSIDE = -1
 
 
 class GraphInputGets(NamedTuple):
-    """The reason "the graph input ``name`` gets ``None``", "is skipped", or "is a list of nothing but ``None``", for a
-    subgraph's graph.
+    """The reason "the graph input ``name`` gets ``None``", or "is skipped", for a subgraph's graph.
 
     A subgraph is worked out once, for every node that uses it. So its reasons name its graph inputs, and each such
     node looks up what its own inputs may get (``WhyNoValue.with_inputs``).
     """
 
     name: str
-    gets: Literal["none", "skipped", "none_items"]
+    gets: Literal["none", "skipped"]
 
 
 #: Why there may be no value somewhere: a branch may not be taken, a graph input may get none, or ``"inside"``, anything
@@ -67,28 +65,17 @@ class WhyNoValue(NamedTuple):
     Attributes:
         none: The reasons it may be ``None``.
         skipped: The reasons it may be skipped.
-        none_items: The reasons every item of the list it collects may be ``None``. An input that keeps no ``None``
-            item gets no list then, and one that keeps them does.
     """
 
     none: frozenset[Reason] = frozenset()
     skipped: frozenset[Reason] = frozenset()
-    none_items: frozenset[Reason] = frozenset()
 
     @classmethod
     def of_graph_input(cls, name: str) -> WhyNoValue:
         """Returns the reasons of a subgraph's graph input: what the subgraph node's input ``name`` gets."""
         return cls(
-            frozenset([GraphInputGets(name, "none")]),
-            frozenset([GraphInputGets(name, "skipped")]),
-            frozenset([GraphInputGets(name, "none_items")]),
+            frozenset([GraphInputGets(name, "none")]), frozenset([GraphInputGets(name, "skipped")])
         )
-
-    def leaving_out(self, port: Port) -> frozenset[Reason]:
-        """Returns the reasons a node isn't called for a ``None``, when its input ``port`` gets this."""
-        if port.whole.optional:
-            return frozenset()
-        return self.none if port.keeps_none_items else self.none | self.none_items
 
     def with_inputs(self, inputs: Mapping[str, WhyNoValue]) -> WhyNoValue:
         """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get.
@@ -146,11 +133,7 @@ class NoValues:
                     self._inputs[node.id, depth] = inputs
                 else:
                     self._calls[node.id, depth] = WhyNoValue(
-                        none=_union(
-                            inputs[name].leaving_out(each.port)
-                            for name, each in node.inputs.items()
-                            if inputs[name] != WhyNoValue()
-                        ),
+                        none=_union(each.none for each in inputs.values()),
                         skipped=_union(each.skipped for each in inputs.values()),
                     )
 
@@ -191,7 +174,18 @@ class NoValues:
         return WhyNoValue(returned, call.skipped | call.none | not_taken | failed)
 
     def _input(self, node_input: Input, depth: int) -> WhyNoValue:
-        """Returns why an input may get no value for one call, when the item is known in ``depth`` loops."""
+        """Returns why an input may get no value for one call, when the item is known in ``depth`` loops.
+
+        A ``None`` that the input takes is a value. The input that an edge leads to decides that, by its own type. A
+        node inside a subgraph gets what the subgraph node's input took, so a graph input's reasons are passed on.
+        """
+        found = self._arriving(node_input, depth)
+        if node_input.sources and node_input.port.whole.optional:
+            return found._replace(none=frozenset())
+        return found
+
+    def _arriving(self, node_input: Input, depth: int) -> WhyNoValue:
+        """Returns why what arrives at an input may be no value, whether or not the input takes a ``None``."""
         match node_input:
             case ConstantInput() | MissingInput():
                 return WhyNoValue()
@@ -199,15 +193,14 @@ class NoValues:
                 return self._graph_inputs.get(name, WhyNoValue())
             case EdgeInput(sources=edges):
                 return self._joined([self._edge(edge, depth) for edge in edges])
-            case CollectingInput(series=series, loops=loops, sources=edges):
+            case CollectingInput(port=port, series=series, loops=loops, sources=edges):
                 every_item = self._joined(
                     [self._edge(edge, min(depth, len(loops))) for edge in edges]
                 )
                 # further out, the run asks only what every item gets
                 collected = self.output(*series, depth) if depth >= len(loops) else WhyNoValue()
-                return WhyNoValue(
-                    collected.none, collected.skipped | every_item.skipped, every_item.none
-                )
+                none = collected.none if port.keeps_none_items else collected.none | every_item.none
+                return WhyNoValue(none, collected.skipped | every_item.skipped)
             case _:
                 assert_never(node_input)
 

@@ -50,9 +50,9 @@ if TYPE_CHECKING:
     from .choice import Choice
 
 
-#: The pairs of types ``_fit`` is comparing, outermost first, where a type may hold itself: a target, a source and
-#: whether it asks the stricter question.
-_Asked = tuple[tuple[Any, Any, bool], ...]
+#: The pairs of types ``_fit`` has met that hold so far, in the order it met them: a target, a source and whether it
+#: asks the stricter question. Only types that may hold themselves are kept, an alias or a ``TypedDict``.
+_Met = list[tuple[Any, Any, bool]]
 
 
 def fit(
@@ -89,9 +89,9 @@ def fit(
     if target == source:
         return True
     if none_arrives:
-        return _fit(target, source, bound, exact)
+        return _fit(target, source, bound, exact, [])
     whole, may_be_none = _split_off_none(source)
-    return _fit(target, whole, bound, exact, may_be_none=may_be_none)
+    return _fit(target, whole, bound, exact, [], may_be_none=may_be_none)
 
 
 def _split_off_none(hint: Any) -> tuple[Any, bool]:
@@ -121,7 +121,7 @@ def _fit(
     source: Any,
     bound: dict[TypeVar, Any],
     exact: bool,
-    asked: _Asked = (),
+    met: _Met,
     *,
     may_be_none: bool = False,
 ) -> bool:
@@ -132,17 +132,40 @@ def _fit(
         source: As for ``fit``.
         bound: As for ``fit``.
         exact: As for ``fit``.
-        asked: The pairs being compared around this one, where a type may hold itself.
+        met: The pairs met so far. One met again counts as fitting: it is being compared further out, or it was
+            compared already.
         may_be_none: Whether the whole value may be a ``None`` that was taken off ``source``, which only a ``Literal``
             source asks.
     """
     if target == source:
         return True
-    if is_alias(target) or is_alias(source) or (is_typed_dict(target) and is_typed_dict(source)):
-        # compared, not hashed: a hint's metadata may have no hash
-        if (target, source, exact) in asked:
-            return True
-        asked = (*asked, (target, source, exact))
+    if not (
+        is_alias(target) or is_alias(source) or (is_typed_dict(target) and is_typed_dict(source))
+    ):
+        return _parts_fit(target, source, bound, exact, met, may_be_none=may_be_none)
+    # compared, not hashed: a hint's metadata may have no hash
+    if (target, source, exact) in met:
+        return True
+    before = len(met)
+    met.append((target, source, exact))
+    fits = _parts_fit(target, source, bound, exact, met, may_be_none=may_be_none)
+    has_type_variables = bool(getattr(target, "__parameters__", None))
+    # what was found on the way holds only if this pair does, and a type with variables is compared each time to bind them
+    if not fits or has_type_variables:
+        del met[before:]
+    return fits
+
+
+def _parts_fit(
+    target: Any,
+    source: Any,
+    bound: dict[TypeVar, Any],
+    exact: bool,
+    met: _Met,
+    *,
+    may_be_none: bool,
+) -> bool:
+    """Says what ``_fit`` says, by comparing what ``target`` and ``source`` are made of. They aren't equal."""
     whole = source
     (bare, param, others), (source, source_param, source_others) = (
         split_hint(target),
@@ -168,7 +191,7 @@ def _fit(
         landing = [*values, None] if may_be_none else values
         if not any(checks.takes_value(value) for value in landing):
             return False
-        if not _fit(target, classes, bound, False, asked):
+        if not _fit(target, classes, bound, False, met):
             return False
         return not exact or all(checks.takes_value(value, as_it_is=True) for value in values)
     if checked:
@@ -181,13 +204,15 @@ def _fit(
         ):
             return False
         if not exact:
-            return _fit(bare, source, bound, False, asked)
+            return _fit(bare, source, bound, False, met)
         same_checks = (param.limits, param.choices, others) == (
             source_param.limits,
             source_param.choices,
             source_others,
         )
-        return same_checks and _fit(bare, source, bound, True, asked)
+        # a limit written before a validator checks another value than one after it
+        same_order = get_args(target)[1:] == get_args(whole)[1:]
+        return same_checks and same_order and _fit(bare, source, bound, True, met)
     target = bare
     if target == source:
         return True
@@ -197,10 +222,10 @@ def _fit(
             aliased(source) if is_alias(source) else source,
             bound,
             exact,
-            asked,
+            met,
         )
     if isinstance(target, TypeVar):
-        if target.__bound__ is not None and not _fit(target.__bound__, source, {}, exact, asked):
+        if target.__bound__ is not None and not _fit(target.__bound__, source, {}, exact, met):
             return False
         bound[target] = bound[target] | source if target in bound else source
         return True
@@ -216,13 +241,18 @@ def _fit(
         variables = [option for option in targets if isinstance(option, TypeVar)]
         plain = [option for option in targets if not isinstance(option, TypeVar)]
         # a member with a limit holds a source with the same limit, which its members don't have
-        if exact and len(targets) > 1 and any(_fit(o, whole, {}, True, asked) for o in plain):
+        if (
+            exact
+            and len(targets) > 1
+            and get_origin(whole) is Annotated
+            and any(_fit(option, whole, {}, True, met) for option in plain)
+        ):
             return True
         tries = [(option, True) for option in plain]
         tries += [(option, exact) for option in (*variables, *plain)]
         for one in sources:
             for option, holding in tries:
-                if _fit(option, one, trial := dict(bound), holding, asked):
+                if _fit(option, one, trial := dict(bound), holding, met):
                     bound.update(trial)
                     break
             else:
@@ -230,12 +260,12 @@ def _fit(
         return True
     if get_origin(target) is Literal:
         # a value of the right class may be one of them, so it is checked on each call
-        return not exact and _fit(literal_classes(target), source, bound, False, asked)
+        return not exact and _fit(literal_classes(target), source, bound, False, met)
     target_class, source_class = get_origin(target) or target, get_origin(source) or source
     if is_typed_dict(source):
         given = types_and_left_out(field_hints(source))
         # a key the source doesn't name may hold anything, where the source keeps one
-        more_keys = exact and allows_extra(source_class)
+        more_keys = allows_extra(source_class)
         # a TypedDict fits by its keys: every key the target requires must be there for sure, and every key both
         # name must have a type that fits; a key the target may do without may be missing
         if is_typed_dict(target):
@@ -249,15 +279,17 @@ def _fit(
                 left_out
                 if key not in given
                 else (left_out or not given[key][1])
-                and _fit(hint, given[key][0], bound, exact, asked)
+                and _fit(hint, given[key][0], bound, exact, met)
                 for key, (hint, left_out) in expected.items()
             )
         if target_class is not dict:
             return False
         key, value = get_args(target) or (Any, Any)
-        values = [hint for hint, _ in given.values()] + ([Any] if more_keys else [])
-        return _fit(key, str, bound, exact, asked) and all(
-            _fit(value, hint, bound, exact, asked) for hint in values
+        # what the other keys hold isn't known, so it binds no type variable
+        return (
+            _fit(key, str, bound, exact, met)
+            and all(_fit(value, hint, bound, exact, met) for hint, _ in given.values())
+            and (not more_keys or _fit(value, Any, {}, exact, met))
         )
     if is_typed_dict(target) or not (
         isinstance(target_class, type) and isinstance(source_class, type)
@@ -274,19 +306,20 @@ def _fit(
     if exact and source_class is not target_class and not _keeps(target_class, source_class):
         return False
     if target_class is tuple:
-        return _tuple_fits(target, source, bound, exact, asked)
+        return _tuple_fits(target, source, bound, exact, met)
     expected_args, given_args = get_args(target), get_args(source)
     if exact and source_class is tuple and given_args:
-        # another collection has one type for its items, which each of the tuple's has to fit
+        # another collection has one type for its items, which each of the tuple's has to fit. As without ``exact``, a
+        # tuple binds no variable there.
         items = [item for item in given_args if item is not Ellipsis]
         return all(
-            _fit(item_type, one, bound, True, asked) for item_type in expected_args for one in items
+            _fit(expected, one, {}, True, met) for expected in expected_args for one in items
         )
     # a bare generic like ``list`` says nothing about its items
     if len(expected_args) != len(given_args):
         return not (exact and expected_args)
     return all(
-        _fit(a, b, bound, exact, asked) for a, b in zip(expected_args, given_args, strict=True)
+        _fit(a, b, bound, exact, met) for a, b in zip(expected_args, given_args, strict=True)
     )
 
 
@@ -303,7 +336,7 @@ def _keeps(target_class: type, source_class: type) -> bool:
 
 
 def _tuple_fits(
-    target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool, asked: _Asked
+    target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool, met: _Met
 ) -> bool:
     """Says whether a tuple type ``source`` fits the tuple type ``target``, as ``_fit`` does.
 
@@ -321,11 +354,11 @@ def _tuple_fits(
     given = get_args(source)
     if expected[-1:] == (Ellipsis,):
         items = given[:1] if given[-1:] == (Ellipsis,) else given
-        return all(_fit(expected[0], item, bound, exact, asked) for item in items)
+        return all(_fit(expected[0], item, bound, exact, met) for item in items)
     if given[-1:] == (Ellipsis,):
-        return not exact and all(_fit(item, given[0], bound, False, asked) for item in expected)
+        return not exact and all(_fit(item, given[0], bound, False, met) for item in expected)
     return len(expected) == len(given) and all(
-        _fit(a, b, bound, exact, asked) for a, b in zip(expected, given, strict=True)
+        _fit(a, b, bound, exact, met) for a, b in zip(expected, given, strict=True)
     )
 
 
