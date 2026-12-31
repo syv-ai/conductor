@@ -6,19 +6,19 @@ waits for one task alone.
 
 Which loop it is depends on how the run was started. ``run.stream()`` and ``run.resume()`` use the loop of the code
 that iterates or awaits them, so a node may use a client that was made there. ``run.resume_sync()`` is called from plain
-code, so ``own_loop`` runs a loop for it on a thread of its own. On a thread, since the calling thread may be running a
-loop already, as in a notebook.
+code, so ``run_on_own_loop`` awaits the run there on a loop of its own. That loop is on another thread, since the calling
+thread may be running one already, as in a notebook.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from asyncio import AbstractEventLoop, Task, TimerHandle
+from asyncio import AbstractEventLoop, Runner, Task, TimerHandle
 from asyncio import Event as AsyncioEvent
-from collections.abc import Callable, Coroutine, Iterator
-from concurrent.futures import Future
-from contextvars import Context
+from collections.abc import Callable, Coroutine
+from concurrent.futures import Future, wait
+from contextvars import Context, copy_context
 from threading import Thread
 from typing import Any
 
@@ -66,13 +66,13 @@ class LoopCall:
 
     def _give_up(self) -> None:
         """The task was cancelled, and still runs after ``SECONDS_TO_CLEAN_UP``."""
-        del self._calls.going[self]
+        self._calls.leave(self)
         self._over(None)
 
     def _task_done(self, task: Task[Any]) -> None:
         if self._too_long is not None:
             self._too_long.cancel()
-        self._calls.going.pop(self, None)
+        self._calls.leave(self)
         self._over(task)
 
 
@@ -81,7 +81,7 @@ class LoopCalls:
 
     Attributes:
         loop: The loop.
-        going: The calls that are still going, each with its task. Only code on the loop touches it.
+        going: The calls that are still waited for, each with its task. Only code on the loop touches it.
         closed: Whether ``close`` was called. A call that starts after that is cancelled before it begins.
     """
 
@@ -89,6 +89,14 @@ class LoopCalls:
         self.loop = loop
         self.going: dict[LoopCall, Task[Any]] = {}
         self.closed = False
+        #: Set once ``close`` was called and no call is waited for any more.
+        self._over = AsyncioEvent()
+
+    def leave(self, call: LoopCall) -> None:
+        """``call`` is over, or was given up on, so it isn't waited for any more. It runs on the loop."""
+        self.going.pop(call, None)
+        if self.closed and not self.going:
+            self._over.set()
 
     def start(
         self,
@@ -115,36 +123,58 @@ class LoopCalls:
             self.loop.call_soon_threadsafe(action, context=variables)
 
     async def close(self) -> None:
-        """Cancels every call still going, and waits until they have cleaned up, for ``SECONDS_TO_CLEAN_UP`` at most."""
+        """Cancels every call still going, and waits until they have cleaned up.
+
+        Each has ``SECONDS_TO_CLEAN_UP`` from when it was cancelled, which may have been before this.
+        """
         self.closed = True
         for call in list(self.going):
             call.cancel_task()
         if self.going:
-            await asyncio.wait(self.going.values(), timeout=SECONDS_TO_CLEAN_UP)
+            await self._over.wait()
 
 
-@contextlib.contextmanager
-def own_loop() -> Iterator[LoopCalls]:
-    """Runs an event loop on a thread of its own while the ``with`` block goes on.
+def run_on_own_loop[T](main: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    """Runs a coroutine on an event loop made for it, on a thread of its own, and returns or raises what it does.
 
-    It is a daemon thread, so a task that never ends doesn't keep the process from exiting.
+    It returns as soon as the coroutine is over. What the nodes left behind on the loop, such as a task nobody awaited or
+    work in the loop's thread pool, isn't waited for: the loop's thread ends it as ``asyncio.run`` does, and then closes the
+    loop. It is a daemon thread, so a task that never ends doesn't keep the process from exiting.
+
+    When this thread is interrupted, on a Ctrl-C, the coroutine is cancelled first, and has ``SECONDS_TO_CLEAN_UP``.
+
+    Args:
+        main: Makes the coroutine. It is called on the loop, and sees a copy of this thread's context variables.
     """
-    started: Future[tuple[LoopCalls, AsyncioEvent]] = Future()
+    started: Future[Task[None]] = Future()
+    over: Future[T] = Future()
 
-    async def until_the_block_ends() -> None:
-        calls, block_ended = LoopCalls(asyncio.get_running_loop()), AsyncioEvent()
-        started.set_result((calls, block_ended))
-        await block_ended.wait()
-        await calls.close()
+    async def run_main() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        started.set_result(task)
+        try:
+            over.set_result(await main())
+        except BaseException as error:  # noqa: BLE001  raised on the thread that called
+            over.set_exception(error)
 
-    thread = Thread(
-        target=lambda: asyncio.run(until_the_block_ends()), name="conductor-loop", daemon=True
-    )
-    thread.start()
-    calls, block_ended = started.result()
+    def run_loop() -> None:
+        try:
+            with Runner() as runner:
+                runner.run(run_main())
+        except BaseException as error:  # noqa: BLE001  such as a loop that can't be made
+            for future in (started, over):
+                if not future.done():
+                    future.set_exception(error)
+
+    Thread(target=copy_context().run, args=(run_loop,), name="conductor-loop", daemon=True).start()
     try:
-        yield calls
+        # a thread that waits without an end can't always be interrupted: on Windows, or when another gets the signal
+        while not wait([over], 1.0).done:
+            pass
+        return over.result()
     finally:
-        calls.on_loop(block_ended.set)
-        # asyncio.run ends what the nodes left behind on the loop, such as a task nobody awaited
-        thread.join(SECONDS_TO_CLEAN_UP)
+        if not over.done():
+            task = started.result()
+            task.get_loop().call_soon_threadsafe(task.cancel)
+            wait([over], SECONDS_TO_CLEAN_UP)

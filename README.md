@@ -181,7 +181,7 @@ for problem in unfinished.problems:
 # ('approve', 'amount') input_has_no_value
 ```
 
-The nodes that are ready can still run: `unfinished.run({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed. `unfinished.inputs_up_to(["read"])` gives the inputs to ask for first, as `graph.inputs` does for the whole graph.
+The nodes that are ready can still run: `unfinished.run_sync({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed. `unfinished.inputs_up_to(["read"])` gives the inputs to ask for first, as `graph.inputs` does for the whole graph.
 
 Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by the problem's type. Conductor's stand for the rest:
 
@@ -255,7 +255,7 @@ for waiting in run.waiting:
 # Approve Bo, 5500 kr.?
 ```
 
-A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.again(forget=["approve"])` (`python -m conductor.about running-again`).
+A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.again_sync(forget=["approve"])` (`python -m conductor.about running-again`).
 
 ```python
 run = run.with_answers(run.waiting[0], True).again_sync({"csv": edited + "Eva,7000\n"})

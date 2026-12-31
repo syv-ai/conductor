@@ -1292,6 +1292,7 @@ async def test_a_cancel_sent_to_another_worker_ends_the_run_cancelled_though_it_
     graph = make_graph(parts, work, edges=[("parts.result", "work.part")])
     holder, other = _worker(store, registry), _worker(store, registry)
     async with holder.serving(), other.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         run_id = await _started(holder, graph, {"text": "p,q,r"})
         await asyncio.to_thread(started.wait, 10)
         assert (await other.cancel(run_id, allows=EVERY_RUN)).status == "running"
@@ -2596,6 +2597,7 @@ async def test_the_end_of_a_resume_call_costs_one_read_one_event_and_one_write_a
     store = Counts()
     worker = _worker(store, registry)
     async with worker.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         run_id = await _started(worker, graph, inputs)
         assert (
             await worker.answer(run_id, {waiting_id: True}, allows=EVERY_RUN)
@@ -4966,6 +4968,7 @@ async def test_a_worker_that_takes_a_run_again_while_its_first_resume_call_goes_
     second = _worker(store, registry, lease=0.3, checkpoint_every=0)
 
     async with first.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         run_id = await _started(first, graph, {"question": "q", "text": "x"})
         await store.until(run_id, lambda row: '"a_ask~' in row.outcome)
         door.down = True
@@ -5911,6 +5914,7 @@ async def test_a_handler_with_the_run_id_filter_gets_the_run_id_on_conductors_an
     worker = _worker(store, registry)
     failing = _worker(store, shout_registry, context=_context_raises)
     async with worker.serving(), failing.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         broken = await _started(worker, make_graph(breaks), {"text": "x"})
         assert (await store.ended(broken)).status == "failed"
         raised = await _started(failing, shout_graph, {"text": "x"})
@@ -6048,6 +6052,65 @@ async def test_a_context_that_raises_as_it_closes_fails_the_run_outside_a_node()
         "raised_outside_a_node",
         {"error": "ConnectionError"},
     )
+
+
+async def test_a_context_that_raises_as_it_closes_loses_no_call_the_run_made() -> None:
+    called: list[str] = []
+    closing: list[Exception] = [ConnectionError("the commit failed")]
+
+    @asynccontextmanager
+    async def fails_once(*_: object) -> AsyncIterator[None]:
+        yield
+        if closing:
+            raise closing.pop()
+
+    registry, store = NodeRegistry(), MemoryStore()
+
+    @registry.node("paid")
+    async def paid(text: str) -> str:
+        called.append(text)
+        return text.upper()
+
+    worker = _worker(store, registry, context=fails_once)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(paid), {"text": "a"})
+        failed = await store.ended(run_id)
+        assert failed.status == "failed"
+        kept = await worker.load(run_id, allows=EVERY_RUN)
+        assert kept.results["paid"] == {"result": "A"}
+        await worker.resume(run_id, allows=EVERY_RUN)
+        await store.until(run_id, lambda row: row.status == "complete")
+        ended = await store.view(run_id)
+
+    assert (ended.outputs, called) == ({"result": "A"}, ["a"])
+
+
+async def test_an_outage_of_the_store_never_fails_the_run_though_the_context_raises_too(
+    caplog: LogCaptureFixture,
+) -> None:
+    class Outage(MemoryStore):
+        async def add_event(self, *_: object) -> bool:
+            raise OSError("the database is gone")
+
+    @asynccontextmanager
+    async def cant_close(*_: object) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            closed.set()
+            raise ConnectionError("so is its session")
+
+    registry, graph = _shout()
+    store, closed = Outage(), AsyncioEvent()
+    worker = _worker(store, registry, context=cant_close)
+    async with worker.serving():
+        run_id = await _started(worker, graph, {"text": "a"})
+        await closed.wait()
+
+    assert store.rows[run_id].status == "running", (
+        "a worker goes on with it once its lease runs out"
+    )
+    assert "the store raised while run" in caplog.text and "so is its session" in caplog.text
 
 
 async def test_a_context_that_isnt_a_context_manager_is_told_what_to_write(

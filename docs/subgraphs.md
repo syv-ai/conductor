@@ -65,7 +65,7 @@ print(graph.describe().nodes["shout"].per_item_of)  # split.result
 
 `split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `per_item_of` says which list it loops over.
 
-The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again(...)` reuses their earlier outputs too.
+The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again_sync(...)` reuses their earlier outputs too.
 
 A subgraph takes no `Policy` of its own. It's never called itself. Only its inner nodes are.
 

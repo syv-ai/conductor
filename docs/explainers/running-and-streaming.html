@@ -506,7 +506,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">A node's <b>Policy</b> says where it runs.</p>
-      <p class="muted">In <code>run.resume_sync()</code>, a <code>def</code> node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. An <code>async def</code> node is called on an event loop. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
+      <p class="muted">In a run with no <code>async def</code> node, <code>run.resume_sync()</code> calls a node on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. An <code>async def</code> node is called on an event loop. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
     </div>
     <div>
       <p class="term">A run you hold <b>stays put</b>.</p>
@@ -822,7 +822,7 @@ declined []</pre>
     <div class="section-head">
     <p class="eyebrow">Where and how often a call is made</p>
     <h2 id="policy-h">A node's <code>Policy</code> decides its thread, its limit and its retries</h2>
-    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume_sync()</code>, and on one helper thread in <code>resume()</code> and <code>stream()</code>, so events and checkpoints come while a call runs. Any other node is called on a pool of threads. A call of an <code>async def</code> node is a task on an event loop instead: the one that awaits <code>resume()</code> or iterates <code>stream()</code>, or one <code>resume_sync()</code> makes. How many go at once is the same for both kinds.</p>
+    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume_sync()</code> of a run with no <code>async def</code> node, and else on one helper thread, so events and checkpoints come while a call runs. Any other node is called on a pool of threads. A call of an <code>async def</code> node is a task on an event loop instead: the one that awaits <code>resume()</code> or iterates <code>stream()</code>, or one <code>resume_sync()</code> makes. How many go at once is the same for both kinds.</p>
   </div>
 
     <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">BlueprintFunctionNode.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
@@ -1114,7 +1114,7 @@ asyncio.run(follow())</pre>
   <div class="section-head prose">
     <p class="eyebrow">Limits and checkpoints</p>
     <h2 id="limits-h">A run can stop early and go on later <span class="lvl pub">Public</span></h2>
-    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, or <code>timeout</code> passes. A host's <code>cancel</code> ends it for good. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls going on are waited for, each up to its <code>attempt_timeout</code>, and kept. Only a cancel ends those of <code>async def</code> nodes. A later <code>resume()</code> goes on from a run that ended early, though one stopped at the item limit needs a higher one first. After a cancel, <code>run.again()</code> starts a new run that reuses those calls. To stop a run and go on with it later, set <code>hand_back</code> instead.</p>
+    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, or <code>timeout</code> passes. A host's <code>cancel</code> ends it for good. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls going on are waited for, each up to its <code>attempt_timeout</code>, and kept. Only a cancel ends those of <code>async def</code> nodes. A later <code>resume()</code> goes on from a run that ended early, though one stopped at the item limit needs a higher one first. After a cancel, <code>run.again_sync()</code> starts a new run that reuses those calls. To stop a run and go on with it later, set <code>hand_back</code> instead.</p>
   </div>
 
   <div class="two">

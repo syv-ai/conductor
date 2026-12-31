@@ -33,8 +33,7 @@ JSON.
 from __future__ import annotations
 
 import functools
-import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
 from annotated_types import Ge
@@ -102,7 +101,8 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
     """A validator for what a node's function returns.
 
     It checks the returned value against the node's outputs, and returns the outputs by name. A node that returns
-    ``SKIPPED`` gets ``SKIPPED`` on every output.
+    ``SKIPPED`` gets ``SKIPPED`` on every output. A coroutine is refused whatever the outputs' types take, ``Any`` too: it is
+    a value nobody awaited, never an output.
 
     One is built for each node of a compiled graph, on the node's first call.
 
@@ -143,6 +143,14 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
         Raises:
             InvalidCallError: See the class.
         """
+        if isinstance(returned, Coroutine):
+            raise _refused_shape(
+                conductor_error(
+                    "not_awaited",
+                    "the node returned a coroutine, and nothing awaited it. Write the node as an async def that awaits it",
+                    {},
+                )
+            )
         if returned is SKIPPED:
             return dict.fromkeys(self._outputs, SKIPPED)
         try:
@@ -172,8 +180,7 @@ def _first_fault(
 ) -> InvalidCallError:
     """Turns the first fault in what a node returned into an ``invalid_output`` error.
 
-    A plain ``def`` that returned a coroutine comes first, whatever the output's type says of one. Then comes a fault in
-    the return's shape: not the dataclass, not a mapping, an output that isn't a branch is
+    A fault in the return's shape comes first: not the dataclass, not a mapping, an output that isn't a branch is
     ``SKIPPED``, then an output missing from a returned mapping, a key that isn't an output, and two branches with a
     value. A fault in an output's value comes after them. An output missing is pydantic's own ``missing``, at the
     output's name, as an answer to the node gives it, while the reason says it of a return. A key that isn't an
@@ -193,14 +200,6 @@ def _first_fault(
             return f"'{name}' is missing from the outputs the node returned"
         return None
 
-    if inspect.iscoroutine(returned):
-        return _refused_shape(
-            conductor_error(
-                "not_awaited",
-                "the node is a plain def that returned a coroutine, so nothing awaited it. Only an async def is awaited",
-                {},
-            )
-        )
     faults = error.errors()
     skipped = next((fault for fault in faults if fault["type"] == "skipped_not_a_branch"), None)
     if skipped is not None:

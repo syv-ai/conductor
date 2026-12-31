@@ -54,11 +54,10 @@ from conductor._internal.problem import (
     reading_problems,
     run_problems,
 )
-from conductor._internal.utils import awaited
 
 from .asked import Asked, asked_of
 from .blueprint import BlueprintFunctionNode, outcome_loc
-from .event_loop import LoopCalls, own_loop
+from .event_loop import LoopCalls, run_on_own_loop
 from .events import (
     Event,
     EventBase,
@@ -220,7 +219,6 @@ class Run(Generic[C]):
             self, max_items=LimitsValidator()({"max_items": max_items})["max_items"]
         )
 
-    @awaited(plain="run.resume_sync")
     async def resume(
         self,
         *,
@@ -295,10 +293,10 @@ class Run(Generic[C]):
     ) -> Run[C]:
         """Does what ``resume`` does, called plainly: ``run = run.resume_sync(context=...)``.
 
-        It is for a script, a test or a notebook. It takes what ``resume`` takes and raises what it raises. A node called
-        one item at a time is called on the thread that called ``resume_sync``, any other ``def`` node on threads.
+        It is for a script, a test or a notebook. It takes what ``resume`` takes and raises what it raises. In a run
+        with no ``async def`` node, a node called one item at a time is called on the thread that called ``resume_sync``.
 
-        An ``async def`` node is called on an event loop conductor makes for this one call. So what the context holds can't
+        A run with an ``async def`` node is awaited, as ``resume`` is, on an event loop conductor makes for this one call. So what the context holds can't
         be tied to another loop, as a client is that was made on a loop of your own, or used in an earlier ``resume_sync``.
         Code that runs on a loop awaits ``resume`` instead: ``resume_sync`` works there too, but holds up the loop until it
         returns.
@@ -372,7 +370,6 @@ class Run(Generic[C]):
         not_called = self._not_called("run.stream", up_to)
         return self._stream(not_called, self.graph._context_validator(context), limits)
 
-    @awaited(plain="run.estimate_sync")
     async def estimate(
         self, *, timeout: float | None = None, up_to: Collection[str] | None = None
     ) -> RunProgress:
@@ -450,12 +447,12 @@ class Run(Generic[C]):
         context: C | None,
         limits: Limits,
     ) -> Run[C]:
-        """Runs the scheduler on this thread, and the calls of ``async def`` nodes on a loop of their own."""
-        stop = stop_check(limits["timeout"], limits["cancel"])
+        """Runs the scheduler on this thread. A run that may call an ``async def`` node is awaited on a loop of its own
+        instead, so it is stopped as any awaited run is."""
         if self.graph._blueprint.async_nodes <= not_called:
+            stop = stop_check(limits["timeout"], limits["cancel"])
             return self._run_scheduler(not_called, context, None, stop, None)
-        with own_loop() as loop_calls:
-            return self._run_scheduler(not_called, context, None, stop, loop_calls)
+        return run_on_own_loop(lambda: self._resume(not_called, context, limits))
 
     def _stream(
         self,
@@ -903,7 +900,6 @@ class Run(Generic[C]):
             up_to=up_to,
         )
 
-    @awaited(plain="run.again_sync")
     async def again(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),

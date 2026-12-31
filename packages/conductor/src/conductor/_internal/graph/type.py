@@ -55,7 +55,7 @@ from conductor._internal.record import (
     RecordValidator,
 )
 from conductor._internal.table import own_copy
-from conductor._internal.utils import awaited, plural
+from conductor._internal.utils import plural
 
 from .describe import (
     GraphDescription,
@@ -776,7 +776,6 @@ class Graph(Generic[C]):
         given = self._inputs_validator(inputs, needs=how_far.needs)
         return make_run(self, given, limits["max_items"], previous, forgotten)
 
-    @awaited(plain="graph.run_sync")
     async def run(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),

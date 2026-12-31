@@ -323,7 +323,7 @@ def invalid_output(
     out of the mapping. A key that is no output is pydantic's ``extra_forbidden``, or ``invalid_key`` for one that
     isn't text, at ``"[key]"``, with no ``ctx.output``: a key may be built from data, so it is never quoted. The others have
     ``loc`` ``[]`` and conductor's type, since pydantic has none: ``not_the_class`` (not the node's dataclass),
-    ``not_a_mapping``, ``not_awaited`` (a plain ``def`` returned the coroutine of an ``async def``), ``skipped_not_a_branch``, ``several_branches_given`` (as an answer's and an ``Ask``'s
+    ``not_a_mapping``, ``not_awaited`` (the node returned a coroutine), ``skipped_not_a_branch``, ``several_branches_given`` (as an answer's and an ``Ask``'s
     default's) and ``none_required`` (a node with no outputs returned something).
 
     Return values are checked strictly, so ``"12"`` is never an ``int``. The node's branches are checked too: two

@@ -406,7 +406,7 @@ body { margin: 0; }
   <div class="beside">
     <div class="prose">
       <p class="lede">A run is one JSON text. You can store it, load it in another process and go on. When you run a graph again with one thing changed, a call whose arguments conductor has seen before, under the same code, takes its earlier <a href="running-and-streaming.html#outcomes">outcome</a> instead of running.</p>
-      <p class="muted">Saving is <code>run.to_json()</code> and <code>Run.from_json(saved, graph)</code>. Running again is <code>run.again(...)</code> and <a href="running-and-streaming.html#start"><code>graph.with_inputs(previous=run)</code></a>.</p>
+      <p class="muted">Saving is <code>run.to_json()</code> and <code>Run.from_json(saved, graph)</code>. Running again is <code>run.again_sync(...)</code> and <a href="running-and-streaming.html#start"><code>graph.with_inputs(previous=run)</code></a>.</p>
       <p class="muted">The examples use one small graph. <code>lines</code> splits a text into lines, <code>shout</code> runs once per line, and <code>join</code> gets all of shout's results back as one list.</p>
       <p class="muted">Where a sample prints the calls made, it ran a copy of these nodes that also records each call, and <code>took()</code> returns the calls made since it was last asked. The hashes on this page come from the nodes exactly as shown.</p>
     </div>
@@ -716,7 +716,7 @@ except InvalidCallError as e:
   <div class="section-head">
     <p class="eyebrow">Running again</p>
     <h2 id="again-h">A call is reused when it gets the same arguments</h2>
-    <p class="muted"><code>run.again({"text": ...})</code> runs the graph again with some inputs changed and the rest as before. The rules for what is reused are in <code>python -m conductor.about running-again</code>; the samples below show them on the three nodes.</p>
+    <p class="muted"><code>run.again_sync({"text": ...})</code> runs the graph again with some inputs changed and the rest as before. The rules for what is reused are in <code>python -m conductor.about running-again</code>; the samples below show them on the three nodes.</p>
   </div>
 
   <div class="two">
@@ -966,7 +966,7 @@ complete ['A!', 'B!', 'C!']
       <ul class="plain muted">
         <li>It keeps the calls that were made: their results, and a <a href="asking-a-person.html#questions">question</a> still waiting. A skipped call, or one not made because an input got <code>None</code>, has nothing to reuse.</li>
         <li>It also carries on what the previous run could have reused and didn't, for each node that isn't complete. When a node is complete, its unused reusable outcomes are dropped.</li>
-        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again()</code> take <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
+        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again_sync()</code> take <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
       </ul>
     </div>
   </div>
@@ -981,7 +981,7 @@ complete ['A!', 'B!', 'C!']
       <p class="eyebrow">What a node says about itself</p>
       <h2 id="policy-h">Two settings on <code>Policy</code> <span class="lvl pub">Public</span></h2>
       <p class="muted"><code>reuse_when_inputs_match=False</code> is for a node that reads the outside world, not only its inputs, like a file read by its path or today's exchange rate. A run made from a previous one calls it for every item, once the <a href="nodes-and-types.html#context">policy</a> is in the graph the new run is made from. <code>Run.from_json</code> checks the policy too. It drops what a saved run could still reuse for a node whose policy says <code>False</code> now.</p>
-      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>run.estimate()</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
+      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>run.estimate_sync()</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
     </div>
     <div class="stack right-tall">
       <pre data-lang="py">calls = []

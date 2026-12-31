@@ -350,6 +350,8 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
+        # ``last`` as JSON once it is newer than the row has it: the run as the stream ended it
+        saved: str | None = None
         # how many calls waited, and had failed and been skipped, at this call's last checkpoint; none is written yet
         listed: tuple[int, int] | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
@@ -381,8 +383,10 @@ class HeldRun:
                         last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
-                        saved = await asyncio.to_thread(event.run.to_json)
-                        return lambda state: state.ended_with(event, saved)
+                        written = await asyncio.to_thread(event.run.to_json)
+                        # so a context that raises as it closes loses no call the run made
+                        last, saved = event.run, written
+                        return lambda state: state.ended_with(event, written)
                     else:
                         if isinstance(event, NodeFailed):
                             failures.append(event.cause)
@@ -433,13 +437,14 @@ class HeldRun:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             raised = error.__cause__ if isinstance(error, _HostFailedError) else error
             cause = raised_outside_a_node(error=type(raised).__name__)
-        return lambda state: state.failed(cause, last)
+        return lambda state: state.failed(cause, last, saved)
 
     @contextlib.asynccontextmanager
     async def _context(self, row: RunRow[Any]) -> AsyncGenerator[Any]:
         """The time of this resume call, with the context the host gives it (``ResumeSettings.context_for``).
 
-        What the resume call raises inside it comes out as it is, also when the host's context manager would swallow it.
+        What the resume call raises inside it comes out as it is, whatever the host's context manager does: also when it
+        swallows it, or raises something else as it closes. That is logged then.
 
         Raises:
             StoreFailedError: The host's code read the worker's store, and the store failed.
@@ -455,12 +460,17 @@ class HeldRun:
                 except BaseException as error:
                     inside = error
                     raise
-        except StoreFailedError:
-            raise
         except Exception as error:
-            if error is inside:
-                raise
-            raise _HostFailedError from error
+            if inside is None:
+                if isinstance(error, StoreFailedError):
+                    raise
+                raise _HostFailedError from error
+            if error is not inside:
+                log.exception(
+                    "the context of run %s raised as it closed, after what had ended the resume call",
+                    self.run_id,
+                    extra=self._log_extra,
+                )
         if inside is not None:
             raise inside
 

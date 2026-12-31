@@ -509,7 +509,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">The answer <b>is</b> the outputs.</p>
-      <p class="muted"><code>run.with_answers</code> checks it and stores it as the call's outputs. The next <a href="running-and-streaming.html#start"><code>resume()</code></a> goes on from there. When a person says no, the host calls <code>run.with_decline</code>. That ends the run <code>declined</code>, for good. <code>run.again()</code> starts a new run that asks again.</p>
+      <p class="muted"><code>run.with_answers</code> checks it and stores it as the call's outputs. The next <a href="running-and-streaming.html#start"><code>resume()</code></a> goes on from there. When a person says no, the host calls <code>run.with_decline</code>. That ends the run <code>declined</code>, for good. <code>run.again_sync()</code> starts a new run that asks again.</p>
     </div>
   </div>
   <div class="legend" aria-label="Key">
@@ -1048,7 +1048,7 @@ unknown_question ('close',)
       </div>
       <h3>A decline ends the run for good, and <code>again()</code> asks again</h3>
       <p class="muted">A decline is not an answer: a person said no. The run is <code>declined</code>, with <code>answer_declined</code> as its <code>cause</code>, and nothing waits any more. Every call made before keeps its <a href="running-and-streaming.html#outcomes">outcome</a>. To reject one item and let the run go on, answer it instead.</p>
-      <p class="muted"><code>run.again()</code> starts a new run that reuses what this one ran and calls the declined node again, so it asks again, under the same id. A reason that isn't text is refused, and the run is left as it was. The rules are under "Declining" in <code>python -m conductor.about asking-a-person</code>.</p>
+      <p class="muted"><code>run.again_sync()</code> starts a new run that reuses what this one ran and calls the declined node again, so it asks again, under the same id. A reason that isn't text is refused, and the run is left as it was. The rules are under "Declining" in <code>python -m conductor.about asking-a-person</code>.</p>
       <p class="small">The rules an answer and an <code>Ask</code> are held to are in <code>python -m conductor.about asking-a-person</code>, and every problem they give, with its <code>ctx</code>, is on the <a href="../problems/">problems page</a>.</p>
     </div>
     <div class="dense">

@@ -1005,7 +1005,7 @@ for problem in run.failed_calls:
 
 **Read `run.failed_calls` after every run of such a graph.** The run is `complete` and has no `cause`, even if every photo failed. The policy takes any exception, so a bug in the node looks the same as a broken photo until you read the problems. A node with failed calls is also logged as a warning.
 
-A node that collects the results gets a list without the failed items. `run.again()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it. Only a call that was made is left out: if calls past their `attempt_timeout` still run and hold every place of the node's `concurrency`, the run ends `failed` with `timeout` after another `attempt_timeout`, and `run.resume()` goes on with the calls behind them.
+A node that collects the results gets a list without the failed items. `run.again_sync()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it. Only a call that was made is left out: if calls past their `attempt_timeout` still run and hold every place of the node's `concurrency`, the run ends `failed` with `timeout` after another `attempt_timeout`, and `run.resume_sync()` goes on with the calls behind them.
 
 ## A node that runs graphs
 
@@ -1217,7 +1217,7 @@ with emitted(reading) as events:
 print(len(events))  # 3
 ```
 
-A value counts only while the call is going, in a stream. Each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume()` and a direct call drop it, so a unit test collects it with `emitted`, as here. A stream whose registry names no `event_type` drops it too, and says so in one `INFO` line on the `conductor` logger. A call reused from an earlier run isn't made, so it emits nothing: read what it gave in [`run.results`](subgraphs.md#finding-what-happened-inside). Emit from the call's own thread, or from one that copies its context, as `asyncio.to_thread` does: a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value of another type than `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: in a served run each value is a stored row. The rules are in `python -m conductor.about events`.
+A value counts only while the call is going, in a stream. Each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume_sync()` and a direct call drop it, so a unit test collects it with `emitted`, as here. A stream whose registry names no `event_type` drops it too, and says so in one `INFO` line on the `conductor` logger. A call reused from an earlier run isn't made, so it emits nothing: read what it gave in [`run.results`](subgraphs.md#finding-what-happened-inside). Emit from the call's own thread, or from one that copies its context, as `asyncio.to_thread` does: a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value of another type than `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: in a served run each value is a stored row. The rules are in `python -m conductor.about events`.
 
 ## Calling an async client
 
@@ -1266,13 +1266,17 @@ The last line is the node's unit test. In all else it is a node like any other: 
 print(one_page.run_sync({"page": "hello"}, context=Services(Translator())).outputs)  # {'result': 'HELLO'}
 ```
 
-It calls the `async def` nodes on an event loop conductor makes for that one call. So what the context holds can't be tied to another loop, as an `httpx.AsyncClient` is once it has made a call. To use one client in several runs, await them on one loop.
+It awaits the run on an event loop conductor makes for that one call, so `def` nodes are called on threads here too. What the context holds can't be tied to another loop, as an `httpx.AsyncClient` is once it has made a call. To use one client in several runs, await them on one loop.
 
 **One call at a time, unless you say more.** A loop over 100 pages translates one page after another, as for a `def` node. `Policy(concurrency=8)` makes it eight at once ([several calls at once](#several-calls-at-once)).
 
 **Await what waits.** A call that blocks, such as `time.sleep` or `requests.get`, holds up the whole loop in an `async def`, and with it every request your server is answering. Write a node that has to block as a plain `def`.
 
 **It can be stopped.** When the run is cancelled, the call is past its `attempt_timeout`, or you leave the stream, `asyncio.CancelledError` is raised in the node, where it awaits. Clean up in a `finally`, or with `async with`. The run waits for that, for 5 seconds at most.
+
+The run's own `timeout` stops no call that is going on: it only starts no new one. So a call that hangs holds up the run. Give the node an `attempt_timeout`, or put `async with asyncio.timeout(30):` around what it awaits.
+
+**Raise an `ExternalError` by itself.** An `asyncio.TaskGroup` puts what its tasks raise in an `ExceptionGroup`, which isn't retried. Catch the group and raise the error in it, or use `asyncio.gather`, which raises it as it is.
 
 ## A second version
 

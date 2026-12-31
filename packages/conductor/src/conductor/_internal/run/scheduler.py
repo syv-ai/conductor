@@ -55,8 +55,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
    first make a ready call of another node on its call thread, and is waited for meanwhile.
 
    An attempt runs on a pool thread when its node has ``concurrency`` above 1 or an ``attempt_timeout``. Every other
-   attempt is made in turn, one at a time, on the *call thread*. In ``run.resume()`` that is the scheduler's own thread, the
-   caller's. In ``run.stream()`` it is one helper thread, the same for the whole stream. So the scheduler can send
+   attempt is made in turn, one at a time, on the *call thread*. In ``run.resume_sync()`` of a run that calls no
+   ``async def`` node, that is the scheduler's own thread, the caller's. In a stream, which every other call is, it is
+   one helper thread, the same for the whole stream. So the scheduler can send
    events and checkpoints while the call runs. It starts no other call for the call thread meanwhile, takes no call
    off ``ready``, and doesn't ask ``stop`` for the call's sake. So the calls come in the same order in both, and a
    run that is asked to stop ends the same way in both.
@@ -92,7 +93,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
    Only node functions run elsewhere. Outcomes are always read and written on the scheduler's thread. Between
    any two calls on the call thread, the scheduler takes in the attempts back from their threads and the timers that
-   are due (``_take_news``), so a slot on a thread is filled and a deadline is kept. In ``run.resume()`` it may see an
+   are due (``_take_news``), so a slot on a thread is filled and a deadline is kept. Without a helper thread it may see an
    attempt back only after its deadline, because it was busy with a call of its own. That attempt is timed out by when
    its function returned.
 
@@ -367,8 +368,8 @@ class Scheduler:
             not_called: The nodes never called: those outside ``up_to``, and in an estimate those that cost something. A call of
                 theirs may still reuse an outcome or be skipped, and is left untried otherwise. Empty when every node
                 may be called.
-            node_events: Makes the events about each node, for the listener of ``run.stream()``. ``None`` for
-                ``run.resume()``, which has no listener. With a listener, the call thread is a helper thread. Without
+            node_events: Makes the events about each node, for the listener of a stream. ``None`` for
+                ``run.resume_sync()`` of a run that calls no ``async def`` node, which has no listener. With a listener, the call thread is a helper thread. Without
                 one, it is the scheduler's own.
             stop: Asked before each call, and every so often while waiting for threads. It returns ``None`` to go
                 on. To stop, it returns an ``EndedEarly`` (cancelled, or timed out), or ``"running"`` when the host

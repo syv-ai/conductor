@@ -82,7 +82,7 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 
 ## The calls that run a graph
 
-`graph.run`, `run.resume` and `run.again` are awaited now. The plain calls have `_sync` in their names:
+`graph.run`, `run.resume`, `run.again` and `run.estimate` are awaited now. The plain calls have `_sync` in their names:
 
 | 4.7 | 5.0 |
 |---|---|
@@ -91,7 +91,13 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `run.again(changed)` | `run.again_sync(changed)`, or `await run.again(changed)` |
 | `await asyncio.to_thread(run.resume, context=ctx)` | `await run.resume(context=ctx)` |
 
-`run.stream()` and the worker's own methods are as they were. A type checker finds each call you miss, and so does the first test that runs it: `graph.run(inputs).outputs` raises an `AttributeError` that names `graph.run_sync`. A call whose result you don't use only warns that it was never awaited.
+`run.stream()` and the worker's own methods are as they were.
+
+A call you miss gives a coroutine and calls no node:
+
+- `graph.run(inputs).outputs` raises `AttributeError: 'coroutine' object has no attribute 'outputs'`, and Python warns that `coroutine 'Graph.run' was never awaited`.
+- A call whose result you don't use only gives that warning. So search for these calls, run a type checker, which finds each `.outputs` on a coroutine, or run your tests with `-W error`.
+- A node that returns `graph.run(...)` fails with `invalid_output`, and `not_awaited` in `ctx.errors`.
 
 **The worker's `context` is an async context manager.** The shortest change wraps what your function returns:
 

@@ -11,14 +11,16 @@ import contextlib
 import functools
 import gc
 import logging
+import os
+import signal
 import threading
+import time
 from asyncio import (
     AbstractEventLoop,
     CancelledError,
     IncompleteReadError,
     StreamReader,
     StreamWriter,
-    TaskGroup,
 )
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncIterator
@@ -48,7 +50,7 @@ from conductor import (
 from conductor.events import NodeComplete, NodeEmitted, NodeFailed, NodeStart, RunCheckpoint, RunEnd
 from conductor.testing import check_registry, emitted
 from httpx import AsyncClient
-from pytest import LogCaptureFixture
+from pytest import LogCaptureFixture, MonkeyPatch
 
 #: Long enough that a test which waits it out has failed.
 _FOR_EVER = 60.0
@@ -62,6 +64,7 @@ class Seen:
     threads: list[str] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
     started: ThreadEvent = field(default_factory=ThreadEvent)
+    over: ThreadEvent = field(default_factory=ThreadEvent)
 
 
 def _graph(*nodes: Any, context_type: Any = Seen, **options: Any) -> Graph[Any]:
@@ -145,8 +148,13 @@ def test_called_plainly_an_async_node_runs_on_a_loop_conductor_makes():
     run = _graph(pages, translate, join).run_sync({"count": 3}, context=seen)
     assert run.outputs == {"result": "P0+P1+P2"}
     assert len(set(seen.loops)) == 1
-    assert seen.loops[0].is_closed(), "the loop is gone once the call is over"
-    assert seen.threads == [threading.current_thread().name], "a def node stays on the caller's own"
+    for thread in threading.enumerate():
+        if thread.name == "conductor-loop":
+            thread.join(_FOR_EVER)
+    assert seen.loops[0].is_closed(), "the loop closes once the call is over"
+    assert threading.current_thread().name not in seen.threads, (
+        "a def node never holds back a cancel"
+    )
 
 
 async def test_called_plainly_where_a_loop_runs_it_works_too():
@@ -533,6 +541,63 @@ def test_a_cancel_from_another_thread_ends_a_plain_run():
     assert (run.status, seen.steps) == ("cancelled", ["started", "cleaned up"])
 
 
+@pytest.mark.parametrize("how", ["cancel", "attempt_timeout"])
+async def test_a_call_is_cancelled_while_a_def_node_is_called_beside_it(how: str):
+    """The two doors do the same: the ``def`` call goes on until the async one has cleaned up."""
+    policy = Policy(concurrency=2, attempt_timeout=0.05 if how == "attempt_timeout" else None)
+
+    @node("first", policy=policy)
+    async def first(ctx: Context[Seen], text: str) -> str:
+        ctx.started.set()
+        try:
+            await asyncio.sleep(_FOR_EVER)
+        finally:
+            ctx.over.set()
+        return text
+
+    @node("second")
+    def second(ctx: Context[Seen], text: str) -> bool:
+        ctx.started.wait(_FOR_EVER)
+        if how == "cancel":
+            cancel.set()
+        return ctx.over.wait(10)
+
+    graph = _graph(
+        first,
+        second,
+        edges=[],
+        inputs={"text": "first.text", "other": "second.text"},
+        outputs={"first": "first.result", "second": "second.result"},
+    )
+    for run in (graph.run, functools.partial(asyncio.to_thread, graph.run_sync)):
+        seen, cancel = Seen(), ThreadEvent()
+        ended = await run({"text": "a", "other": "b"}, context=seen, cancel=cancel)
+        assert ended.status == ("cancelled" if how == "cancel" else "failed")
+        assert ended.results["second"] == {"result": True}
+
+
+def test_a_keyboard_interrupt_in_a_plain_run_cancels_its_calls():
+    # a shell that starts the tests in the background has them ignore the signal
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    seen = Seen()
+    Thread(target=lambda: (seen.started.wait(), os.kill(os.getpid(), signal.SIGINT))).start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _graph(wait).run_sync({"text": "a"}, context=seen)
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert seen.steps == ["started", "cleaned up"]
+
+
+def test_a_plain_run_whose_loop_cant_be_made_raises_why(monkeypatch: MonkeyPatch):
+    def no_files_left() -> AbstractEventLoop:
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(asyncio.events, "new_event_loop", no_files_left)
+    with pytest.raises(OSError, match="Too many open files"):
+        _graph(translate).run_sync({"page": "a"}, context=Seen())
+
+
 async def test_a_cancelled_run_keeps_what_the_other_calls_gave():
     @node("quick", title="Quick", description="For a test.")
     async def quick(text: str) -> str:
@@ -815,6 +880,32 @@ async def test_a_node_that_will_not_be_cancelled_does_not_hold_the_run_for_ever(
     let_go.set()
 
 
+@pytest.mark.slow
+def test_a_plain_run_waits_once_for_the_clean_up_and_not_for_work_left_behind():
+    let_go, cancel = ThreadEvent(), ThreadEvent()
+
+    @node("stubborn")
+    async def stubborn(text: str) -> str:
+        cancel.set()
+        while not let_go.is_set():
+            with contextlib.suppress(CancelledError):
+                await asyncio.sleep(0.05)
+        return text
+
+    @node("leaves")
+    async def leaves(text: str) -> str:
+        asyncio.get_running_loop().run_in_executor(None, let_go.wait, _FOR_EVER)
+        return text
+
+    began = time.monotonic()
+    assert _graph(stubborn).run_sync({"text": "a"}, cancel=cancel).status == "cancelled"
+    assert time.monotonic() - began < 7, "one limit of 5 seconds"
+    began = time.monotonic()
+    assert _graph(leaves).run_sync({"text": "a"}).status == "complete"
+    assert time.monotonic() - began < 2
+    let_go.set()
+
+
 @pytest.mark.parametrize("raised", [SystemExit, KeyboardInterrupt])
 def test_an_exit_raised_in_a_node_comes_out_of_the_call_and_spares_the_loop(raised: Any):
     @node("leave", title="Leave", description="For a test.")
@@ -885,20 +976,33 @@ def test_an_async_method_is_a_node():
 
 
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited:RuntimeWarning")
-def test_a_def_that_returns_a_coroutine_is_told_to_be_an_async_def():
+@pytest.mark.parametrize("output", [str, Any])
+def test_a_coroutine_a_node_returns_is_never_its_output(output: Any):
+    """A decorator's wrapper, a graph run without ``_sync`` and an ``await`` left out all end the same way."""
+    inner = _graph(join)
+
     async def fetch(url: str) -> str:
         return url
 
     @functools.wraps(fetch)
-    def logged(url: str) -> Any:
+    def wrapped(url: str) -> object:
         return fetch(url)
 
-    run = _graph(node("fetch", title="Fetch", description="For a test.")(logged)).run_sync(
-        {"url": "a"}
-    )
-    assert run.cause is not None
-    assert run.cause.type == "invalid_output"
-    assert [error["type"] for error in run.cause.ctx["errors"]] == ["not_awaited"]
+    def runs_a_graph(url: str) -> object:
+        return inner.run({"texts": [url]})
+
+    async def leaves_out_await(url: str) -> object:
+        return fetch(url)
+
+    for function in (wrapped, runs_a_graph, leaves_out_await):
+        function.__annotations__["return"] = output
+        run = _graph(node("fetch")(function)).run_sync({"url": "a"})
+        assert run.cause is not None and run.cause.type == "invalid_output"
+        (error,) = run.cause.ctx["errors"]
+        assert (error["type"], error["msg"]) == (
+            "not_awaited",
+            "the node returned a coroutine, and nothing awaited it. Write the node as an async def that awaits it",
+        )
 
 
 def test_check_registry_runs_an_async_nodes_examples():
@@ -941,36 +1045,3 @@ async def test_an_estimate_calls_async_nodes_that_cost_nothing_and_has_a_plain_t
     assert progress.nodes["translate"].total == 2
     assert await asyncio.to_thread(ready.estimate_sync) == progress
     assert seen[0] is asyncio.get_running_loop() is not seen[1]
-
-
-@pytest.mark.parametrize("call", ["graph.run", "run.resume", "run.again"])
-def test_a_forgotten_await_says_what_to_write(call: str):
-    graph = _graph(join)
-    run = graph.with_inputs({"texts": ["a"]})
-    given, _, method = call.partition(".")
-    with pytest.warns(RuntimeWarning, match="was never awaited"):
-        forgotten = getattr({"graph": graph, "run": run}[given], method)()
-        with pytest.raises(AttributeError) as raised:
-            forgotten.outputs
-        said = str(raised.value)
-        del forgotten, raised
-        gc.collect()
-    assert said == (
-        f"{call}(...) is awaited, and gives no 'outputs' before that. Write (await {call}(...)).outputs, or in plain "
-        f"code {call}_sync(...).outputs"
-    )
-
-
-def test_what_run_gives_is_taken_wherever_a_coroutine_is():
-    graph = _graph(join)
-
-    def run() -> Any:
-        return graph.run({"texts": ["a"]})
-
-    async def every_way() -> list[Any]:
-        async with TaskGroup() as group:
-            task = group.create_task(run())
-        return [task.result(), *await asyncio.gather(run(), asyncio.wait_for(run(), _FOR_EVER))]
-
-    runs = [asyncio.run(run()), *asyncio.run(every_way())]
-    assert [each.outputs for each in runs] == [{"result": "a"}] * 4

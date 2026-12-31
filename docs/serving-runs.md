@@ -297,7 +297,7 @@ fetching_worker = Worker(
 )
 ```
 
-What `context` raises, as it opens or as it closes, ends the run `failed` with `raised_outside_a_node`, and a resume tries again. It runs on the event loop, so await what it reads, or read it with `asyncio.to_thread`. `nodes_for` is a plain function the worker calls on a thread, so it may read your database. Several calls can run at once, so a cache it keeps must be safe to use from several threads.
+What `context` raises, as it opens or as it closes, ends the run `failed` with `raised_outside_a_node`, and a resume tries again. The calls it made are kept. It runs on the event loop, so await what it reads, or read it with `asyncio.to_thread`. `nodes_for` is a plain function the worker calls on a thread, so it may read your database. Several calls can run at once, so a cache it keeps must be safe to use from several threads.
 
 A `def` node is called on a thread. Few connections may be used from another thread than the one that made them, so give such a node a way to connect, and let it open its own:
 
