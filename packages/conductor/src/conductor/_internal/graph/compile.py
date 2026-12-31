@@ -54,7 +54,7 @@ from conductor._internal.record import (
     SourcesEntry,
     graph_inputs_taken,
 )
-from conductor._internal.types import Param, Type, choice_key, narrowest
+from conductor._internal.types import Param, Type, choice_key, narrowest, not_taking
 
 from .branches import conflicting_edges, required_by_input, required_for
 from .edge_types import (
@@ -269,9 +269,13 @@ class Compiler:
                         pass
         known: dict[str, Type] = {}
         for graph_input, types in taking.items():
-            found, refusing = narrowest(types)
+            found = narrowest(types)
             still_open = any(one.variables and one.closed == found.closed for one in types)
-            if graph_input in self.record.inputs and not refusing and not still_open:
+            if (
+                graph_input in self.record.inputs
+                and not still_open
+                and not not_taking(found, types)
+            ):
                 known[graph_input] = found
         return known
 
@@ -295,7 +299,9 @@ class Compiler:
         refusing: dict[str, frozenset[Type]] = {}
         offered = self.record.inputs_offered
         for name, takers in taken_by.items():
-            found, refusing[name] = narrowest(taker.port.whole for taker in takers)
+            types = [taker.port.whole for taker in takers]
+            found = self.known_types.get(name) or narrowest(types)
+            refusing[name] = not_taking(found, types)
             typed = [taker for taker in takers if taker.port.whole.hint == found.hint]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and not refusing[name]:
@@ -990,8 +996,8 @@ def _graph_port(
     It has the type of the ports ``typed``, so it reads and writes the same values, and the widget they agree on, if
     any. Its title is the record's, when the record gives one. Otherwise it is the title that every port in
     ``shown_by`` has, and none when they differ, so an editor shows the name. Its description follows the same rule.
-    So does each choice's title, which a registry may give (``registry.with_titles``): the one that every port shows,
-    or else the type's own.
+    So does each choice's title, which a registry may give (``registry.with_titles``): the one that every port with
+    choices shows, or else the type's own.
 
     Say ``shout`` and ``whisper`` take the graph input ``line``, titled "Line" and "Text". The graph input has no
     title, unless the record gives it one, as in ``{"title": "Text"}``. Had both been titled "Line", it would be
@@ -1007,8 +1013,9 @@ def _graph_port(
     first = typed[0]
     same_widget = all(port.description.widget == first.description.widget for port in typed)
     shown_choices = [
-        {choice_key(choice.id): choice.title for choice in port.description.choices or ()}
+        {choice_key(choice.id): choice.title for choice in port.description.choices}
         for port in shown_by
+        if port.description.choices is not None
     ]
     choice_titles = {
         choice_key(choice.id): choice.title

@@ -3,10 +3,23 @@
 One amount goes to an input of ``int`` and to one of ``T``. The graph input is an ``int``, and so is ``T``.
 """
 
-from typing import Any
+from collections.abc import Sequence
+from datetime import date, datetime
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
-from conductor import Graph, Series, make_graph, node, subgraph
+from conductor import (
+    Choice,
+    Graph,
+    InvalidCallError,
+    Param,
+    Series,
+    Table,
+    make_graph,
+    node,
+    subgraph,
+)
+from pydantic import ConfigDict, with_config
 
 from tests.test_core.nodes import registry_of
 
@@ -158,3 +171,250 @@ def test_a_subgraph_node_and_a_node_switched_off_say_the_type_of_a_graph_input_a
     for one in (record, off):
         graph = Graph.compile(one, registry_of(whole, same, inner))
         assert _types(graph) == ("int", {"o": "int"})
+
+
+def test_a_none_a_caller_gives_reaches_an_input_of_a_type_variable_that_the_graph_input_binds() -> (
+    None
+):
+    @node("maybe", title="Maybe", description="For a test.")
+    def maybe(value: int | None) -> int:
+        return 0 if value is None else value
+
+    graph = _sharing(maybe, same)
+    record = graph.record.model_dump(mode="json")
+    record["inputs"]["x"]["default"] = None
+
+    assert graph.run({"x": None}).outputs == {"maybe": 0, "same": None}
+    assert Graph.compile(record, registry_of(letters, maybe, same)).run().status == "complete"
+
+
+def test_a_limit_is_the_same_beside_none() -> None:
+    limited = Annotated[int, Param(ge=0)]
+
+    @node("limited", title="Limited", description="For a test.")
+    def one(value: limited) -> int:
+        return value
+
+    @node("either", title="Either", description="For a test.")
+    def either(value: limited | None) -> int:
+        return value or 0
+
+    assert _types(_sharing(either, one))[0] == "int"
+    with pytest.raises(InvalidCallError):
+        _sharing(either, one).run({"x": -1})
+
+
+def test_a_choice_keeps_the_registrys_title_beside_an_input_with_no_choices() -> None:
+    @node("join", title="Join", description="For a test.")
+    def join(value: Annotated[str, Param(choices=[Choice(id=", ", title="Comma")])]) -> str:
+        return value
+
+    @node("plain", title="Plain", description="For a test.")
+    def plain(value: str) -> str:
+        return value
+
+    titled = registry_of(join, plain).with_titles(
+        nodes={"join": {"inputs": {"value": {"choices": {", ": "Komma"}}}}}
+    )
+    given = {"inputs": {"value": {"graph_input": "x"}}}
+    graph = Graph.compile(
+        {
+            "inputs": {"x": {}},
+            "nodes": {"a": {"node": "plain", **given}, "b": {"node": "join", **given}},
+        },
+        titled,
+    )
+
+    assert [choice.title for choice in graph.inputs["x"].choices or ()] == ["Komma"]
+
+
+type _Json = dict[str, _Json] | list[_Json] | int
+type _JsonAgain = dict[str, _JsonAgain] | list[_JsonAgain] | int
+
+
+class _Tree(TypedDict):
+    name: str
+    kids: "list[_Tree]"
+
+
+class _TreeAgain(TypedDict):
+    name: str
+    kids: "list[_TreeAgain]"
+
+
+class _Forest(TypedDict):
+    name: int
+    kids: "list[_Forest]"
+
+
+def _taking(node_id: str, hint: Any) -> Any:
+    def taken(value: Any) -> Any:
+        return value
+
+    taken.__annotations__ = {"value": hint, "return": hint}
+    return node(node_id, title=node_id, description="For a test.")(taken)
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "fits"),
+    [(_Json, _JsonAgain, True), (_Tree, _TreeAgain, True), (_Tree, _Forest, False)],
+)
+def test_two_types_that_hold_themselves_fit_when_all_that_is_in_them_does(
+    one: Any, other: Any, fits: bool
+) -> None:
+    first, second = _taking("first", one), _taking("second", other)
+    shared = _sharing(first, second)
+    wired = Graph.compile(make_graph(first, second), registry_of(first, second))
+
+    assert [problem.type for problem in shared.problems] == (
+        [] if fits else ["graph_input_used_two_ways"]
+    )
+    assert [problem.type for problem in wired.problems] == ([] if fits else ["type_mismatch"])
+
+
+@with_config(ConfigDict(extra="allow"))
+class _Open(TypedDict):
+    a: int
+
+
+class _Closed(TypedDict):
+    a: int
+
+
+@pytest.mark.parametrize(
+    ("given", "taken", "value", "outcome"),
+    [
+        (datetime, date, datetime(2020, 1, 1, 3), "invalid_edge_value"),
+        (datetime, date, datetime(2020, 1, 1), date(2020, 1, 1)),
+        (tuple[int, str], Sequence[int], (1, "a"), "invalid_edge_value"),
+        (_Open, dict[str, int], {"a": 1, "b": "x"}, "invalid_edge_value"),
+        (_Open, _Closed, {"a": 1, "b": "x"}, {"a": 1}),
+    ],
+)
+def test_a_value_that_an_input_would_change_or_refuse_is_checked_on_an_edge_and_never_shared(
+    given: Any, taken: Any, value: Any, outcome: Any
+) -> None:
+    def gives() -> Any:
+        return value
+
+    gives.__annotations__ = {"return": given}
+    source = node("gives", title="Gives", description="For a test.")(gives)
+    narrow, wide = _taking("narrow", given), _taking("wide", taken)
+    run = Graph.compile(make_graph(source, wide), registry_of(source, wide)).run()
+
+    assert (run.cause.type if run.cause else run.outputs["result"]) == outcome
+    assert [p.type for p in _sharing(narrow, wide).problems] == ["graph_input_used_two_ways"]
+
+
+# -- a subgraph's nodes act as they would drawn in the outer graph -----------------------
+
+
+def _seen(node_id: str, hint: Any) -> Any:
+    """A node that returns what it gets, as text."""
+
+    def seen(value: Any) -> str:
+        return repr(value)
+
+    seen.__annotations__ = {"value": hint, "return": str}
+    return node(node_id, title=node_id, description="For a test.")(seen)
+
+
+@pytest.mark.parametrize(
+    ("returned", "value", "one", "other"),
+    [
+        (int | None, None, int | None, int),
+        (Series[int | None], [1, None], int | None, int),
+        (Series[int | None], [1, None], Series[int | None], Series[int]),
+        (Series[int | None], [None], Series[int | None], Series[int]),
+        (int, -1, int, Annotated[int, Param(ge=0)]),
+        (str, "c", str, Literal["a", "b"]),
+        (Series[int], [1, 2], list[int] | int, int),
+        (Table[_Closed], [{"a": 1}], Table, Table[_Closed]),
+    ],
+)
+def test_nodes_inside_a_subgraph_get_what_they_would_drawn_in_the_outer_graph(
+    returned: Any, value: Any, one: Any, other: Any
+) -> None:
+    """Two inputs share a graph input of the subgraph, which has the narrower of their types.
+
+    Each goes by its own type all the same: whether it takes a ``None``, keeps one in a list, or refuses a value. The
+    graph's description of what may be missing says the same.
+    """
+
+    def gives() -> Any:
+        return value
+
+    gives.__annotations__ = {"return": returned}
+    source = node("gives", title="Gives", description="For a test.")(gives)
+    a, b = _seen("a", one), _seen("b", other)
+    registry = registry_of(source, a, b)
+    ends = {"a": "a.result", "b": "b.result"}
+    wide = make_graph(a, b, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs=ends)
+    inner = subgraph("inner", title="Inner", description="For a test.")(wide)
+    outer = subgraph("outer", title="Outer", description="For a test.")(
+        make_graph(inner, inputs={"x": "inner.x"}, outputs={"a": "inner.a", "b": "inner.b"})
+    )
+    registry.add(inner, outer)
+    flat = Graph.compile(
+        make_graph(
+            source,
+            a,
+            b,
+            edges=[("gives.result", "a.value"), ("gives.result", "b.value")],
+            outputs=ends,
+        ),
+        registry,
+    )
+    expected = flat.run()
+
+    for used in (inner, outer):
+        graph = Graph.compile(
+            make_graph(
+                source,
+                used,
+                edges=[("gives.result", f"{used.id}.x")],
+                outputs={"a": f"{used.id}.a", "b": f"{used.id}.b"},
+            ),
+            registry,
+        )
+        assert graph.problems == []
+        run = graph.run()
+        path = "inner" if used is inner else "outer/inner"
+        assert {name: run.results.get(f"{path}/{name}") for name in "ab"} == {
+            name: expected.results.get(name) for name in "ab"
+        }
+        assert (run.status, run.cause and run.cause.type) == (
+            expected.status,
+            expected.cause and expected.cause.type,
+        )
+        assert [
+            (graph.outputs[name].required, graph.outputs[name].json_schema) for name in "ab"
+        ] == [(flat.outputs[name].required, flat.outputs[name].json_schema) for name in "ab"]
+
+
+def test_an_any_beside_a_series_inside_a_subgraph_gets_the_whole_list() -> None:
+    @node("gives", title="Gives", description="For a test.")
+    def gives() -> Series[int | None]:
+        return [1, None]
+
+    every, some = _seen("every", Any), _seen("some", Series[int])
+    inner = subgraph("inner", title="Inner", description="For a test.")(
+        make_graph(
+            every,
+            some,
+            edges=[],
+            inputs={"x": ["every.value", "some.value"]},
+            outputs={"every": "every.result", "some": "some.result"},
+        )
+    )
+    graph = Graph.compile(
+        make_graph(
+            gives,
+            inner,
+            edges=[("gives.result", "inner.x")],
+            outputs={"every": "inner.every", "some": "inner.some"},
+        ),
+        registry_of(gives, every, some, inner),
+    )
+
+    assert graph.run().outputs == {"every": "[1, None]", "some": "[1]"}

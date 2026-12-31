@@ -138,13 +138,14 @@ class Port:
 
     @functools.cached_property
     def keeps_none_items(self) -> bool:
-        """Whether a ``Series`` input that collects a loop keeps the items that are ``None``.
+        """Whether an input that collects a loop keeps the items that are ``None``.
 
         Say a loop runs over ``["a", "b", "c"]``, and the node in it returns ``None`` for ``"b"``. An input
         ``Series[str | None]`` collects ``["a", None, "c"]``. An input ``Series[str]`` drops the ``None`` and collects
-        ``["a", "c"]``. A table never keeps one, since a row is never ``None``.
+        ``["a", "c"]``. A table never keeps one, since a row is never ``None``. Inside a subgraph, an input of ``Any``
+        may get a list the subgraph node collects, and it takes a ``None`` in it as it takes any item.
         """
-        return self.is_series and self.type.optional
+        return self.whole.row is None and self.type.optional
 
     def retitled(self, titles: PortTitles) -> Port:
         """Returns the port with ``titles`` over its own ``titles``.

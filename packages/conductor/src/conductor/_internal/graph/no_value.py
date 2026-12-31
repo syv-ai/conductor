@@ -34,6 +34,7 @@ from collections.abc import Iterable, Mapping
 from typing import Literal, NamedTuple, assert_never
 
 from conductor._internal.base import NodePath
+from conductor._internal.port import Port
 
 from .input import CollectingInput, ConstantInput, Edge, EdgeInput, GraphInput, Input, MissingInput
 from .node import CompiledNode, CompiledSubgraphNode, RequiredBranch
@@ -43,14 +44,15 @@ NOT_INSIDE = -1
 
 
 class GraphInputGets(NamedTuple):
-    """The reason "the graph input ``name`` gets ``None``", or "is skipped", for a subgraph's graph.
+    """The reason "the graph input ``name`` gets ``None``", "is skipped", or "is a list of nothing but ``None``", for a
+    subgraph's graph.
 
     A subgraph is worked out once, for every node that uses it. So its reasons name its graph inputs, and each such
     node looks up what its own inputs may get (``WhyNoValue.with_inputs``).
     """
 
     name: str
-    gets: Literal["none", "skipped"]
+    gets: Literal["none", "skipped", "none_items"]
 
 
 #: Why there may be no value somewhere: a branch may not be taken, a graph input may get none, or ``"inside"``, anything
@@ -65,17 +67,28 @@ class WhyNoValue(NamedTuple):
     Attributes:
         none: The reasons it may be ``None``.
         skipped: The reasons it may be skipped.
+        none_items: The reasons every item of the list it collects may be ``None``. An input that keeps no ``None``
+            item gets no list then, and one that keeps them does.
     """
 
     none: frozenset[Reason] = frozenset()
     skipped: frozenset[Reason] = frozenset()
+    none_items: frozenset[Reason] = frozenset()
 
     @classmethod
     def of_graph_input(cls, name: str) -> WhyNoValue:
         """Returns the reasons of a subgraph's graph input: what the subgraph node's input ``name`` gets."""
         return cls(
-            frozenset([GraphInputGets(name, "none")]), frozenset([GraphInputGets(name, "skipped")])
+            frozenset([GraphInputGets(name, "none")]),
+            frozenset([GraphInputGets(name, "skipped")]),
+            frozenset([GraphInputGets(name, "none_items")]),
         )
+
+    def leaving_out(self, port: Port) -> frozenset[Reason]:
+        """Returns the reasons a node isn't called for a ``None``, when its input ``port`` gets this."""
+        if port.whole.optional:
+            return frozenset()
+        return self.none if port.keeps_none_items else self.none | self.none_items
 
     def with_inputs(self, inputs: Mapping[str, WhyNoValue]) -> WhyNoValue:
         """Returns the reasons as the graph around a subgraph node has them, given what the node's ``inputs`` may get.
@@ -134,9 +147,9 @@ class NoValues:
                 else:
                     self._calls[node.id, depth] = WhyNoValue(
                         none=_union(
-                            inputs[name].none
+                            inputs[name].leaving_out(each.port)
                             for name, each in node.inputs.items()
-                            if inputs[name].none and not each.port.whole.optional
+                            if inputs[name] != WhyNoValue()
                         ),
                         skipped=_union(each.skipped for each in inputs.values()),
                     )
@@ -186,14 +199,15 @@ class NoValues:
                 return self._graph_inputs.get(name, WhyNoValue())
             case EdgeInput(sources=edges):
                 return self._joined([self._edge(edge, depth) for edge in edges])
-            case CollectingInput(port=port, series=series, loops=loops, sources=edges):
+            case CollectingInput(series=series, loops=loops, sources=edges):
                 every_item = self._joined(
                     [self._edge(edge, min(depth, len(loops))) for edge in edges]
                 )
                 # further out, the run asks only what every item gets
                 collected = self.output(*series, depth) if depth >= len(loops) else WhyNoValue()
-                none = collected.none if port.keeps_none_items else collected.none | every_item.none
-                return WhyNoValue(none, collected.skipped | every_item.skipped)
+                return WhyNoValue(
+                    collected.none, collected.skipped | every_item.skipped, every_item.none
+                )
             case _:
                 assert_never(node_input)
 

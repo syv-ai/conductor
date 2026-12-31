@@ -93,7 +93,8 @@ def bound_types(
 
     If ``int`` and ``str`` arrive at two inputs that share a variable, the variable gets ``int | str``. What the edges
     carry comes first, in the order of the inputs and of the edges into each. The graph inputs come after, in the
-    order of the inputs.
+    order of the inputs. An edge's ``None`` never reaches ``value: T``, but a caller's does, so a graph input of
+    ``int | None`` binds ``T`` to ``int | None``.
 
     A constant or a default binds nothing. A variable that nothing binds becomes its bound, or else ``Any``, when the
     ports are bound.
@@ -105,8 +106,8 @@ def bound_types(
     """
     arriving: dict[TypeVar, list[Any]] = {}
 
-    def bind(expected: Type, source: Type) -> None:
-        for variable, hint in (expected.fits(source) or {}).items():
+    def bind(found: Mapping[TypeVar, Any] | None) -> None:
+        for variable, hint in (found or {}).items():
             arriving.setdefault(variable, []).append(hint)
 
     for name, port in ports.items():
@@ -115,9 +116,9 @@ def bound_types(
             continue
         expected = collects_and_expected_type(port, edge_sources)[1]
         for source in edge_sources:
-            bind(expected, source.type)
+            bind(expected.fits(source.type))
     for name, graph_input in graph_inputs.items():
-        bind(ports[name].whole, graph_input)
+        bind(ports[name].whole.fits(graph_input, none_arrives=True))
     return {variable: union_of(hints) for variable, hints in arriving.items()}
 
 

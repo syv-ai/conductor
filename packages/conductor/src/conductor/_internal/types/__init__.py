@@ -63,7 +63,7 @@ from .hint import (
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .json_schema import takes_null
 from .kind_by_key import KindByKey
-from .narrowest import narrowest
+from .narrowest import narrowest, not_taking
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
     FRAMES_INSIDE,
@@ -114,6 +114,7 @@ __all__ = [
     "made_key",
     "narrowest",
     "not_finite",
+    "not_taking",
     "output_as_json",
     "pick_texts",
     "read_as_argument",
