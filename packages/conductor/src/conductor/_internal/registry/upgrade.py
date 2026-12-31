@@ -162,7 +162,7 @@ def _rewritten(
     graph input or edges keeps them, and a key the rewrite returns for one gives its entry two kinds, which the
     record validator refuses.
 
-    The rewrite is the node author's code. A ``NodeError`` it raises keeps its code and message. Any other exception
+    The rewrite is the node author's code. A ``NodeError`` it raises keeps its type and message. Any other exception
     goes to the ``conductor`` logger, and the problem has only its class name.
 
     Args:

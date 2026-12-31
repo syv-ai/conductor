@@ -429,7 +429,7 @@ class Type:
         new.
 
         Raises:
-            NodeDeclarationError: ``union_members_alike``. The other declaration codes ``_check_built`` raises only
+            NodeDeclarationError: ``union_members_alike``. The other declaration types ``_check_built`` raises only
                 for a member that wasn't checked when it was declared.
         """
         _check_built(self.schema)
@@ -1728,11 +1728,11 @@ def _check_is_type(hint: Any) -> None:
         )
 
 
-#: The codes of a part that is no type, and of one written as text that can't be read.
+#: The problems' types for a part that is no type, and for one written as text that can't be read.
 _NO_TYPE = frozenset(
     {
-        declaration_problems.type_not_supported.code,
-        declaration_problems.type_not_supported_name_not_defined.code,
+        declaration_problems.type_not_supported.type,
+        declaration_problems.type_not_supported_name_not_defined.type,
     }
 )
 

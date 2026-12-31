@@ -794,7 +794,7 @@ async def test_load_gives_what_each_node_gave_for_a_run_in_any_state() -> None:
     def send(ok: bool, text: str) -> str:
         gate.wait(5)
         if text == "bad":
-            raise NodeError("There is no mail server.", code="no_server")
+            raise NodeError("There is no mail server.", type="no_server")
         return "sent"
 
     fetched = {"result": "the page at a"}
@@ -1069,7 +1069,7 @@ async def test_a_cancel_of_a_run_that_ended_early_ends_it_for_good_so_no_resume_
     @registry.node("pay", title="Pay", description="For a test.")
     def pay(item: str) -> str:
         calls.append(f"pay {item}")
-        raise NodeError("The bank refused it.", code="refused")
+        raise NodeError("The bank refused it.", type="refused")
 
     settings = {"stopped": {"max_items": 1}, "timed_out": {"timeout": 0.01}}.get(status, {})
     never_served = _worker(store, registry)
@@ -1243,7 +1243,7 @@ async def test_a_worker_hears_a_cancel_sent_to_another_at_its_first_lease_renewa
         started.set()
         assert ctx.stop.wait(10)
         heard.append(list(store.renewals))
-        raise NodeError("The call was stopped.", code="stopped")
+        raise NodeError("The call was stopped.", type="stopped")
 
     holder = _worker(store, registry, context=stoppable, lease=0.6)
     other = _worker(store, registry, context=stoppable)
@@ -3517,7 +3517,7 @@ async def test_a_failure_of_another_run_that_the_hosts_function_read_is_never_th
 
     @others.node("lookup", title="Look up", description="For a test.")
     def lookup() -> str:
-        raise NodeError("Customer 4711 is blocked.", code="blocked", ctx={"customer": 4711})
+        raise NodeError("Customer 4711 is blocked.", type="blocked", ctx={"customer": 4711})
 
     looked_up = Graph.compile(make_graph(lookup), others)
     created = False
@@ -4246,7 +4246,7 @@ async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends
         if fails != "context raises":
             hold()
         if fails == "a node raises":
-            raise NodeError("No work.", code="no_work")
+            raise NodeError("No work.", type="no_work")
         return text
 
     @registry.node("after", title="After", description="For a test.")
@@ -5492,7 +5492,7 @@ async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_
         def one_call(text: str) -> str:
             calls.append(name)
             if len(calls) == 1:
-                raise NodeError("The service is down.", code="service_down")
+                raise NodeError("The service is down.", type="service_down")
             started[name].set()
             gates[name].wait(5)
             return text
@@ -5637,7 +5637,7 @@ async def test_a_call_that_fails_as_its_worker_shuts_down_is_made_again_by_the_n
         started.set()
         if len(calls) == 1:
             gate.wait(5)
-            raise NodeError("The connection was closed.", code="closed")
+            raise NodeError("The connection was closed.", type="closed")
         return url.upper()
 
     store = MemoryStore()
@@ -5705,7 +5705,7 @@ async def test_of_calls_that_all_stop_for_a_cancel_the_events_tell_of_one_failur
     def wait(ctx: Context[Stoppable], i: int) -> int:
         running.wait(5)
         ctx.stop.wait(5)
-        raise NodeError("Stopped.", code="stopped")
+        raise NodeError("Stopped.", type="stopped")
 
     store = MemoryStore()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, context=stoppable)

@@ -37,11 +37,11 @@ from conductor_providers.state import RunView
 from conductor_providers.store import M
 from conductor_providers.worker import Worker, X
 
-#: The HTTP status a ``RefusalRoute`` answers a refused call with, by the code of the first problem. Every other code,
+#: The HTTP status a ``RefusalRoute`` answers a refused call with, by the type of the first problem. Every other type,
 #: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
 STATUS: dict[str, int] = {
-    no_such_run.code: 404,
-    new_item_limit_not_taken.code: 409,
+    no_such_run.type: 404,
+    new_item_limit_not_taken.type: 409,
 }
 
 #: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
@@ -54,7 +54,7 @@ _REFUSED: dict[str, Any] = {
 
 
 def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
-    """The ``responses`` a route declares for the worker's own codes it can refuse with, each at the status
+    """The ``responses`` a route declares for the worker's own problems it can refuse with, each at the status
     ``STATUS`` gives it: ``_refusals(no_such_run, new_item_limit_not_taken)`` declares a 404 and a 409.
 
     The 422 for what conductor or FastAPI refuses is declared where a route's input is: FastAPI declares it for every
@@ -63,7 +63,7 @@ def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
     Args:
         kinds: The worker's own kinds of problem the route can refuse with.
     """
-    return {STATUS[kind.code]: _REFUSED for kind in kinds}
+    return {STATUS[kind.type]: _REFUSED for kind in kinds}
 
 
 def _body(schema: dict[str, Any]) -> dict[str, Any]:
@@ -81,8 +81,8 @@ class RefusalRoute(APIRoute):
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
-    ``detail``. The first problem's code picks the status: 404 for ``no_such_run``, 409 for
-    ``new_item_limit_not_taken``, and 422 for every other code. A request FastAPI refuses, such as a header that
+    ``detail``. The first problem's type picks the status: 404 for ``no_such_run``, 409 for
+    ``new_item_limit_not_taken``, and 422 for every other type. A request FastAPI refuses, such as a header that
     isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused value in: a
     refusal never quotes what the request sent (``python -m conductor.about errors``).
 

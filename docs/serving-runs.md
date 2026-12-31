@@ -237,11 +237,11 @@ A cancel asks a running run to stop before its next node call. The run ends `can
 
 Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["previous"]`, so a client can tell it from a route that isn't there. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, as they are, such as `saved_run_unreadable` for a saved run someone edited.
 
-The worker's own codes are in `SERVING_PROBLEMS`:
+The worker's own problems are in `SERVING_PROBLEMS`:
 
 <!-- problems: conductor_providers.SERVING_PROBLEMS -->
 
-To show people [your own words](OVERVIEW.md#in-your-own-words), give them to one catalogue of all the codes a run can have. A run's view and its events keep conductor's `msg`, so word a problem where you show it:
+To show people [your own words](OVERVIEW.md#in-your-own-words), give them to one catalogue of all the problems a run can have. A run's view and its events keep conductor's `msg`, so word a problem where you show it:
 
 ```python
 import conductor_nodes
@@ -294,7 +294,7 @@ def reply(ctx: Context[HostContext], prompt: str) -> str:
     chunks = []
     for chunk in reply_chunks(prompt):
         if ctx.stop.is_set():
-            raise NodeError("The reply was stopped because the run was cancelled.", code="reply_stopped")
+            raise NodeError("The reply was stopped because the run was cancelled.", type="reply_stopped")
         chunks.append(chunk)
     return " ".join(chunks)
 ```

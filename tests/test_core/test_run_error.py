@@ -397,7 +397,7 @@ def test_a_node_error_which_isnt_logged_shows_its_traceback_too() -> None:
 
     @nodes.node("print", title="Print", description="For a test.")
     def print_(text: str) -> str:
-        raise NodeError("No paper.", code="no_paper")
+        raise NodeError("No paper.", type="no_paper")
 
     refused = _refused(Graph.compile(make_graph(print_), nodes).run({"text": "a"}))
 

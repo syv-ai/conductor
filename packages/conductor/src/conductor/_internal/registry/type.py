@@ -552,7 +552,7 @@ class NodeRegistry(Generic[C]):
 
         A subgraph offers its own graph's inputs and outputs, and asks when a node inside it asks. Those depend on
         this registry's nodes, so its graph is compiled here once, and kept until the nodes change. When that graph
-        has problems, one warning on the ``conductor`` logger names the subgraph, the codes of its problems and the
+        has problems, one warning on the ``conductor`` logger names the subgraph, the types of its problems and the
         line that lists them, so a host that never runs ``check_registry`` still hears why the subgraph is missing.
         """
         match definition:

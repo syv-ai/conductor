@@ -3217,7 +3217,7 @@ def test_pay_failing_after_the_answer_is_retried_and_resumed_and_nothing_is_aske
         if len(attempts) == 1:
             raise ExternalError("the bank is down")
         if len(attempts) == 2:
-            raise NodeError("still down", code="bank_down")
+            raise NodeError("still down", type="bank_down")
         return f"paid {invoice['number']}"
 
     graph = _approve_then_pay(flaky_pay)

@@ -116,7 +116,7 @@ def external_failed(*loc: str | int, error: str | None = None) -> str:
     """A node kept raising an exception that its ``Policy(retry_on=)`` names, on every attempt.
 
     This means the outside world failed, with a network error, a rate limit or a server error. An ``ExternalError`` the
-    node raises itself gets this code too, with the node's own message and ``ctx``.
+    node raises itself gets this type too, with the node's own message and ``ctx``.
 
     To fix it, call ``resume()`` to try again. For more attempts each time, increase ``Policy(retries=)``.
 
@@ -137,12 +137,12 @@ def external_failed(*loc: str | int, error: str | None = None) -> str:
 
 @RUN_PROBLEMS.problem
 def node_error(*loc: str | int) -> str:
-    """A node raised a ``NodeError`` without a code of its own.
+    """A node raised a ``NodeError`` without a type of its own.
 
     The problem's message and ``ctx`` are the ones the node gave its ``NodeError``. The message below is only a fallback,
-    for a host that has no message of its own for this code.
+    for a host that has no message of its own for this type.
 
-    A node gives a code of its own with ``NodeError(message, code=...)``. It gives the values a host can make its own
+    A node gives a type of its own with ``NodeError(message, type=...)``. It gives the values a host can make its own
     message from with ``ctx=``, which takes JSON values only.
 
     Args:
@@ -322,7 +322,7 @@ def invalid_output(
     returned mapping is pydantic's ``missing`` at the output's name, as an answer gives it, and a branch may be left
     out of the mapping. A key that is no output is pydantic's ``extra_forbidden``, or ``invalid_key`` for one that
     isn't text, at ``"[key]"``, with no ``ctx.output``: a key may be built from data, so it is never quoted. The others have
-    ``loc`` ``[]`` and conductor's code, since pydantic has none: ``not_the_class`` (not the node's dataclass),
+    ``loc`` ``[]`` and conductor's type, since pydantic has none: ``not_the_class`` (not the node's dataclass),
     ``not_a_mapping``, ``skipped_not_a_branch``, ``several_branches_given`` (as an answer's and an ``Ask``'s
     default's) and ``none_required`` (a node with no outputs returned something).
 

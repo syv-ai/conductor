@@ -90,20 +90,20 @@ def _catalogue() -> list[dict[str, Any]]:
     """
     examples = _load("tests/test_core/doc_examples.py")
     summaries = {
-        code: body.split("\n\n")[0].replace("\n", " ")
-        for code, body in re.findall(
+        kind_type: body.split("\n\n")[0].replace("\n", " ")
+        for kind_type, body in re.findall(
             r"^### `(\w+)`\n\n(.*?)(?=^#{2,3} |\Z)", problems_page(), re.S | re.M
         )
     }
     kinds = []
     with _in_an_empty_directory():
         for kind in [*PROBLEMS, *DECLARATION_PROBLEMS, *REGISTRY_CHECK_PROBLEMS]:
-            ran = examples.run_problem_example(kind.code)
-            assert ran.made and all(p.type == kind.code for p in ran.made), (kind.code, ran.made)
+            ran = examples.run_problem_example(kind.type)
+            assert ran.made and all(p.type == kind.type for p in ran.made), (kind.type, ran.made)
             entry = {
                 "section": _SECTIONS[kind.section],
-                "code": kind.code,
-                "summary": summaries[kind.code],
+                "type": kind.type,
+                "summary": summaries[kind.type],
                 "sentence": kind.sentence,
                 "ctx": _ctx_keys(kind),
                 "example": ran.example.strip("\n"),

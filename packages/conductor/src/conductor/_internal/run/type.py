@@ -186,7 +186,7 @@ class Run(Generic[C]):
 
     @property
     def cause(self) -> Problem | None:
-        """The problem that ended the run before it was complete, with its ``loc`` and code. ``None`` otherwise.
+        """The problem that ended the run before it was complete, with its ``loc`` and type. ``None`` otherwise.
 
         A ``complete`` run has none, also when calls failed that the run went on without (``failed_calls``).
         """

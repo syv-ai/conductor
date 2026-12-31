@@ -32,12 +32,12 @@ from .type import ProblemCatalogue
 DECLARATION_PROBLEMS = ProblemCatalogue(
     "Declaring a node",
     "These are raised as `NodeDeclarationError` when the module that declares the node or the type is imported. "
-    "`error.problems` has the one problem. Its `type` is the code, and its message is written for the node's "
+    "`error.problems` has the one problem. Its `type` says which mistake it is, and its message is written for the node's "
     "developer. `loc` is `(node_id,)` for a fault in the node, or `(node_id, name)` for one in a parameter or an "
     "output, and the error's text puts it in front of the message, with the node's version: "
     "`adds (version 1).value: ...`. It is `()` for a fault "
     "that is about no one node: an id that isn't a valid name, an argument of the wrong type, two registries that "
-    "disagree, or a type's own declaration. One more code is raised here: a function whose own body raises `Ask` "
+    "disagree, or a type's own declaration. One more problem is raised here: a function whose own body raises `Ask` "
     'without `asks=True` is `ask_not_declared`, which a run can stop on too, so it is under "Why a run stopped".',
 )
 
@@ -157,7 +157,7 @@ def choices_invalid(*, type: str, reason: str, errors: list[dict[str, Any]]) -> 
     its JSON form, as an answer is, and a number in one must be finite. Choices that a check on the same hint changes
     are ``choices_invalid_changed_by_a_check``.
 
-    ``ctx.errors`` has the fault of each choice that doesn't read, at the choice's index: the type's own code, such as
+    ``ctx.errors`` has the fault of each choice that doesn't read, at the choice's index: the type's own error, such as
     ``int_type`` or ``finite_number``, or ``no_json_form``. Only when every choice reads are repeats looked for, so
     ``choice_twice`` comes alone, as does pydantic's ``too_short`` for no choices, each with ``loc`` ``[]``.
 
@@ -830,7 +830,7 @@ def invalid_declaration_argument(
     is in ``python -m conductor.about types``.
 
     ``ctx.errors`` has every fault of the arguments, and ``ctx.reason``, which the message quotes, names each after
-    its argument, so one run finds them all. Each fault has pydantic's code, one of the codes above, or ``not_a_node``
+    its argument, so one run finds them all. Each fault has pydantic's type, one of the types above, or ``not_a_node``
     for a node that isn't one, such as a function with no ``@node`` above it, and its ``loc``: the argument, then where in it, such as
     ``["tags", 1]``. A key of ``extra`` that isn't text is not quoted, at any depth: the ``loc`` stops at
     ``"[key]"``, and a fault in the value under it is left out. ``JsonValue``'s own labels, ``dict`` and ``list``, are
@@ -1217,7 +1217,7 @@ def table_cell_not_kept(
     ``1.5``. If one wouldn't, like ``1`` beside ``"x"``, the run fails there, with ``cell_changed`` in its
     ``ctx.errors``. A column of any type fails the same way when polars can't hold its cells, such as a ``datetime``
     with a time zone beside one without, or a ``time`` with a time zone, and when a cell is nested deeper than that.
-    The reference lists the codes (``python -m conductor.about types``).
+    The reference lists the types a column can have (``python -m conductor.about types``).
 
     ``ctx.errors`` has the one fault. Its ``type`` is ``cell_type_union``, ``cell_type_key_left_out``,
     ``cell_type_extra_keys``, ``cell_type_items_differ``, ``cell_type_values_differ`` for a ``Literal`` or an enum of

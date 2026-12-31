@@ -104,16 +104,16 @@ class ContextParameter:
     Attributes:
         name: The parameter's name. No input of the node may have the same name.
         cls: The class inside ``Context[...]``: the registry's class, a base of it, or a ``Protocol``.
-        unfit_codes: The codes of the problems ``fit`` gives.
+        unfit_types: The types of the problems ``fit`` gives.
     """
 
     name: str
     cls: type
-    unfit_codes: ClassVar[frozenset[str]] = frozenset(
+    unfit_types: ClassVar[frozenset[str]] = frozenset(
         {
-            compile_problems.context_does_not_fit.code,
-            compile_problems.context_does_not_fit_missing_member.code,
-            compile_problems.context_does_not_fit_no_context_type.code,
+            compile_problems.context_does_not_fit.type,
+            compile_problems.context_does_not_fit_missing_member.type,
+            compile_problems.context_does_not_fit_no_context_type.type,
         }
     )
 

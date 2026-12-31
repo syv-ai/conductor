@@ -309,7 +309,7 @@ def test_each_code_check_registry_returns_is_in_the_catalogue_conductor_testing_
         problem.type for problem in check_registry(registry_of(breaks), examples={"nowhere": [{}]})
     }
     assert returned == {"example_for_no_node", "hook_failed"}
-    assert returned <= REGISTRY_CHECK_PROBLEMS.codes
+    assert returned <= REGISTRY_CHECK_PROBLEMS.types
 
 
 def test_a_hook_that_fails_on_made_up_values_or_an_example_is_hook_failed():

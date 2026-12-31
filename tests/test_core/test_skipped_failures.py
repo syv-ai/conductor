@@ -72,7 +72,7 @@ class Letters:
             if letter in self.failing:
                 if fail is not None:
                     return fail(letter)  # type: ignore[return-value]
-                raise NodeError("No such letter.", code="no_letter", ctx={"letter": letter})
+                raise NodeError("No such letter.", type="no_letter", ctx={"letter": letter})
             return letter.upper()
 
         @self.registry.node("join", title="Join", description="For a test.")
@@ -428,7 +428,7 @@ def test_a_node_that_asks_waits_for_its_questions_and_skips_the_call_that_fails(
     @registry.node("approve", title="Approve", description="For a test.", asks=True, policy=SKIP)
     def approve(letter: str) -> bool:
         if letter in broken:
-            raise NodeError("No such letter.", code="no_letter")
+            raise NodeError("No such letter.", type="no_letter")
         raise Ask(f"Approve {letter}?")
 
     graph = Graph.compile(make_graph(split, approve), registry)

@@ -77,6 +77,6 @@ If your store raises, the worker never fails the run for it. It stops the run an
 
 ## Two answers at once
 
-Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same code, at once. Either way, the question was answered once.
+Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same `type`, at once. Either way, the question was answered once.
 
 The worker's docstrings have the finer points, such as a cancel during a take-over, a run that can't be saved, or an answer that lands while a run's end is being written.

@@ -26,7 +26,7 @@ So nothing is declared twice.
 - gives a node written for any type (a type variable) the type that arrives, on an edge or as a graph input;
 - calls the hooks that work out a node's inputs and outputs.
 
-Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
+Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([every problem](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
 `graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
@@ -304,20 +304,20 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 
-In a problem about an input, `{name}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the code. In a kind of problem you declare yourself, keep `{name}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `(node_id, input)`, and one of a run has the input's name in `ctx["input"]`.
+In a problem about an input, `{name}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the type. In a kind of problem you declare yourself, keep `{name}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `(node_id, input)`, and one of a run has the input's name in `ctx["input"]`.
 
-The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
+The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-types`.
 
-Each code belongs to one of four groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph", and "Reading a run" is for whoever writes the host. What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
+Each problem belongs to one of four groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph", and "Reading a run" is for whoever writes the host. What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the problems of your own nodes among those. So word these first.
 
-A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
+A type or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the types you leave in English on purpose:
 
 ```python
-LEFT_IN_ENGLISH = every_problem.codes - {"missing_input", "invalid_input", "division_by_zero"}  # yours: a list of codes
+LEFT_IN_ENGLISH = every_problem.types - {"missing_input", "invalid_input", "division_by_zero"}  # yours: a list of types
 
 
 def test_every_problem_has_danish_words() -> None:
-    assert every_problem.codes - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
+    assert every_problem.types - DANISH.keys() - DANISH_NODES.keys() == LEFT_IN_ENGLISH
 ```
 
 ## Who may read what
@@ -350,7 +350,7 @@ reading = NodeRegistry(context_type=Reader)
 )
 def open_document(ctx: Context[Reader], document: Document) -> str:
     if document.id not in ctx.may_read:
-        raise NodeError("You may not read this document.", code="may_not_read")
+        raise NodeError("You may not read this document.", type="may_not_read")
     return TEXTS[document.id]
 
 

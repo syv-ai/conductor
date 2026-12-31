@@ -241,7 +241,7 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
     assert {problem.type for problem in graph.problems} == {"unknown_output", "unknown_input"}
     for problem in graph.problems:
         assert "{" not in problem.msg
-        (kind,) = (kind for kind in PROBLEMS if kind.code == problem.type)
+        (kind,) = (kind for kind in PROBLEMS if kind.type == problem.type)
         assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
@@ -396,7 +396,7 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
     errors: list[InvalidCallError | NodeDeclarationError | NodeError] = [
         _refused(),
         declared.value,
-        NodeError("No pages.", code="unreadable", ctx={"pages": 0}),
+        NodeError("No pages.", type="unreadable", ctx={"pages": 0}),
     ]
 
     for error in errors:

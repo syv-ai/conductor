@@ -1473,7 +1473,7 @@ def test_make_graph_never_chains_or_opens_an_input_a_hook_reads_and_compile_says
 
 def _by_name(names: str) -> dict[str, Any]:
     if not names:
-        raise NodeError("no names", code="no_names")
+        raise NodeError("no names", type="no_names")
     return dict.fromkeys(names.split(","), str)
 
 
@@ -1514,7 +1514,7 @@ def _named(person: _Person) -> str:
 
 def _by_field(row: type) -> dict[str, Any]:
     if not type_fields(row):
-        raise NodeError("no fields", code="no_fields")
+        raise NodeError("no fields", type="no_fields")
     return type_fields(row)
 
 

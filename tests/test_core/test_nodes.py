@@ -2850,7 +2850,7 @@ def test_an_input_a_hook_adds_may_have_a_default_and_a_hook_may_give_its_own_cod
 
     def added(names: str) -> dict[str, Any]:
         if names == "boom":
-            raise NodeError("No such column.", code="no_column", ctx={"names": names})
+            raise NodeError("No such column.", type="no_column", ctx={"names": names})
         return {name: (str, "x") for name in names.split(",")}
 
     @node("glue", title="Glue", description="For a test.", compute_added_inputs=added)
@@ -2890,7 +2890,7 @@ def test_a_hooks_own_ctx_is_kept_whole_beside_the_reason_and_the_code(ctx: dict[
     from conductor import NodeError
 
     def added(names: str) -> dict[str, Any]:
-        raise NodeError("No such column.", code="no_column", ctx=ctx)
+        raise NodeError("No such column.", type="no_column", ctx=ctx)
 
     @node("glue", title="Glue", description="For a test.", compute_added_inputs=added)
     def glue(names: str, **columns: str) -> str:

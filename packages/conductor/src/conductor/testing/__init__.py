@@ -15,7 +15,7 @@ Each example runs through the engine, as a graph of that one node with the examp
 
 Each problem it finds is a ``Problem``, and its ``loc`` is ``(node_id, version)``. Where a check fails because of a
 problem conductor reports, such as a graph that doesn't compile, it gives one problem for each problem behind it, with
-that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``loc`` in ``ctx.loc``. Here is what each code means:
+that problem's message in ``ctx.reason``, its type in ``ctx.problem`` and its ``loc`` in ``ctx.loc``. Here is each of its own, by type:
 
 - ``hook_failed``: a ``compute_added_inputs`` or ``compute_outputs`` hook fails when it is called with the node's
   defaults and made-up values. ``example_hook_failed``: it fails on an example.
@@ -30,14 +30,14 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
   leaves it out.
 - ``upgrade_broken``: ``registry.upgrade`` refuses to move a graph saved with an older version of the node to the
   newest, or the graph it returns doesn't compile. A newest version that no graph can use is told at that version
-  alone, by ``subgraph_broken`` or the codes about the context.
+  alone, by ``subgraph_broken`` or the two about the context.
 - ``changed_its_inputs``: the node changed a value it was given.
 - ``example_run_failed``: an example didn't run to the end, or to a pause for a person. ``example_not_compiled``: its graph
   of one node doesn't compile. ``example_refused``: running it is refused, as for a missing context.
 - ``example_for_no_node``: an example names a node or a version that isn't in the registry. Its ``loc`` is
   ``(node_id,)`` when the example gives no version.
 
-The two about the context are the codes a graph with such a node gets, in ``PROBLEMS``. The others are
+The two about the context are the problems a graph with such a node gets, in ``PROBLEMS``. The others are
 ``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees them when a test
 fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
 
@@ -344,7 +344,7 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     failed = [
         p
         for p in Graph.compile(_one_node_graph(version, values), registry).problems
-        if p.type in Hook.failure_codes
+        if p.type in Hook.failure_types
     ]
     return [
         problems.hook_failed(
@@ -390,7 +390,7 @@ def _upgrade_problems(
             loc=list(p.loc),
         )
         for p in behind
-        if p.type not in ContextParameter.unfit_codes
+        if p.type not in ContextParameter.unfit_types
     ]
 
 
@@ -450,7 +450,7 @@ def _not_compiled(version: NodeDefinition, graph_problems: Sequence[Problem]) ->
     return [
         (
             problems.example_hook_failed
-            if p.type in Hook.failure_codes
+            if p.type in Hook.failure_types
             else problems.example_not_compiled
         )(version.id, version.version, reason=_reason(p), problem=p.type, loc=list(p.loc))
         for p in graph_problems

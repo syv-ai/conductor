@@ -235,8 +235,8 @@ class HookValidator(Validator[Any, dict[str, Port]]):
     Raises (when called):
         InvalidCallError: ``compute_hook_returned_invalid`` problems, each with one error in ``ctx.errors``. There is
             one at each name that isn't a valid name (``not_a_name``). If the hook returned no mapping, there is one
-            at the node (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is the declaration's
-            code, like ``default_invalid``, and its message names the port but quotes none of the declaration's
+            at the node (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is that of the
+            declaration's problem, like ``default_invalid``, and its message names the port but quotes none of the declaration's
             text, which can quote the default. If the hook gives a name the node declares itself, there is one at
             the node (``added_input_exists``).
     """
@@ -292,7 +292,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             try:
                 ports[name] = self._read_port(name, hint)(default)
             # @node would refuse the port, so the hook failed. The declaration's message can quote the default the
-            # hook gave, so the problem keeps only its code.
+            # hook gave, so the problem keeps only its type.
             except NodeDeclarationError as error:
                 refused = shape_error(
                     in_conductors_words(

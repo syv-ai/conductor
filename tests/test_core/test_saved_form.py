@@ -744,7 +744,7 @@ def test_a_failed_run_saved_under_a_code_no_kind_has_reads_back_with_it_as_it_wa
     @node("parse", title="Parse", description="For a test.")
     def parse(text: str) -> str:
         if broken:
-            raise NodeError("The text has 1 value.", code="an_older_code", ctx={"values": 1})
+            raise NodeError("The text has 1 value.", type="an_older_code", ctx={"values": 1})
         return text
 
     graph = Graph.compile(make_graph(parse), registry_of(parse))

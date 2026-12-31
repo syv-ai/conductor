@@ -2,7 +2,7 @@
 
 A default is checked against the port's type, so a node with a bad default fails early. Say a node declares
 ``times: Annotated[int, Param(ge=0)] = -1``. The default ``-1`` is below the limit, so importing the module that
-declares the node raises ``NodeDeclarationError`` with the code ``default_invalid``.
+declares the node raises ``NodeDeclarationError`` with the type ``default_invalid``.
 
 A type variable makes this happen twice. In ``first(one: T, other: T = 0)``, the default ``0`` is fine for ``T`` on
 its own. Once a graph wires ``one`` from an output of type ``str``, ``T`` is ``str``, and ``0`` no longer fits. So

@@ -36,7 +36,7 @@ def column_named_twice(*, column: str) -> str:
     """A new column of ``table-collect`` is named twice, in ``columns``, in ``constant_columns`` or across the two.
 
     Each name is one input and one column. It is found when the graph is compiled, as a ``compute_hook_failed`` with
-    this code as its ``ctx.error`` and its ``ctx`` as ``ctx.error_ctx``.
+    this type as its ``ctx.error`` and its ``ctx`` as ``ctx.error_ctx``.
 
     To fix it, name each new column once.
 

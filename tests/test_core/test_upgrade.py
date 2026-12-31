@@ -593,7 +593,7 @@ def test_a_rewrites_node_error_keeps_its_code_its_message_and_its_ctx():
     """A ``NodeError`` from a rewrite is kept as a hook's is, since its developer wrote it for people."""
 
     def first_name(values):
-        raise NodeError("A full name can't be a first name.", code="full_name", ctx={"parts": 2})
+        raise NodeError("A full name can't be a first name.", type="full_name", ctx={"parts": 2})
 
     [problem] = _bye_upgraded_by(first_name).problems
     assert (problem.type, problem.loc, problem.ctx) == (

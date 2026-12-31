@@ -1,6 +1,6 @@
 """Problems: how conductor tells a person that something is wrong.
 
-Whatever goes wrong, conductor reports it the same way, as a ``Problem``. A problem has a code such as
+Whatever goes wrong, conductor reports it the same way, as a ``Problem``. A problem has a type such as
 ``unknown_input``, a place, a message for whoever builds the graph, and the values the message was made from. So a host handles one
 model, whether the fault is in a graph, in a call or in a run.
 
@@ -16,16 +16,16 @@ in one module for each section of the problems page:
 Code that reports a problem imports the module and calls the kind, like ``compile_problems.cycle(node_id)``.
 
 A host's own sentences are kept by a catalogue (``ProblemCatalogue.with_sentences``). ``sentences.py`` checks and fills
-them, and ``error_codes.py`` lists the codes of the errors in ``ctx.errors``.
+them, and ``error_types.py`` lists the types of the errors in ``ctx.errors``.
 
-The exceptions conductor raises live here too, in ``errors.py``, which says who meets which one and when. Every code,
+The exceptions conductor raises live here too, in ``errors.py``, which says who meets which one and when. Every kind,
 with an example of each, is on the problems page: ``python -m conductor.about problems``.
 """
 
 from . import call_problems, compile_problems, declaration_problems, reading_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
-from .error_codes import OWN_ERRORS, ConstantMessage, error_keys, known_error_codes
+from .error_types import OWN_ERRORS, ConstantMessage, error_keys, known_error_types
 from .errors import (
     LOGGER,
     CellFault,
@@ -87,7 +87,7 @@ __all__ = [
     "cell_type_not_kept",
     "conductor_error",
     "error_keys",
-    "known_error_codes",
+    "known_error_types",
     "in_conductors_words",
     "is_conductor_error",
     "no_json_form",

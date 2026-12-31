@@ -74,6 +74,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **`deprecated="Use version 2"` says that a version is going away, and `Deprecation` is gone (breaking).** It is one text, on `@node` and `subgraph`, that says what to use instead. It was `deprecation=Deprecation(header=..., description=..., alternative=..., migration=...)`.
   - `deprecated=True` is refused where the node is declared, with what to write.
   - `definition.deprecated`, `NodeDescription.deprecated` and `GraphNodeDescription.deprecated` are the text, or `None`. They were `deprecation`.
+- **A problem's `type` is called `type` everywhere, never `code` (breaking).** You write what you read, as in pydantic.
+  - `NodeError(message, code=)` and `ExternalError(message, code=)` take `type=`.
+  - `PROBLEMS.codes` is `PROBLEMS.types`, on every `ProblemCatalogue`, and `kind.code` is `kind.type`.
+  - The section "Problem and error codes" of the reference is "Problem and error types": `python -m conductor.about problem-and-error-types`.
+  - The JSON of a problem is the same, so nothing saved changes.
 
 ## [4.7.0]
 

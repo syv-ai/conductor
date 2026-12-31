@@ -1,6 +1,6 @@
 # Problems
 
-Everything conductor reports has a stable code. A `Problem`'s `type` is one, and a `NodeDeclarationError` has its code as `error.problems[0].type`. This page has every code: when you get it, an example that makes it, and how to fix it. A `Problem` has four fields, as a pydantic error has: `type` (the code), `loc` (where it is), `msg` (the message, in English, for whoever builds the graph) and `ctx` (the values the message is made from). A host that shows people its own words gives them with `PROBLEMS.with_sentences`, by code, with the `ctx` keys below as fields. `PROBLEMS.codes` is every code conductor's core writes; a code not in it is a node's own, from `NodeError(code=)`.
+Everything conductor reports is a `Problem`, whose `type` says which kind of problem it is and stays the same between versions. A `NodeDeclarationError` has its type as `error.problems[0].type`. This page has every type: when you get it, an example that makes it, and how to fix it. A `Problem` has four fields, as a pydantic error has: `type`, `loc` (where it is), `msg` (the message, in English, for whoever builds the graph) and `ctx` (the values the message is made from). A host that shows people its own words gives them with `PROBLEMS.with_sentences`, by type, with the `ctx` keys below as fields. `PROBLEMS.types` has every type conductor's core writes; one not in it is a node's own, from `NodeError(type=)`.
 
 This page is printed from the code: each kind of problem from the function that declares it (`python -m conductor.about problems` prints the page). Every example runs after this setup, and a test checks that each one makes the problem it is listed under:
 
@@ -146,6 +146,6 @@ def unreadable(read: Callable[[], object]) -> Problem:
 
 ## `check_registry`
 
-Returned by `conductor.testing.check_registry`, in a test run. A host never meets these, and they are not in `PROBLEMS.codes`. `loc` is the node's id and its version. A check that fails on a problem conductor reports gives one problem for each problem behind it: `ctx.reason` is that problem's message, `ctx.problem` its code, and `ctx.loc` its `loc`, as it is, like `["b", "n"]`.
+Returned by `conductor.testing.check_registry`, in a test run. A host never meets these, and they are not in `PROBLEMS.types`. `loc` is the node's id and its version. A check that fails on a problem conductor reports gives one problem for each problem behind it: `ctx.reason` is that problem's message, `ctx.problem` its type, and `ctx.loc` its `loc`, as it is, like `["b", "n"]`.
 
 <!-- problems: conductor.testing.REGISTRY_CHECK_PROBLEMS -->

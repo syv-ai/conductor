@@ -1,8 +1,8 @@
-"""The codes of the errors in a problem's ``ctx.errors``, and the keys each error's ``ctx`` has.
+"""The types of the errors in a problem's ``ctx.errors``, and the keys each error's ``ctx`` has.
 
-An error there is one of pydantic's, with pydantic's code, or one conductor raises itself, with a code of
-``OWN_ERRORS``. A host's own type may raise any other code. A host that words errors in its own language names them by
-code (``ProblemCatalogue.with_sentences``), and ``error_keys`` says which values its words may use.
+An error there is one of pydantic's, with pydantic's type, or one conductor raises itself, with a type of
+``OWN_ERRORS``. A check of a host's own may raise any other. A host that words errors in its own language names them by
+type (``ProblemCatalogue.with_sentences``), and ``error_keys`` says which values its words may use.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from types import MappingProxyType
 
 from conductor._internal.base import pydantic_error_keys
 
-#: Every code conductor raises an error under itself, with the keys every error of the code has in
-#: its ``ctx``, also where pydantic raises it too. ``conductor_error`` refuses a code that isn't here, and one without
+#: Every type conductor raises an error under itself, with the keys every error of the type has in
+#: its ``ctx``, also where pydantic raises it too. ``conductor_error`` refuses a type that isn't here, and one without
 #: its keys.
 OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
@@ -121,30 +121,30 @@ class ConstantMessage(StrEnum):
 QUOTING_KEYS = frozenset({"error", "tag", "encoding_error", "tz_actual"})
 
 
-def known_error_codes() -> frozenset[str]:
-    """Returns the code of every error pydantic or conductor raises."""
+def known_error_types() -> frozenset[str]:
+    """Returns the type of every error pydantic or conductor raises."""
     return frozenset((*OWN_ERRORS, *pydantic_error_keys()))
 
 
-def error_keys(code: str) -> tuple[str, ...] | None:
-    """Returns the keys the ``ctx`` of an error of this code has, or ``None`` for a code of a host's own type.
+def error_keys(error_type: str) -> tuple[str, ...] | None:
+    """Returns the keys the ``ctx`` of an error of this type has, or ``None`` for one that a host's own check raises.
 
     ``greater_than_equal`` has ``ge``, and ``date_parsing`` none, since pydantic's one key for it quotes an exception.
     """
-    if code in OWN_ERRORS:
-        return OWN_ERRORS[code]
-    keys = pydantic_error_keys().get(code)
+    if error_type in OWN_ERRORS:
+        return OWN_ERRORS[error_type]
+    keys = pydantic_error_keys().get(error_type)
     return () if keys is not None and QUOTING_KEYS.intersection(keys) else keys
 
 
-def is_of_a_types_own_check(code: str, keys: Collection[str]) -> bool:
-    """Whether an error of this code, with these keys in its ``ctx``, was found by a check a type has of its own.
+def is_of_a_types_own_check(error_type: str, keys: Collection[str]) -> bool:
+    """Whether an error of this type, with these keys in its ``ctx``, was found by a check that a type of values has of its own.
 
     Such an error comes without the ``ctx`` it was raised with, which may quote the value, and with the ``column`` alone
-    if it is in a table. So its code is one of a host's, or it lacks a key that pydantic or conductor gives each error of
-    the code: ``value_error`` and ``date_parsing`` lack ``error``.
+    if it is in a table. So its type is one of a host's, or it lacks a key that pydantic or conductor gives each error of
+    the type: ``value_error`` and ``date_parsing`` lack ``error``.
     """
-    declared = OWN_ERRORS.get(code, pydantic_error_keys().get(code))
+    declared = OWN_ERRORS.get(error_type, pydantic_error_keys().get(error_type))
     if declared is None:
         return set(keys) <= {"column"}
     return not set(declared) <= set(keys)

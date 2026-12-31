@@ -703,7 +703,7 @@ run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # 
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
-The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong answer, whose `ctx.errors` has pydantic's codes or conductor's (`bool_type`, `not_a_choice`), one [`missing_answer`](problems.md#missing_answer) per question left out, and one [`unknown_question`](problems.md#unknown_question) per name that is no question:
+The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong answer, whose `ctx.errors` has pydantic's types or conductor's (`bool_type`, `not_a_choice`), one [`missing_answer`](problems.md#missing_answer) per question left out, and one [`unknown_question`](problems.md#unknown_question) per name that is no question:
 
 ```python
 from conductor import InvalidCallError
@@ -760,7 +760,7 @@ To offer the two nodes as one entry in a palette, turn the graph into a node: `r
 
 ## When something fails
 
-Raise `NodeError` for a failure you can explain to a person. The host gets your message as you wrote it, and you choose the `code`:
+Raise `NodeError` for a failure you can explain to a person. The host gets your message as you wrote it, and you choose the `type`:
 
 ```python
 from conductor import NodeError
@@ -769,7 +769,7 @@ from conductor import NodeError
 @registry.node("parse", title="Parse", description="Reads a text as a whole number.")
 def parse(text: str) -> int:
     if not text.isdigit():
-        raise NodeError("The text is not a number.", code="not_a_number")
+        raise NodeError("The text is not a number.", type="not_a_number")
     return int(text)
 
 
@@ -780,7 +780,7 @@ if run.cause is not None:  # a run that failed, stopped or timed out says why
 
 `run.cause` is the problem that ended the run, and `None` when nothing went wrong. For anything the host needs beyond the message, pass `ctx=`, a dict of plain JSON values: text, numbers, `True` and `False`, `None`, and lists and dicts of them. The host reads it as `run.cause.ctx`.
 
-A host that shows people [its own words](OVERVIEW.md#in-your-own-words) gives a sentence for each code. So it needs a list of your codes. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The code, the message and the `ctx` are then written once, in the function that declares the kind:
+A host that shows people [its own words](OVERVIEW.md#in-your-own-words) gives a sentence for each problem, by its `type`. So it needs a list of yours. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The `type`, the message and the `ctx` are then written once, in the function that declares the kind:
 
 ```python
 from conductor import ProblemCatalogue
@@ -808,10 +808,10 @@ def parse_strictly(text: str) -> int:
 cause = Graph.compile(make_graph(parse_strictly), registry).run({"text": "twelve"}).cause
 assert cause is not None
 print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
-print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
+print([kind.type for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
 ```
 
-`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then joins your catalogue with conductor's, `ProblemCatalogue.joined(PROBLEMS, PARSE_PROBLEMS)`, and words your codes with the others. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then joins your catalogue with conductor's, `ProblemCatalogue.joined(PROBLEMS, PARSE_PROBLEMS)`, and words your problems with the others. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every problem its nodes fail with.
 
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 
@@ -919,7 +919,7 @@ from conductor import NodeError
 @registry.node("photo-size", title="Photo size", description="Measures a photo.", policy=Policy(on_failure="skip"))
 def photo_size(photo: str) -> int:
     if photo.endswith(".txt"):
-        raise NodeError(f"{photo} is no photo.", code="not_a_photo")
+        raise NodeError(f"{photo} is no photo.", type="not_a_photo")
     return len(photo)
 
 

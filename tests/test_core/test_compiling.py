@@ -2372,7 +2372,7 @@ def test_a_wrong_source_on_a_subgraph_node_is_unknown_output_or_unknown_input_on
 def test_an_inner_nodes_error_is_reported_at_its_node_path_with_the_ctx_its_author_wrote(ctx):
     @node("unreadable", title="Unreadable", description="For a test.")
     def unreadable(text: str) -> str:
-        raise NodeError("The document could not be read.", code="unreadable", ctx=ctx)
+        raise NodeError("The document could not be read.", type="unreadable", ctx=ctx)
 
     sub = subgraph("e", make_graph(unreadable), title="E", description="For a test.")
     run = Graph.compile(make_graph(sub), registry_of(unreadable, sub)).run({"text": "hi"})

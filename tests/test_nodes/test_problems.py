@@ -38,7 +38,7 @@ _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 _UNKNOWN = object()
 
 #: Each kind of the catalogue, by its code.
-KINDS = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
+KINDS = {kind.type: kind for kind in conductor_nodes.PROBLEMS}
 
 #: A table of one row, for ``table-collect`` and ``logic-compare``.
 ONE_ROW = pl.DataFrame({"a": [1]})
@@ -149,7 +149,7 @@ def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:
         _compile_failure(name)[0] for name in COMPILE_FAILURES
     }
 
-    assert raised == conductor_nodes.PROBLEMS.codes
+    assert raised == conductor_nodes.PROBLEMS.types
 
 
 def _resolved(expression: expr, module: ModuleType) -> object:
@@ -183,7 +183,7 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
             meant = _resolved(found, module)
             if isinstance(meant, ProblemKind) and not _declared(meant):
                 faults.append(
-                    f"{where} uses the kind {meant.code}, which conductor_nodes.PROBLEMS doesn't have"
+                    f"{where} uses the kind {meant.type}, which conductor_nodes.PROBLEMS doesn't have"
                 )
         if not isinstance(found, Call):
             continue
@@ -233,7 +233,7 @@ def test_each_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> None:
     for kind in conductor_nodes.PROBLEMS:
         filled = kind.sentence.format(**{key: "x" for key in kind.ctx_type.__annotations__})
 
-        assert "{" not in filled and "}" not in filled, kind.code
+        assert "{" not in filled and "}" not in filled, kind.type
 
 
 def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
@@ -241,7 +241,7 @@ def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
     filled = fill_placeholders("<!-- problems: conductor_nodes.PROBLEMS -->")
 
     assert [
-        kind.code for kind in conductor_nodes.PROBLEMS if f"### `{kind.code}`" not in filled
+        kind.type for kind in conductor_nodes.PROBLEMS if f"### `{kind.type}`" not in filled
     ] == []
 
 

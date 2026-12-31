@@ -163,7 +163,7 @@ def test_a_node_error_a_wrong_output_and_an_ask_are_never_retried_whatever_retry
     @node("own", title="Own", description="For a test.", policy=policy)
     def own(text: str = "") -> str:
         calls.append("own")
-        raise NodeError("The document could not be read.", code="unreadable")
+        raise NodeError("The document could not be read.", type="unreadable")
 
     @node("wrong", title="Wrong", description="For a test.", policy=policy)
     def wrong(text: str = "") -> int:
@@ -328,7 +328,7 @@ def test_a_node_error_runs_once_and_keeps_its_message_code_and_ctx():
     )
     def strict(text: str = "") -> str:
         calls.append(1)
-        raise NodeError("Dokumentet kunne ikke læses.", code="unreadable", ctx={"pages": 0})
+        raise NodeError("Dokumentet kunne ikke læses.", type="unreadable", ctx={"pages": 0})
 
     events = _events(_alone(strict).with_inputs())
 
@@ -408,7 +408,7 @@ def test_a_node_error_whose_ctx_has_no_json_form_is_refused_where_the_node_raise
 ) -> None:
     @node("read", title="Read", description="For a test.")
     def read(path: str = "") -> str:
-        raise NodeError("The document could not be read.", code="unreadable", ctx=ctx)
+        raise NodeError("The document could not be read.", type="unreadable", ctx=ctx)
 
     with pytest.raises(ValidationError):
         NodeError("The document could not be read.", ctx=ctx)

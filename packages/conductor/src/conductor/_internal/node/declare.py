@@ -129,7 +129,7 @@ def node(
 
     Raises:
         NodeDeclarationError: Right away, ``invalid_declaration_argument`` if an argument isn't of the type the
-            signature says, such as ``tags="text"``, or one of the codes for arguments that don't fit together. When
+            signature says, such as ``tags="text"``, or one of the types for arguments that don't fit together. When
             the decorator is applied, if the function can't make a node.
     """
     shared = _shared_fields(

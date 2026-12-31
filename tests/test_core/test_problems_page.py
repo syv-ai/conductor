@@ -45,11 +45,11 @@ def test_every_message_says_what_to_do() -> None:
     The test looks for a second clause after a full stop, colon or semicolon. The fix may be a list of the values to
     pick from. The kinds in ``_NO_FIX`` are left out.
     """
-    sentences = [(kind.code, kind.sentence) for kind in [*PROBLEMS, *DECLARATION_PROBLEMS]]
+    sentences = [(kind.type, kind.sentence) for kind in [*PROBLEMS, *DECLARATION_PROBLEMS]]
     without = [
-        code
-        for code, text in sentences
-        if code not in _NO_FIX and not re.search(r"[;:.] \S", text.removesuffix(": {reason}"))
+        type
+        for type, text in sentences
+        if type not in _NO_FIX and not re.search(r"[;:.] \S", text.removesuffix(": {reason}"))
     ]
     assert without == []
 
@@ -62,12 +62,12 @@ def _setup() -> str:
 def _is_of_kind(kind: ProblemKind[...], problem: Problem) -> bool:
     """Whether ``problem`` is a problem of ``kind``.
 
-    Its code must be the kind's. Its message must be one the kind's sentence could write, with any text
+    Its type must be the kind's. Its message must be one the kind's sentence could write, with any text
     in place of each ``{field}``.
     """
-    if problem.type != kind.code:
+    if problem.type != kind.type:
         return False
-    if kind.code in _MESSAGE_IS_THE_NODES:
+    if kind.type in _MESSAGE_IS_THE_NODES:
         return True
     pattern = re.escape(kind.sentence)
     for replacement_field in re.findall(r"\\\{\w+\\\}", pattern):
@@ -81,7 +81,7 @@ _PAGE_EXAMPLES = problem_examples()
 _KINDS = [*PROBLEMS, *DECLARATION_PROBLEMS, *REGISTRY_CHECK_PROBLEMS]
 
 
-@pytest.mark.parametrize("kind", _KINDS, ids=[kind.code for kind in _KINDS])
+@pytest.mark.parametrize("kind", _KINDS, ids=[kind.type for kind in _KINDS])
 def test_a_kinds_example_makes_its_problem_and_no_other(
     kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -90,11 +90,11 @@ def test_a_kinds_example_makes_its_problem_and_no_other(
     The example runs on its own, after the page's setup. Its last line gives the problems it made.
     """
     monkeypatch.chdir(tmp_path)
-    made = run_problem_example(kind.code).made
+    made = run_problem_example(kind.type).made
     assert made and [problem for problem in made if not _is_of_kind(kind, problem)] == []
 
 
-@pytest.mark.parametrize("kind", _KINDS, ids=[kind.code for kind in _KINDS])
+@pytest.mark.parametrize("kind", _KINDS, ids=[kind.type for kind in _KINDS])
 def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
     kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -104,9 +104,9 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
     the node's message, and ``node_error``'s sentence is a fallback.
     """
     monkeypatch.chdir(tmp_path)
-    made = run_problem_example(kind.code).made
+    made = run_problem_example(kind.type).made
 
-    if kind.code in _MESSAGE_IS_THE_NODES:
+    if kind.type in _MESSAGE_IS_THE_NODES:
         assert kind.sentence == kind().msg
     else:
         assert [wrong for problem in made for wrong in wrong_fills(kind, problem)] == []
@@ -116,17 +116,17 @@ def test_a_kinds_sentence_filled_from_its_examples_ctx_is_its_message(
 _OF_A_GRAPH = [
     kind
     for kind in PROBLEMS
-    if kind.section == "Compiling a graph" and kind.code != "compute_hook_returned_invalid"
+    if kind.section == "Compiling a graph" and kind.type != "compute_hook_returned_invalid"
 ]
 
 
-@pytest.mark.parametrize("kind", _OF_A_GRAPH, ids=[kind.code for kind in _OF_A_GRAPH])
+@pytest.mark.parametrize("kind", _OF_A_GRAPH, ids=[kind.type for kind in _OF_A_GRAPH])
 def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_in_ctx(
     kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """A host finds the port a message names under one set of keys, whatever the kind, with no text to split."""
     monkeypatch.chdir(tmp_path)
-    for problem in run_problem_example(kind.code).made:
+    for problem in run_problem_example(kind.type).made:
         if len(problem.loc) != 2 or not re.search(
             rf"['.]{re.escape(str(problem.loc[1]))}'", problem.msg
         ):
@@ -176,12 +176,12 @@ def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_i
     ],
     ids=lambda saved: saved.type,
 )
-def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sentence_gives(
+def test_a_saved_problem_whose_type_meant_more_then_is_not_the_message_its_sentence_gives(
     saved: Problem,
 ) -> None:
     """Conductor 2 made each of these. Its ``ctx`` fills the kind's sentence, which then says less, or something false.
 
-    So a host's own sentence for the code isn't used for it either, and its ``msg`` is shown.
+    So a host's own sentence for the type isn't used for it either, and its ``msg`` is shown.
     """
     worded = PROBLEMS.with_sentences({saved.type: "Noget andet."})
 
@@ -201,7 +201,7 @@ _MET_BY = {
 _SECTIONED = [*PROBLEMS, *DECLARATION_PROBLEMS]
 
 
-@pytest.mark.parametrize("kind", _SECTIONED, ids=[kind.code for kind in _SECTIONED])
+@pytest.mark.parametrize("kind", _SECTIONED, ids=[kind.type for kind in _SECTIONED])
 def test_a_kinds_example_meets_its_problem_where_its_sections_text_says(
     kind: ProblemKind[...],
 ) -> None:
@@ -210,7 +210,7 @@ def test_a_kinds_example_meets_its_problem_where_its_sections_text_says(
     The example's last line calls its section's helper. The test above runs that line, so the problem really turns up
     there.
     """
-    *_, last = ast.parse(_PAGE_EXAMPLES[kind.code]).body
+    *_, last = ast.parse(_PAGE_EXAMPLES[kind.type]).body
     assert (
         isinstance(last, Expr)
         and isinstance(last.value, Call)
