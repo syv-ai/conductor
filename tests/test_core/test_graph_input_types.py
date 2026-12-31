@@ -885,6 +885,7 @@ def test_columns_are_those_of_the_table_wherever_it_stands(declared: str) -> Non
         ({"columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"type": "Tables", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"type": "box[Table]", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "box[\ud800]"}, ("type",), "no_json_form"),
         ({"type": "Table", "columns": []}, ("columns",), "too_short"),
         (
             {"type": "Table", "columns": _REGION_AND_AMOUNT[:1] * 2},
@@ -951,6 +952,8 @@ class Pair[A, B](BaseModel):
 
 
 _Spaced = TypedDict("_Spaced", {"a name": int})
+_Joined = TypedDict("_Joined", {"aname": int})
+_Wide = TypedDict("_Wide", {f"f{n}": list[int] for n in range(25)})  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(
@@ -960,6 +963,7 @@ _Spaced = TypedDict("_Spaced", {"a name": int})
         (Pair[int | None, str], None, "one"),
         (Pair[list[Pair[int, str]], str], [{"a": 1, "b": "x"}], 1),
         (Pair[_Spaced, str], {"a name": 1}, 1),
+        (Pair[_Wide, str], {f"f{n}": [n] for n in range(25)}, 1),
     ],
 )
 def test_a_generic_models_id_is_declared_as_the_registry_lists_it(
@@ -968,21 +972,32 @@ def test_a_generic_models_id_is_declared_as_the_registry_lists_it(
     registry = NodeRegistry(types=[of])
     registry.add(same)
     [type_id] = registry.types
+    graph = _of_type(f"Series[{type_id}]", registry)
 
-    for written in (type_id, type_id.replace(" ", "")):
-        graph = Graph.compile(
-            {
-                "inputs": {"x": {"type": f"Series[{written}]"}},
-                "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
-                "outputs": {"same": {"node": "same", "output": "result"}},
-            },
-            registry,
-        )
-        assert (graph.problems, graph.inputs["x"].type) == ([], type_id)
-        value = {"a": a, "b": "x"}
-        assert graph.run({"x": [value]}).outputs == {"same": [of(**value)]}
-        with pytest.raises(InvalidCallError):
-            graph.run({"x": [value | {"a": wrong}]})
+    assert (graph.problems, graph.inputs["x"].type) == ([], type_id)
+    value = {"a": a, "b": "x"}
+    assert graph.run({"x": [value]}).outputs == {"same": [of(**value)]}
+    with pytest.raises(InvalidCallError):
+        graph.run({"x": [value | {"a": wrong}]})
+
+
+def test_two_ids_that_differ_by_a_space_are_two_types() -> None:
+    registry = NodeRegistry(types=[Pair[_Spaced, str], Pair[_Joined, str]])
+    registry.add(same)
+
+    for type_id in registry.types:
+        assert _of_type(type_id, registry).inputs["x"].type == type_id
+
+
+def _of_type(type_id: str, registry: NodeRegistry) -> Graph:
+    return Graph.compile(
+        {
+            "inputs": {"x": {"type": type_id}},
+            "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {"same": {"node": "same", "output": "result"}},
+        },
+        registry,
+    )
 
 
 def test_a_column_may_be_of_a_hosts_type() -> None:
@@ -1011,7 +1026,7 @@ def test_a_column_may_be_of_a_hosts_type() -> None:
     [
         ({"type": "itn"}, ["itn"]),
         ({"type": "Series[document]"}, ["document"]),
-        ({"type": "dict[str,int]"}, ["dict[str, int]"]),
+        ({"type": "dict[str,int]"}, ["dict[str,int]"]),
         (
             {
                 "type": "Table",

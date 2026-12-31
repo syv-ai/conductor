@@ -6,8 +6,10 @@ A graph input is an output whose value a caller gives, and a record may say its 
     {"type": "Series[document]"}
     {"type": "Table", "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]}
 
-A type is written by its id: ``int``, ``Decimal`` or ``Table`` for one of conductor's own, and the id of its
-``@host_type`` for a host's, or ``box[int]`` for a generic model's. Around it go ``list[...]``, ``Series[...]`` and ``| None``, as in a node's Python signature.
+A type is written by its id, as ``registry.types`` lists it: ``int``, ``Decimal`` or ``Table`` for one of conductor's
+own, the id of its ``@host_type`` for a host's, and ``box[int]`` for a host's generic model. Around it go ``list[...]``,
+``Series[...]`` and ``| None``, as in a node's Python signature.
+
 A table's columns are written beside it, as a table's own JSON has them without their values. They are a list, so their
 order is kept in a store that sorts the keys of an object.
 
@@ -19,11 +21,11 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, Field
-from pydantic_core import PydanticKnownError
+from pydantic_core import PydanticCustomError, PydanticKnownError
 
 from conductor._internal.base import ConductorModel, union_of, with_arguments, writable_text
 from conductor._internal.problem import conductor_error
@@ -32,11 +34,10 @@ from conductor._internal.types import TYPE_ID
 
 from .node import JSON_ONLY, WRITABLE
 
-#: One type's id, or one of the signs between them. The spaces between them mean nothing.
+#: The start of a type's id, or one of the signs between them. The spaces between them mean nothing.
 _WORD = re.compile(rf"{TYPE_ID.pattern}|\S")
 
-#: The signs an id has a space around or after, as in ``pair[int, str | None]``.
-_SPACED = {"|": " | ", ",": ", ", ":": ": "}
+_BRACKET = re.compile(r"[\[\]]")
 
 #: The types another one is written inside, as in ``list[int]``.
 _AROUND: dict[str, Any] = {"list": list, "Series": Series}
@@ -46,52 +47,73 @@ _AROUND: dict[str, Any] = {"list": list, "Series": Series}
 _MOST_NESTED = 20
 
 
+def _not_a_type(text: str) -> PydanticCustomError:
+    return conductor_error(
+        "not_a_type",
+        "'{text}' isn't written as a type is: a type's id, such as int, or list[...] or Series[...] of a type, with "
+        "| None after one that may be None",
+        {"text": writable_text(text)},
+    )
+
+
+def _words(text: str) -> list[str]:
+    """Splits the text of a type into ids and the signs between them.
+
+    The id of a generic model is one word with its brackets, exactly as it is written: ``box[int]``. Only what is in the
+    brackets of a ``list`` or a ``Series`` is a type of its own.
+
+    Raises:
+        PydanticCustomError: ``not_a_type`` if the brackets of an id aren't closed.
+    """
+    words: list[str] = []
+    at = 0
+    while word := _WORD.search(text, at):
+        at = word.end()
+        if TYPE_ID.match(word[0]) and word[0] not in _AROUND and text.startswith("[", at):
+            at = _after_brackets(text, at)
+        words.append(text[word.start() : at])
+    return words
+
+
+def _after_brackets(text: str, start: int) -> int:
+    depth = 0
+    for bracket in _BRACKET.finditer(text, start):
+        depth += 1 if bracket[0] == "[" else -1
+        if depth == 0:
+            return bracket.end()
+    raise _not_a_type(text)
+
+
 def hint_of(text: str, named: Callable[[str], Any]) -> Any:
     """Returns the type hint that ``text`` writes, such as ``int | None`` for ``"int | None"``.
 
     Args:
         text: The type.
         named: Returns the type with an id. It is called for each id in the text but the ``list`` and ``Series`` that
-            another type is written inside. The id of a generic model has its brackets: ``box[int]``.
+            another type is written inside.
 
     Raises:
         PydanticCustomError: ``not_a_type`` if the text isn't written as a type is.
     """
-    words = deque(_WORD.findall(text))
-    fault = conductor_error(
-        "not_a_type",
-        "'{text}' isn't written as a type is: a type's id, such as int, or list[...] or Series[...] of a type, with "
-        "| None after one that may be None",
-        {"text": writable_text(text)},
-    )
+    words = deque(_words(text))
     if words.count("[") > _MOST_NESTED:
-        raise fault
+        raise _not_a_type(text)
 
     def take(*expected: str) -> None:
         for word in expected:
             if not words or words.popleft() != word:
-                raise fault
-
-    def in_brackets() -> str:
-        inside: list[str] = []
-        while not inside or inside.count("[") > inside.count("]"):
-            if not words:
-                raise fault
-            inside.append(words.popleft())
-        return _spaced(inside)
+                raise _not_a_type(text)
 
     def one() -> Any:
         type_id = words.popleft() if words else ""
-        if not TYPE_ID.fullmatch(type_id):
-            raise fault
-        if not words or words[0] != "[":
-            hint = named(type_id)
-        elif type_id in _AROUND:
+        if not TYPE_ID.match(type_id):
+            raise _not_a_type(text)
+        if type_id in _AROUND and words and words[0] == "[":
             take("[")
             hint = with_arguments(_AROUND[type_id], (one(),))
             take("]")
         else:
-            hint = named(type_id + in_brackets())
+            hint = named(type_id)
         if words and words[0] == "|":
             take("|", "None")
             hint = union_of((hint, type(None)))
@@ -99,27 +121,19 @@ def hint_of(text: str, named: Callable[[str], Any]) -> Any:
 
     hint = one()
     if words:
-        raise fault
+        raise _not_a_type(text)
     return hint
 
 
-def _spaced(words: Iterable[str]) -> str:
-    return "".join(_SPACED.get(word, word) for word in words)
-
-
-def as_written(text: str) -> str:
-    """Returns the text of a type with the spaces a Python signature has, so that one type is written one way."""
-    return _spaced(_WORD.findall(text))
-
-
-def _checked(text: str) -> str:
-    """Checks how the text of a type is written, and returns it ``as_written``.
+def _as_written(text: str) -> str:
+    """Checks how the text of a type is written, and returns it with the spaces a Python signature has, so that one type
+    is written one way in every record.
 
     Raises:
         PydanticCustomError: ``not_a_type``.
     """
     hint_of(text, lambda _: Any)
-    return as_written(text)
+    return "".join(" | " if word == "|" else word for word in _words(text))
 
 
 def names_a_table(text: str) -> bool:
@@ -132,7 +146,8 @@ def names_a_table(text: str) -> bool:
 #: The text of a type, as a record declares it.
 DeclaredType = Annotated[
     str,
-    AfterValidator(_checked),
+    WRITABLE,
+    AfterValidator(_as_written),
     Field(
         description="A type by its id: one of conductor's own, such as str, int, float, bool, date, Decimal, Any or "
         "Table, or one of the registry's. Or list[...] or Series[...] of a type, with | None after one that may be None.",
