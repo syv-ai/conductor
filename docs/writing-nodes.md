@@ -593,7 +593,7 @@ print(wrong.problems[0].type)  # invalid_value
 print(wrong.problems[0].msg)   # The graph record gives 'by' a value that isn't valid: Input should be 'name' or 'email'. Give it a value of the input's type.
 ```
 
-A `Table[Contact]` arrived, so `R` is `Contact`, and `Column[R]` is `Literal["name", "email"]`. That is all it is, so everything that holds for a `Literal` holds for it: an editor gets the columns as choices, and a graph input that gives the name takes only those. Your function gets a plain `str`. For several columns, write `list[Column[R]]`.
+A `Table[Contact]` arrived, so `R` is `Contact`, and `Column[R]` is `Literal["name", "email"]`. From then on it is that `Literal` and nothing more: an editor gets the columns as choices, and a graph input that gives the name takes only those. Your function gets a plain `str`. For several columns, write `list[Column[R]]`.
 
 Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does a table that a graph input gives or one collected from rows. There `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table.
 

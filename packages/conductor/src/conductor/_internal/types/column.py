@@ -13,7 +13,7 @@ from pydantic_core import CoreSchema
 
 from conductor._internal.base import AliasAskedAgain
 
-from .hint import READ_AS, substituted, type_fields
+from .hint import READ_AS, field_names, substituted
 from .host_type import host_type
 
 
@@ -35,7 +35,7 @@ class _Column[R]:
     when the node uses it.
     """
 
-    # Named as a host imports it.
+    # Named as a host imports it, since a message about a hint may quote it.
     __module__, __qualname__ = "conductor", "Column"
 
     def __class_getitem__(cls, row: Any) -> Any:
@@ -48,12 +48,15 @@ class _Column[R]:
             row = ForwardRef(row)
         if isinstance(row, ForwardRef) or substituted(row, {}) is not row:
             return AliasAskedAgain(cls, (row,))
-        names = tuple(type_fields(row))
+        names = field_names(row)
         return Literal[names] if names else str
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
-        """Returns the schema of a ``Column`` no row was given for, in a class whose fields pydantic reads itself."""
+        """Returns the schema of a ``Column`` no row was given for, in a class whose fields pydantic reads itself.
+
+        A row left open there reads as its variable's bound, and as text without one.
+        """
         return handler(str if source is cls else substituted(source, {}))
 
 

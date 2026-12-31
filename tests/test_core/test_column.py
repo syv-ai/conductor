@@ -4,8 +4,18 @@ It means the ``Literal`` of ``R``'s column names, so conductor's rules for a ``L
 where each rule reaches it: a constant, an edge, a graph input, a hook, and a type it sits inside.
 """
 
-from dataclasses import dataclass
-from typing import Annotated, Any, Literal, TypedDict, TypeVar, get_args
+from dataclasses import InitVar, dataclass, field, make_dataclass
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Literal,
+    NotRequired,
+    TypedDict,
+    TypeVar,
+    get_args,
+    no_type_check,
+)
 
 import polars as pl
 import pytest
@@ -22,7 +32,16 @@ from conductor import (
     type_fields,
 )
 from conductor.testing import check_registry
-from pydantic import BaseModel
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    create_model,
+    with_config,
+)
+from typing_extensions import ReadOnly
 
 from tests.test_core.nodes import registry_of
 
@@ -42,6 +61,11 @@ class SaleAgain(TypedDict):
 class Visit(TypedDict):
     region: str
     page: str
+
+
+class Address(BaseModel):
+    street: str
+    city: str
 
 
 class By[R](TypedDict):
@@ -333,10 +357,6 @@ def test_a_table_collected_from_rows_has_no_known_columns() -> None:
 def test_a_column_of_a_row_that_is_known_is_the_literal_of_its_names() -> None:
     """``Column`` of a row that names no columns, a union of rows among them, is ``str``."""
 
-    class Address(BaseModel):
-        street: str
-        city: str
-
     odd: Any = TypedDict("odd", {"a b": int, "class": int, "æ.ø": int})  # noqa: UP013
     empty: Any = TypedDict("empty", {})  # noqa: UP013
 
@@ -345,6 +365,171 @@ def test_a_column_of_a_row_that_is_known_is_the_literal_of_its_names() -> None:
     assert get_args(Column[Address]) == ("street", "city")
     assert get_args(Column[TypedDict("one", {"only": int})]) == ("only",)  # noqa: UP013
     assert [Column[row] for row in (empty, Any, dict[str, Any], int, Sale | Visit)] == [str] * 5
+
+
+class Kept(TypedDict):
+    region: str
+    by: "Column[Kept]"
+
+
+class Ahead(TypedDict):
+    after: "Column[Behind]"
+
+
+class Behind(TypedDict):
+    ahead: "Column[Ahead]"
+
+
+def test_a_row_may_have_a_column_that_names_its_own_columns() -> None:
+    """Only the names of the row's fields are needed for ``Column``, so no field's type is read."""
+    assert type_fields(Kept) == {"region": str, "by": Literal["region", "by"]}
+    assert type_fields(Ahead) == {"after": Literal["ahead"]}
+    assert type_fields(Behind) == {"ahead": Literal["after"]}
+
+
+def test_a_model_cannot_name_its_own_columns() -> None:
+    """Pydantic reads the hint before the model has its fields, so the names would be none, or its parent's."""
+    with pytest.raises(NodeDeclarationError, match="before pydantic has given it its fields"):
+
+        class Own(Address):
+            by: "Column[Own]"
+
+
+def test_a_column_is_written_before_the_types_of_the_rows_fields_are_defined() -> None:
+    class Early(TypedDict):
+        place: "Later"  # noqa: F821
+        amount: int
+
+    assert Column[Early] == Literal["place", "amount"]
+
+
+def _rows_of_every_shape() -> list[Any]:
+    class Plain:
+        amount: int
+        region: str
+
+    class Child(Sale, total=False):
+        extra: NotRequired[int]
+
+    class ReadOnlyRow(TypedDict):
+        a: ReadOnly[int]
+        b: Annotated[int, Param(ge=0)]
+
+    class Pair[T](TypedDict):
+        value: T
+        amount: int
+
+    class PairOfTexts(Pair[str]):
+        more: int
+
+    @with_config(ConfigDict(alias_generator=str.upper))
+    class Loud(TypedDict):
+        region: str
+
+    @dataclass
+    class Parent:
+        amount: int
+        kind: ClassVar[str] = "sale"
+        given: InitVar[int] = 0
+        made: int = field(init=False, default=1)
+
+    @dataclass
+    class ChildOfParent(Parent):
+        extra: int = 0
+        amount: int = 2
+
+    @dataclass
+    class OnPlain(Plain):
+        region: str
+        extra: int
+        amount: int
+
+    @no_type_check
+    @dataclass
+    class Unchecked:
+        amount: int
+
+    @dataclass(slots=True)
+    class Slotted[T]:
+        value: T
+        amount: int
+
+    class Model(BaseModel):
+        model_config = ConfigDict(alias_generator=str.upper, extra="allow")
+        region: str = Field(alias="Region")
+        kind: ClassVar[str] = "sale"
+        _hidden: str = PrivateAttr("x")
+        amount: int
+
+    class ChildModel(Model):
+        extra: int
+        region: str
+
+    class Box[T](BaseModel):
+        value: T
+        amount: int
+
+    class BoxOfTexts(Box[str]):
+        more: int
+
+    functional: Any = TypedDict("functional", {"a b": int, "class": int})  # noqa: UP013
+    typed_dicts = [Sale, Child, ReadOnlyRow, Pair, Pair[int], PairOfTexts, Loud, functional]
+    dataclasses = [Parent, ChildOfParent, OnPlain, Slotted, Slotted[int]]
+    dataclasses.append(make_dataclass("made", [("b", int), ("a", str)]))
+    models = [Model, ChildModel, Box, Box[int], BoxOfTexts, create_model("made", b=int, a=str)]
+    none: list[Any] = [
+        Unchecked,
+        Plain,
+        Annotated[Sale, "note"],
+        Sale | Visit,
+        list[Sale],
+        dict[str, int],
+        int,
+        Any,
+        None,
+    ]
+    return [*typed_dicts, *dataclasses, *models, *none]
+
+
+@pytest.mark.parametrize("row", _rows_of_every_shape(), ids=str)
+def test_the_columns_are_the_fields_type_fields_gives_in_its_order(row: Any) -> None:
+    names = tuple(type_fields(row))
+
+    assert Column[row] is str if not names else get_args(Column[row]) == names
+
+
+def test_a_bare_column_is_text() -> None:
+    @node("named", title="Named", description="For a test.")
+    def named(by: Column, each: list[Column]) -> Column:
+        return by
+
+    described = named.describe()
+
+    assert [port.type for port in (*described.inputs, *described.outputs)] == [
+        "str",
+        "list[str]",
+        "str",
+    ]
+    assert "Column" not in registry_of(named).types
+
+
+def test_a_message_names_an_open_column_as_it_is_imported() -> None:
+    with pytest.raises(
+        NodeDeclarationError, match=r"names its columns .* conductor\.Column\[R\] isn't"
+    ):
+
+        @node("odd", title="Odd", description="For a test.")
+        def odd[R](by: Column[R], table: Table[Column[R]]) -> int:
+            return 1
+
+
+def test_pydantic_reads_a_column_left_open_by_its_variables_bound() -> None:
+    class OfSales[Row: Sale](BaseModel):
+        by: Column[Row]
+
+    assert OfSales(by="amount").by == "amount"
+    with pytest.raises(ValidationError, match="'region' or 'amount'"):
+        OfSales(by="amuont")
 
 
 def test_a_column_is_filled_in_by_python_and_pydantic_too() -> None:

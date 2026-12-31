@@ -97,7 +97,7 @@ def forget_built_hints() -> None:
 try:
 
     class AliasAskedAgain(_typing._GenericAlias, _root=True):  # type: ignore[misc, call-arg]  # typing's own
-        """A class with its arguments, like ``Column[R]``, that asks the class again when they are filled in.
+        """A class with its one argument, like ``Column[R]``, that asks the class again when it is filled in.
 
         ``Table[R]`` with ``R`` filled in is ``Table`` with another argument, and ``Table`` isn't asked. This one
         calls the class's own ``__class_getitem__``, so ``Column[R]`` with ``R`` filled in as ``Sale`` is whatever
@@ -106,8 +106,9 @@ try:
         """
 
         def copy_with(self, args: tuple[Any, ...]) -> Any:
-            """Returns what the class gives for ``args``."""
-            return cast(Any, get_origin(self))[args if len(args) > 1 else args[0]]
+            """Returns what the class gives for the one argument in ``args``."""
+            (argument,) = args
+            return cast(Any, get_origin(self))[argument]
 
     annotated(int, None)
     forget_built_hints()
