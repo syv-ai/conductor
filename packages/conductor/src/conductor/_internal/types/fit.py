@@ -139,9 +139,11 @@ def _fit(
     """
     if target == source:
         return True
-    if not (
+    may_hold_itself = (
         is_alias(target) or is_alias(source) or (is_typed_dict(target) and is_typed_dict(source))
-    ):
+    )
+    # a type variable holds nothing, and has to be bound each time it is met
+    if isinstance(target, TypeVar) or not may_hold_itself:
         return _parts_fit(target, source, bound, exact, met, may_be_none=may_be_none)
     # compared, not hashed: a hint's metadata may have no hash
     if (target, source, exact) in met:
@@ -150,7 +152,7 @@ def _fit(
     met.append((target, source, exact))
     fits = _parts_fit(target, source, bound, exact, met, may_be_none=may_be_none)
     has_type_variables = bool(getattr(target, "__parameters__", None))
-    # what was found on the way holds only if this pair does, and a type with variables is compared each time to bind them
+    # What was found on the way holds only if this pair does. A type with variables is compared each time, to bind them.
     if not fits or has_type_variables:
         del met[before:]
     return fits
