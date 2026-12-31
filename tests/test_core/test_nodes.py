@@ -597,7 +597,7 @@ class _NamesNothing(TypedDict):
         (list[IsInfinite[float]], (), "predicate_refuses_every_number"),
         (IsNotFinite[float], (), "predicate_refuses_every_number"),
         (Annotated[float, Not(math.isfinite)], (), "predicate_refuses_every_number"),
-        (_NamesNothing, (), "type_not_supported"),
+        (_NamesNothing, (), "type_not_supported_name_not_defined"),
         (int, (None,), "default_none_not_taken"),
         (Series[Series[int]], (), "nested_series"),
     ],
@@ -2331,17 +2331,17 @@ class _Unfinished(BaseModel, frozen=True):
 
 
 @pytest.mark.parametrize(
-    "names_no_type",
+    ("names_no_type", "code"),
     [
-        _NamesANode,
-        Series[_NamesANode],
-        _AddsToANode,
-        _NothingInAModule,
-        _ArgumentsOfAnInt,
-        _OptionalNode,
-        list[_NamesNothing],
-        _Unfinished,
-        Series["NoSuchType"],  # type: ignore[name-defined]  # noqa: F821
+        (_NamesANode, "type_not_supported"),
+        (Series[_NamesANode], "type_not_supported"),
+        (_AddsToANode, "type_not_supported"),
+        (_NothingInAModule, "type_not_supported"),
+        (_ArgumentsOfAnInt, "type_not_supported"),
+        (_OptionalNode, "type_not_supported"),
+        (list[_NamesNothing], "type_not_supported_name_not_defined"),
+        (_Unfinished, "type_not_supported_name_not_defined"),
+        (Series["NoSuchType"], "type_not_supported"),  # type: ignore[name-defined]  # noqa: F821
     ],
     ids=[
         "a-node",
@@ -2355,12 +2355,14 @@ class _Unfinished(BaseModel, frozen=True):
         "nothing-in-a-series",
     ],
 )
-def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(names_no_type: Any):
+def test_a_hooks_type_with_a_text_that_names_no_type_is_a_problem_of_the_graph(
+    names_no_type: Any, code: str
+):
     """A type may name another as text. A text that names something else, or nothing, is found when it is read."""
     [problem] = _computing(lambda: {"count": names_no_type}).problems
     assert (problem.type, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        "type_not_supported",
+        code,
     )
 
 
@@ -2374,8 +2376,8 @@ def test_a_type_that_names_what_isnt_defined_is_refused_naming_it():
         node("count", title="Count", description="For a test.")(count)
 
     (problem,) = refused.value.problems
-    assert problem.type == "type_not_supported"
-    assert "it names 'NoSuchType', which isn't defined there" in problem.msg
+    assert problem.type == "type_not_supported_name_not_defined"
+    assert problem.ctx == {"type": "unfinished", "name": "NoSuchType"}
 
 
 def test_a_host_types_field_that_names_no_type_is_refused_where_the_class_is_declared():
