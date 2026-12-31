@@ -72,12 +72,41 @@ A node is a function under `@node`. Its signature says its inputs and outputs, a
 - `subgraph("id", record, title=, description=, ...)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error. Its `definition.graph` is the `GraphRecord` it was made from, not compiled: `Graph.compile(definition.graph, registry)` compiles it.
 - `NodeDefinition` is the union of the two. Code that reads a definition tells them apart with `match`.
 
-The id is the one argument that is required. It is written out, since stored graphs hold it. The title and the description are what a person reads about the node, and both have a default:
+The id is the one argument that is required. It is written out, since stored graphs hold it. The title and the description are what a person reads about the node, and neither has to be written:
 
 - The title is the id written out: `"split-lines"`, `"split_lines"` and `"splitLines"` are "Split lines". A word in capitals after the first keeps them: `"read-CSV"` is "Read CSV", and `"parseURLs"` "Parse URLs".
-- The description of a `@node` is the first paragraph of its function's docstring, up to the first blank line, with its lines joined to one text. So a person never reads what comes after that line, such as an arguments section. It is the function's own `__doc__`: a function wrapped with `functools.wraps` has the docstring it took over, and a method that overrides another doesn't take the other's. Each version has the docstring of its own function. Python run with the option -OO takes docstrings away, so give `description=` if you run it so.
-- `title=` and `description=` win, and are shown whole. Give `description=` where a person should read something else than a developer.
-- With neither a docstring nor a `description=`, as on any `subgraph` without one, the description is `None`, as a port's is.
+- The descriptions of a `@node`, its own and its inputs', have one source: the code or the docstring.
+
+A node that writes any description in its code has them all there: `description=`, or a `Param`'s or `pydantic.Field`'s `description=` on an input. Its docstring is for developers alone and isn't read, so what the code doesn't describe has the description `None`. A `description=` is shown whole. Any other node takes them from its docstring:
+
+```python
+from typing import Annotated
+
+from conductor import node
+from pydantic import Field
+
+
+@node("cut")
+def cut(text: str, n: Annotated[int, Field(gt=0)] = 3) -> str:
+    """Keeps the first letters of a text.
+
+    Args:
+        text: The text to cut.
+        n: How many letters to keep.
+    """
+    return text[:n]
+
+
+print(cut.describe().description)                           # Keeps the first letters of a text.
+print([port.description for port in cut.describe().inputs])  # ['The text to cut.', 'How many letters to keep.']
+```
+
+- The node's description is the docstring's first paragraph, up to a blank line or the arguments section. An input's is the first paragraph under its name in that section. The lines of each are joined to one text.
+- Google's style alone is read, as above: a line with "Args:" and nothing else, not indented, and each name indented under it, with its type in brackets if you like, as in "n (int): How many". The first name says how deep a name stands. A line that goes on is indented deeper. Any other section is for developers, and so is a name that is no declared input: the `Context` parameter, or an input a hook adds.
+- Only a description in the code counts, not a title, a limit or a widget. A shared alias with a description is the hint it stands for, written with `=` or as a `type` alias, so it counts on each input that uses it: the node's docstring isn't read, for its other inputs either. A description inside a type, of a model's field or a table's column, describes the type and doesn't count.
+- An output is described in its own `Param`, wherever the other texts are from, and so is an input or an output that a hook gives.
+- The docstring is the function's own `__doc__`: a function wrapped with `functools.wraps` has the docstring it took over, and a method that overrides another doesn't take the other's. Each version has the docstring of its own function. Python run with the option -OO takes docstrings away, so write the descriptions in the code if you run it so.
+- With no text in its source the description is `None`, for a node as for an input. A `subgraph` has no docstring, so its description is `description=` or `None`.
 
 A `title` or `description` that is given and empty, or only whitespace, is refused (`blank_text`), as is an id that isn't a name, such as one with a `.` (`not_a_name`, as a node's id in a graph record). `@registry.node` with no call is refused too, and the message says to write the id.
 
@@ -346,7 +375,7 @@ class Attachment(BaseModel):
 - A `None` that is the whole value lands on any input, since the node isn't called for it ("`None`", under "The Node Contract"), so `int | None` lands on an `int`, and so does a field of the value read by an edge, typed `int | None`. Inside a value, a `None` is a member like any other, which the input's type must take: `list[int | None]` doesn't land on `list[int]`, nor a row with a field `int | None` on a `Table` or `Series` of rows with that field `int` (`type_mismatch`). A type variable binds to what arrives with that `None`: `list[T]` fed `list[int | None]` binds `T` to `int | None`.
 - An input whose type has a limit, choices or another check, at any depth (on a list's item, a `TypedDict`'s field or a table's column too), takes a value of the right class, and checks each value on its call (see "What an edge carries"). A `Literal` source names its values, so it lands only when the input's own check takes at least one of them, the check each value gets on its call: `Literal[1]` lands on `Annotated[float, Param(choices=[1.0])]`, and a `Literal` that may give `None` lands on a type that takes `None` beside its choices. A union of `Literal`s is read as one `Literal` of all their values. A `Literal` within a `Literal` input's values needs no check. Any other source is refused on an input with choices only where every call would fail for sure: a value is one of the choices when its JSON text is one of theirs, so a source written as a kind of JSON (text, a number, a yes or no) that none of the choices is can never be one. `int` doesn't land on `int | Annotated[str, Param(choices=["a"])]`, whose only value is text. Only Python's own plain types are judged so, on both sides: text, a number, a yes or no, a date or time, bytes, an enum or a `Literal`, with no check but a `Param`'s, and a type variable or `Any` on the input, which keeps a value as it is. A host's type, a model, an `Any` or `object` source, or an alias is left to the check on each call. A `Literal` whose values the input takes none of, or a source that can give none of the input's choices, is `type_mismatch`, and its message, and those of the `type_mismatch_...` types, names the values: `'a.result' gives "x", but 'b.who' takes "ida" or "bo"`. Two types that read alike, such as tables whose columns differ only in their choices, are named in full.
 - A generic is compared by its arguments too: `list[int]` lands on `list[float]`, and never on `list[str]`. A tuple is compared item by item: `tuple[X, ...]` holds any number of `X`, so a tuple whose every item lands on `X` lands on it, and a fixed tuple lands on another only with as many items, each landing on the one in its place. A `tuple[X, ...]` lands on a fixed tuple when `X` lands on each of its items, with its length checked on each call. So `tuple[int, int]` lands on `tuple[int, ...]`, and `tuple[str, str, str]` doesn't, nor does `tuple[str]` on `tuple[int, int]`.
-- A type alias (`type X = ...`, or pydantic's JsonValue) is read as what it stands for. Text, a number, a yes or no, or a list or dict of them lands on a JsonValue; a model or a date does not. An alias takes `None` when what it stands for does.
+- A type alias (`type X = ...`, or pydantic's JsonValue) is read as what it stands for, a `Param` in it too: its title, description, widget and `constant_only` are the port's. So are its choices, a `Literal`'s values and an enum's members among them, when they hold for the whole value: those on one member of a union in the alias are that member's alone. A choice that another check on the port refuses is `choices_invalid`, as without the alias. Only its id is its own name. Text, a number, a yes or no, or a list or dict of them lands on a JsonValue; a model or a date does not. An alias takes `None` when what it stands for does.
 - Whether a type takes `None` is what its own check says, wherever conductor asks: `str | None`, `Any`, `object` and `Literal["a", None]` take it; a `str | None` annotated with a pydantic validator that refuses `None` does not. That decides a `None` argument, a collected `Series` keeping its `None` items, an output's default `null` in a description, and a saved `null`.
 
 **A yes or no is not a number.** A `bool` never lands on an `int` or `float` input. It doesn't land on a union that has a number and no `bool` (`int | float`, `int | str`) either, or on a host's subclass of a number, whatever its `accepts` says. Nor does it land as an item of a list, dict or `Series` of numbers. A host's model's or dataclass's own fields follow the host's model, so `True` can reach an `int` field there, where pydantic's lax rule takes it as `1`.

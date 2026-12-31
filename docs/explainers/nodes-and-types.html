@@ -1541,7 +1541,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
   const PARTS = [
     { id: "deco", text: '@node("repeat", title="Repeat", description="Repeats a text.")',
       name: "@node(id, title=, description=)",
-      job: "The id is what a [graph record](graph-record-and-compiling.html#record) names the node by. It can't be empty or contain . / @ or ~, since those are used to write sources and [waiting ids](asking-a-person.html#ids). The title and description are what a person reads in a palette. Left out, the title is the id written out, and the description is the first paragraph of the function's docstring. @node registers nothing. It returns a frozen FunctionDefinition." },
+      job: "The id is what a [graph record](graph-record-and-compiling.html#record) names the node by. It can't be empty or contain . / @ or ~, since those are used to write sources and [waiting ids](asking-a-person.html#ids). The title and description are what a person reads in a palette. Left out, the title is the id written out, and the description is the first paragraph of the function's docstring, whose Args describe the inputs. With any description in the code, here or on an input, none is read from the docstring. @node registers nothing. It returns a frozen FunctionDefinition." },
     { id: "text", text: "text: str", indent: "    ", tail: ",",
       name: "an input with no default",
       job: "A parameter is an input, by its name. Its hint is its type. With no default, an edge, a constant or a [graph input](graph-record-and-compiling.html#record) must give it a value, so its description says required. A parameter with no hint fails here, with input_without_type." },
