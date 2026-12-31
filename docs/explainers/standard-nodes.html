@@ -654,7 +654,7 @@ registry.add_subregistry(conductor_nodes.text.registry)
 graph = Graph.compile(make_graph(text.split, text.uppercase), registry)
 
 print(len(registry), sorted({d.category for d in registry.values()}))
-print(graph.run({"text": "a\nb"}).outputs)</pre>
+print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <pre class="out">10 ['text']
 {'result': ['A', 'B']}</pre>
     </div>
@@ -729,7 +729,7 @@ from conductor.widgets import Dropdown, Textarea</pre>
     <div class="use"><h3>Series<span>where a loop starts and ends</span></h3><p>A node that returns one starts a <a href="series-and-tables.html#loop">loop</a>, such as <code>text-split</code>, and <code>series-collect</code>, whose list can start a new loop. A node that takes one is called once with every item, such as <code>text-join</code> and <code>math-max</code>. The palette marks both with <code>Series</code>.</p></div>
     <div class="use"><h3>Table<span>a whole table as one value</span></h3><p><code>series-split</code> takes <code>Table[T] | list[T]</code> and gives its rows or items. <code>series-stack</code> returns <a href="series-and-tables.html#table"><code>Table[R]</code></a>. <code>table-collect</code> takes a <code>Table</code> and returns one with new columns.</p></div>
     <div class="use"><h3>Param<span>titles, limits, widgets</span></h3><p>It gives output titles such as <code>Sum</code> and <code>Parts</code>. It sets limits that are checked before the node runs, such as <code>ge=0, le=8</code> on <code>json-stringify.indent</code>, <code>ge=0, le=10</code> on <code>math-round.decimals</code>, and <code>min_length=1</code> on <code>text-split.separator</code> and on <code>text-replace.needle</code>.</p></div>
-    <div class="use"><h3>Policy<span>calls that cost nothing</span></h3><p>Every node in the package is declared with <code>policy=</code><a href="nodes-and-types.html#policy"><code>Policy(costs_nothing=True)</code></a>, since none touches anything outside the run. So <a href="saved-runs-and-reuse.html#policy"><code>run.estimate()</code></a> calls all of them, and the totals after <code>text-split</code>, <code>text-list</code>, <code>regex-extract</code> and <code>series-split</code> are known before any node that costs something is called. A node's own error, such as <code>invalid_pattern</code>, can then fail that call.</p></div>
+    <div class="use"><h3>Policy<span>calls that cost nothing</span></h3><p>Every node in the package is declared with <code>policy=</code><a href="nodes-and-types.html#policy"><code>Policy(costs_nothing=True)</code></a>, since none touches anything outside the run. So <a href="saved-runs-and-reuse.html#policy"><code>run.estimate_sync()</code></a> calls all of them, and the totals after <code>text-split</code>, <code>text-list</code>, <code>regex-extract</code> and <code>series-split</code> are known before any node that costs something is called. A node's own error, such as <code>invalid_pattern</code>, can then fail that call.</p></div>
     <div class="use"><h3>SKIPPED<span>a branch not chosen</span></h3><p>A <a href="nodes-and-types.html#outputs">branch</a> is an output whose default is <code>SKIPPED</code>. <code>control-if</code> and <code>control-switch</code> return <code>SKIPPED</code> for every branch but the chosen one.</p></div>
     <div class="use"><h3>NodeError<span>a failure of the node's own</span></h3><p>The package raises it with a <code>type</code> of its own, such as <code>division_by_zero</code>, <code>not_json</code>, <code>invalid_pattern</code>, <code>not_ordered</code>, <code>columns_differ</code> and <code>columns_not_aligned</code>. Raised inside a <a href="nodes-and-types.html#hooks">hook</a>, it becomes a <a href="graph-record-and-compiling.html#hooks"><code>compute_hook_failed</code></a> <a href="problems.html">problem</a> when the graph is compiled.</p></div>
     <div class="use"><h3>Hooks<span>keywords of <code>@node</code></span></h3><p><code>control-switch</code> has <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a>, and <code>logic-all</code> and <code>logic-any</code> have <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a>. <code>control-if</code> and <code>table-collect</code> have both. Each is set by a constant: <code>cases</code>, <code>count</code>, <code>columns</code> and <code>constant_columns</code>.</p></div>
@@ -799,7 +799,7 @@ def if_[T](value: T,
                "control-if.value": "pass"},
     outputs={"result": "text-uppercase.result"}), conductor_nodes.registry)
 for word in ("hi", "hey"):
-    run = graph.run({"text": word})
+    run = graph.run_sync({"text": word})
     print(word, run.results["control-if"], run.outputs)</pre>
         <pre class="out">hi {'then': 'pass', 'else': None} {'result': 'PASS'}
 hey {'then': None, 'else': 'pass'} {'result': None}</pre>
@@ -898,7 +898,7 @@ graph = Graph.compile(make_graph(series.split, control.switch, text.uppercase, s
            ("text-uppercase.result", "series-collect.values")],
     constants={"control-switch.cases": [{"name": "invoice"}, {"name": "receipt"}]},
     outputs={"result": "series-collect.result"}), conductor_nodes.registry)
-run = graph.run({"value": items})
+run = graph.run_sync({"value": items})
 print(run.results["control-switch"])
 print(run.outputs)</pre>
         <pre class="out">{'invoice': ['a', None, None], 'receipt': [None, 'b', None], 'else': [None, None, 'c']}
@@ -926,8 +926,8 @@ print(run.outputs)</pre>
         <pre data-lang="py">graph = Graph.compile(make_graph(json_ops.get_path, control.default,
     constants={"json-get.path": "user.name",
                "control-default.fallback": "nobody"}), conductor_nodes.registry)
-print(graph.run({"value": {"user": {}}}).outputs)
-print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
+print(graph.run_sync({"value": {"user": {}}}).outputs)
+print(graph.run_sync({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
         <pre class="out">{'result': 'nobody'}
 {'result': 'Ida'}</pre>
         <p class="cap">With <code>value</code> wired from the output <code>then</code> of a <code>control-if</code> whose answer is no, it is skipped:</p>
@@ -935,7 +935,7 @@ print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
     edges=[("control-if.then", "control-default.value")],
     constants={"control-if.then": False, "control-default.fallback": "nobody"},
     outputs={"result": "control-default.result"}), conductor_nodes.registry)
-print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
+print(skipped.run_sync({"value": "Ida"}).results["control-default"])</pre>
         <pre class="out">{'result': None}</pre>
       </div>
     </div>
@@ -969,7 +969,7 @@ print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
                "way.cases": [{"name": "long", "title": "More than 5"}, {"name": "medium", "title": "3 to 5"}]},
     outputs={"long": "way.long", "medium": "way.medium", "short": "way.else"}), conductor_nodes.registry)
 for word in ("Conductor", "Hello", "Hi"):
-    print(graph.run({"text": word}).outputs)</pre>
+    print(graph.run_sync({"text": word}).outputs)</pre>
         <pre class="out">{'long': 9, 'medium': None, 'short': None}
 {'long': None, 'medium': 5, 'short': None}
 {'long': None, 'medium': None, 'short': 2}</pre>
@@ -988,7 +988,7 @@ for word in ("Conductor", "Hello", "Hi"):
                "control-choose.then": "long", "control-choose.otherwise": "short",
                "text-concat.separator": ": "}), conductor_nodes.registry)
 for word in ("Hello", "Hi"):
-    print(graph.run({"text": word, "value": word}).outputs)</pre>
+    print(graph.run_sync({"text": word, "value": word}).outputs)</pre>
         <pre class="out">{'result': 'HELLO: long'}
 {'result': 'hi: short'}</pre>
         <p class="cap">A relation that can't compare what it gets fails the node with a problem:</p>
@@ -1093,7 +1093,7 @@ contacts = Graph.compile(make_graph(
 d = contacts.describe()
 print({n: d.nodes[n].per_item_of for n in ("series-split", "greet", "table-collect")})
 print([(i.port.name, i.port.type) for i in d.nodes["table-collect"].inputs])
-greeted = contacts.run({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
+greeted = contacts.run_sync({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
 assert isinstance(greeted, pl.DataFrame)
 print(greeted.to_dicts())</pre>
       <pre class="out">{'series-split': None, 'greet': 'series-split.result', 'table-collect': None}
@@ -1129,7 +1129,7 @@ print([(p.type, p.loc) for p in whole.problems])</pre>
       <pre data-lang="py">graph = Graph.compile(make_graph(regex_ops.match,
     constants={"regex-match.pattern": "(a+)+$"}), conductor_nodes.registry)
 for n in (30, 5000):
-    run = graph.run({"text": "a" * n + "b"})
+    run = graph.run_sync({"text": "a" * n + "b"})
     print(n, run.status, run.outputs if run.status == "complete" else run.cause.type)</pre>
       <pre class="out">30 complete {'result': False}
 5000 failed pattern_timeout</pre>

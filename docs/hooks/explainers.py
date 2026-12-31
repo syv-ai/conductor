@@ -197,7 +197,7 @@ def _palette() -> list[dict[str, Any]]:
         )
         assert not graph.problems, (node["id"], graph.problems)
         compiled = graph.describe().nodes[node["id"]]
-        run = graph.run({})
+        run = graph.run_sync({})
         assert run.status == "complete", (node["id"], run.status, run.cause)
         palette.append(
             {
@@ -464,7 +464,7 @@ def _loop_states() -> dict[str, Any]:
             node_id: node.per_item_of for node_id, node in graph.describe().nodes.items()
         }
         for n in range(6):
-            run = graph.run({"text": "\n".join("abcde"[:n])})
+            run = graph.run_sync({"text": "\n".join("abcde"[:n])})
             assert run.status == "complete", run.cause
             calls = {
                 node_id: run.progress.nodes[node_id].finished
@@ -490,7 +490,7 @@ def _collect_states() -> dict[str, Any]:
         key = format(mask, "03b")
         without_email.clear()
         without_email.update(name for name, off in zip(every_name, key, strict=True) if off == "1")
-        run = graph.run({"text": ",".join(every_name)})
+        run = graph.run_sync({"text": ",".join(every_name)})
         assert run.status == "complete", run.cause
         assert len(run.outputs["pair"]) == key.count("0")
         states[key] = {
@@ -508,7 +508,7 @@ def _limit_states() -> dict[str, Any]:
     states: dict[str, Any] = {}
     for text in ("a,b|c,d|e,f", "a,b|c,d,e,f|g"):
         for max_items in range(1, 6):
-            run = graph.run({"text": text}, max_items=max_items)
+            run = graph.run_sync({"text": text}, max_items=max_items)
             cause = run.cause
             shouted = run.progress.nodes["shout"].finished
             if run.status == "stopped":

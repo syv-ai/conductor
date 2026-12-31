@@ -13,7 +13,8 @@ The files, roughly in the order a run uses them:
 - ``outcome.py``: the outcome of one call, such as ``Done`` or ``Unanswered``.
 - ``outcomes.py``: ``RunOutcomes``, the outcome of every call so far, and the arguments of a call worked out from
   them.
-- ``scheduler.py``: calls every node that is ready, for ``run.resume()`` and ``run.stream()``.
+- ``scheduler.py``: calls every node that is ready, for ``run.resume_sync()`` and ``run.stream()``.
+- ``event_loop.py``: the event loop the calls of ``async def`` nodes run on.
 - ``call.py``: one call of a node's function.
 - ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
   goes.

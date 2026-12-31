@@ -153,7 +153,7 @@ def test_an_estimate_counts_the_calls_after_a_split_before_any_costly_call() -> 
         ),
         registry,
     )
-    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).estimate()
+    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).estimate_sync()
 
     costly_calls = estimated.nodes["costly"]
     assert (costly_calls.finished, costly_calls.total) == (0, 3)

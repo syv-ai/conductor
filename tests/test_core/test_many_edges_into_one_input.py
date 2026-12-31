@@ -136,8 +136,8 @@ def test_the_end_of_a_long_chain_that_is_taken_gives_the_joined_input_its_value(
 
     assert graph.problems == []
     assert graph.outputs["result"].required
-    assert graph.run({"n": 3}).outputs == {"result": 3}
-    assert graph.run({"n": 3 * 2**40}).outputs == {"result": 3}
+    assert graph.run_sync({"n": 3}).outputs == {"result": 3}
+    assert graph.run_sync({"n": 3 * 2**40}).outputs == {"result": 3}
 
 
 def test_edges_that_two_by_two_need_other_branches_of_some_node_share_an_input() -> None:
@@ -159,7 +159,7 @@ def test_edges_that_two_by_two_need_other_branches_of_some_node_share_an_input()
 
     assert graph.problems == []
     assert not graph.outputs["result"].required
-    assert graph.run({"a": 1, "b": 3, "c": 4}).outputs == {"result": 4}
+    assert graph.run_sync({"a": 1, "b": 3, "c": 4}).outputs == {"result": 4}
 
 
 def test_an_edge_from_a_node_that_needs_two_branches_of_one_node_shares_an_input_with_either() -> (
@@ -179,8 +179,8 @@ def test_an_edge_from_a_node_that_needs_two_branches_of_one_node_shares_an_input
     )  # fmt: skip
 
     assert graph.problems == []
-    assert graph.run({"n": 5}).outputs == {"result": 5}
-    assert graph.run({"n": 8}).outputs == {"result": 4}
+    assert graph.run_sync({"n": 5}).outputs == {"result": 5}
+    assert graph.run_sync({"n": 8}).outputs == {"result": 4}
 
 
 def test_two_lists_that_share_one_branch_are_used_together_whatever_else_they_collect() -> None:
@@ -198,4 +198,4 @@ def test_two_lists_that_share_one_branch_are_used_together_whatever_else_they_co
     )  # fmt: skip
 
     assert graph.problems == []
-    assert graph.run({"n": 4}).outputs == {"result": 8}  # 1 and 3, in both lists
+    assert graph.run_sync({"n": 4}).outputs == {"result": 8}  # 1 and 3, in both lists

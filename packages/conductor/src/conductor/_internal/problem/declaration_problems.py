@@ -1,14 +1,14 @@
 """The faults a node's or a type's declaration can have, in ``DECLARATION_PROBLEMS``.
 
-These are the mistakes a node's developer can make in code: an ``async def`` node, an input with no type hint, a
+These are the mistakes a node's developer can make in code: a parameter with no type, an async generator, a
 limit that doesn't fit its type. They are found as soon as the module that declares the node or the type is
 imported. ``@node``, ``subgraph``, ``@host_type``, ``Param`` and ``NodeRegistry`` raise them as a
 ``NodeDeclarationError``, so only the developer meets them::
 
     @node("fetch", title="Fetch", description="Fetches a page.")
-    async def fetch(url: str) -> str: ...
-    # NodeDeclarationError: fetch (version 1): a node is a plain def, not an async def. ...
-    # error.problems[0] is async_run() at the loc ("fetch",)
+    def fetch(url) -> str: ...
+    # NodeDeclarationError: fetch (version 1).url: the input has no type hint. ...
+    # error.problems[0] is input_without_type() at the loc ("fetch", "url")
 
 A kind is declared the same way as the other kinds of problem (see ``ProblemCatalogue.problem``), with no part of
 ``loc`` among its parameters: the code that finds the fault knows where it is, and puts it in the ``loc`` as it
@@ -72,19 +72,22 @@ def arriving_on_compute_added_inputs(*, parameter: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def async_run() -> str:
-    """A node's function is an ``async def``.
+def async_generator() -> str:
+    """A node's function is an async generator: an ``async def`` with a ``yield`` in it.
 
-    To fix it, write a plain ``def``. For a slow call, ``Policy(concurrency=8)`` runs several calls at once, on threads.
+    A call of a node gives its outputs once, when the function returns.
+
+    To fix it, collect the items in a list and return it. To show items as they come, hand each to ``emit``.
 
     Example:
-        async def fetch_async(url: str) -> str:
-            return url
+        async def words_one_by_one(text: str) -> AsyncGenerator[str]:
+            for word in text.split():
+                yield word
 
 
-        declaration_refused(lambda: node("fetch_async", title="Fetch async", description="Fetches a page from an address.")(fetch_async))
+        declaration_refused(lambda: node("words_one_by_one", title="Words", description="Splits a text into its words.")(words_one_by_one))
     """
-    return "a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads."
+    return "a node returns its outputs, and an async generator yields them. Collect the items in a list and return it."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -746,6 +749,31 @@ def hook_parameter_unknown(*, hook: str, parameter: str, inputs: list[str]) -> s
         declaration_refused(lambda: node("named", title="Named", description="Gives one answer per label.", compute_outputs=from_names)(named))
     """
     return f"the {hook} parameter '{parameter}' isn't an input of the node. Its inputs are {comma_separated(inputs)}."
+
+
+@DECLARATION_PROBLEMS.problem
+def hook_async(*, hook: str) -> str:
+    """A hook is an ``async def``.
+
+    A hook works out inputs or outputs when a graph is compiled, and compiling awaits nothing.
+
+    To fix it, write the hook as a plain ``def``. Look up what it needs before the node is declared.
+
+    Args:
+        hook: ``compute_added_inputs`` or ``compute_outputs``.
+
+    Example:
+        async def looked_up(names: list[str]) -> dict[str, type]:
+            return {name: str for name in names}
+
+
+        def read_form(names: list[str]) -> dict[str, str]:
+            return {}
+
+
+        declaration_refused(lambda: node("read_form", title="Read form", description="Gives one answer per name.", compute_outputs=looked_up)(read_form))  # type: ignore[arg-type]
+    """
+    return f"{hook} is an async def, and a graph is compiled without awaiting anything. Write the hook as a plain def."
 
 
 @DECLARATION_PROBLEMS.problem

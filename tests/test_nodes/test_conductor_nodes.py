@@ -35,7 +35,7 @@ def _run(node_id: str, **values: Any) -> dict[str, Any]:
         conductor_nodes.registry[node_id],
         constants={f"{node_id}.{name}": value for name, value in values.items()},
     )
-    run = Graph.compile(record, conductor_nodes.registry).run()
+    run = Graph.compile(record, conductor_nodes.registry).run_sync()
     assert run.status == "complete", run.cause
     return run.results[node_id]
 
@@ -97,7 +97,7 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
 
     assert graph.describe().nodes["regex-extract"].per_item_of == "text-split.result"
     assert graph.describe().nodes["text-join"].per_item_of == "text-split.result"
-    assert graph.run({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
+    assert graph.run_sync({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
 
 
 #: Each separator of ``text-join`` by its title, in the order a person sees them.
@@ -158,9 +158,9 @@ def test_a_separator_is_kept_as_it_is_in_a_record_and_in_a_saved_run(separator: 
         GraphRecord.model_validate_json(fixed.model_dump_json()), conductor_nodes.registry
     )
 
-    run = graph.run({"between": separator})
-    assert run.outputs == written.run().outputs == {"result": f"a{separator}b"}
-    assert Run.from_json(run.to_json(), graph).again().outputs == run.outputs
+    run = graph.run_sync({"between": separator})
+    assert run.outputs == written.run_sync().outputs == {"result": f"a{separator}b"}
+    assert Run.from_json(run.to_json(), graph).again_sync().outputs == run.outputs
 
 
 def test_a_separator_that_isnt_on_the_list_is_an_invalid_value() -> None:
@@ -184,12 +184,12 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
     assert {
         output.name: output.required for output in graph.describe().nodes["control-if"].outputs
     } == {"then": False, "else": False}
-    taken = graph.run({"value": "hi", "then": True})
+    taken = graph.run_sync({"value": "hi", "then": True})
     assert taken.outputs == {"result": "HI"} and taken.results["control-if"] == {
         "then": "hi",
         "else": None,
     }
-    assert graph.run({"value": "hi", "then": False}).outputs == {"result": None}
+    assert graph.run_sync({"value": "hi", "then": False}).outputs == {"result": None}
 
 
 def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> None:
@@ -206,7 +206,7 @@ def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> No
     )
 
     assert graph.problems == []
-    assert graph.run({"text": "hi", "then": True}).outputs == {"then": "HI", "else": None}
+    assert graph.run_sync({"text": "hi", "then": True}).outputs == {"then": "HI", "else": None}
 
     # wrong cases are told as what they are, though the type isn't known either
     with pytest.raises(InvalidCallError) as refused:
@@ -254,7 +254,7 @@ def test_an_if_with_several_cases_takes_the_first_one_that_holds(
         "control-if", [{"name": "large"}, {"name": "seven"}], large=large, seven=seven
     )
 
-    assert graph.run().results["way"] == {
+    assert graph.run_sync().results["way"] == {
         name: "x" if name == taken else None for name in ("large", "seven", "else")
     }
 
@@ -277,7 +277,7 @@ def test_a_condition_that_is_none_isnt_yes_so_the_next_case_is_tried_and_then_el
     )
 
     assert graph.problems == []
-    assert graph.run().results["way"] == {
+    assert graph.run_sync().results["way"] == {
         name: "x" if name == taken else None for name in ("large", "seven", "else")
     }
 
@@ -322,7 +322,7 @@ def test_a_none_that_reaches_the_if_through_not_all_or_any_goes_to_else_too(
         }
     }
 
-    run = Graph.compile(record, registry).run()
+    run = Graph.compile(record, registry).run_sync()
 
     assert run.results["joined"] == {"result": None}
     assert run.results["way"] == {"then": None, "else": "x"}
@@ -346,7 +346,7 @@ def test_a_condition_from_a_way_not_taken_skips_the_if() -> None:
         "outputs": {"else": {"node": "inner", "output": "else"}},
     }
 
-    run = Graph.compile(record, conductor_nodes.registry).run()
+    run = Graph.compile(record, conductor_nodes.registry).run_sync()
 
     assert run.status == "complete"
     assert run.results["inner"] == {"then": None, "else": None}
@@ -387,7 +387,7 @@ def test_if_else_if_else_by_the_length_of_a_text() -> None:
     )
 
     assert graph.problems == []
-    assert [graph.run({"text": "x" * count}).outputs for count in (6, 4, 2)] == [
+    assert [graph.run_sync({"text": "x" * count}).outputs for count in (6, 4, 2)] == [
         {"long": 6, "medium": None, "short": None},
         {"long": None, "medium": 4, "short": None},
         {"long": None, "medium": None, "short": 2},
@@ -461,7 +461,7 @@ def _switched(cases: list[dict[str, str]], case: str) -> list[str]:
     }
     graph = Graph.compile(record, conductor_nodes.registry)
     assert graph.problems == []
-    return [name for name, value in graph.run({"case": case}).results["way"].items() if value]
+    return [name for name, value in graph.run_sync({"case": case}).results["way"].items() if value]
 
 
 @pytest.mark.parametrize(
@@ -562,8 +562,8 @@ def test_a_cases_title_is_on_its_ports_and_rewording_it_breaks_no_edge() -> None
         ("else", None),
     ]
 
-    first = before.run()
-    assert after.run(previous=first).outputs == first.outputs == {"result": "x"}
+    first = before.run_sync()
+    assert after.run_sync(previous=first).outputs == first.outputs == {"result": "x"}
     assert called == ["x"]
 
 
@@ -615,9 +615,9 @@ def test_is_empty_is_true_for_nothing_found_and_for_a_table_of_no_rows() -> None
         registry,
     )
 
-    assert found.run({"value": {"user": {}}}).outputs == {"result": True}
-    assert found.run({"value": {"user": {"name": "Ida"}}}).outputs == {"result": False}
-    assert table.run().outputs == {"result": True}
+    assert found.run_sync({"value": {"user": {}}}).outputs == {"result": True}
+    assert found.run_sync({"value": {"user": {"name": "Ida"}}}).outputs == {"result": False}
+    assert table.run_sync().outputs == {"result": True}
 
 
 def test_a_switch_sends_each_item_down_its_cases_branch_and_the_node_after_them_takes_the_one_taken() -> (
@@ -647,7 +647,7 @@ def test_a_switch_sends_each_item_down_its_cases_branch_and_the_node_after_them_
         {"label": "letter", "text": "c"},
     ]
 
-    run = graph.run({"value": documents})
+    run = graph.run_sync({"value": documents})
 
     assert [output.name for output in graph.describe().nodes["control-switch"].outputs] == [
         "invoice",
@@ -679,8 +679,8 @@ def test_default_gives_the_fallback_for_nothing_found_and_the_value_otherwise() 
         conductor_nodes.registry,
     )
 
-    assert graph.run({"value": {"user": {}}}).outputs == {"result": "nobody"}
-    assert graph.run({"value": {"user": {"name": "Ida"}}}).outputs == {"result": "Ida"}
+    assert graph.run_sync({"value": {"user": {}}}).outputs == {"result": "nobody"}
+    assert graph.run_sync({"value": {"user": {"name": "Ida"}}}).outputs == {"result": "Ida"}
 
 
 def test_the_ways_of_an_if_take_the_type_that_arrives_on_its_value() -> None:
@@ -723,7 +723,7 @@ def test_a_failure_says_what_went_wrong_in_a_code_of_its_own(
         conductor_nodes.registry[node_id],
         constants={f"{node_id}.{name}": value for name, value in values.items()},
     )
-    run = Graph.compile(record, conductor_nodes.registry).run()
+    run = Graph.compile(record, conductor_nodes.registry).run_sync()
 
     assert run.status == "failed" and run.cause is not None and run.cause.type == code
 
@@ -740,7 +740,7 @@ def test_a_replacement_that_names_a_group_the_pattern_lacks_is_its_own_error_not
         },
     )
 
-    cause = Graph.compile(record, conductor_nodes.registry).run().cause
+    cause = Graph.compile(record, conductor_nodes.registry).run_sync().cause
     assert cause is not None and cause.type == "invalid_replacement" and "pattern" not in cause.msg
 
 
@@ -750,7 +750,7 @@ def test_an_empty_separator_is_refused_at_the_input_before_the_node_runs() -> No
     )
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"text": "a,b", "separator": ""})
+        graph.run_sync({"text": "a,b", "separator": ""})
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("invalid_input", ("inputs", "separator"))
     ]
@@ -762,7 +762,7 @@ def test_an_empty_needle_is_refused_at_the_input_before_the_node_runs() -> None:
     )
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"needle": ""})
+        graph.run_sync({"needle": ""})
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("invalid_input", ("inputs", "needle"))
     ]
@@ -777,7 +777,7 @@ def test_a_pattern_that_takes_too_long_fails_its_node_instead_of_freezing_the_ru
         constants={"regex-match.text": "a" * 50_000 + "b", "regex-match.pattern": r"(a|aa)+$"},
     )
 
-    run = Graph.compile(record, conductor_nodes.registry).run()
+    run = Graph.compile(record, conductor_nodes.registry).run_sync()
     assert run.cause is not None and run.cause.type == "pattern_timeout"
 
 
@@ -792,7 +792,9 @@ def test_text_or_parsed_json_can_be_wired_into_a_json_value_and_a_json_null_is_w
             conductor_nodes.registry,
         )
         assert graph.problems == []
-        assert graph.run({"text": value}).outputs == {"result": '"X"' if value == "x" else "null"}
+        assert graph.run_sync({"text": value}).outputs == {
+            "result": '"X"' if value == "x" else "null"
+        }
 
 
 def test_a_number_read_json_cant_read_is_named_as_the_text_writes_it_and_cut_when_it_is_long() -> (
@@ -808,7 +810,7 @@ def test_a_number_read_json_cant_read_is_named_as_the_text_writes_it_and_cut_whe
         (f'["{"8" * 5_000}", 1, {digits}]', f"{digits[:40]}..."),
         (f"[{digits}.5]", f"{digits[:40]}..."),
     ):
-        cause = graph.run({"text": given}).cause
+        cause = graph.run_sync({"text": given}).cause
         assert cause is not None
         assert (cause.type, cause.ctx) == ("number_unreadable", {"number": number})
 
@@ -825,8 +827,8 @@ def test_a_number_that_isnt_finite_is_refused_by_write_json_since_json_has_no_wa
         conductor_nodes.registry,
     )
 
-    assert graph.run({"a": 2, "b": 3}).outputs == {"result": "6.0"}
-    cause = graph.run({"a": 1e308, "b": 10}).cause
+    assert graph.run_sync({"a": 2, "b": 3}).outputs == {"result": "6.0"}
+    cause = graph.run_sync({"a": 1e308, "b": 10}).cause
     assert cause is not None and (cause.type, cause.loc) == (
         "number_unwritable",
         ("json-stringify",),

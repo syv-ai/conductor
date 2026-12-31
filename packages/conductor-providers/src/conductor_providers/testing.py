@@ -311,7 +311,7 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: _Metadata) ->
     # each as get gives it, so a column create didn't keep is the check of create's to report
     read = [await guarded("get", store.get(each.id)) for each in created]
     run, beside = [found or each for found, each in zip(read, created, strict=True)]
-    checkpoint, ended = _echoing("ö").resume(), _echoing("ü" * 200_000)
+    checkpoint, ended = _echoing("ö").resume_sync(), _echoing("ü" * 200_000)
     # each write as a function of the rev it is made at
     writes: tuple[Callable[[int], RunWrite], ...] = (
         # a checkpoint where nothing new waits: the row keeps its outcome

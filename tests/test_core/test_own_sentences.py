@@ -47,7 +47,7 @@ def _refused(hint: Any, value: Any) -> Problem:
         return ""
 
     with pytest.raises(InvalidCallError) as refused:
-        Graph.compile(make_graph(takes), registry_of(takes)).run({"age": value})
+        Graph.compile(make_graph(takes), registry_of(takes)).run_sync({"age": value})
     (problem,) = refused.value.problems
     return problem
 
@@ -168,7 +168,7 @@ def test_the_cause_of_a_saved_run_is_worded_once_the_run_is_read_back() -> None:
 
     graph = Graph.compile(make_graph(wait), registry_of(wait))
     worded = PROBLEMS.with_sentences({"execution_failed": "Trinnet fejlede ({error})."})
-    run = Run.from_json(graph.run({"text": "x"}).to_json(), graph)
+    run = Run.from_json(graph.run_sync({"text": "x"}).to_json(), graph)
 
     assert run.cause is not None
     assert worded.words(run.cause) == "Trinnet fejlede (KeyError)."
@@ -453,7 +453,7 @@ def test_an_error_in_a_constant_or_an_answers_table_names_its_column(
     (constant,) = Graph.compile(
         make_graph(ask, constants={"ask.rows": [row]}), registry_of(ask)
     ).problems
-    waiting = Graph.compile(make_graph(ask), registry_of(ask)).run({"rows": [_GOOD]})
+    waiting = Graph.compile(make_graph(ask), registry_of(ask)).run_sync({"rows": [_GOOD]})
     with pytest.raises(InvalidCallError) as refused:
         waiting.with_answers({waiting.waiting[0].id: [row]})
     (answer,) = refused.value.problems
