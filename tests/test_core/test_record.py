@@ -19,6 +19,7 @@ from typing import Annotated, Any, TypedDict
 import pytest
 from conductor import (
     SKIPPED,
+    Context,
     Graph,
     GraphInputRecord,
     GraphOutputRecord,
@@ -1485,6 +1486,12 @@ def _glue(count: Annotated[int, Param(ge=1)] = 2, **values: str) -> str:
     return "+".join(values.values())
 
 
+class _Caller:
+    """The class of a run's context."""
+
+    name = "ida"
+
+
 class _Person(TypedDict):
     name: str
     city: str
@@ -1578,43 +1585,67 @@ def test_make_graph_names_outputs_by_the_type_an_edge_or_a_graph_input_brings():
     assert set(given.outputs) == {"name", "city", "result"}
 
 
-def test_make_graph_refuses_a_hook_that_reads_a_type_a_subgraph_gives_unless_its_outputs_are_named():
-    """The nodes inside the subgraph aren't given to ``make_graph``, so it can't know the type.
-
-    It doesn't matter how the type gets there, or that the hook fails without it. Where the hook reads no type, or the nodes are given too, there is
-    nothing to refuse.
-    """
+def test_make_graph_refuses_a_hook_that_gives_no_outputs_for_a_type_a_subgraph_gives_unless_one_is_named():
+    """The nodes inside the subgraph aren't given to ``make_graph``, so it can't know the type. Given too, it can."""
     found = subgraph("found", title="Found", description="For a test.")(make_graph(_person))
-    reads = subgraph("reads", title="Reads", description="For a test.")(make_graph(_named))
 
-    @node("keep", title="Keep", description="For a test.")
-    def keep[T](value: T) -> T:
-        return value
-
-    def refusals(*nodes: Any, **arguments: Any) -> list[tuple[str, tuple[str | int, ...]]]:
+    for nodes in ((found, _fields), (found, _fields, _shout)):
         with pytest.raises(InvalidCallError) as refused:
-            make_graph(*nodes, **arguments)
-        return [(p.type, p.loc) for p in refused.value.problems]
+            make_graph(*nodes)
+        assert [(p.type, p.loc) for p in refused.value.problems] == [
+            ("hook_outputs_not_named", ("fields",))
+        ]
 
-    not_named = [("hook_outputs_not_named", ("fields",))]
-    assert refusals(found, _fields) == not_named
-    assert refusals(found, keep, _fields) == not_named
-    assert refusals(found, _fields, _shout) == not_named
-    assert (
-        refusals(reads, _fields, edges=[], inputs={"who": ["reads.person", "fields.row"]})
-        == not_named
+    assert set(make_graph(found, _fields, outputs={"who": "fields.name"}).outputs) == {"who"}
+    beside = make_graph(found, _fields, _person, edges=[("found.result", "fields.row")])
+    assert set(beside.outputs) == {"name", "city", "result"}
+
+
+def test_make_graph_adds_to_each_node_the_inputs_its_own_constants_give():
+    """Two nodes may use one definition, so what a hook adds belongs to the node."""
+
+    @node(
+        "ways",
+        title="Ways",
+        description="For a test.",
+        compute_added_inputs=_numbered,
+        compute_outputs=_by_name,
     )
+    def ways(count: int, names: str = "a", **values: str) -> dict[str, Any]:
+        return dict.fromkeys(names.split(","), "+".join(values.values()))
 
-    named = make_graph(found, _fields, outputs={"who": "fields.name"})
-    assert set(named.outputs) == {"who"}
-    assert set(make_graph(found, _pick, edges=[]).outputs) == {"result", "a", "b"}
-    assert set(
-        make_graph(found, _fields, _person, edges=[("found.result", "fields.row")]).outputs
-    ) == {
-        "name",
-        "city",
-        "result",
+    record = make_graph(
+        ("both", ways),
+        ("one", ways),
+        constants={"both.count": 2, "both.value_2": "x", "one.count": 1},
+    )
+    assert {id: set(entry.inputs) for id, entry in record.nodes.items()} == {
+        "both": {"count", "value_1", "value_2"},
+        "one": {"count", "value_1"},
     }
+    assert Graph.compile(record, registry_of(ways)).run({"value_1": "y"}).outputs == {"a": "y+x"}
+
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(
+            ("both", ways),
+            ("one", ways),
+            _hello,
+            constants={"both.count": 2, "both.value_2": "x", "one.count": 1, "one.names": ""},
+        )
+    assert [(p.type, p.loc) for p in refused.value.problems] == [("compute_hook_failed", ("one",))]
+
+
+def test_make_graph_says_nothing_of_a_nodes_context_when_its_hook_leaves_a_gap_in_a_chain():
+    """The registry says the context's class, and ``make_graph`` isn't given one."""
+
+    @node("mine", title="Mine", description="For a test.", compute_outputs=_by_name)
+    def mine(context: Context[_Caller], names: str = "a") -> dict[str, Any]:
+        return dict.fromkeys(names.split(","), context.name)
+
+    assert set(make_graph(mine, _shout).nodes) == {"mine", "shout"}
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(mine, _shout, constants={"mine.names": ""})
+    assert [(p.type, p.loc) for p in refused.value.problems] == [("compute_hook_failed", ("mine",))]
 
 
 def test_make_graph_leaves_a_hook_that_gives_no_ports_for_compiling_to_report():

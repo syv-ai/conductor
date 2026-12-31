@@ -81,7 +81,8 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 
 | What changes | What to do |
 |---|---|
-| In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. `make_graph` finds the ports of `control-if` only when the graph is compiled, so name them in `inputs=` and `outputs=`. |
+| In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. |
+| `make_graph` works out the ports a node's hooks give, and makes graph inputs and outputs of them. | Take out what you named in `inputs=` and `outputs=` only for that. A record written with some of a hook's outputs in `outputs=` has the others too. |
 | Titles you give `control-decide` in `registry.with_titles`. | Give them to `control-if`, by the names above. The old id is refused where the registry is built, but an old name of a port, such as `when`, isn't: it titles nothing. |
 | A parameter annotated `type` of your own `compute_outputs` hook gets the type of a graph input too, where it got `Any`. | Nothing, unless the hook relies on `Any`: its outputs may have a type now, so an edge from them that doesn't fit is a problem of the graph. |
 | `case_named_other` is gone. | `case_name_taken` stands for it, with the name in `ctx.case`. |

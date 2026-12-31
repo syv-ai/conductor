@@ -124,7 +124,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 **What it raises.**
 - Two graph inputs that would share a name raise `graph_inputs_share_a_name`. Two outputs raise `graph_outputs_share_a_name`.
 - One input given two of a constant, a graph input and edges, such as `edges=` and `inputs=` both naming `shout.text`, raises `input_given_two_ways`.
-- A node that a subgraph leads to, whose hook reads the types that arrive, raises `hook_outputs_not_named`. Name what the graph returns from it in `outputs=`.
+- The types a subgraph gives aren't known here. Outputs that a node names by such a type are named in `outputs=`. A node that then has no outputs raises `hook_outputs_not_named`.
 - A text that isn't `"node.name"`, or whose id or name has a `/`, `@` or `~` in it, raises `invalid_place`. Its message lists the characters a name can't have.
 
 ## Quick reference

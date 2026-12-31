@@ -656,11 +656,12 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
 
 @CALL_PROBLEMS.problem
 def hook_outputs_not_named(node_id: str, /) -> str:
-    """``make_graph`` can't work out the outputs of a node, since its hook reads types that a subgraph gives.
+    """``make_graph`` can't work out the outputs of a node whose hook reads types, in a graph with a subgraph.
 
-    A ``compute_outputs`` hook with a parameter annotated ``type`` may name its outputs by the type that arrives. When
-    that type comes from a subgraph, directly or through other nodes, it is known only once the graph is compiled
-    against a registry, which has the nodes inside the subgraph. ``make_graph`` has only the nodes it is given.
+    A ``compute_outputs`` hook with a parameter annotated ``type`` may name its outputs by the type that arrives. The
+    types a subgraph gives are known only once the graph is compiled against a registry, which has the nodes inside
+    it. ``make_graph`` has only the nodes it is given, so the hook gets ``Any`` for such a type, and here it gave no
+    outputs.
 
     To fix it, name the outputs the graph returns with ``outputs=``, like ``outputs={"name": "fields.name"}``. Or wire
     them into another node with ``edges=``.
@@ -687,7 +688,7 @@ def hook_outputs_not_named(node_id: str, /) -> str:
         refused(lambda: make_graph(found, fields, edges=[("found.result", "fields.row")]))
     """
     return (
-        f"make_graph can't work out the outputs of '{node_id}' by itself, because its compute_outputs hook reads types that a subgraph gives. "
+        f"make_graph can't work out the outputs of '{node_id}' by itself, because its compute_outputs hook reads types, and the types a subgraph gives aren't known here. "
         "Name the ones the graph returns with make_graph's outputs=, or wire them into another node with edges=."
     )
 
