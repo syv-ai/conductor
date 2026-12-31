@@ -58,11 +58,13 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `several_edges_into_one_input` says which edges may share an input, and that `= SKIPPED` makes an output a branch.
   - `not_a_node` says what was given.
   - `not_waiting`, `unknown_graph_input`, `run_cancelled` and `answer_declined` name no Python, since a client meets them over HTTP too.
-- **Reading the outputs of a run that isn't complete raises `RunNotCompleteError` (breaking).** `run.outputs` and `run.outputs_to_json()` raised `InvalidCallError`, which is pydantic's `ValidationError`. So a bug in a node was a 422 in a FastAPI route that answers those, and on `RefusalRoute`. The new error is no `ValidationError` and no `ValueError`, so there it is a 500. A value a caller gives that is refused is an `InvalidCallError` as before.
-  - Its problem is the run's `cause`. A run that is `ready`, `waiting` or `running` has none, and then it is `run_not_complete`, as before. The code `run_not_complete_ended` is gone.
-  - It is raised from what the node's function raised, with its traceback, when the run failed in the same process. A run read back from JSON has no exception. A failed run keeps the exception, and with it the call's arguments and context, for as long as the run is in memory.
-  - Its text begins with the call that failed: `fetch@1: The node raised KeyError. ...`. It quotes no text of the exception.
-  - **What a host changes:** an `except InvalidCallError`, `ValidationError` or `ValueError` around `run.outputs` catches `RunNotCompleteError`. So does a `Policy(retry_on=)` of a node that reads the outputs of a run inside it.
+- **What a run can't give is a `RunError`, not an `InvalidCallError` (breaking).** `InvalidCallError` is pydantic's `ValidationError`, so a bug in a node was a 422 in a FastAPI route that answers those, and on `RefusalRoute`. `RunError` is no `ValidationError` and no `ValueError`, so there it is a 500. A value a caller gives that is refused is an `InvalidCallError` as before.
+  - `run.outputs` and `run.outputs_to_json()` raise it for a run that isn't complete. Its problem is the run's `cause`. A run that is `ready`, `waiting` or `running` has none, and then it is `run_not_complete`, as before. The code `run_not_complete_ended` is gone.
+  - `run.to_json()`, `run.outputs_to_json()` and `run.results_to_json()` raise it for a value JSON can't write, with `run_unwritable` or `run_unwritable_message` as before. So does `run.waiting`, with `question_unwritable`, where a node put such a value into what a waiting call was given.
+  - For a run that failed in the same process, it is raised from what the node's function raised, with its traceback. A run read back from JSON has no exception. A failed run keeps the exception, and with it the call's arguments and context, for as long as the run is in memory.
+  - Its text begins with the call that failed: `fetch.1: The node raised KeyError. ...`. It quotes no text of the exception.
+  - `run_not_complete`, `run_unwritable` and `run_unwritable_message` have a section of their own on the problems page, "Reading a run", which is their `kind.section`.
+  - **What a host changes:** an `except InvalidCallError`, `ValidationError` or `ValueError` around one of these has to catch `RunError`. So does a `Policy(retry_on=)` of a node that reads the outputs of a run inside it.
 - **`execution_failed` says what failed and where the details are before what is retried (fix).** Its code, `loc` and `ctx` are the same. A problem saved with the old sentence is shown with it, not in a host's own words.
 - **The PyPI page of `syv-conductor` opens with an example (docs).**
 

@@ -40,8 +40,9 @@ from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, 
 from conductor._internal.problem import (
     InvalidCallError,
     Problem,
-    RunNotCompleteError,
+    RunError,
     call_problems,
+    reading_problems,
     run_problems,
 )
 
@@ -816,6 +817,10 @@ class Run(Generic[C]):
         then in item order; not in the order the calls asked.
 
         A call inside a subgraph is listed where its subgraph node is.
+
+        Raises:
+            RunError: ``question_unwritable``, if a node put a value JSON can't write into one that a waiting call was
+                given.
         """
         return [
             waiting_of(node, item_indexes, outcome, self._outcomes)
@@ -900,14 +905,14 @@ class Run(Generic[C]):
         ``results`` works on a run that isn't complete.
 
         Raises:
-            RunNotCompleteError: The run isn't complete. Its problem is the run's ``cause``, or ``run_not_complete`` for
+            RunError: The run isn't complete. Its problem is the run's ``cause``, or ``run_not_complete`` for
                 a run that hasn't ended. It is raised from what the node raised, when the run failed in this process.
         """
         status, cause = status_of(self._outcomes, self._last_resume)
         if status != "complete":
             ended = self._last_resume
-            raise RunNotCompleteError(
-                cause or call_problems.run_not_complete("outputs", status=status)
+            raise RunError(
+                cause or reading_problems.run_not_complete("outputs", status=status)
             ) from (ended.raised if isinstance(ended, EndedEarly) else None)
         return outputs_of(self.graph, self._outcomes)
 
@@ -918,8 +923,8 @@ class Run(Generic[C]):
         columns, ``inf`` and ``nan`` as text, and a host's own type by its own schema.
 
         Raises:
-            RunNotCompleteError: The run isn't complete, as for ``outputs``.
-            InvalidCallError: ``run_unwritable``, naming the output, if a value can't be written as JSON.
+            RunError: The run isn't complete, as for ``outputs``. Or ``run_unwritable``, naming the output, if a value
+                can't be written as JSON.
         """
         return outputs_to_json(self)
 
@@ -934,7 +939,7 @@ class Run(Generic[C]):
         a ``None`` input.
 
         Raises:
-            InvalidCallError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
+            RunError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
         """
         return results_to_json(self)
 
@@ -968,7 +973,8 @@ class Run(Generic[C]):
         reuse from a previous run. ``json/type.py`` shows the JSON.
 
         Raises:
-            InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
+            RunError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
+                ``run_unwritable_message`` if they all can, but an ``Ask`` can't.
         """
         return run_to_json(self)
 

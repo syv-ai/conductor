@@ -27,7 +27,7 @@ from conductor import (
     Param,
     Question,
     Run,
-    RunNotCompleteError,
+    RunError,
     Series,
     Table,
     host_type,
@@ -1293,7 +1293,7 @@ def test_outputs_as_json_are_of_a_complete_run_and_a_value_with_no_json_form_nam
     None
 ):
     graph = _everything()
-    with pytest.raises(RunNotCompleteError):
+    with pytest.raises(RunError):
         graph.run(_inputs("a")).outputs_to_json()
 
     @node("odd", title="Odd", description="For a test.")
@@ -1301,7 +1301,7 @@ def test_outputs_as_json_are_of_a_complete_run_and_a_value_with_no_json_form_nam
         return object()
 
     registry = registry_of(odd)
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         Graph.compile(
             {
                 "inputs": {"text": {}},

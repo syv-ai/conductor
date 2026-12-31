@@ -56,7 +56,7 @@ from conductor._internal.problem import (
     Problem,
     ProblemCatalogue,
     ProblemKind,
-    RunNotCompleteError,
+    RunError,
 )
 from conductor._internal.record import (
     ColumnRecord,
@@ -159,7 +159,7 @@ __all__ = [
     # Errors
     "NodeDeclarationError",
     "InvalidCallError",
-    "RunNotCompleteError",
+    "RunError",
     "Problem",
     "PROBLEMS",
     "DECLARATION_PROBLEMS",

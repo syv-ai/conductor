@@ -27,7 +27,7 @@ from conductor import (
     Param,
     Policy,
     Run,
-    RunNotCompleteError,
+    RunError,
     Series,
     Table,
     host_type,
@@ -306,7 +306,7 @@ def test_a_failed_run_has_no_outputs_but_its_results_say_what_it_did():
     ).run({"n": [0, 1, 2]})
 
     assert run.status == "failed" and run.results["e"]["result"][0] == 0
-    with pytest.raises(RunNotCompleteError) as refused:
+    with pytest.raises(RunError) as refused:
         run.outputs
     assert refused.value.problems == [run.cause]
 

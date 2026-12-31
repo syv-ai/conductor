@@ -167,6 +167,7 @@ from conductor._internal.problem import (
     InvalidCallError,
     NodeError,
     Problem,
+    RunError,
     author_code_problem,
     run_problems,
     seconds_to_wait,
@@ -1425,7 +1426,8 @@ class Scheduler:
                 # a person is shown the call's arguments with the question (run.waiting)
                 jsonable(attempt.arguments)
                 choices, defaults = node.compiled_node.ask_validator(error)
-            except InvalidCallError as refused:  # arguments with no JSON form, or the Ask validator
+            # an Ask the validator refused, or arguments with no JSON form
+            except (InvalidCallError, RunError) as refused:
                 (problem,) = refused.problems
                 return self._failure(node, item_indexes, problem)
             return Unanswered(error.prompt, choices, defaults, fingerprint=attempt.fingerprint)

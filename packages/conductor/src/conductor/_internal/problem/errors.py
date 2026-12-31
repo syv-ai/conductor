@@ -9,17 +9,20 @@ pydantic's ``ValidationError``. Here is who meets what, and when:
     a graph's author          a Problem in graph.problems (not raised)    the graph is compiled
     a caller                  InvalidCallError (raised)                   graph.run, run.resume, ... is given a wrong value
     whoever reads a run       a Problem as run.cause (not raised)         a run ended early
-                              RunNotCompleteError (raised)                the outputs of a run that isn't complete are read
+                              RunError (raised)                           the run can't give what is read of it
 
 A graph with problems is data, so an editor can show the problems while the graph is being drawn. A run that ends
 early doesn't raise either: ``run.resume()`` returns the run, and ``run.cause`` says why it stopped. Only its outputs
 can't be read.
 
+The two exceptions a caller meets are told apart by whose fault it is. What the caller gave is refused with an
+``InvalidCallError``. What the run can't give is a ``RunError``.
+
     ConductorError
     ├── NodeDeclarationError    a node was declared wrong; also a TypeError
     ├── InvalidCallError        a call on a graph or a run was given a value it can't use; also pydantic's
     │                           ValidationError, and so a ValueError
-    ├── RunNotCompleteError     the outputs of a run that isn't complete were read
+    ├── RunError                a run can't give what was read of it: it isn't complete, or JSON can't write a value in it
     └── NodeError               a node failed, with a message for people; not retried
         └── ExternalError         the outside world failed; retried
 
@@ -685,11 +688,16 @@ class InvalidCallError(ValidationError, ConductorError):
             [
                 f"{len(problems)} problem(s):",
                 *(
-                    f"  {'.'.join(str(place) for place in problem.loc)} — {problem.type}: {problem.msg}"
+                    f"  {_loc_text(problem)} — {problem.type}: {problem.msg}"
                     for problem in problems
                 ),
             ]
         )
+
+
+def _loc_text(problem: Problem) -> str:
+    """Returns a problem's ``loc`` as an error's text writes it, such as ``"inputs.n"`` or ``"fetch.1"``."""
+    return ".".join(map(str, problem.loc))
 
 
 def _writable(value: Any) -> Any:
@@ -706,30 +714,32 @@ def _writable(value: Any) -> Any:
     return value
 
 
-class RunNotCompleteError(ConductorError):
-    """The outputs of a run were read, and the run isn't complete.
+class RunError(ConductorError):
+    """A run can't give what was read of it: it isn't complete, or a value in it can't be written as JSON.
 
-    ``run.outputs`` and ``run.outputs_to_json()`` raise it, whatever the run's status. Say the node ``fetch`` raised a
-    ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunNotCompleteError: fetch: The node raised
-    KeyError. ...``, from the ``KeyError`` itself.
+    ``run.outputs`` and ``run.outputs_to_json()`` raise it for a run that isn't complete, whatever its status. Say the
+    node ``fetch`` raised a ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunError: fetch: The
+    node raised KeyError. ...``, from the ``KeyError`` itself. ``run.to_json()``, ``run.outputs_to_json()`` and
+    ``run.results_to_json()`` raise it for a value JSON can't write, which a node has put there.
 
     It isn't pydantic's ``ValidationError``, as ``InvalidCallError`` is, since nothing the caller gave was refused. So a
     web host that answers a ``ValidationError`` with a 422 answers this one as any other error of the server.
 
-    Its text begins with the call that failed, written as a place (``fetch@1`` for the second item), and quotes no text
-    of the node's exception, as a problem never does. That exception is the ``__cause__``, with its traceback, when the
-    run failed in this process and the node's function raised. A run read back with ``Run.from_json`` has none.
+    Its text begins with the problem's ``loc`` (``fetch.1`` is the call for the second item), and quotes no text of the
+    node's exception, as a problem never does. That exception is the ``__cause__``, with its traceback, when the run
+    failed in this process and the node's function raised. A run read back with ``Run.from_json`` has none.
 
     To read a run that may not be complete, look at ``run.status`` first. ``run.results`` has the outputs so far.
 
     Attributes:
-        problems: One problem. It is ``run.cause`` for a run that ended early or was ended, and ``run_not_complete`` for
-            one that is ``ready``, ``waiting`` or ``running``.
+        problems: One problem. For the outputs of a run that ended early or was ended, it is ``run.cause``. For one that
+            is ``ready``, ``waiting`` or ``running``, it is ``run_not_complete``. For a value JSON can't write, it is
+            ``run_unwritable``, ``run_unwritable_message`` or ``question_unwritable``.
     """
 
     def __init__(self, problem: Problem) -> None:
-        """Makes the error from why the run has no outputs."""
-        text = f"{place_text(problem.loc)}: {problem.msg}" if problem.loc else problem.msg
+        """Makes the error from why the run can't give what was read."""
+        text = f"{_loc_text(problem)}: {problem.msg}" if problem.loc else problem.msg
         super().__init__([problem], text)
 
 

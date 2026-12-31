@@ -1,4 +1,4 @@
-"""Tests for reading the outputs of a run that isn't complete: ``RunNotCompleteError``, whatever stopped the run.
+"""Tests for ``RunError``: what a run can't give, since it isn't complete or JSON can't write a value in it.
 
 Nothing a caller gave is wrong then, so it is no ``InvalidCallError``. ``_ENDED`` and ``_GOING_ON`` have a run of every
 status but ``complete``.
@@ -24,7 +24,7 @@ from conductor import (
     NodeRegistry,
     Policy,
     Run,
-    RunNotCompleteError,
+    RunError,
     Series,
     make_graph,
 )
@@ -104,9 +104,9 @@ _READS: dict[str, Callable[[Run[Any]], object]] = {
 }
 
 
-def _refused(run: Run[Any]) -> RunNotCompleteError:
+def _refused(run: Run[Any]) -> RunError:
     """The error that reading the outputs of ``run`` raises."""
-    with pytest.raises(RunNotCompleteError) as refused:
+    with pytest.raises(RunError) as refused:
         run.outputs
     return refused.value
 
@@ -120,7 +120,7 @@ def test_the_outputs_of_a_run_that_ended_raise_with_the_problem_that_ended_it(
     run = _ENDED[status]()
     assert run.status == status and run.cause is not None
 
-    with pytest.raises(RunNotCompleteError) as refused:
+    with pytest.raises(RunError) as refused:
         read(run)
 
     assert refused.value.problems == [run.cause]
@@ -135,7 +135,7 @@ def test_the_outputs_of_a_run_going_on_raise_with_its_status(
     run = _GOING_ON[status]()
     assert run.status == status
 
-    with pytest.raises(RunNotCompleteError) as refused:
+    with pytest.raises(RunError) as refused:
         read(run)
 
     (problem,) = refused.value.problems
@@ -149,8 +149,8 @@ def test_the_outputs_of_a_run_going_on_raise_with_its_status(
 
 def test_it_is_no_validation_error_and_a_wrong_input_still_is() -> None:
     """A host answers a ``ValidationError`` as a caller's fault, and a run that didn't complete is none."""
-    assert not issubclass(RunNotCompleteError, ValueError)
-    assert not issubclass(RunNotCompleteError, InvalidCallError)
+    assert not issubclass(RunError, ValueError)
+    assert not issubclass(RunError, InvalidCallError)
     with pytest.raises(ValidationError) as refused:
         WORDS.run({"text": 1})
     assert type(refused.value) is InvalidCallError
@@ -159,7 +159,7 @@ def test_it_is_no_validation_error_and_a_wrong_input_still_is() -> None:
 def test_the_text_begins_with_the_call_that_failed_and_quotes_nothing_private() -> None:
     refused = _refused(WORDS.run({"text": "a bad"}))
 
-    assert str(refused).startswith("work@1: The node raised ValueError. ")
+    assert str(refused).startswith("work.1: The node raised ValueError. ")
     assert "private" not in str(refused) + repr(refused) + str(refused.problems)
 
 
@@ -229,7 +229,7 @@ def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_exceptio
     run = Graph.compile(make_graph(inner), nodes).run({"text": "a bad"})
 
     refused = _refused(run)
-    assert str(refused).startswith("inner/work@1: ")
+    assert str(refused).startswith("inner.work.1: ")
     assert str(refused.__cause__) == "private bad"
 
 
@@ -308,7 +308,7 @@ def test_a_copy_of_the_run_and_a_pickled_error_keep_the_problem() -> None:
     assert str(_refused(copy.copy(run)).__cause__) == "private bad"
     assert b"private bad" not in pickled
     for copied in (pickle.loads(pickled), copy.deepcopy(refused)):
-        assert type(copied) is RunNotCompleteError
+        assert type(copied) is RunError
         assert (copied.problems, str(copied)) == (refused.problems, str(refused))
 
 
@@ -321,6 +321,66 @@ def test_a_node_that_reads_the_outputs_of_a_failed_inner_run_fails_with_the_whol
 
     run = Graph.compile(make_graph(outer), nodes).run({"text": "bad"})
 
-    assert run.cause is not None and run.cause.ctx == {"error": "RunNotCompleteError"}
+    assert run.cause is not None and run.cause.ctx == {"error": "RunError"}
     inner = _refused(run).__cause__
-    assert type(inner) is RunNotCompleteError and str(inner.__cause__) == "private bad"
+    assert type(inner) is RunError and str(inner.__cause__) == "private bad"
+
+
+@pytest.mark.parametrize(
+    "write",
+    [Run.to_json, Run.outputs_to_json, Run.results_to_json],
+    ids=lambda write: write.__name__,
+)
+def test_a_value_a_node_returned_that_json_cant_write_is_the_runs_fault(
+    write: Callable[[Run[Any]], str],
+) -> None:
+    """A caller's input and a person's answer are refused where they are given, so only a node can have made it."""
+    nodes = NodeRegistry()
+
+    @nodes.node("opaque", title="Opaque", description="For a test.")
+    def opaque(text: Any) -> Any:
+        return object()
+
+    graph = Graph.compile(make_graph(opaque), nodes)
+    with pytest.raises(RunError) as refused:
+        write(graph.run({"text": "a"}))
+
+    (problem,) = refused.value.problems
+    assert problem.type == "run_unwritable"
+    assert str(refused.value) == f"{'.'.join(map(str, problem.loc))}: {problem.msg}"
+    with pytest.raises(InvalidCallError):
+        graph.run({"text": object()})
+
+
+def test_a_waiting_call_whose_input_a_node_spoiled_cant_be_shown() -> None:
+    """``ask`` waits on the list that ``spoil`` is given too, and ``spoil`` then puts an object into it."""
+    nodes = NodeRegistry()
+
+    @nodes.node("give", title="Give", description="For a test.")
+    def give(text: str) -> list[Any]:
+        return [text]
+
+    @nodes.node("ask", title="Ask", description="For a test.", asks=True)
+    def ask(items: list[Any]) -> bool:
+        raise Ask("Sure?")
+
+    @nodes.node("spoil", title="Spoil", description="For a test.")
+    def spoil(items: list[Any]) -> int:
+        items.append(object())
+        return len(items)
+
+    graph = Graph.compile(
+        make_graph(
+            give,
+            ask,
+            spoil,
+            edges=[("give.result", "ask.items"), ("give.result", "spoil.items")],
+            outputs={"sure": "ask.result", "count": "spoil.result"},
+        ),
+        nodes,
+    )
+    run = graph.run({"text": "a"}, up_to=["ask"]).resume()
+
+    with pytest.raises(RunError) as refused:
+        run.waiting
+    assert [problem.type for problem in refused.value.problems] == ["question_unwritable"]

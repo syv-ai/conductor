@@ -27,7 +27,7 @@ from conductor import (
     NodeRegistry,
     Policy,
     Run,
-    RunNotCompleteError,
+    RunError,
     Series,
     Table,
     host_type,
@@ -347,7 +347,7 @@ def test_a_problem_on_no_node_stops_none_but_the_run_is_never_complete(
     assert run.results == {"a": {"result": "HEJ DU"}} and run.progress.finished == 1
     assert run.status == "ready" and _saved_and_read(run).status == "ready"
     assert _refused(run.resume) == [(loc, ())]
-    with pytest.raises(RunNotCompleteError):
+    with pytest.raises(RunError):
         run.outputs
 
 

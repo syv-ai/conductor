@@ -10,6 +10,7 @@ in one module for each section of the problems page:
 - ``compile_problems``: faults in a graph, found when it is compiled.
 - ``call_problems``: a call that conductor refuses.
 - ``run_problems``: why a run stopped.
+- ``reading_problems``: a run that can't give what is read of it.
 - ``declaration_problems``: faults in how a node or a type is declared.
 
 Code that reports a problem imports the module and calls the kind, like ``compile_problems.cycle(node_id)``.
@@ -21,7 +22,7 @@ The exceptions conductor raises live here too, in ``errors.py``, which says who 
 with an example of each, is on the problems page: ``python -m conductor.about problems``.
 """
 
-from . import call_problems, compile_problems, declaration_problems, run_problems
+from . import call_problems, compile_problems, declaration_problems, reading_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
 from .error_codes import OWN_ERRORS, ConstantMessage, error_keys, known_error_codes
@@ -32,7 +33,7 @@ from .errors import (
     InvalidCallError,
     NodeDeclarationError,
     NodeError,
-    RunNotCompleteError,
+    RunError,
     argument_errors,
     arguments_reason,
     author_code_problem,
@@ -69,10 +70,11 @@ __all__ = [
     "Problem",
     "ProblemCatalogue",
     "ProblemKind",
-    "RunNotCompleteError",
+    "RunError",
     "call_problems",
     "compile_problems",
     "declaration_problems",
+    "reading_problems",
     "run_problems",
     "author_code_problem",
     "seconds_to_wait",

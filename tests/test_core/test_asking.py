@@ -40,7 +40,7 @@ from conductor import (
     Policy,
     PortDescription,
     Run,
-    RunNotCompleteError,
+    RunError,
     Series,
     Table,
     Waiting,
@@ -1974,7 +1974,7 @@ def test_a_run_whose_every_question_is_answered_is_complete_when_nothing_is_left
     _, run = _waiting_outcomes(gate, text="a,b1,b2")
     half = run.with_answers("q@1", "B1")
     assert (half.status, half.cause) == ("waiting", None)
-    with pytest.raises(RunNotCompleteError):
+    with pytest.raises(RunError):
         half.outputs
     answered = half.with_answers("q@2", "B2")
     assert (answered.status, answered.waiting, answered.outputs) == (
@@ -1988,7 +1988,7 @@ def test_a_run_whose_every_question_is_answered_is_ready_while_a_node_has_calls_
     run = _approve_then_pay().run({"text": "A:100,B:900"})
     answered = run.with_answers(run.waiting[0], True)
     assert (answered.status, answered.waiting) == ("ready", [])
-    with pytest.raises(RunNotCompleteError):
+    with pytest.raises(RunError):
         answered.outputs
     assert answered.resume().outputs == {"result": "paid A; paid B"}
 

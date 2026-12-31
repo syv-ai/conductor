@@ -18,7 +18,13 @@ from pydantic_core import PydanticSerializationError
 
 from conductor._internal.base import place_text, plain_json
 from conductor._internal.node import context_parameter
-from conductor._internal.problem import InvalidCallError, Problem, author_code_problem, run_problems
+from conductor._internal.problem import (
+    InvalidCallError,
+    Problem,
+    RunError,
+    author_code_problem,
+    run_problems,
+)
 from conductor._internal.table import json_fallback
 
 from .blueprint import BlueprintFunctionNode
@@ -113,7 +119,7 @@ def jsonable(arguments: dict[str, Any]) -> dict[str, object]:
     strings ``"Infinity"`` and ``"NaN"``.
 
     Raises:
-        InvalidCallError: ``question_unwritable`` if an argument can't be turned into JSON. The problem names the
+        RunError: ``question_unwritable`` if an argument can't be turned into JSON. The problem names the
             first input that can't, and the exception's class. Its text goes to the ``conductor`` logger.
     """
     written: dict[str, object] = {}
@@ -128,5 +134,5 @@ def jsonable(arguments: dict[str, Any]) -> dict[str, object]:
                 name,
                 raised=functools.partial(run_problems.question_unwritable, input=name),
             )
-            raise InvalidCallError([problem]) from None
+            raise RunError(problem) from None
     return written

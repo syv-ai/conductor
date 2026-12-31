@@ -19,7 +19,7 @@ from pydantic_core import PydanticSerializationError
 from conductor._internal.base import SKIPPED, NodePath, place_text
 from conductor._internal.graph import Edge, Graph
 from conductor._internal.port import Port
-from conductor._internal.problem import InvalidCallError, Problem, call_problems
+from conductor._internal.problem import Problem, RunError, reading_problems
 from conductor._internal.types import Type
 
 from ..blueprint import BlueprintFunctionNode
@@ -50,7 +50,7 @@ def run_to_json(run: Run) -> str:
     with every node's outcomes. ``SavedRun`` shows all of it.
 
     Raises:
-        InvalidCallError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
+        RunError: ``run_unwritable``, naming the input or output, if a value can't be written as JSON.
             ``run_unwritable_message`` if they all can, so what a node said in an ``Ask`` can't.
     """
     saved, codec = saved_run(run), run.graph._codec
@@ -59,11 +59,11 @@ def run_to_json(run: Run) -> str:
     except PydanticSerializationError:
         where = first_unwritable_value(codec, saved, run.graph._blueprint.function_nodes)
         problem = (
-            call_problems.run_unwritable_message("saved_run")
+            reading_problems.run_unwritable_message("saved_run")
             if where is None
-            else call_problems.run_unwritable("saved_run", where, where=where)
+            else reading_problems.run_unwritable("saved_run", where, where=where)
         )
-        raise InvalidCallError([problem]) from None
+        raise RunError(problem) from None
 
 
 def outputs_to_json(run: Run) -> str:
@@ -74,8 +74,7 @@ def outputs_to_json(run: Run) -> str:
     by its own schema.
 
     Raises:
-        RunNotCompleteError: The run isn't complete.
-        InvalidCallError: ``run_unwritable``, naming the output, if a value can't be written as JSON.
+        RunError: The run isn't complete. Or ``run_unwritable``, naming the output, if a value can't be written as JSON.
     """
     graph = run.graph
     written = {
@@ -93,7 +92,7 @@ def results_to_json(run: Run) -> str:
     shows as ``None`` is ``null``.
 
     Raises:
-        InvalidCallError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
+        RunError: ``run_unwritable``, naming the node and output, if a value can't be written as JSON.
     """
     results = run.results
     written = {
@@ -129,7 +128,7 @@ def _shown_as_json(run: Run, edge: Edge, value: Any, loc: tuple[str, ...], where
         where: The same place as one text.
 
     Raises:
-        InvalidCallError: ``run_unwritable`` if the value can't be written as JSON.
+        RunError: ``run_unwritable`` if the value can't be written as JSON.
     """
     function = run.graph._blueprint.function_nodes[edge.node]
     hint: Any = saved_type(function.compiled_node.outputs[edge.output]).hint
@@ -138,7 +137,7 @@ def _shown_as_json(run: Run, edge: Edge, value: Any, loc: tuple[str, ...], where
     try:
         return Type(hint).to_json(value)
     except PydanticSerializationError:
-        raise InvalidCallError([call_problems.run_unwritable(*loc, where=where)]) from None
+        raise RunError(reading_problems.run_unwritable(*loc, where=where)) from None
 
 
 def saved_run(run: Run) -> SavedRun:

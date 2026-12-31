@@ -42,7 +42,7 @@ from conductor import (
     NodeError,
     NodeRegistry,
     Problem,
-    RunNotCompleteError,
+    RunError,
     Series,
     Table,
     Waiting,
@@ -320,7 +320,7 @@ def test_the_outputs_of_a_failed_run_are_refused_and_its_results_say_what_it_did
     ).run({"upto": 3})
 
     assert run.status == "failed" and run.cause is not None and run.cause.loc == ("e", 1)
-    with pytest.raises(RunNotCompleteError) as raised:
+    with pytest.raises(RunError) as raised:
         run.outputs
     assert raised.value.problems == [run.cause]
     assert run.results["e"]["result"][0] == 0
@@ -333,7 +333,7 @@ def test_the_errors_a_caller_catches_share_one_base():
     (base,) = (
         set(NodeDeclarationError.__mro__)
         & set(InvalidCallError.__mro__)
-        & set(RunNotCompleteError.__mro__)
+        & set(RunError.__mro__)
         & set(NodeError.__mro__) - {Exception, BaseException, object}
     )
 
@@ -344,7 +344,7 @@ def test_the_errors_a_caller_catches_share_one_base():
     assert issubclass(NodeDeclarationError, TypeError)
     assert not any(
         issubclass(error, ValidationError)
-        for error in (NodeDeclarationError, RunNotCompleteError, NodeError, ExternalError)
+        for error in (NodeDeclarationError, RunError, NodeError, ExternalError)
     )
 
 
