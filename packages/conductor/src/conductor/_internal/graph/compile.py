@@ -41,6 +41,7 @@ from conductor._internal.node import (
     context_parameter,
     graph_as_code,
     input_ports,
+    with_added_inputs,
 )
 from conductor._internal.port import Port, PortTitles
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
@@ -968,6 +969,34 @@ class Compiler:
             )
             return None
         return replace(node.edge_reading(source.output), wired_to=source, type=read_type)
+
+
+def inputs_added_by_hooks(
+    record: GraphRecord, definitions: Definitions[Any]
+) -> dict[str, NodeDefinition | list[Problem]]:
+    """Works out the inputs that ``compute_added_inputs`` hooks add to the nodes of ``record``, and compiles nothing.
+
+    A hook gets only constants, so its inputs are known before any edge is drawn. ``make_graph`` reads them here, to
+    write the edges and graph inputs that give them values.
+
+    Returns:
+        For each node with such a hook, by id, its definition with the inputs added (``with_added_inputs``). Where they
+        can't be worked out, it is the problems ``Graph.compile`` reports of the node for it instead.
+    """
+    compiler = Compiler(record, definitions, {}, {}, in_subgraph=False)
+    found: dict[str, NodeDefinition | list[Problem]] = {}
+    for node_id, definition in compiler.resolved.items():
+        if definition.compute_added_inputs is None:
+            continue
+        declared = compiler._function_inputs(node_id, definition)
+        found[node_id] = (
+            compiler.problems[node_id]
+            if declared is None
+            else with_added_inputs(
+                definition, {name: declared.ports[name] for name in declared.added}
+            )
+        )
+    return found
 
 
 def _edges_into(node_record: NodeRecord) -> dict[str, tuple[Source, ...]]:

@@ -628,16 +628,16 @@ def cells(line: str, names: list[str]) -> dict[str, str]:
 
 
 graph = Graph.compile(
-    make_graph(cells, constants={"cells.names": ["name", "city"]}, outputs={"name": "cells.name", "city": "cells.city"}),
+    make_graph(cells, constants={"cells.names": ["name", "city"]}),
     registry,
 )
 print(list(graph.outputs))                   # ['name', 'city']
 print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
 ```
 
-The hook is called when the graph is compiled, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
+The hook is called when the graph is compiled, and by `make_graph`, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
 
-`make_graph` can't find such outputs by itself, so name the ones the graph returns with `outputs=`, or it raises `hook_outputs_not_named`. `compute_added_inputs=` adds inputs the same way, and the function takes them as `**values`. A hook parameter annotated `type` gets the type arriving on that input instead of its value, and `type_fields(arriving)` gives that type's fields by name. A hook that raises doesn't stop compiling: the node gets the problem `compute_hook_failed` with your message if you raised a `NodeError`, or `compute_hook_raised` for any other exception. A host finds the classes a registry's ports use in `registry.types`. One that only a hook gives a port isn't there, so name it with `NodeRegistry(types=[...])`.
+`compute_added_inputs=` adds inputs the same way, and the function takes them as `**values`. A hook parameter annotated `type` gets the type arriving on that input instead of its value, and `type_fields(arriving)` gives that type's fields by name. When that type comes from a subgraph, `make_graph` doesn't know it, so name the outputs the graph returns with `outputs=`, or it raises `hook_outputs_not_named`. A hook that raises doesn't stop compiling: the node gets the problem `compute_hook_failed` with your message if you raised a `NodeError`, or `compute_hook_raised` for any other exception. A host finds the classes a registry's ports use in `registry.types`. One that only a hook gives a port isn't there, so name it with `NodeRegistry(types=[...])`.
 
 Whether a port needs a hook or a type variable is in `python -m conductor.about a-node-for-any-type`, and how a hook works is in `python -m conductor.about hooks`.
 

@@ -176,7 +176,6 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
             control.if_,
             text.uppercase,
             edges=[("control-if.then", "text-uppercase.text")],
-            inputs={"holds": "control-if.then"},
         ),
         conductor_nodes.registry,
     )
@@ -184,12 +183,12 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
     assert {
         output.name: output.required for output in graph.describe().nodes["control-if"].outputs
     } == {"then": False, "else": False}
-    taken = graph.run({"value": "hi", "holds": True})
+    taken = graph.run({"value": "hi", "then": True})
     assert taken.outputs == {"result": "HI"} and taken.results["control-if"] == {
         "then": "hi",
         "else": None,
     }
-    assert graph.run({"value": "hi", "holds": False}).outputs == {"result": None}
+    assert graph.run({"value": "hi", "then": False}).outputs == {"result": None}
 
 
 def _if_or_switch(node_id: str, cases: object, **conditions: bool) -> Graph[None]:
@@ -250,7 +249,6 @@ def test_a_condition_missing_or_from_a_way_not_taken_takes_no_way_at_all() -> No
             control.if_,
             edges=[("known.result", "control-if.then")],
             constants={"control-if.value": "x"},
-            outputs={"then": "control-if.then", "else": "control-if.else"},
         ),
         registry,
     )
@@ -528,8 +526,6 @@ def test_the_ways_of_an_if_take_the_type_that_arrives_on_its_value() -> None:
             text.length,
             control.if_,
             edges=[("text-length.result", "control-if.value")],
-            inputs={"holds": "control-if.then"},
-            outputs={"then": "control-if.then"},
         ),
         conductor_nodes.registry,
     )

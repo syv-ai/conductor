@@ -305,7 +305,7 @@ def required_constants(definition: NodeDefinition) -> tuple[str, ...]:
 def input_default(definition: NodeDefinition, name: str) -> JsonValue | MISSING:
     """Returns the default a version declares for the input ``name``, as JSON, or ``MISSING`` when it has none.
 
-    An input a hook adds isn't known before the graph is compiled, so it has none here.
+    An input a hook adds is in no definition but the one ``with_added_inputs`` returns, so it has none in any other.
     """
     match definition:
         case FunctionDefinition():
@@ -336,6 +336,16 @@ def input_ports(definition: FunctionDefinition[..., object]) -> Mapping[str, Por
     it exists only on the node in a compiled graph.
     """
     return definition._inputs
+
+
+def with_added_inputs(
+    definition: FunctionDefinition[..., object], added: Mapping[str, Port]
+) -> FunctionDefinition[..., object]:
+    """Returns ``definition`` with the inputs its ``compute_added_inputs`` hook adds in one graph, as if declared.
+
+    So ``input_names``, ``required_inputs`` and ``input_default`` say of them what they say of any input.
+    """
+    return dataclasses.replace(definition, _inputs={**definition._inputs, **added})
 
 
 def context_parameter(definition: FunctionDefinition[..., object]) -> ContextParameter | None:

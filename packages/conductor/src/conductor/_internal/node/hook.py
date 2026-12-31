@@ -155,6 +155,11 @@ class Hook:
             name, function, frozenset(value_inputs), frozenset(types_of), types_of_added, taken
         )
 
+    @property
+    def reads_types(self) -> bool:
+        """Whether the hook gets the type arriving on any input, so what it gives may go by that type."""
+        return bool(self._types_of) or self._types_of_added
+
     def may_give(self, name: str) -> bool:
         """Whether the hook may give a port called ``name``: any but one the node declares itself."""
         return name not in self._taken

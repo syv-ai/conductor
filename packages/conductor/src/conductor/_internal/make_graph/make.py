@@ -13,7 +13,9 @@ first two dots, and nothing has to be guessed.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
+from dataclasses import dataclass, replace
+from itertools import pairwise
 from types import MappingProxyType
 from typing import Any
 
@@ -27,8 +29,10 @@ from conductor._internal.base import (
     is_name,
     place_text,
 )
+from conductor._internal.graph import Graph, GraphNodeDescription, inputs_added_by_hooks
 from conductor._internal.node import (
     NodeDefinition,
+    SubgraphDefinition,
     input_default,
     input_names,
     output_names,
@@ -42,11 +46,15 @@ from conductor._internal.problem import (
     conductor_error,
 )
 from conductor._internal.record import (
+    GraphInputEntry,
     GraphRecord,
     RecordValidator,
+    SourcesEntry,
     WrittenValuesValidator,
+    graph_inputs_taken,
     refused_record,
 )
+from conductor._internal.registry import NodeRegistry
 
 from .validator import ArgumentsValidator
 
@@ -91,15 +99,19 @@ def make_graph(
     ``outputs={"long": "a.result"}``. An optional input named in ``inputs`` stays optional: its graph input takes
     the input's own default, or, for one graph input that feeds several, their default when they all declare the
     same one. Two graph inputs or outputs that would end up with one name are refused,
-    unless ``inputs`` joins them. Inputs a hook adds and outputs a hook returns aren't known until the graph is
-    compiled, so a graph input or output on one must be named in ``inputs`` or ``outputs``. A node with a
-    ``compute_outputs`` hook that no edge leaves, and none of whose outputs ``outputs`` names, is refused.
+    unless ``inputs`` joins them.
+
+    Hooks. The inputs and outputs a node's hooks give are ports like any other, in all of the above. ``make_graph``
+    calls the hooks to learn them, as compiling does, with the node's constants and the types that arrive at it. A
+    hook that fails, or isn't given a constant it reads, gives none, and compiling the record says why. One thing it
+    can't know is the types a subgraph gives, since those need the registry. So a hook that reads types, on a node
+    that a subgraph leads to, needs its outputs named in ``outputs``, or an edge out of the node in ``edges``.
 
     ``make_graph`` never wires a ``constant_only`` input or makes it a graph input by itself. If ``edges``,
     ``defaults`` or ``inputs`` do, they're written as given, and compiling the record reports
     ``input_takes_only_a_constant``.
 
-    The record is written, not compiled. An input or output a node doesn't have, a value its type refuses, an edge
+    The record is returned as written, with whatever compiling has to say of it left to you. An input or output a node doesn't have, a value its type refuses, an edge
     between types that don't fit, or an unfinished graph shows up later, in
     ``Graph.compile(record, registry).problems``.
 
@@ -121,10 +133,14 @@ def make_graph(
             ``not_a_chain``: there are no ``edges``, and the nodes can't be chained. The automatic graph
             inputs, and the outputs of every node but the last, aren't made then, since they would follow from the
             gap, so a clash among them isn't listed; ``inputs``, ``outputs`` and ``defaults`` are still checked.
+            Where the gap is there because a hook gave no ports, the problems compiling reports for the hook's node
+            are listed instead.
             An edge that can't be written, such as one that names a node that wasn't given, leaves out every
             automatic graph input and output the same way.
-            ``hook_outputs_not_named``: no edge leaves a node whose ``compute_outputs`` hook gives its outputs,
-            and ``outputs`` names none of them.
+            ``hook_outputs_not_named``: a node's ``compute_outputs`` hook reads types that a subgraph gives, so its
+            outputs aren't known. ``edges`` has no edge out of the node, and ``outputs`` names none of its outputs.
+        NodeDeclarationError: A node has a hook, and no registry could hold these nodes together, such as when two of
+            them use two classes of one type id (``duplicate_type_id``).
     """
     arguments = ArgumentsValidator()(
         {
@@ -138,89 +154,33 @@ def make_graph(
     )
     problems: list[Problem] = []
     definitions = _by_id(arguments["nodes"], problems)
-    constant_of = _values_by_place("constants", arguments["constants"], definitions, problems)
-    default_of = _values_by_place("defaults", arguments["defaults"], definitions, problems)
-    names_of = _named_inputs(arguments["inputs"], definitions, problems)
-    named_of = {place: names[0] for place, names in names_of.items()}
+    parts = _Parts(
+        definitions,
+        _values_by_place("constants", arguments["constants"], definitions, problems),
+        _values_by_place("defaults", arguments["defaults"], definitions, problems),
+        _named_inputs(arguments["inputs"], definitions, problems),
+    )
+    drawn = arguments["edges"]
+    sources_of, all_drawn = _sources_by_input(drawn or (), definitions, problems)
+    parts, why_not = _with_added_inputs(parts, sources_of)
+    if drawn is None:
+        sources_of, all_drawn = _chain(parts, why_not, problems)
     # A chain with a gap, or an edge that can't be written, leaves inputs unwired and outputs unread. The automatic
     # graph inputs and outputs made from those would clash for that alone. So no automatic inputs are made then,
     # and automatic outputs only for the last node of a chain; inputs=, outputs= and defaults= are still checked.
-    drawn = arguments["edges"]
-    chained, gap = drawn is None, False
-    if drawn is None:
-        found_before_the_chain = len(problems)
-        drawn = _chain_edges(
-            definitions, constant_of.keys() | default_of.keys() | named_of.keys(), problems
-        )
-        gap = len(problems) > found_before_the_chain
-    sources_of: dict[tuple[str, str], list[Source]] = {}
-    for i, (source_text, target_text) in enumerate(drawn):
-        source, target = (
-            _source(source_text, ("edges", i, 0), definitions, problems),
-            _place(target_text, ("edges", i, 1), definitions, problems),
-        )
-        if source is not None and target is not None:
-            sources_of.setdefault((target[0], target[1]), []).append(source)
-        else:
-            gap = True
-    graph_input_of = _graph_inputs(
-        definitions,
-        named_of,
-        constant_of.keys() | sources_of.keys(),
-        default_of.keys(),
-        gap,
-        problems,
-    )
-    given = dict.fromkeys([*constant_of, *default_of, *sources_of, *graph_input_of])
-    node_inputs = [
-        (node_id, name)
-        for node_id, definition in definitions.items()
-        for name in input_names(definition)
-    ]
-    declared_at = {place: position for position, place in enumerate(node_inputs)}
-    entries: dict[str, dict[str, dict[str, Any]]] = {node_id: {} for node_id in definitions}
-    # each node's inputs in the order the node declares them, then any it doesn't declare, such as one a hook adds,
-    # in the order they are gathered here: constants, defaults, edges, then graph inputs
-    for place in sorted(given, key=lambda place: declared_at.get(place, len(declared_at))):
-        node_id, name = place
-        # an input gets one thing: a constant, a graph input or the edges into it
-        kinds = [kind for kind in (constant_of, graph_input_of, sources_of) if place in kind]
-        names = names_of.get(place, [])
-        if len(kinds) > 1 or len(names) > 1:
-            ways = [
-                *(["constants"] if place in constant_of else []),
-                *(["defaults"] if place in default_of else []),
-                *(["inputs"] if len(names) == 1 else [f'inputs["{name}"]' for name in names]),
-                *(["edges"] if place in sources_of else []),
-            ]
-            problems.append(call_problems.input_given_two_ways(node_id, name, ways=ways))
-        elif place in constant_of:
-            entries[node_id][name] = {"constant": constant_of[place]}
-        elif place in graph_input_of:
-            entries[node_id][name] = {"graph_input": graph_input_of[place]}
-        else:
-            entries[node_id][name] = {"sources": sources_of[place]}
+    settled = definitions if all_drawn else ()
+    written = parts.written(sources_of, settled, problems)
     led_out = {source.node for found in sources_of.values() for source in found}
     # A chain leads out of every node but its last, so only the last one's outputs are the graph's. An edge that
     # can't be written may have led out of any node, so then no node's are.
-    if gap:
-        led_out |= set(list(definitions)[:-1] if chained else definitions)
-    written = {
-        "inputs": _declared_inputs(definitions, graph_input_of, default_of, problems),
-        "nodes": {
-            node_id: {
-                "node": definition.id,
-                "version": definition.version,
-                "inputs": entries[node_id],
-            }
-            for node_id, definition in definitions.items()
-        },
-        "outputs": {
-            name: {"node": source.node, "output": source.output, "field": source.field}
-            for name, source in _graph_outputs(
-                definitions, arguments["outputs"], led_out, problems
-            ).items()
-        },
+    if not all_drawn:
+        led_out |= set(list(definitions)[:-1] if drawn is None else definitions)
+    named = _named_outputs(arguments["outputs"], definitions, problems)
+    unread = [node_id for node_id in definitions if node_id not in led_out]
+    outputs_of = _outputs_of(parts, sources_of, settled, unread)
+    written["outputs"] = {
+        name: {"node": source.node, "output": source.output, "field": source.field}
+        for name, source in _graph_outputs(named, outputs_of, problems).items()
     }
     try:
         record = RecordValidator(call_problems.invalid_record_from_make_graph)(written)
@@ -230,6 +190,216 @@ def make_graph(
     if problems:
         raise InvalidCallError(problems)
     return record
+
+
+@dataclass(frozen=True, slots=True)
+class _Parts:
+    """What ``make_graph``'s arguments give the nodes, but for the edges and the graph outputs.
+
+    Attributes:
+        definitions: Each node's definition, by its id in the graph. Once ``_with_added_inputs`` has been called, it has
+            the inputs the node's hook adds too.
+        constant_of: The value of each constant, by place.
+        default_of: The value of each of ``defaults``, by place.
+        names_of: The graph inputs that ``inputs`` names each input under, by place.
+    """
+
+    definitions: Mapping[str, NodeDefinition]
+    constant_of: Mapping[tuple[str, str], Any]
+    default_of: Mapping[tuple[str, str], Any]
+    names_of: Mapping[tuple[str, str], list[str]]
+
+    def written(
+        self,
+        sources_of: Mapping[tuple[str, str], list[Source]],
+        settled: Collection[str],
+        problems: list[Problem],
+    ) -> dict[str, Any]:
+        """Returns the record as plain data, with no graph outputs.
+
+        Args:
+            sources_of: The sources of the edges into each input, by place.
+            settled: The nodes whose edges are all drawn. A required input of theirs that gets nothing becomes a graph
+                input.
+            problems: Where the faults go.
+        """
+        definitions, constant_of, default_of = self.definitions, self.constant_of, self.default_of
+        graph_input_of = _graph_inputs(
+            definitions,
+            {place: names[0] for place, names in self.names_of.items()},
+            constant_of.keys() | sources_of.keys(),
+            default_of.keys(),
+            settled,
+            problems,
+        )
+        given = dict.fromkeys([*constant_of, *default_of, *sources_of, *graph_input_of])
+        node_inputs = [
+            (node_id, name)
+            for node_id, definition in definitions.items()
+            for name in input_names(definition)
+        ]
+        declared_at = {place: position for position, place in enumerate(node_inputs)}
+        entries: dict[str, dict[str, dict[str, Any]]] = {node_id: {} for node_id in definitions}
+        # each node's inputs in the order the node has them, then any it doesn't have, in the order they are gathered
+        # here: constants, defaults, edges, then graph inputs
+        for place in sorted(given, key=lambda place: declared_at.get(place, len(declared_at))):
+            node_id, name = place
+            # an input gets one thing: a constant, a graph input or the edges into it
+            kinds = [kind for kind in (constant_of, graph_input_of, sources_of) if place in kind]
+            names = self.names_of.get(place, [])
+            if len(kinds) > 1 or len(names) > 1:
+                ways = [
+                    *(["constants"] if place in constant_of else []),
+                    *(["defaults"] if place in default_of else []),
+                    *(["inputs"] if len(names) == 1 else [f'inputs["{name}"]' for name in names]),
+                    *(["edges"] if place in sources_of else []),
+                ]
+                problems.append(call_problems.input_given_two_ways(node_id, name, ways=ways))
+            elif place in constant_of:
+                entries[node_id][name] = {"constant": constant_of[place]}
+            elif place in graph_input_of:
+                entries[node_id][name] = {"graph_input": graph_input_of[place]}
+            else:
+                entries[node_id][name] = {"sources": sources_of[place]}
+        return {
+            "inputs": _declared_inputs(definitions, graph_input_of, default_of, problems),
+            "nodes": {
+                node_id: {
+                    "node": definition.id,
+                    "version": definition.version,
+                    "inputs": entries[node_id],
+                }
+                for node_id, definition in definitions.items()
+            },
+        }
+
+
+# -- what the hooks give ----------------------------------------------------
+
+
+def _registry_of(definitions: Mapping[str, NodeDefinition]) -> NodeRegistry[None]:
+    """Returns a registry of the nodes ``make_graph`` is given, for the compiler to look them up in.
+
+    Of two versions of one node it has the newest, which has the older one in its ``versions``.
+    """
+    newest: dict[str, NodeDefinition] = {}
+    for definition in definitions.values():
+        held = newest.setdefault(definition.id, definition)
+        if definition.version > held.version:
+            newest[definition.id] = definition
+    registry = NodeRegistry()
+    registry.add(*newest.values())
+    return registry
+
+
+def _with_added_inputs(
+    parts: _Parts, sources_of: Mapping[tuple[str, str], list[Source]]
+) -> tuple[_Parts, dict[str, list[Problem]]]:
+    """Returns ``parts`` with the inputs that ``compute_added_inputs`` hooks add in the definitions.
+
+    It returns the nodes whose inputs can't be worked out too, each with the problems that say why. Those problems
+    are about the graph, not the call, so compiling the record reports them.
+    """
+    if all(definition.compute_added_inputs is None for definition in parts.definitions.values()):
+        return parts, {}
+    try:
+        record = RecordValidator()(parts.written(sources_of, (), []))
+    except InvalidCallError:  # the whole record is refused for the same, and make_graph raises that
+        return parts, {}
+    definitions, why_not = dict(parts.definitions), dict[str, list[Problem]]()
+    for node_id, found in inputs_added_by_hooks(record, _registry_of(definitions)).items():
+        if isinstance(found, list):
+            why_not[node_id] = found
+        else:
+            definitions[node_id] = found
+    return replace(parts, definitions=definitions), why_not
+
+
+def _outputs_of(
+    parts: _Parts,
+    sources_of: Mapping[tuple[str, str], list[Source]],
+    settled: Collection[str],
+    node_ids: Collection[str],
+) -> dict[str, tuple[str, ...] | list[Problem]]:
+    """Returns the names of the outputs of each of ``node_ids``, or the problems that say why they aren't known.
+
+    A definition says its own outputs. A ``compute_outputs`` hook goes by the node's constants and by the types that
+    arrive at it. So the record is written as far as it is known and compiled, and the compiled graph says what the
+    hook gives.
+
+    A subgraph's definition doesn't have the definitions of the nodes inside it. The types it gives are known only
+    where ``make_graph`` is given those nodes too. So a hook that reads types can't be called for a node that a
+    subgraph leads to, and the problem is ``hook_outputs_not_named``.
+
+    Args:
+        parts: What the arguments give the nodes.
+        sources_of: The sources of the edges into each input, by place.
+        settled: The nodes whose edges are all in ``sources_of``. Every node that leads to one of ``node_ids`` is.
+        node_ids: The nodes asked about.
+    """
+    outputs: dict[str, tuple[str, ...] | list[Problem]] = {
+        node_id: output_names(parts.definitions[node_id]) for node_id in node_ids
+    }
+    hooks = {
+        node_id: hook
+        for node_id in node_ids
+        if (hook := parts.definitions[node_id].compute_outputs) is not None
+    }
+    if not hooks:
+        return outputs
+    try:
+        record = RecordValidator(call_problems.invalid_record_from_make_graph)(
+            parts.written(sources_of, settled, [])
+        )
+    except InvalidCallError as refused:
+        return {**outputs, **dict.fromkeys(hooks, refused.problems)}
+    nodes = Graph.compile(record, _registry_of(parts.definitions)).describe().nodes
+    types_not_known = _after_unknown_subgraphs(parts.definitions, record, nodes)
+    for node_id, hook in hooks.items():
+        # first, since the hook may have failed for that alone
+        if hook.reads_types and node_id in types_not_known:
+            outputs[node_id] = [call_problems.hook_outputs_not_named(node_id)]
+        elif not nodes[node_id].found:
+            outputs[node_id] = nodes[node_id].problems
+        else:
+            outputs[node_id] = tuple(output.name for output in nodes[node_id].outputs)
+    return outputs
+
+
+def _after_unknown_subgraphs(
+    definitions: Mapping[str, NodeDefinition],
+    record: GraphRecord,
+    nodes: Mapping[str, GraphNodeDescription],
+) -> set[str]:
+    """Returns the subgraph nodes that didn't compile, and every node a type may reach from one of them.
+
+    A type reaches a node by an edge, or by a graph input that the subgraph takes too, since a graph input has the
+    narrowest type of the inputs it feeds.
+
+    Args:
+        definitions: Each node's definition, by id.
+        record: The record so far.
+        nodes: Its nodes as compiled, each after the nodes it reads from.
+    """
+    reached = {
+        node_id
+        for node_id, node in nodes.items()
+        if not node.found and isinstance(definitions[node_id], SubgraphDefinition)
+    }
+    shared = graph_inputs_taken(record.nodes[node_id] for node_id in reached)
+    for node_id in nodes:
+        for entry in record.nodes[node_id].inputs.values():
+            match entry:
+                case GraphInputEntry(graph_input=name) if name in shared:
+                    reached.add(node_id)
+                case SourcesEntry(sources=sources) if any(s.node in reached for s in sources):
+                    reached.add(node_id)
+                case _:
+                    pass
+    return reached
+
+
+# -- the places the arguments name ------------------------------------------
 
 
 def _place(
@@ -277,6 +447,27 @@ def _source(
     """
     parts = _place(text, where, definitions, problems, field=True)
     return None if parts is None else Source(*parts)
+
+
+def _sources_by_input(
+    edges: Iterable[Sequence[str]],
+    definitions: Mapping[str, NodeDefinition],
+    problems: list[Problem],
+) -> tuple[dict[tuple[str, str], list[Source]], bool]:
+    """Returns the sources that ``edges`` lead into each input, by place, and whether every edge could be written.
+
+    The faults of one that can't go to ``problems``.
+    """
+    sources_of: dict[tuple[str, str], list[Source]] = {}
+    all_written = True
+    for i, (source_text, target_text) in enumerate(edges):
+        source = _source(source_text, ("edges", i, 0), definitions, problems)
+        target = _place(target_text, ("edges", i, 1), definitions, problems)
+        if source is None or target is None:
+            all_written = False
+        else:
+            sources_of.setdefault((target[0], target[1]), []).append(source)
+    return sources_of, all_written
 
 
 def _values_by_place(
@@ -334,15 +525,14 @@ def _graph_inputs(
     named_of: Mapping[tuple[str, str], str],
     filled: Set[tuple[str, str]],
     defaulted: Set[tuple[str, str]],
-    gap: bool,
+    settled: Collection[str],
     problems: list[Problem],
 ) -> dict[tuple[str, str], str]:
     """Returns the graph input each input becomes, keyed by place.
 
     First come the ones ``inputs`` gives (``named_of``). Then, under the input's own name, every key of
-    ``defaults`` (``defaulted``), and every required input that gets nothing else (isn't in ``filled``), unless
-    there is a ``gap``: a chain that can't be drawn or an edge that can't be written, which leaves such inputs
-    unwired.
+    ``defaults`` (``defaulted``), and every required input of the nodes in ``settled`` that gets nothing else (isn't in
+    ``filled``). An input of any other node may only look unwired, since an edge into it is still missing.
 
     If two of those automatic graph inputs share a name, or one shares a name with a graph input that ``inputs``
     gives, ``graph_inputs_share_a_name`` goes to ``problems``.
@@ -352,8 +542,9 @@ def _graph_inputs(
     open_inputs = [
         (node_id, name)
         for node_id, definition in definitions.items()
+        if node_id in settled
         for name in required_inputs(definition)
-        if not gap and (node_id, name) not in filled
+        if (node_id, name) not in filled
     ]
     automatic = [
         place for place in dict.fromkeys([*defaulted, *open_inputs]) if place not in graph_input_of
@@ -422,40 +613,47 @@ def _declared_inputs(
     return declared
 
 
-def _graph_outputs(
-    definitions: Mapping[str, NodeDefinition],
+def _named_outputs(
     named: Mapping[str, str],
-    led_out: set[str],
+    definitions: Mapping[str, NodeDefinition],
+    problems: list[Problem],
+) -> dict[str, Source]:
+    """Returns the graph outputs that ``make_graph``'s ``outputs`` names, by name.
+
+    One whose place ``_source`` refuses is left out, and its problem goes to ``problems``.
+    """
+    sources = {
+        name: _source(text, ("outputs", name), definitions, problems)
+        for name, text in named.items()
+    }
+    return {name: source for name, source in sources.items() if source is not None}
+
+
+def _graph_outputs(
+    declared: Mapping[str, Source],
+    outputs_of: Mapping[str, tuple[str, ...] | list[Problem]],
     problems: list[Problem],
 ) -> dict[str, Source]:
     """Returns the graph outputs, by name.
 
-    First come the ones ``named`` gives. Then every output of a node that no edge leaves (isn't in ``led_out``),
-    under the output's own name.
+    First come the ones ``outputs`` gives (``declared``). Then every output of a node that no edge leaves
+    (``outputs_of``), under the output's own name.
 
-    A node whose ``compute_outputs`` hook gives its outputs has none until the graph is compiled. So when no edge
-    leaves it and ``named`` names none of its outputs, ``hook_outputs_not_named`` goes to ``problems``.
+    A node whose outputs aren't known has no automatic ones. Where compiling the record reports why, nothing is said
+    here. ``hook_outputs_not_named`` is what compiling can't report, so it goes to ``problems``, unless ``declared``
+    names an output of the node.
 
-    If two of those automatic graph outputs share a name, or one shares a name with an output in ``named``,
+    If two of those automatic graph outputs share a name, or one shares a name with an output in ``declared``,
     ``graph_outputs_share_a_name`` goes to ``problems``.
     """
-    declared: dict[str, Source] = {}
-    for name, text in named.items():
-        source = _source(text, ("outputs", name), definitions, problems)
-        if source is not None:
-            declared[name] = source
     named_nodes = {source.node for source in declared.values()}
-    for node_id, definition in definitions.items():
-        if definition.compute_outputs is not None and node_id not in led_out | named_nodes:
-            problems.append(call_problems.hook_outputs_not_named(node_id))
     taken = {(source.node, source.output) for source in declared.values()}
-    leaves = [
-        (node_id, output)
-        for node_id, definition in definitions.items()
-        if node_id not in led_out
-        for output in output_names(definition)
-        if (node_id, output) not in taken
-    ]
+    leaves: list[tuple[str, str]] = []
+    for node_id, outputs in outputs_of.items():
+        if isinstance(outputs, tuple):
+            leaves += [(node_id, output) for output in outputs if (node_id, output) not in taken]
+        elif node_id not in named_nodes:
+            problems += [p for p in outputs if p.type == call_problems.hook_outputs_not_named.code]
     counts = Counter(output for _, output in leaves)
     for name, count in counts.items():
         if count > 1 or name in declared:
@@ -513,39 +711,54 @@ def _by_id(
     return by_id
 
 
-def _chain_edges(
-    definitions: Mapping[str, NodeDefinition], filled: set[tuple[str, str]], problems: list[Problem]
-) -> list[tuple[str, str]]:
-    """Returns the edges that chain the nodes, one from each node into the next.
+def _chain(
+    parts: _Parts, why_not: Mapping[str, list[Problem]], problems: list[Problem]
+) -> tuple[dict[tuple[str, str], list[Source]], bool]:
+    """Chains the nodes, with one edge from each node into the next.
 
-    ``filled`` is the inputs that ``constants``, ``defaults`` or ``inputs`` already give. Between two nodes, the edge goes from the
-    first node's one output into the second node's one required input that's left. A subgraph is chained the same
-    way, by the graph inputs and outputs its record declares. If two nodes can't be joined
-    that way, ``not_a_chain`` goes to ``problems``. ``not_a_chain_constant_only`` is used when the only required
-    inputs left take only a constant.
+    Between two nodes, the edge goes from the first node's one output into the second node's one required input that
+    ``constants``, ``defaults`` and ``inputs`` don't give. A subgraph is chained the same way, by the graph inputs and
+    outputs its record declares.
+
+    If two nodes can't be joined that way, ``not_a_chain`` goes to ``problems``, or ``not_a_chain_constant_only`` when
+    the only required inputs left take only a constant. If that is because a hook of one of them gave no ports, the
+    problems that say why go there instead.
+
+    Args:
+        parts: What the arguments give the nodes.
+        why_not: The nodes whose added inputs aren't known, each with the problems that say why.
+        problems: Where the faults go.
+
+    Returns:
+        The source of the edge into each input, by place, and whether every two nodes were joined.
     """
-    edges: list[tuple[str, str]] = []
-    chain = list(definitions.items())
-    for (before_id, before), (after_id, after) in zip(chain, chain[1:], strict=False):
-        outputs = list(output_names(before))
-        open_inputs = [name for name in required_inputs(after) if (after_id, name) not in filled]
+    filled = parts.constant_of.keys() | parts.default_of.keys() | parts.names_of.keys()
+    sources_of: dict[tuple[str, str], list[Source]] = {}
+    chain = list(parts.definitions)
+    all_joined = True
+    for i, (before, after) in enumerate(pairwise(chain), start=1):
+        # the nodes up to this one are wired, so what arrives at it is known
+        found = _outputs_of(parts, sources_of, chain[:i], [before])[before]
+        outputs = list(found) if isinstance(found, tuple) else []
+        definition = parts.definitions[after]
+        open_inputs = [name for name in required_inputs(definition) if (after, name) not in filled]
         needs_constant = [
-            name for name in required_constants(after) if (after_id, name) not in filled
+            name for name in required_constants(definition) if (after, name) not in filled
         ]
         if len(outputs) == 1 and len(open_inputs) == 1:
-            edges.append(
-                (place_text((before_id,), outputs[0]), place_text((after_id,), open_inputs[0]))
-            )
-        elif not open_inputs and needs_constant:
+            sources_of[after, open_inputs[0]] = [Source(before, outputs[0])]
+            continue
+        all_joined = False
+        unknown = [*(found if isinstance(found, list) else ()), *why_not.get(after, ())]
+        if not open_inputs and needs_constant:
             problems.append(
-                call_problems.not_a_chain_constant_only(
-                    after_id, before=before_id, inputs=needs_constant
-                )
+                call_problems.not_a_chain_constant_only(after, before=before, inputs=needs_constant)
             )
+        elif unknown:
+            # a node between two others may be refused on both sides
+            problems += [problem for problem in unknown if problem not in problems]
         else:
             problems.append(
-                call_problems.not_a_chain(
-                    after_id, before=before_id, inputs=open_inputs, outputs=outputs
-                )
+                call_problems.not_a_chain(after, before=before, inputs=open_inputs, outputs=outputs)
             )
-    return edges
+    return sources_of, all_joined

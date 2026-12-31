@@ -14,7 +14,7 @@ from collections import UserList, deque
 from collections.abc import Callable
 from dataclasses import dataclass, make_dataclass
 from types import MappingProxyType
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 import pytest
 from conductor import (
@@ -25,6 +25,7 @@ from conductor import (
     GraphRecord,
     InvalidCallError,
     Name,
+    NodeError,
     NodeRecord,
     NodeRegistry,
     Param,
@@ -38,6 +39,7 @@ from conductor import (
     make_graph,
     node,
     subgraph,
+    type_fields,
 )
 from pydantic import MISSING, BaseModel, ValidationError
 
@@ -1463,28 +1465,184 @@ def test_make_graph_never_chains_or_opens_an_input_a_hook_reads_and_compile_says
     )
 
 
-def test_make_graph_refuses_a_node_whose_hook_gives_its_outputs_when_no_edge_or_outputs_reads_them():
-    """A hook's outputs are known only when the graph is compiled, so ``make_graph`` can't make them graph outputs.
+def _by_name(names: str) -> dict[str, Any]:
+    if not names:
+        raise NodeError("no names", code="no_names")
+    return dict.fromkeys(names.split(","), str)
 
-    Without ``outputs=``, the graph would return nothing at all, so ``make_graph`` says so at the node. Named in
-    ``outputs=``, or read by an edge, the hook's outputs are used as given.
-    """
 
-    def by_names(names: str) -> dict[str, Any]:
-        return {name: str for name in names.split(",")}
+@node("pick", title="Pick", description="For a test.", compute_outputs=_by_name)
+def _pick(names: str = "a,b") -> dict[str, Any]:
+    return {name: name.upper() for name in names.split(",")}
 
-    @node("pick", title="Pick", description="For a test.", compute_outputs=by_names)
-    def pick(names: str) -> dict[str, Any]:
-        return {name: name.upper() for name in names.split(",")}
 
-    with pytest.raises(InvalidCallError, match="outputs=") as refused:
-        make_graph(pick, constants={"pick.names": "a,b"})
-    assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("hook_outputs_not_named", ("pick",))
+def _numbered(count: int) -> dict[str, Any]:
+    return {f"value_{i}": (str, "-") if i > 2 else str for i in range(1, count + 1)}
+
+
+@node("glue", title="Glue", description="For a test.", compute_added_inputs=_numbered)
+def _glue(count: Annotated[int, Param(ge=1)] = 2, **values: str) -> str:
+    return "+".join(values.values())
+
+
+class _Person(TypedDict):
+    name: str
+    city: str
+
+
+@node("person", title="Person", description="For a test.")
+def _person() -> _Person:
+    return {"name": "ida", "city": "aarhus"}
+
+
+@node("named", title="Named", description="For a test.")
+def _named(person: _Person) -> str:
+    return person["name"]
+
+
+def _by_field(row: type) -> dict[str, Any]:
+    if not type_fields(row):
+        raise NodeError("no fields", code="no_fields")
+    return type_fields(row)
+
+
+@node("fields", title="Fields", description="For a test.", compute_outputs=_by_field)
+def _fields(row: Any) -> dict[str, Any]:
+    return dict(row)
+
+
+HOOKED = registry_of(_hello, _shout, _pick, _glue, _person, _named, _fields)
+
+
+def test_make_graph_makes_the_ports_a_nodes_hooks_give_graph_inputs_and_outputs_as_if_written_by_hand():
+    record = make_graph(_glue, _pick, edges=[], constants={"pick.names": "x,y"})
+
+    by_hand = GraphRecord.model_validate(
+        {
+            "inputs": {"value_1": {}, "value_2": {}},
+            "nodes": {
+                "glue": {
+                    "node": "glue",
+                    "inputs": {
+                        "value_2": {"graph_input": "value_2"},
+                        "value_1": {"graph_input": "value_1"},
+                    },
+                },
+                "pick": {"node": "pick", "inputs": {"names": {"constant": "x,y"}}},
+            },
+            "outputs": {
+                "result": {"node": "glue", "output": "result"},
+                "x": {"node": "pick", "output": "x"},
+                "y": {"node": "pick", "output": "y"},
+            },
+        }
+    )
+    assert record == by_hand
+    assert Graph.compile(record, HOOKED).fingerprint == Graph.compile(by_hand, HOOKED).fingerprint
+    assert Graph.compile(record, HOOKED).run({"value_1": "a", "value_2": "b"}).outputs == {
+        "result": "a+b",
+        "x": "X",
+        "y": "Y",
+    }
+
+
+def test_make_graph_treats_an_input_a_hook_adds_as_any_other():
+    """One with a default is left to it, one named in ``inputs`` keeps it, and one name on two nodes is a clash."""
+    record = make_graph(
+        _hello,
+        _glue,
+        edges=[("hello.result", "glue.value_1")],
+        constants={"glue.count": 4, "hello.name": "ida"},
+        inputs={"last": "glue.value_4"},
+    )
+    assert record.model_dump(mode="json")["inputs"] == {"last": {"default": "-"}, "value_2": {}}
+
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(("a", _glue), ("b", _glue), edges=[("a.result", "b.value_1")])
+    assert [(p.type, p.loc, p.ctx["inputs"]) for p in refused.value.problems] == [
+        ("graph_inputs_share_a_name", ("inputs", "value_2"), ["a.value_2", "b.value_2"])
     ]
-    named = make_graph(pick, constants={"pick.names": "a,b"}, outputs={"a": "pick.a"})
-    assert Graph.compile(named, registry_of(pick)).run().outputs == {"a": "A"}
-    make_graph(pick, upper, constants={"pick.names": "a"}, edges=[("pick.a", "upper.text")])
+
+
+def test_make_graph_chains_a_node_by_the_ports_its_hooks_give():
+    record = make_graph(_pick, _glue, _shout, constants={"pick.names": "a", "glue.count": 1})
+
+    assert Graph.compile(record, HOOKED).run().outputs == {"result": "A!"}
+
+
+def test_make_graph_names_outputs_by_the_type_an_edge_or_a_graph_input_brings():
+    wired = make_graph(_person, _fields)
+    assert Graph.compile(wired, HOOKED).run().outputs == {"name": "ida", "city": "aarhus"}
+
+    given = make_graph(_fields, _named, edges=[], inputs={"who": ["fields.row", "named.person"]})
+    assert set(given.outputs) == {"name", "city", "result"}
+
+
+def test_make_graph_refuses_a_hook_that_reads_a_type_a_subgraph_gives_unless_its_outputs_are_named():
+    """The nodes inside the subgraph aren't given to ``make_graph``, so it can't know the type.
+
+    It doesn't matter how the type gets there, or that the hook fails without it. Where the hook reads no type, or the nodes are given too, there is
+    nothing to refuse.
+    """
+    found = subgraph("found", title="Found", description="For a test.")(make_graph(_person))
+    reads = subgraph("reads", title="Reads", description="For a test.")(make_graph(_named))
+
+    @node("keep", title="Keep", description="For a test.")
+    def keep[T](value: T) -> T:
+        return value
+
+    def refusals(*nodes: Any, **arguments: Any) -> list[tuple[str, tuple[str | int, ...]]]:
+        with pytest.raises(InvalidCallError) as refused:
+            make_graph(*nodes, **arguments)
+        return [(p.type, p.loc) for p in refused.value.problems]
+
+    not_named = [("hook_outputs_not_named", ("fields",))]
+    assert refusals(found, _fields) == not_named
+    assert refusals(found, keep, _fields) == not_named
+    assert refusals(found, _fields, _shout) == not_named
+    assert (
+        refusals(reads, _fields, edges=[], inputs={"who": ["reads.person", "fields.row"]})
+        == not_named
+    )
+
+    named = make_graph(found, _fields, outputs={"who": "fields.name"})
+    assert set(named.outputs) == {"who"}
+    assert set(make_graph(found, _pick, edges=[]).outputs) == {"result", "a", "b"}
+    assert set(
+        make_graph(found, _fields, _person, edges=[("found.result", "fields.row")]).outputs
+    ) == {
+        "name",
+        "city",
+        "result",
+    }
+
+
+def test_make_graph_leaves_a_hook_that_gives_no_ports_for_compiling_to_report():
+    for arguments, fault in (
+        ({"constants": {"pick.names": ""}}, ("compute_hook_failed", ("pick",))),
+        ({"constants": {"pick.names": 5}}, ("invalid_value", ("pick", "names"))),
+        ({"defaults": {"pick.names": "a"}}, ("input_takes_only_a_constant", ("pick", "names"))),
+    ):
+        record = make_graph(_pick, **arguments)
+        problems = Graph.compile(record, HOOKED).problems
+        assert not record.outputs and [(p.type, p.loc) for p in problems] == [fault]
+
+
+@pytest.mark.parametrize(
+    ("nodes", "constants", "fault"),
+    [
+        ((_pick, _shout), {"pick.names": ""}, ("compute_hook_failed", ("pick",))),
+        ((_hello, _glue), {"glue.count": 0}, ("invalid_value", ("glue", "count"))),
+        ((_hello, _glue, _shout), {"glue.count": 0}, ("invalid_value", ("glue", "count"))),
+    ],
+    ids=["no-outputs", "no-inputs", "neither"],
+)
+def test_make_graph_says_why_a_hook_leaves_a_gap_in_a_chain(
+    nodes: tuple[Any, ...], constants: dict[str, object], fault: tuple[str, tuple[str, ...]]
+):
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(*nodes, constants=constants)
+    assert fault in [(p.type, p.loc) for p in refused.value.problems]
 
 
 def test_make_graph_refuses_a_place_on_a_node_it_was_not_given():
