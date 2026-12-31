@@ -54,8 +54,9 @@ A graph input has the type of the inputs it feeds. The record can say the type i
 from conductor import Column, Graph, NodeRegistry, Table, node
 
 
-@node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+@node("sort")
 def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    """Sorts the rows of a table by one column."""
     return table.sort(by)
 
 
@@ -93,8 +94,9 @@ class Page(BaseModel):
     text: str
 
 
-@node("read", title="Read", description="Reads the text of a page.")
+@node("read")
 def read(page: Page) -> str:
+    """Reads the text of a page."""
     return page.text
 
 
@@ -167,18 +169,21 @@ from conductor import Graph, NodeRegistry
 editor = NodeRegistry()
 
 
-@editor.node("fetch", title="Fetch", description="Fetches a page.")
+@editor.node("fetch")
 def fetch(url: str) -> str:
+    """Fetches a page."""
     return f"the page at {url}"
 
 
-@editor.node("answer", title="Answer", description="Answers a question about a page.")
+@editor.node("answer")
 def answer(page: str, question: str) -> str:
+    """Answers a question about a page."""
     return f"{question} See {page}."
 
 
-@editor.node("mail", title="Mail", description="Sends a mail.")
+@editor.node("mail")
 def mail(to: str, body: str) -> str:
+    """Sends a mail."""
     return f"sent to {to}"
 
 
@@ -262,8 +267,9 @@ from conductor import PROBLEMS, Graph, InvalidCallError, NodeRegistry, Param, Pr
 registry = NodeRegistry()
 
 
-@registry.node("discount", title="Discount", description="Takes some percent off a price.")
+@registry.node("discount")
 def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, le=50)]) -> float:
+    """Takes some percent off a price."""
     return price * (100 - percent) / 100
 
 

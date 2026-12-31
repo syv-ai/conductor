@@ -445,13 +445,13 @@ class DeclarationArguments(TypedDict, total=False):
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``. ``function`` is what
     the decorator ``@node(...)`` is put above.
-    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
-    the title and description are text a person reads, so they aren't blank.
+    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is. The
+    title and description are text a person reads, so one that is given isn't blank.
     """
 
     id: Name
-    title: NotBlank
-    description: NotBlank
+    title: NotBlank | None
+    description: NotBlank | None
     version: Annotated[int, Ge(1)] | None
     category: StrictStr
     tags: Sequence[StrictStr]

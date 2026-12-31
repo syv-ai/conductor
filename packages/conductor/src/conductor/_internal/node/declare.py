@@ -2,7 +2,7 @@
 
 ``@node`` turns a plain function into a node. Its typed signature is the node's interface::
 
-    @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+    @node("upper", description="Makes every letter a capital letter.")
     def upper(text: str) -> str:
         return text.upper()
 
@@ -46,6 +46,7 @@ from conductor._internal.port import (
 from conductor._internal.problem import NodeDeclarationError, declaration_problems, run_problems
 from conductor._internal.record import GraphRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
+from conductor._internal.utils import written_out
 
 from .hook import Hook
 from .policy import Deprecation, Policy
@@ -75,8 +76,8 @@ def node(
     id: str,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
@@ -94,7 +95,7 @@ def node(
 
     ::
 
-        @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+        @node("upper", description="Makes every letter a capital letter.")
         def upper(text: str) -> str:
             return text.upper()
 
@@ -103,9 +104,10 @@ def node(
 
     Args:
         id: The node's id. A graph record names the node by it.
-        title: The node's name, as a person reads it in a palette.
-        description: What the node does, for a person. The function's docstring is for developers and is never
-            shown.
+        title: The node's name, as a person reads it in a palette. By default it is the id written out:
+            ``"split-lines"`` is "Split lines".
+        description: What the node does, for a person. By default it is the function's docstring, up to a form feed
+            (``\\f``) if it has one, as in FastAPI. Give it where the docstring says what only a developer needs.
         version: The version number. By default it is one more than the version ``replaces`` names, or 1.
         category: A group to show the node under in a palette.
         tags: Words to find the node by in a palette.
@@ -205,6 +207,7 @@ def node(
                     port.default,
                     is_output=False,
                 )
+            described = {**shared, "description": shared["description"] or _docstring_of(target)}
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
@@ -216,7 +219,7 @@ def node(
                 compute_added_inputs=added_inputs_hook,
                 compute_outputs=outputs_hook,
                 asks=asks,
-                **shared,
+                **described,
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
@@ -231,8 +234,8 @@ def subgraph(
     id: str,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
@@ -246,13 +249,14 @@ def subgraph(
 
     ::
 
-        enrich = subgraph("enrich", title="Enrich", description="Looks up and adds the company's details.")(record)
+        enrich = subgraph("enrich", description="Looks up and adds the company's details.")(record)
 
     The record can be a ``GraphRecord`` or its JSON text, as for ``Graph.compile``. Text of the wrong shape raises
     ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
     change to the caller's ``GraphRecord`` doesn't reach it.
 
-    The arguments mean the same as on ``@node``. There is no ``policy`` and there are no hooks, since the nodes
+    The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it is empty.
+    There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
     ``registry.add(enrich)`` offers it, and ``registry.subgraph`` takes the same arguments and also adds it.
 
@@ -334,8 +338,8 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
     return {
         "id": id,
         "version": number,
-        "title": read["title"],
-        "description": read["description"],
+        "title": read["title"] or written_out(id),
+        "description": read["description"] or "",
         "category": read["category"],
         "tags": tuple(read["tags"]),
         "extra": MappingProxyType(dict(read["extra"])),
@@ -344,6 +348,15 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         "replaces": replaces,
         "upgrade": upgrade or Upgrade(),
     }
+
+
+def _docstring_of(function: Callable[..., Any]) -> str:
+    """Returns a function's own docstring as a node's description, or ``""`` if it has none.
+
+    It is read as FastAPI reads a route's: without the indentation, and up to a form feed, after which a developer may
+    write what a person isn't shown. A method that overrides another doesn't take the other's docstring.
+    """
+    return inspect.cleandoc(function.__doc__ or "").split("\f")[0].strip()
 
 
 def _read_signature(

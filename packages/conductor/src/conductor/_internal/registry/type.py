@@ -229,7 +229,7 @@ class NodeRegistry(Generic[C]):
 
         ::
 
-            enrich = registry.subgraph("enrich", title="Enrich", description="Adds the company's details.")(record)
+            enrich = registry.subgraph("enrich", description="Adds the company's details.")(record)
 
         An id that is already here raises, as with ``registry.node``. What it returns is the node as this registry
         has it, with the registry's defaults applied.

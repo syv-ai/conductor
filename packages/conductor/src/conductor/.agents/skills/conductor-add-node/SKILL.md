@@ -5,7 +5,7 @@ description: Writes a conductor node, a Python function under @node. Use when ad
 
 # Adding a conductor node
 
-A node is a plain Python function. Its type hints are its interface: each parameter is an input, and the return type is its output. So `def greet(name: str) -> str` under `@node("greet", title="Greet", description="Greets a person.")` is already a node. `Annotated[..., Param(...)]` adds what a person sees in an editor.
+A node is a plain Python function. Its type hints are its interface: each parameter is an input, and the return type is its output. So `def greet(name: str) -> str` under `@node("greet")` is already a node. `Annotated[..., Param(...)]` adds what a person sees in an editor.
 
 To wire nodes into a graph and run it, use the **conductor-create-graph** skill. The installed library is the authority on every rule: `python -m conductor.about node` (or `versions`, `hooks`, `types`).
 
@@ -17,12 +17,12 @@ from conductor import NodeRegistry, Param
 registry = NodeRegistry(category="text")   # its nodes' category, unless one sets its own
 
 
-@registry.node("greet", title="Greet", description="Greets a person by name.")               # the id; a graph pins it with a version
+@registry.node("greet")               # the id; a graph pins it with a version
 def greet(
     name: Annotated[str, Param(title="Name")],
     times: Annotated[int, Param(title="Times")] = 1,
 ) -> str:
-    """Produces a greeting."""
+    """Greets a person by name."""
     return " ".join(f"hello {name}" for _ in range(times))
 
 
@@ -37,10 +37,10 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 `@node` checks the declaration when the module is imported. A mistake raises `NodeDeclarationError`. Its `problems` holds one problem, whose `type` is the code.
 
 **Id, title and description.**
-- The id, `title=` and `description=` are all required.
-- The title and description are what a person reads in the palette. Write them for someone who isn't a developer.
-- The docstring is for developers. It's never shown.
-- A port's title is its `Param(title=)`. Without one it's `None`: nothing is guessed from the parameter's name.
+- The id is required, since stored graphs hold it.
+- The title and description are what a person reads in the palette. By default the title is the id written out ("split-lines" gives "Split lines"), and the description is the function's docstring.
+- `title=` and `description=` win. Give `description=` when the docstring holds what only a developer needs, such as its `Args:`.
+- A port's title is its `Param(title=)`, and `None` without one.
 
 **Inputs.**
 - Give an input a widget only where it says more than its type, such as `Param(widget=Textarea())` for a long text. A host's editor picks the control for a `str`, a number, a `bool` or a list from the type, so `TextInput()`, `NumberInput()`, `Switch()` and `ListInput()` there add nothing.
@@ -71,9 +71,9 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
 | A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume(context=HostContext(...))` |
 | To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; `run.resume()` and a direct call drop it. Emit milestones, not tokens |
-| Retries, a timeout, a concurrency limit | `@node("x", title="X", description="...", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
+| Retries, a timeout, a concurrency limit | `@node("x", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
 | One failed item mustn't end the run | `policy=Policy(on_failure="skip")`; the host reads `run.failed_calls`, since the run is `complete` though calls failed |
-| A second version | `replaces=node("x", title="X", description="...")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |
+| A second version | `replaces=node("x")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |
 | A type that follows what arrives | a type variable: `def keep[T](value: T) -> T`, `def split[T](value: Table[T] \| list[T]) -> Series[T]`, or a generic dataclass of outputs. `T` becomes the type that arrives, on an edge or as a graph input, when the graph is compiled |
 | Inputs or outputs named by a constant | `compute_added_inputs=` / `compute_outputs=`: plain functions whose parameters name the inputs they read, and that return `{name: type hint}`. Added inputs arrive in `**values`. A parameter annotated `type` gets the arriving type; `type_fields(t)` gives its fields. A class of your own that only a hook names isn't in `registry.types`: name it with `NodeRegistry(types=[...])` |
 | An email, a web address, a path, an IP address | pydantic's own types and the standard library's need no declaration: `EmailStr`, `HttpUrl`, `AwareDatetime`, `pathlib.Path`, `ipaddress.IPv4Address` |

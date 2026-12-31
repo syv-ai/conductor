@@ -107,8 +107,9 @@ class _Version:
         id: The id a graph names the node by. Every saved graph that uses the node stores it, so changing it means
             changing saved data, not just a rename.
         version: Which version of the node this is, counted from 1. A graph names the version it uses.
-        title: The node's name, as a person reads it.
-        description: What the node does, in a sentence for a person. Never the docstring.
+        title: The node's name, as a person reads it. By default it is the id written out.
+        description: What the node does, for a person. By default it is the function's docstring, and it is empty for
+            a function with none and for a subgraph.
         category: The group an editor lists the node under. The host decides what the groups are.
         tags: The host's labels for finding the node.
         extra: The host's own JSON about the node. Conductor keeps it and shows it in ``describe()``, but never

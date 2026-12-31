@@ -14,23 +14,27 @@ from conductor import Graph, NodeRegistry, Series, make_graph, node, subgraph
 registry = NodeRegistry()
 
 
-@registry.node("upper", title="Uppercase", description="Turns a text into capital letters.")
+@registry.node("upper", title="Uppercase")
 def upper(text: str) -> str:
+    """Turns a text into capital letters."""
     return text.upper()
 
 
-@registry.node("exclaim", title="Exclaim", description="Adds an exclamation mark to a text.")
+@registry.node("exclaim")
 def exclaim(text: str) -> str:
+    """Adds an exclamation mark to a text."""
     return text + "!"
 
 
-@registry.node("split", title="Split", description="Splits a text into words.")
+@registry.node("split")
 def split(text: str) -> Series[str]:
+    """Splits a text into words."""
     return text.split()
 
 
-@registry.node("join", title="Join", description="Joins the words into one text.")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
+    """Joins the words into one text."""
     return " ".join(texts)
 
 
@@ -74,7 +78,7 @@ From outside, a subgraph looks like one node:
 Here is a subgraph with two inputs and two outputs:
 
 ```python
-side_by_side = subgraph("both", title="Both", description="Runs the capital letters and the exclamation mark side by side.")(
+side_by_side = subgraph("both", description="Runs the capital letters and the exclamation mark side by side.")(
     make_graph(
         upper, exclaim, edges=[],
         inputs={"loud": "upper.text", "keen": "exclaim.text"},
@@ -101,7 +105,7 @@ titled_record = make_graph(upper, outputs={"loud": "upper.result"}).model_copy(
         "outputs": {"loud": GraphOutputRecord(node="upper", output="result", title="Shouted text")},
     }
 )
-titled = subgraph("titled", title="Titled", description="Writes a text in capitals.")(titled_record)
+titled = subgraph("titled", description="Writes a text in capitals.")(titled_record)
 registry.add(titled)
 titled_graph = Graph.compile(make_graph(titled), registry)
 
@@ -116,7 +120,7 @@ A subgraph can loop inside. In `per-word` below, `split` makes a list of words, 
 What does a node outside get from that? The same as if those nodes were drawn in the outer graph. `beside` is wired to both outputs, so it's called once per word, with that word's two values:
 
 ```python
-both_per_word = subgraph("per-word", title="Per word", description="Each word in capital letters, and with an exclamation mark.")(
+both_per_word = subgraph("per-word", description="Each word in capital letters, and with an exclamation mark.")(
     make_graph(
         split, upper, exclaim,
         edges=[("split.result", "upper.text"), ("split.result", "exclaim.text")],
@@ -126,8 +130,9 @@ both_per_word = subgraph("per-word", title="Per word", description="Each word in
 registry.add(both_per_word)
 
 
-@registry.node("beside", title="Beside", description="Puts two texts side by side.")
+@registry.node("beside")
 def beside(loud: str, keen: str) -> str:
+    """Puts two texts side by side."""
     return f"{loud}/{keen}"
 
 
@@ -148,17 +153,19 @@ The two outputs line up item by item because they come from the same loop. Two o
 Loops can sit inside loops. Below, `documents` splits a text into documents, `lines` splits each document into lines, and `upper` runs once per line. So the subgraph's output is a list of lines for each document, `Series[Series[str]]`:
 
 ```python
-@registry.node("documents", title="Documents", description="Splits a text into documents at each semicolon.")
+@registry.node("documents")
 def documents(text: str) -> Series[str]:
+    """Splits a text into documents at each semicolon."""
     return text.split(";")
 
 
-@registry.node("lines", title="Lines", description="Splits a document into lines at each comma.")
+@registry.node("lines")
 def lines(document: str) -> Series[str]:
+    """Splits a document into lines at each comma."""
     return document.split(",")
 
 
-per_line = subgraph("per-line", title="Per line", description="Every line of every document, in capital letters.")(
+per_line = subgraph("per-line", description="Every line of every document, in capital letters.")(
     make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")])
 )
 registry.add(per_line)
@@ -201,22 +208,25 @@ class Verdict:
     poor: str = SKIPPED
 
 
-@registry.node("judge", title="Judge", description="Sends a draft one way when it is good enough, and another when it isn't.")
+@registry.node("judge")
 def judge(draft: str) -> Verdict:
+    """Sends a draft one way when it is good enough, and another when it isn't."""
     return Verdict(good=draft) if len(draft) >= 8 else Verdict(poor=draft)
 
 
-@registry.node("improve", title="Improve", description="Makes a draft better.")
+@registry.node("improve")
 def improve(draft: str) -> str:
+    """Makes a draft better."""
     return draft + "+++"
 
 
-@registry.node("settle", title="Settle", description="Passes on the draft of whichever way was taken.")
+@registry.node("settle")
 def settle(draft: str) -> str:
+    """Passes on the draft of whichever way was taken."""
     return draft
 
 
-one_round = registry.subgraph("round", title="Round", description="Improves a draft that isn't good enough yet.")(
+one_round = registry.subgraph("round", description="Improves a draft that isn't good enough yet.")(
     make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")])
 )
 
@@ -235,8 +245,9 @@ When you don't know the number before the graph is drawn, repeat inside one node
 A `None` that reaches a subgraph isn't special. The nodes inside act as they would drawn in the outer graph, with the values the subgraph's inputs take. An input whose type is `str` takes no `None`, so the inner nodes wired to it aren't called:
 
 ```python
-@registry.node("maybe", title="Maybe", description="Returns a word, or None for the word 'none'.")
+@registry.node("maybe")
 def maybe(text: str) -> str | None:
+    """Returns a word, or None for the word 'none'."""
     return None if text == "none" else text
 
 
@@ -295,20 +306,22 @@ class Contact(TypedDict):
     name: str
 
 
-@registry.node("each", title="Each", description="Gives the rows of a table, or the items of a list, one at a time.")
+@registry.node("each")
 def each[T](value: Table[T] | list[T]) -> Series[T]:
+    """Gives the rows of a table, or the items of a list, one at a time."""
     return cast("list[T]", value)
 
 
-@registry.node("known", title="Known contacts", description="Takes a table of contacts and passes it on.")
+@registry.node("known", title="Known contacts")
 def known(contacts: Table[Contact]) -> Table[Contact]:
+    """Takes a table of contacts and passes it on."""
     return contacts
 
 
-untyped = subgraph("shout-names", title="Shout names", description="Writes each name in capitals.")(
+untyped = subgraph("shout-names", description="Writes each name in capitals.")(
     make_graph(each, upper, edges=[("each.result.name", "upper.text")])
 )
-typed = subgraph("shout-contacts", title="Shout contacts", description="Writes each contact's name in capitals.")(
+typed = subgraph("shout-contacts", description="Writes each contact's name in capitals.")(
     make_graph(known, each, upper, edges=[("known.result", "each.value"), ("each.result.name", "upper.text")])
 )
 registry.add(untyped, typed)
@@ -329,7 +342,7 @@ So give a subgraph a first node with a precise input type.
 A subgraph with a problem can't run in any graph. Its problems are listed once, in its own graph. The outer graph has one [`subgraph_has_problems`](problems.md#subgraph_has_problems) on each node that uses it, and the message has the line that lists them:
 
 ```python
-wrong = subgraph("whisper", title="Whisper", description="Writes a text in small letters.")(
+wrong = subgraph("whisper", description="Writes a text in small letters.")(
     '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}'  # no node here is called lower
 )
 registry.add(wrong)

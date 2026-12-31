@@ -26,13 +26,13 @@ class SubgraphVersion: graph: GraphRecord
 
 ## What a person sees is declared
 
-Read text a person sees from what `@node`, `@host_type` or `Param(title=...)` declares, never guess it from a class name, a docstring or `getattr` with a default, and advise in a problem only what is right in every case.
+Read text a person sees from the definition, never guess it where it is shown with a class name, a docstring or `getattr` with a default, and advise in a problem only what is right in every case. A title or description that `@node` or `subgraph` isn't given has one default, worked out once, where the node is declared: the id written out (`written_out`) and the function's docstring.
 
-Why: what a person sees must never be guessed from a code name; it is declared where the node or type is.
+Why: a default made in one place is the same everywhere it is shown, and a host can read and replace it; one guessed where it is shown can't be.
 
 ```python
-title = getattr(cls, "title", None) or cls.__name__   # bad
-@host_type("money", title="Amount of money")          # good
+title = getattr(definition, "title", None) or definition.id   # bad
+title = definition.title                                      # good: @node gave it its default
 ```
 
 ## What a host keeps is a ConductorModel

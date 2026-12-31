@@ -30,18 +30,21 @@ from conductor import Graph, NodeRegistry, Run, Series, make_graph
 registry = NodeRegistry()
 
 
-@registry.node("lines", title="Lines", description="The lines of a text.")
+@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
 
-@registry.node("shout", title="Shout", description="Puts a line in capitals and adds a mark.")
+@registry.node("shout")
 def shout(line: str, mark: str = "!") -> str:
+    """Puts a line in capitals and adds a mark."""
     return line.upper() + mark
 
 
-@registry.node("join", title="Join", description="Joins every text it is given.")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
+    """Joins every text it is given."""
     return "+".join(texts)
 
 
@@ -84,21 +87,24 @@ class Invoice(TypedDict):
     amount: int
 
 
-@registry.node("read", title="Read", description="Reads invoices from a CSV text.")
+@registry.node("read")
 def read(csv: str) -> Series[Invoice]:
+    """Reads invoices from a CSV text."""
     found = [line.split(",") for line in csv.splitlines()[1:]]
     return [Invoice(name=name, amount=int(amount)) for name, amount in found]
 
 
-@registry.node("approve", title="Approve", description="Approves an invoice, or asks a person to.", asks=True)
+@registry.node("approve", asks=True)
 def approve(name: str, amount: int) -> bool:
+    """Approves an invoice, or asks a person to."""
     if amount < 1000:
         return True
     raise Ask(f"Approve {name}, {amount} kr.?")
 
 
-@registry.node("summary", title="Summary", description="Tells how many invoices were approved.")
+@registry.node("summary")
 def summary(approved: Series[bool]) -> str:
+    """Tells how many invoices were approved."""
     return f"{sum(approved)} of {len(approved)} approved"
 
 

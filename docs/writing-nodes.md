@@ -18,15 +18,29 @@ from conductor import Graph, NodeRegistry, make_graph
 registry = NodeRegistry()
 
 
-@registry.node("shout", title="Shout", description="Writes a text in capitals.")
+@registry.node("shout")
 def shout(text: str) -> str:
+    """Writes a text in capitals."""
     return text.upper() + "!"
 
 
 print(shout("hello"))  # HELLO!
 ```
 
-The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id. The `title` and `description` are what a person reads in an editor, and both are required. A docstring is for developers, and a person never sees it.
+The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
+
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the docstring. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers:
+
+```python
+@registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")
+def fetch_page(url: str) -> str:
+    """Fetches ``url`` with the shared client. A redirect is followed once."""
+    return f"the text of {url}"
+
+
+print(registry["shout"].title, "-", registry["shout"].description)            # Shout - Writes a text in capitals.
+print(registry["fetch-page"].title, "-", registry["fetch-page"].description)  # Get a web page - Gets the text of a web page.
+```
 
 To run the node, put it in a graph:
 
@@ -45,8 +59,9 @@ Nothing in the graph gives `text` a value, so `text` becomes an input of the gra
 Give `make_graph` two nodes and it wires them in a row. Each node takes its input from the output of the node before it:
 
 ```python
-@registry.node("count-letters", title="Count letters", description="Counts the letters in a text.")
+@registry.node("count-letters")
 def count_letters(text: str) -> int:
+    """Counts the letters in a text."""
     return sum(char.isalpha() for char in text)
 
 
@@ -86,8 +101,9 @@ from conductor import Param
 text_nodes = NodeRegistry(category="text", tags=["acme"])
 
 
-@text_nodes.node("repeat", title="Repeat", description="Repeats a text.", extra={"docs_url": "https://example.com/repeat"})
+@text_nodes.node("repeat", extra={"docs_url": "https://example.com/repeat"})
 def repeat(text: str, times: Annotated[int, Param(title="Times", ge=1, le=10)] = 2) -> str:
+    """Repeats a text."""
     return text * times
 
 
@@ -109,7 +125,7 @@ If the host already has a node with one of your ids, `add_subregistry` raises. `
 
 An editor shows each input with a label and a control. You describe them with `Param`, inside `Annotated`, as `times` does above:
 
-- `title` and `description` are what a person reads. Without a title, the title is `None`: conductor never makes one up from the parameter's name.
+- `title` and `description` are what a person reads. Without a title, the title is `None`, and an editor shows the parameter's name.
 - `widget` is the control to edit the value with. [Widgets](#widgets) below lists them.
 - `ge`, `le`, `max_length`, `pattern` and pydantic's other limits say which values are allowed.
 
@@ -140,8 +156,9 @@ Some inputs are settings. The graph's author picks a value when they draw the gr
 from conductor import node
 
 
-@node("cut", title="Cut", description="Keeps the first letters of a text.")
+@node("cut")
 def cut(text: str, keep: Annotated[int, Param(title="Letters kept", constant_only=True)] = 3) -> str:
+    """Keeps the first letters of a text."""
     return text[:keep]
 
 
@@ -163,13 +180,14 @@ from conductor import Choice
 from conductor.widgets import Dropdown, Textarea
 
 
-@node("translate", title="Translate", description="Translates a text.")
+@node("translate")
 def translate(
     text: Annotated[str, Param(title="Text", widget=Textarea())],
     language: Annotated[
         str, Param(title="Language", choices=[Choice("da", "Danish"), Choice("en", "English")], widget=Dropdown())
     ] = "en",
 ) -> str:
+    """Translates a text."""
     return f"[{language}] {text}"
 
 
@@ -219,8 +237,9 @@ class Address(BaseModel):
     city: str
 
 
-@registry.node("city", title="City", description="Picks the city out of an address.")
+@registry.node("city")
 def city(address: Address) -> str:
+    """Picks the city out of an address."""
     return address.city
 
 
@@ -267,8 +286,9 @@ def store_photo(data: bytes) -> Photo:
     return Photo(key)
 
 
-@registry.node("mirror", title="Mirror", description="Mirrors a photo.")
+@registry.node("mirror")
 def mirror(photo: Photo) -> Photo:
+    """Mirrors a photo."""
     return store_photo(storage[photo.key][::-1])
 
 
@@ -296,13 +316,15 @@ class Contact(TypedDict):
     email: str | None
 
 
-@registry.node("contacts", title="Contacts", description="Reads contacts from a CSV text.")
+@registry.node("contacts")
 def contacts(csv: str) -> Table[Contact]:
+    """Reads contacts from a CSV text."""
     return pl.read_csv(io.StringIO(csv))
 
 
-@registry.node("reachable", title="Reachable", description="Keeps the contacts that have an email.")
+@registry.node("reachable")
 def reachable(contacts: Table[Contact]) -> Table[Contact]:
+    """Keeps the contacts that have an email."""
     return contacts.filter(pl.col("email").is_not_null())
 
 
@@ -326,8 +348,9 @@ class Email(str):
     pass
 
 
-@node("domain", title="Domain", description="Gives the part of an email after the @.")
+@node("domain")
 def domain(email: Annotated[Email, Param(max_length=254)]) -> str:
+    """Gives the part of an email after the @."""
     return email.partition("@")[2]
 
 
@@ -357,13 +380,15 @@ class Temperature(BaseModel):
     degrees: float
 
 
-@registry.node("measure", title="Measure", description="Measures the temperature.")
+@registry.node("measure")
 def measure() -> Celsius:
+    """Measures the temperature."""
     return Celsius(degrees=21.5)
 
 
-@registry.node("report", title="Report", description="Says how warm it is.")
+@registry.node("report")
 def report(temperature: Temperature) -> str:
+    """Says how warm it is."""
     return f"{temperature.degrees} degrees"
 
 
@@ -388,19 +413,22 @@ class Letter:
     lines: Series[str]
 
 
-@registry.node("open", title="Open", description="Reads a letter: who sent it, and its lines.")
+@registry.node("open")
 def open_letter(text: str) -> Letter:
+    """Reads a letter: who sent it, and its lines."""
     sender, *lines = text.splitlines()
     return Letter(sender=sender, lines=lines)
 
 
-@registry.node("tag", title="Tag", description="Puts the sender in front of a line.")
+@registry.node("tag")
 def tag(line: str, sender: str) -> str:
+    """Puts the sender in front of a line."""
     return f"{sender}: {line}"
 
 
-@registry.node("count", title="Count", description="Counts the texts it is given.")
+@registry.node("count")
 def count(texts: Series[str]) -> int:
+    """Counts the texts it is given."""
     return len(texts)
 
 
@@ -430,8 +458,9 @@ from conductor_nodes.series import collect
 registry.add(collect)
 
 
-@registry.node("compare", title="Compare", description="Says how many texts a line is compared with.")
+@registry.node("compare")
 def compare(line: str, others: Series[str]) -> str:
+    """Says how many texts a line is compared with."""
     return f"{line} against {len(others)}"
 
 
@@ -467,15 +496,17 @@ class Routed:
     small: int = SKIPPED
 
 
-@registry.node("route", title="Route", description="Sends an amount down one of two paths.")
+@registry.node("route")
 def route(amount: int) -> Routed:
+    """Sends an amount down one of two paths."""
     if amount >= 1000:
         return Routed(large=amount)
     return Routed(small=amount)
 
 
-@registry.node("notify", title="Notify", description="Tells the manager about an amount.")
+@registry.node("notify")
 def notify(amount: int) -> str:
+    """Tells the manager about an amount."""
     return f"told the manager about {amount}"
 
 
@@ -502,13 +533,15 @@ class Coordinate:
     lon: float
 
 
-@registry.node("locate", title="Locate", description="Finds where a city is.")
+@registry.node("locate")
 def locate(city: str) -> Coordinate:
+    """Finds where a city is."""
     return Coordinate(lat=56.16, lon=10.2)
 
 
-@registry.node("hemisphere", title="Hemisphere", description="Says which half of the world a latitude is in.")
+@registry.node("hemisphere")
 def hemisphere(lat: float) -> str:
+    """Says which half of the world a latitude is in."""
     return "north" if lat >= 0 else "south"
 
 
@@ -524,8 +557,9 @@ A declared class is one value, so its fields aren't branches. `SKIPPED` inside a
 Some nodes don't care what type a value is. They pass it on, or take it apart. Write the type as a type variable, and the node takes whatever type arrives:
 
 ```python
-@registry.node("keep", title="Keep", description="Passes a value on as it is.")
+@registry.node("keep")
 def keep[T](value: T) -> T:
+    """Passes a value on as it is."""
     return value
 
 
@@ -542,8 +576,9 @@ A type variable can sit inside another type. This node takes a table or a list, 
 from typing import cast
 
 
-@registry.node("each", title="Each", description="Gives the rows of a table, or the items of a list, one at a time.")
+@registry.node("each")
 def each[T](value: Table[T] | list[T]) -> Series[T]:
+    """Gives the rows of a table, or the items of a list, one at a time."""
     return cast("list[T]", value)  # conductor reads a table returned for a Series as its rows; the cast is for the type checker
 
 
@@ -562,8 +597,9 @@ class Checked[T]:
     failed: T = SKIPPED
 
 
-@registry.node("check", title="Check", description="Sends a value one way if it passed and the other way if it failed.")
+@registry.node("check")
 def check[T](value: T, ok: bool) -> Checked[T]:
+    """Sends a value one way if it passed and the other way if it failed."""
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
@@ -575,8 +611,9 @@ Here no edge reaches `value`, so nothing says what `T` is, and the caller's valu
 One graph input may feed several nodes. It then has the type of the input that takes the least, and `T` becomes that type:
 
 ```python
-@registry.node("double", title="Double", description="Doubles a number.")
+@registry.node("double")
 def double(number: int) -> int:
+    """Doubles a number."""
     return number * 2
 
 
@@ -594,8 +631,9 @@ A node that sorts a table takes the table and the name of a column. The name has
 from conductor import Column
 
 
-@registry.node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+@registry.node("sort")
 def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    """Sorts the rows of a table by one column."""
     return table.sort(by)
 
 
@@ -622,8 +660,9 @@ def outputs_by_name(names: list[str]) -> dict[str, type]:
     return {name: str for name in names}
 
 
-@registry.node("cells", title="Cells", description="Gives each cell of a CSV line under a name of its own.", compute_outputs=outputs_by_name)
+@registry.node("cells", compute_outputs=outputs_by_name)
 def cells(line: str, names: list[str]) -> dict[str, str]:
+    """Gives each cell of a CSV line under a name of its own."""
     return dict(zip(names, line.split(",")))
 
 
@@ -651,8 +690,9 @@ Your return type says what the person answers. `-> str` asks for a line of text,
 from conductor import Ask
 
 
-@registry.node("assign", title="Assign", description="Asks a person who should take a ticket.", asks=True)
+@registry.node("assign", asks=True)
 def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
+    """Asks a person who should take a ticket."""
     raise Ask(f"Who takes {ticket}?", default="ida")
 
 
@@ -664,8 +704,9 @@ print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Ch
 When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
 
 ```python
-@registry.node("pick", title="Pick", description="Asks a person which member of a team takes a ticket.", asks=True)
+@registry.node("pick", asks=True)
 def pick(ticket: str, team: list[str]) -> str:
+    """Asks a person which member of a team takes a ticket."""
     raise Ask(f"Who takes {ticket}?", choices=team)
 
 
@@ -686,8 +727,9 @@ class Review:
     note: Annotated[str | None, Param(widget=Textarea())] = None
 
 
-@registry.node("review", title="Review", description="Asks a person to review a proposal.", asks=True)
+@registry.node("review", asks=True)
 def review(proposal: str) -> Review:
+    """Asks a person to review a proposal."""
     raise Ask(f"Review: {proposal}")
 
 
@@ -733,15 +775,17 @@ class Bill(TypedDict):
     amount: int
 
 
-@registry.node("approval", title="Approval", description="Approves a small bill, and asks a person about a large one.", asks=True)
+@registry.node("approval", asks=True)
 def approval(bill: Bill) -> bool:
+    """Approves a small bill, and asks a person about a large one."""
     if bill["amount"] <= 500:
         return True
     raise Ask(f"Pay {bill['number']}, {bill['amount']} kr.?")
 
 
-@registry.node("pay", title="Pay", description="Pays a bill that is approved, and holds the rest.")
+@registry.node("pay")
 def pay(bill: Bill, ok: bool) -> str:
+    """Pays a bill that is approved, and holds the rest."""
     return f"{'paid' if ok else 'held'} {bill['number']}"
 
 
@@ -756,7 +800,7 @@ print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'h
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
 
-To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", title="Approve and pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
+To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
 
 ## When something fails
 
@@ -766,8 +810,9 @@ Raise `NodeError` for a failure you can explain to a person. The host gets your 
 from conductor import NodeError
 
 
-@registry.node("parse", title="Parse", description="Reads a text as a whole number.")
+@registry.node("parse")
 def parse(text: str) -> int:
+    """Reads a text as a whole number."""
     if not text.isdigit():
         raise NodeError("The text is not a number.", code="not_a_number")
     return int(text)
@@ -798,8 +843,9 @@ def not_a_whole_number(*, text: str) -> str:
     return f"'{text}' is not a whole number."
 
 
-@registry.node("parse-strictly", title="Parse strictly", description="Reads a text as a whole number.")
+@registry.node("parse-strictly")
 def parse_strictly(text: str) -> int:
+    """Reads a text as a whole number."""
     if not text.isdigit():
         raise NodeError.from_problem(not_a_whole_number(text=text))
     return int(text)
@@ -825,8 +871,9 @@ from conductor import ExternalError, Policy
 attempts: list[str] = []
 
 
-@registry.node("fetch", title="Fetch", description="Fetches a page from an address.", policy=Policy(retries=2, retry_delay=0.01))
+@registry.node("fetch", policy=Policy(retries=2, retry_delay=0.01))
 def fetch(url: str) -> str:
+    """Fetches a page from an address."""
     attempts.append(url)
     if len(attempts) < 3:
         raise ExternalError("The server did not answer.")
@@ -852,8 +899,9 @@ A `Policy` is fixed where the node is declared. To set one per deployment, read 
 By default, a run calls a node for one item at a time. A node that waits for something outside, such as a web service, can be called for several at once:
 
 ```python
-@registry.node("look-up", title="Look up", description="Looks a word up in a service.", policy=Policy(concurrency=4))
+@registry.node("look-up", policy=Policy(concurrency=4))
 def look_up(word: str) -> str:
+    """Looks a word up in a service."""
     return f"what {word} means"
 ```
 
@@ -893,8 +941,9 @@ def ask_bank(key: str, amount: int) -> str:
     return receipt
 
 
-@registry.node("pay-invoice", title="Pay invoice", description="Pays an invoice.", policy=Policy(retries=2, retry_delay=0.01))
+@registry.node("pay-invoice", policy=Policy(retries=2, retry_delay=0.01))
 def pay_invoice(number: str, amount: int) -> str:
+    """Pays an invoice."""
     return ask_bank(key=f"invoice-{number}", amount=amount)
 
 
@@ -916,15 +965,17 @@ One broken photo in an album of a thousand needn't stop the other 999. With `Pol
 from conductor import NodeError
 
 
-@registry.node("photo-size", title="Photo size", description="Measures a photo.", policy=Policy(on_failure="skip"))
+@registry.node("photo-size", policy=Policy(on_failure="skip"))
 def photo_size(photo: str) -> int:
+    """Measures a photo."""
     if photo.endswith(".txt"):
         raise NodeError(f"{photo} is no photo.", code="not_a_photo")
     return len(photo)
 
 
-@registry.node("album", title="Album", description="Splits an album into its photos.")
+@registry.node("album")
 def album(names: str) -> Series[str]:
+    """Splits an album into its photos."""
     return names.split()
 
 
@@ -961,8 +1012,9 @@ class Session:
 agents = NodeRegistry(context_type=Session)
 
 
-@agents.node("count_words", title="Count words", description="Counts the words in a text.")
+@agents.node("count_words")
 def count_words(text: str) -> int:
+    """Counts the words in a text."""
     return len(text.split())
 
 
@@ -977,8 +1029,9 @@ def tool_spec(name: str, graph: Graph[Session]) -> dict[str, Any]:
 ToolName = Annotated[str, Param(choices=[Choice("count_words", "Count words")])]
 
 
-@agents.node("agent", title="Agent", description="Answers a question with graphs as its tools.")
+@agents.node("agent")
 def agent(ctx: Context[Session], question: str, tools: Annotated[list[ToolName], Param(constant_only=True)]) -> str:
+    """Answers a question with graphs as its tools."""
     messages: list[dict[str, Any]] = [
         {"role": "tools", "content": [tool_spec(name, TOOLS[name]) for name in tools]},
         {"role": "user", "content": question},
@@ -1018,13 +1071,15 @@ A host often wants to tell a person what a run will cost before it starts, such 
 So mark a node whose call is free, and touches nothing outside the run, with `Policy(costs_nothing=True)`. The host can then run just those nodes first:
 
 ```python
-@registry.node("files", title="Files", description="The files a person uploaded, one item each.", policy=Policy(costs_nothing=True))
+@registry.node("files", policy=Policy(costs_nothing=True))
 def files(names: list[str]) -> Series[str]:
+    """The files a person uploaded, one item each."""
     return names
 
 
-@registry.node("summarize", title="Summarize", description="Summarizes a file.")
+@registry.node("summarize")
 def summarize(name: str) -> str:
+    """Summarizes a file."""
     return f"A summary of {name}"  # the call that costs something
 
 
@@ -1061,8 +1116,9 @@ class HostContext:
 signing = NodeRegistry(context_type=HostContext)
 
 
-@signing.node("sign", title="Sign", description="Signs a text with the name of the person running it.")
+@signing.node("sign")
 def sign(ctx: Context[HostContext], text: str) -> str:
+    """Signs a text with the name of the person running it."""
     return f"{text}, {ctx.caller.name}"
 
 
@@ -1088,8 +1144,9 @@ class HasCaller(Protocol):
     def caller(self) -> Caller: ...
 
 
-@signing.node("greet_caller", title="Greet the caller", description="Greets the person running it.")
+@signing.node("greet_caller", title="Greet the caller")
 def greet_caller(ctx: Context[HasCaller]) -> str:
+    """Greets the person running it."""
     return f"Hello {ctx.caller.name}"
 
 
@@ -1119,8 +1176,9 @@ class PageRead:
 reading = NodeRegistry(event_type=PageRead)
 
 
-@reading.node("read_pages", title="Read pages", description="Reads a document, a page at a time.")
+@reading.node("read_pages")
 def read_pages(document: str) -> int:
+    """Reads a document, a page at a time."""
     pages = document.split("|")
     for number, _ in enumerate(pages, 1):
         emit(PageRead(page=number, of=len(pages)))
@@ -1164,8 +1222,9 @@ class Services:
 translating = NodeRegistry(context_type=Services, event_type=PageRead)
 
 
-@translating.node("translate_pages", title="Translate pages", description="Translates a document, a page at a time.")
+@translating.node("translate_pages")
 def translate_pages(ctx: Context[Services], document: str) -> str:
+    """Translates a document, a page at a time."""
     async def translated() -> str:
         pages = document.split("|")
         done = []
@@ -1206,13 +1265,15 @@ Each node in a graph record says which version of the node it uses. To change a 
 from conductor import Upgrade
 
 
-@node("greet", title="Greet", description="Greets a person by name.")
+@node("greet")
 def greet_v1(name: str) -> str:
+    """Greets a person by name."""
     return f"Hello {name}"
 
 
-@registry.node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+@registry.node("greet", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
 def greet(person: str, greeting: str = "Hello") -> str:
+    """Greets a person by name."""
     return f"{greeting} {person}"
 
 
@@ -1306,8 +1367,9 @@ released_file.write_text(json.dumps(snapshot(registry), indent=2, sort_keys=True
 print(changed_versions(registry, json.loads(released_file.read_text())))  # []
 
 
-@node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+@node("greet", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
 def greet_changed(person: int, greeting: str = "Hello") -> str:
+    """Greets a person by name."""
     return f"{greeting} {person}"
 
 

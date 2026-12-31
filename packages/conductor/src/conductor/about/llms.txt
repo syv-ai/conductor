@@ -20,17 +20,19 @@ One node returns many values, one takes a single value, and one takes them all. 
 registry = NodeRegistry()
 
 
-@registry.node("lines", title="Lines", description="The lines of a text.")
+@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
 
-@registry.node("upper", title="Uppercase", description="Turns a text into capital letters.")
+@registry.node("upper", title="Uppercase")
 def upper(text: str) -> str:
+    """Turns a text into capital letters."""
     return text.upper()
 
 
-@registry.node("join", title="Join", description="Joins every text it is given.")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
     """Joins every text it is given."""
     return "+".join(texts)
@@ -70,7 +72,14 @@ A node is a function under `@node`. Its signature says its inputs and outputs, a
 - `subgraph("id", title=, description=, ...)(record)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error. Its `definition.graph` is the `GraphRecord` it was made from, not compiled: `Graph.compile(definition.graph, registry)` compiles it.
 - `NodeDefinition` is the union of the two. Code that reads a definition tells them apart with `match`.
 
-The id, `title` and `description` are required. The title and description are what a person reads about the node. The docstring is for the developer and is never shown. So an empty `title` or `description`, or one of only whitespace, is refused (`blank_text`), as is an id that isn't a name, such as one with a `.` (`not_a_name`, as a node's id in a graph record).
+The id is the one argument that is required. It is written out, since stored graphs hold it. The title and the description are what a person reads about the node, and both have a default:
+
+- The title is the id written out: `"split-lines"`, `"split_lines"` and `"splitLines"` are "Split lines". A word in capitals after the first keeps them: `"read-CSV"` is "Read CSV".
+- The description of a `@node` is its function's docstring, all of it, without the indentation. A form feed (`\f`) in it ends what is shown, as in FastAPI. It is the function's own `__doc__`: a function wrapped with `functools.wraps` has the docstring it took over, and a method that overrides another doesn't take the other's. Each version has the docstring of its own function.
+- `title=` and `description=` win. Give `description=` where the docstring is written for developers.
+- With neither a docstring nor a `description=`, as on any `subgraph` without one, the description is `""`.
+
+A `title` or `description` that is given and empty, or only whitespace, is refused (`blank_text`), as is an id that isn't a name, such as one with a `.` (`not_a_name`, as a node's id in a graph record).
 
 Every argument of `@node`, `subgraph` and `NodeRegistry` is held to the type its signature says, strictly, where the node is declared. Text is a `str`; `version` a whole number of 1 or more, never `True` or `"2"`; `tags` a list or tuple of text, never one text; `asks` a `bool`; and `policy`, `deprecation`, `replaces` and `upgrade` an instance of their class, never a dict. An `Upgrade`'s own fields are held to their types too, where `@node` or `subgraph` reads it, not when it is made: each rename maps text to text, each drop is a tuple of text (a list is refused), and `rewrite` is a function or `None`; the declaration keeps the checked copy. Every fault of the arguments, a blank title and an id that isn't a name included, raises one `invalid_declaration_argument`, at the node's id (`()` when the id itself is refused, and for a registry), with every fault in `ctx.errors` and in `ctx.reason`, which its message quotes, so one run finds them all: pydantic's code, `not_a_name` for the id, or `not_a_node` for a `replaces=` that isn't a node definition, its `loc` the argument and the keys and indexes inside it. A key of `extra` that isn't text is not quoted, at any depth: the `loc` stops at `"[key]"`, and a fault in the value under it is left out. The same code is for `@node(...)` above something that isn't a function or a method, such as a node that is made already, for something that isn't a node given to `registry.add` or `registry.replace`, and for something that isn't a `NodeRegistry` given to `registry.add_subregistry`.
 
@@ -172,16 +181,18 @@ A node can have several versions. Each version is a `@node` with the same id, an
 - `definition.versions` is the node at each of its versions: a read-only mapping by version number, newest first.
 
 ```python
-@node("greet", title="Greet", description="Greets a person by name.")
+@node("greet")
 def greet_v1(name: Annotated[str, Param(title="Name", widget=Textarea())]) -> str:
+    """Greets a person by name."""
     return f"Hello {name}"
 
 def _split_name(values: dict) -> dict:
     first, _, last = values.pop("name").partition(" ")
     return {**values, "first": first, "last": last}
 
-@node("greet", title="Greet", description="Greets a person by first and last name.", policy=Policy(retries=2, retry_delay=0.5, attempt_timeout=10, concurrency=4), replaces=greet_v1, upgrade=Upgrade(rewrite=_split_name))
+@node("greet", policy=Policy(retries=2, retry_delay=0.5, attempt_timeout=10, concurrency=4), replaces=greet_v1, upgrade=Upgrade(rewrite=_split_name))
 def greet(first: str, last: str) -> str:
+    """Greets a person by first and last name."""
     return f"Hello {first} {last}"
 
 assert list(greet.versions) == [2, 1] and greet.versions[1] is greet_v1
@@ -225,7 +236,7 @@ The values are checked. `concurrency` is at least 1, or `None`. `retries` is at 
 - `Deprecation(header=, description=, alternative=, migration=)`, given as `deprecation=` on its `@node`, marks a version that is going away. Its `alternative` is a node id, for a person to read.
 - `graph.describe().nodes[id].deprecation` is the `Deprecation` of the version the graph's node names, or `None`, so an editor can say a saved graph uses a version going away. That version need not be the newest. A node whose definition was found has it even when it didn't compile, as a subgraph's old release whose graph no longer compiles; a node whose definition or version wasn't found has `None`. A subgraph node shows its own release's; a node inside it shows when its record is compiled and described.
 
-**A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", title="Enrich", description="...")(record)`.
+**A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", description="...")(record)`.
 
 - It takes `replaces=` and `version=` like any node. It takes no `policy` and no hook, since its nodes run by their own.
 - It keeps its own copy of the record, so a change to the caller's `GraphRecord` afterwards changes neither the node nor any graph compiled with it.
@@ -907,8 +918,9 @@ A node asks by raising `Ask(prompt, choices=, default=)`, and says it may with `
 The call that asked, and every call downstream of it, wait. The rest of the graph runs on, and the run ends `waiting`:
 
 ```python
-@registry.node("approve", title="Approve", description="Asks a person whether to approve an invoice.", asks=True)
+@registry.node("approve", asks=True)
 def approve(invoice: str) -> bool:
+    """Asks a person whether to approve an invoice."""
     raise Ask(f"Approve {invoice}?")
 
 
@@ -1028,8 +1040,9 @@ class Signer:
 signing = NodeRegistry(context_type=Signer)
 
 
-@signing.node("sign", title="Sign", description="Signs a text with the name of the person running it.")
+@signing.node("sign")
 def sign(ctx: Context[Signer], text: str) -> str:
+    """Signs a text with the name of the person running it."""
     return f"{text}, {ctx.name}"
 
 
@@ -1068,8 +1081,9 @@ print(signed.outputs)  # {'result': 'Done, Ida'}
 `run.with_inputs(changed)` is the same run, not started, for `resume()` or `stream()`. It is to `again` what `graph.with_inputs` is to `graph.run`.
 
 ```python
-@registry.node("send", title="Send", description="Sends a message to a contact.")
+@registry.node("send")
 def send(contact: str) -> str:
+    """Sends a message to a contact."""
     return f"sent to {contact}"
 
 
@@ -1136,8 +1150,9 @@ Retries live on the node's `Policy`, and are counted per call.
 **A failed call that doesn't end the run.** With `Policy(on_failure="skip")`, a call that failed for good is left out, and the run goes on. The call counts as if the node had returned `SKIPPED` for every output. Inside a loop its item is left out of what collects the loop. Outside one, what depends on the node is left out, as after a branch not taken. The default is `"fail"`: the first failure ends the run.
 
 ```python
-@registry.node("size-of", title="Size", description="Counts a page's letters.", policy=Policy(on_failure="skip"))
+@registry.node("size-of", title="Size", policy=Policy(on_failure="skip"))
 def size_of(page: str) -> int:
+    """Counts a page's letters."""
     if page == "broken":
         raise NodeError("The page can't be read.", code="unreadable")
     return len(page)
@@ -1211,8 +1226,9 @@ class Session:
 tools = NodeRegistry(context_type=Session)
 
 
-@tools.node("look_up", title="Look up", description="Looks a word up.")
+@tools.node("look_up")
 def look_up(ctx: Context[Session], word: str) -> str:
+    """Looks a word up."""
     return word.upper()
 
 
@@ -1220,8 +1236,9 @@ look_up_graph = Graph.compile(make_graph(look_up), tools)
 assert look_up_graph.is_runnable and not look_up_graph.asks
 
 
-@tools.node("research", title="Research", description="Looks up each word with a graph.")
+@tools.node("research")
 def research(ctx: Context[Session], words: list[str]) -> list[str]:
+    """Looks up each word with a graph."""
     results = []
     for word in words:
         run = look_up_graph.run({"word": word}, context=ctx, cancel=ctx.cancel, timeout=60)
@@ -1303,8 +1320,9 @@ class PageRead(BaseModel):
 reading = NodeRegistry(event_type=PageRead)
 
 
-@reading.node("read", title="Read", description="Reads a text, a page at a time.")
+@reading.node("read")
 def read(text: str) -> int:
+    """Reads a text, a page at a time."""
     pages = text.split("|")
     for number, _ in enumerate(pages, 1):
         emit(PageRead(page=number))
@@ -1566,8 +1584,9 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 **An unfinished graph.** A person draws a graph, leaves half of it unfinished, and runs the one node that is ready. With `up_to=`, a run asks only for what the named nodes need. Without it, it asks for all of the graph.
 
 ```python
-@registry.node("mail", title="Mail", description="Sends a mail.")
+@registry.node("mail")
 def mail(to: str, body: str) -> str:
+    """Sends a mail."""
     return f"sent to {to}"
 
 

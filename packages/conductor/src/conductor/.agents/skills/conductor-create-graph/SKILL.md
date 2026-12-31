@@ -17,18 +17,21 @@ from conductor import Graph, NodeRegistry, Series
 registry = NodeRegistry(category="text")
 
 
-@registry.node("text-split", title="Split", description="Splits a text at a separator.")
+@registry.node("text-split", title="Split")
 def split(text: str, separator: str = ",") -> Series[str]:
+    """Splits a text at a separator."""
     return text.split(separator)
 
 
-@registry.node("text-uppercase", title="Uppercase", description="Turns a text into capital letters.")
+@registry.node("text-uppercase", title="Uppercase")
 def uppercase(text: str) -> str:
+    """Turns a text into capital letters."""
     return text.upper()
 
 
-@registry.node("text-join", title="Join", description="Joins the pieces into one text.")
+@registry.node("text-join", title="Join")
 def join(parts: Series[str], separator: str = "") -> str:
+    """Joins the pieces into one text."""
     return separator.join(parts)
 
 
