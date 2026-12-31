@@ -656,24 +656,40 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
 
 @CALL_PROBLEMS.problem
 def hook_outputs_not_named(node_id: str, /) -> str:
-    """``make_graph`` is given a node whose ``compute_outputs`` hook gives its outputs, and nothing reads them.
+    """``make_graph`` can't work out the outputs of a node whose hook reads types, in a graph with a subgraph.
 
-    ``make_graph`` makes each output that no edge reads a graph output. A hook's outputs aren't known until the
-    graph is compiled, so ``make_graph`` can't make them graph outputs by itself. Without this problem, the graph
-    would return nothing at all.
+    A ``compute_outputs`` hook with a parameter annotated ``type`` may name its outputs by the type that arrives. The
+    types a subgraph gives are known only once the graph is compiled against a registry, which has the nodes inside
+    it. ``make_graph`` has only the nodes it is given, so the hook gets ``Any`` for such a type, and here it gave no
+    outputs.
 
-    To fix it, name the outputs the graph returns with ``outputs=``, like ``outputs={"a": "pick.a"}``. Or wire them
-    into another node with ``edges=``.
+    To fix it, name the outputs the graph returns with ``outputs=``, like ``outputs={"name": "fields.name"}``. Or wire
+    them into another node with ``edges=``.
 
     Args:
         node_id: The node with the hook.
 
     Example:
-        refused(lambda: make_graph(pick, constants={"pick.names": "a,b"}))
+        def by_field(row: type) -> dict[str, object]:
+            return type_fields(row)
+
+
+        @node("fields", title="Fields", description="Returns one output per field.", compute_outputs=by_field)
+        def fields(row: dict[str, object]) -> dict[str, object]:
+            return dict(row)
+
+
+        @node("contact", title="Contact", description="Returns one contact.")
+        def contact() -> Contact:
+            return {"name": "Ida", "email": "ida@a.dk"}
+
+
+        found = subgraph("found", title="Found", description="Finds a contact.")(make_graph(contact))
+        refused(lambda: make_graph(found, fields, edges=[("found.result", "fields.row")]))
     """
     return (
-        f"'{node_id}' gets its outputs from its compute_outputs hook when the graph is compiled, so make_graph can't make them graph outputs by itself. "
-        "Name the ones the graph returns with make_graph's outputs=."
+        f"make_graph can't work out the outputs of '{node_id}' by itself, because its compute_outputs hook reads types, and the types a subgraph gives aren't known here. "
+        "Name the ones the graph returns with make_graph's outputs=, or wire them into another node with edges=."
     )
 
 

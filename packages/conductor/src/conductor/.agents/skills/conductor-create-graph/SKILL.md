@@ -118,11 +118,13 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 - Each required input that gets nothing (no edge, no constant), on any node, becomes a graph input named after the input.
 - Each output of a node that no edge leaves becomes a graph output named after the output. A node that any edge leaves gives none, not even an output no edge reads, such as an unwired branch: name that one in `outputs=`.
 - An optional input that gets nothing keeps its own default.
+- The ports a node's constants decide count too: `then` and `else` of `control-if`, or `value_1` of `logic-all`.
 - `inputs={"text": ["a.text", "b.text"]}` (one graph input feeding both) and `outputs={"long": "join.result"}` name some of them yourself. These are added on top of the automatic ones. An optional input named in `inputs=` keeps its own default.
 
 **What it raises.**
 - Two graph inputs that would share a name raise `graph_inputs_share_a_name`. Two outputs raise `graph_outputs_share_a_name`.
 - One input given two of a constant, a graph input and edges, such as `edges=` and `inputs=` both naming `shout.text`, raises `input_given_two_ways`.
+- The types a subgraph gives aren't known here. Outputs that a node names by such a type are named in `outputs=`. A node that then has no outputs raises `hook_outputs_not_named`.
 - A text that isn't `"node.name"`, or whose id or name has a `/`, `@` or `~` in it, raises `invalid_place`. Its message lists the characters a name can't have.
 
 ## Quick reference
