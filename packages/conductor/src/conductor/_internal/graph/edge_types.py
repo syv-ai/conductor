@@ -6,10 +6,11 @@ node and the edges wired into it:
 - the type each edge must carry: the input's own type, or one item or row of it when the input collects
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
-- what the edges and the graph inputs bind the node's type variables to (``bound_types``, ``bind_ports``), and the
-  problem for a variable bound to a union JSON can't tell apart (``alike_unions``);
+- what the edges bind the node's type variables to (``bound_types``, ``bind_ports``), and the problem for a variable bound to a union JSON can't tell apart (``alike_unions``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
+
+An edge from a graph input is an edge like any other here.
 
 Every function here is given what it judges and returns its answer. None of them keeps state.
 """
@@ -87,14 +88,12 @@ def first_mismatch(node_id: str, port: Port, expected: Type, sources: list[Edge]
 def bound_types(
     ports: Mapping[str, Port],
     sources: Mapping[str, list[Edge] | None],
-    graph_inputs: Mapping[str, Type],
 ) -> dict[TypeVar, Any]:
     """Returns the type each type variable of a node's inputs gets from what arrives at them.
 
-    If ``int`` and ``str`` arrive at two inputs that share a variable, the variable gets ``int | str``. What the edges
-    carry comes first, in the order of the inputs and of the edges into each. The graph inputs come after, in the
-    order of the inputs. An edge's ``None`` never reaches ``value: T``, but a caller's does, so a graph input of
-    ``int | None`` binds ``T`` to ``int | None``.
+    If ``int`` and ``str`` arrive at two inputs that share a variable, the variable gets ``int | str``, in the order of
+    the inputs and of the edges into each. A ``None`` never reaches ``value: T``, so ``int | None`` binds ``T`` to
+    ``int``.
 
     A constant or a default binds nothing. A variable that nothing binds becomes its bound, or else ``Any``, when the
     ports are bound.
@@ -102,23 +101,16 @@ def bound_types(
     Args:
         ports: The node's inputs, by name.
         sources: What the edges into each input carry, by the input's name.
-        graph_inputs: The type of the graph input that each input takes, by the input's name, where it is known.
     """
     arriving: dict[TypeVar, list[Any]] = {}
-
-    def bind(found: Mapping[TypeVar, Any] | None) -> None:
-        for variable, hint in (found or {}).items():
-            arriving.setdefault(variable, []).append(hint)
-
     for name, port in ports.items():
         edge_sources = sources.get(name)
         if not port.whole.variables or not edge_sources:
             continue
         expected = collects_and_expected_type(port, edge_sources)[1]
         for source in edge_sources:
-            bind(expected.fits(source.type))
-    for name, graph_input in graph_inputs.items():
-        bind(ports[name].whole.fits(graph_input, none_arrives=True))
+            for variable, hint in (expected.fits(source.type) or {}).items():
+                arriving.setdefault(variable, []).append(hint)
     return {variable: union_of(hints) for variable, hints in arriving.items()}
 
 
@@ -240,7 +232,7 @@ def _mismatch(node_id: str, port: Port, edge: Edge) -> Problem:
     its columns needs that column added. A ``Series`` wired to an input that takes a list of its items needs the
     input declared a ``Series``.
     """
-    written, expected = str(edge.wired_to), type_in_message(port.whole, port.whole.id)
+    written, expected = edge.text, type_in_message(port.whole, port.whole.id)
     got_one = type_in_message(edge.type, edge.type.text)
     got = f"Series[{got_one}]" if edge.per_item else got_one
     if got == expected:

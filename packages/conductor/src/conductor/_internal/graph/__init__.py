@@ -13,6 +13,7 @@ The files:
 - ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
   state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
   it needs.
+- ``narrowest.py``: the type of a graph input that the record gives none.
 - ``no_value.py``: which outputs of a compiled graph may be ``None`` on a run, or skipped because of one.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.
@@ -30,15 +31,16 @@ from .describe import (
     NodeInputDescription,
 )
 from .input import (
+    GRAPH,
     CollectingInput,
     ConstantInput,
     Edge,
     EdgeInput,
-    GraphInput,
     Input,
     MissingInput,
     loops_in_outer_graph,
     path_in_outer_graph,
+    reads_whole_graph_input,
 )
 from .node import (
     CompiledFunctionNode,
@@ -49,6 +51,7 @@ from .type import Graph
 from .validator import LimitsValidator, check_limits
 
 __all__ = [
+    "GRAPH",
     "CollectingInput",
     "CompiledFunctionNode",
     "CompiledNode",
@@ -58,7 +61,6 @@ __all__ = [
     "EdgeInput",
     "Graph",
     "GraphDescription",
-    "GraphInput",
     "GraphNodeDescription",
     "Input",
     "InputSource",
@@ -68,4 +70,5 @@ __all__ = [
     "check_limits",
     "loops_in_outer_graph",
     "path_in_outer_graph",
+    "reads_whole_graph_input",
 ]

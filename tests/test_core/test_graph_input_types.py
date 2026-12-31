@@ -1,18 +1,22 @@
-"""The type of a graph input: the narrowest of the inputs it feeds, which fills in type variables as an output's does.
+"""A graph input is an output whose value a caller gives.
 
-One amount goes to an input of ``int`` and to one of ``T``. The graph input is an ``int``, and so is ``T``.
+It has the type of one of the inputs it feeds: the one whose every value each of the others takes. Each input reads the
+value by its own type, by the rules of an edge from an output of that type.
 """
 
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
+    Ask,
     Choice,
     Graph,
     InvalidCallError,
     Param,
+    Problem,
+    Run,
     Series,
     Table,
     make_graph,
@@ -99,28 +103,57 @@ def test_a_graph_input_and_an_edge_that_bind_one_variable_make_a_union() -> None
         others={"pair": {"other": {"sources": [{"node": "letters", "output": "result"}]}}},
     )
 
-    assert _types(graph) == ("int", {"whole": "int", "pair": "str | int"})
+    assert _types(graph) == ("int", {"whole": "int", "pair": "int | str"})
 
 
-def test_a_series_given_as_a_graph_input_binds_a_variable_only_at_a_series() -> None:
-    """A type variable stands for one value, and an input of ``T`` gets the whole list."""
+@node("total", title="Total", description="For a test.")
+def total(value: Series[int]) -> int:
+    return sum(value)
 
-    @node("total", title="Total", description="For a test.")
-    def total(value: Series[int]) -> int:
-        return sum(value)
+
+def test_a_series_given_as_a_graph_input_is_looped_over_by_a_node_that_takes_one_item() -> None:
+    """A node that takes the list gets it whole. Each other is called once per item, whatever it takes."""
 
     @node("first", title="First", description="For a test.")
     def first[T](value: Series[T]) -> T:
         return value[0]
 
-    @node("fan", title="Fan", description="For a test.")
-    def fan[T](value: T) -> Series[T]:
-        return [value]
+    @node("half", title="Half", description="For a test.")
+    def half(value: float) -> float:
+        return value / 2
 
-    graph = _sharing(total, first, fan)
+    @node("any", title="Any", description="For a test.")
+    def any_value(value: Any) -> Any:
+        return value
 
-    assert _types(graph) == ("int", {"total": "int", "first": "int", "fan": "Any"})
-    assert graph.run({"x": [1, 2]}).outputs == {"total": 3, "first": 1, "fan": [[1, 2]]}
+    graph = _sharing(total, first, half, any_value, same)
+    described = graph.describe()
+
+    assert graph.inputs["x"].is_series
+    assert _types(graph) == (
+        "int",
+        {"total": "int", "first": "int", "half": "float", "any": "Any", "same": "int"},
+    )
+    assert {name: one.per_item_of for name, one in described.nodes.items()} == {
+        "n0": None,
+        "n1": None,
+        "n2": "x",
+        "n3": "x",
+        "n4": "x",
+        "letters": None,
+    }
+    assert [described.nodes[one].inputs[0].source.model_dump() for one in ("n0", "n2")] == [
+        {"mode": "graph_input", "series": None},
+        {"mode": "item", "series": "x"},
+    ]
+    assert graph.outputs["half"].loops == ["x"]
+    assert graph.run({"x": [1, 2]}).outputs == {
+        "total": 3,
+        "first": 1,
+        "half": [0.5, 1.0],
+        "any": [1, 2],
+        "same": [1, 2],
+    }
 
 
 def test_a_hook_gets_the_type_of_a_graph_input_and_is_called_once() -> None:
@@ -288,10 +321,9 @@ class _Closed(TypedDict):
         (datetime, date, datetime(2020, 1, 1), date(2020, 1, 1)),
         (tuple[int, str], Sequence[int], (1, "a"), "invalid_edge_value"),
         (_Open, dict[str, int], {"a": 1, "b": "x"}, "invalid_edge_value"),
-        (_Open, _Closed, {"a": 1, "b": "x"}, {"a": 1}),
     ],
 )
-def test_a_value_that_an_input_would_change_or_refuse_is_checked_on_an_edge_and_never_shared(
+def test_a_value_an_input_may_refuse_is_checked_on_an_edge_and_never_shared(
     given: Any, taken: Any, value: Any, outcome: Any
 ) -> None:
     def gives() -> Any:
@@ -341,12 +373,10 @@ def _seen(node_id: str, hint: Any) -> Any:
         (int | None, 1, int | None, int),
         (Series[int | None], [1, None], int | None, int),
         (Series[int | None], [1, None], Series[int | None], Series[int]),
-        (Series[int | None], [1, None], Any, Series[int]),
         (int, -1, int, Annotated[int, Param(ge=0)]),
         (int, 1, Any, float),
         (datetime, datetime(2020, 1, 1), Any, date),
         (Any, "a", Any, int),
-        (Series[_Closed], [{"a": 1}], Any, Table[_Closed]),
     ],
 )
 @pytest.mark.parametrize("levels", [1, 2])
@@ -396,6 +426,35 @@ def test_each_node_inside_a_subgraph_gets_the_value_the_narrowest_of_their_types
     for name in ends:
         shown, own = graph.outputs[name], alone.outputs["b"]
         assert (shown.required, shown.json_schema) == (own.required, own.json_schema)
+
+
+def test_a_node_inside_a_subgraph_is_called_per_item_of_a_list_its_node_is_given() -> None:
+    """A table takes the rows of the list as one table, and an input of any type gets each row."""
+
+    @node("rows", title="Rows", description="For a test.")
+    def rows() -> Series[_Closed]:
+        return [{"a": 1}, {"a": 2}]
+
+    a, b = _seen("a", Any), _seen("b", Series[_Closed])
+    used = subgraph("used", title="Used", description="For a test.")(
+        make_graph(
+            a,
+            b,
+            edges=[],
+            inputs={"x": ["a.value", "b.value"]},
+            outputs={"a": "a.result", "b": "b.result"},
+        )
+    )
+    graph = Graph.compile(
+        make_graph(rows, used, outputs={"a": "used.a", "b": "used.b"}),
+        registry_of(rows, a, b, used),
+    )
+
+    assert graph.outputs["a"].loops == ["used.x"]
+    assert graph.run().outputs == {
+        "a": ["dict {'a': 1}", "dict {'a': 2}"],
+        "b": "list [{'a': 1}, {'a': 2}]",
+    }
 
 
 def test_a_hook_inside_a_subgraph_is_told_the_type_of_the_value_its_node_gets() -> None:
@@ -464,3 +523,243 @@ def test_a_variable_in_two_members_of_a_union_is_bound_by_the_member_that_fits()
     graph = Graph.compile(make_graph(pair, first), registry_of(pair, first))
 
     assert graph.outputs["result"].type == "str"
+
+
+# -- each input reads the value by its own type ----------------------------------------------------
+
+
+class _Sale(TypedDict):
+    region: str
+    amount: int
+
+
+class _Region(TypedDict):
+    region: str
+
+
+class _Amount(TypedDict):
+    amount: float
+
+
+def _wrapped(inner: Any, levels: int) -> tuple[Any, list[Any]]:
+    """The subgraph ``inner`` inside ``levels`` more, each passing on its input ``x``, and every one of them."""
+    made = [inner]
+    for level in range(levels):
+        ports = {name: f"{made[-1].id}.{name}" for name in ("a", "b")}
+        made.append(
+            subgraph(f"level{level}", title="Level", description="For a test.")(
+                make_graph(made[-1], inputs={"x": f"{made[-1].id}.x"}, outputs=ports)
+            )
+        )
+    return made[-1], made
+
+
+@pytest.mark.parametrize(
+    ("narrow", "wide", "value", "seen"),
+    [
+        (int, float, 2, ("int 2", "float 2.0")),
+        (int, float | None, 2, ("int 2", "float 2.0")),
+        (list[int], list[float], [1], ("list [1]", "list [1.0]")),
+        (Literal[1, 2], float, 2, ("int 2", "float 2.0")),
+        (_Sale, _Region, {"region": "n", "amount": 1}, None),
+        (Series[int], Series[float], [1, 2], ("list [1, 2]", "list [1.0, 2.0]")),
+        (Annotated[int, Param(ge=0)], Annotated[float, Param(ge=0)], 2, ("int 2", "float 2.0")),
+    ],
+)
+@pytest.mark.parametrize("levels", [None, 0, 1])
+def test_each_input_of_a_graph_input_reads_the_value_by_its_own_type(
+    narrow: Any, wide: Any, value: Any, seen: Any, levels: int | None
+) -> None:
+    a, b = _seen("a", narrow), _seen("b", wide)
+    ends = {"a": "a.result", "b": "b.result"}
+    record = make_graph(a, b, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs=ends)
+    registry = registry_of(a, b)
+    if levels is not None:
+        used, made = _wrapped(subgraph("in", title="In", description="For a test.")(record), levels)
+        registry.add(*made)
+        ports = {"a": f"{used.id}.a", "b": f"{used.id}.b"}
+        record = make_graph(used, inputs={"x": f"{used.id}.x"}, outputs=ports)
+    graph = Graph.compile(record, registry)
+    alone = Graph.compile(make_graph(a), registry)
+    run = graph.run({"x": value})
+
+    assert graph.problems == []
+    assert graph.inputs["x"].type == alone.inputs["value"].type
+    assert run.inputs == {"x": value}
+    if seen is None:
+        assert run.outputs == {"a": f"dict {value}", "b": "dict {'region': 'n'}"}
+    else:
+        assert run.outputs == dict(zip("ab", seen, strict=True))
+    assert Run.from_json(run.to_json(), graph).outputs == run.outputs
+
+
+def test_a_table_with_more_columns_goes_to_inputs_that_name_fewer() -> None:
+    @node("regions", title="Regions", description="For a test.")
+    def regions(value: Table[_Region]) -> list[str]:
+        return value.columns
+
+    @node("amounts", title="Amounts", description="For a test.")
+    def amounts(value: Table[_Amount]) -> float:
+        return float(value["amount"].sum()) / 2
+
+    @node("sales", title="Sales", description="For a test.")
+    def sales(value: Table[_Sale]) -> int:
+        return value.height
+
+    graph = _sharing(regions, sales, amounts)
+    rows = [{"region": "n", "amount": 3}]
+
+    assert graph.inputs["x"].type == "Table[region: str, amount: int]"
+    assert graph.run({"x": rows}).outputs == {"regions": ["region"], "sales": 1, "amounts": 1.5}
+    assert [p.type for p in _sharing(regions, amounts).problems] == ["graph_input_used_two_ways"]
+
+
+def test_a_none_calls_no_node_whose_input_does_not_take_it() -> None:
+    @node("maybe", title="Maybe", description="For a test.")
+    def maybe(value: int | None) -> str:
+        return repr(value)
+
+    @node("half", title="Half", description="For a test.")
+    def half(value: float) -> float:
+        return value / 2
+
+    graph = _sharing(maybe, half)
+    run = graph.run({"x": None})
+
+    assert graph.inputs["x"].json_schema == {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+    assert (graph.outputs["maybe"].required, graph.outputs["half"].required) == (True, False)
+    assert run.outputs == {"maybe": "None", "half": None}
+    assert [(call.loc, call.input) for call in run.none_input_calls] == [(("n1",), "value")]
+
+
+def test_lists_that_come_from_one_graph_input_keep_the_same_items() -> None:
+    @node("both", title="Both", description="For a test.")
+    def both(value: Series[int | None], other: Series[float]) -> str:
+        return f"{value} {other}"
+
+    graph = _sharing(both, others={"both": {"other": {"graph_input": "x"}}})
+
+    assert graph.run({"x": [1, None, 3]}).outputs == {"both": "[1, 3] [1.0, 3.0]"}
+
+
+def test_a_run_keeps_what_the_caller_gave_and_reuses_a_call_by_it() -> None:
+    calls: list[str] = []
+
+    @node("half", title="Half", description="For a test.")
+    def half(value: float) -> float:
+        calls.append("half")
+        return value / 2
+
+    @node("ask", title="Ask", description="For a test.", asks=True)
+    def ask(value: float) -> str:
+        raise Ask("Right?")
+
+    graph = _sharing(whole, half, ask)
+    run = Run.from_json(graph.run({"x": 3}).to_json(), graph)
+    (waiting,) = run.waiting
+
+    assert (waiting.inputs, run.inputs) == ({"value": 3}, {"x": 3})
+    done = run.with_answers({waiting.id: "yes"}).resume()
+    assert done.outputs == {"whole": 3, "half": 1.5, "ask": "yes"}
+    assert done.again().outputs == done.outputs
+    assert calls == ["half"]
+
+
+def test_a_list_a_caller_gives_is_held_to_the_item_limit() -> None:
+    graph = _sharing(total, same)
+    run = graph.run({"x": [1, 2, 3]}, max_items=2)
+
+    assert run.status == "stopped" and run.cause is not None
+    assert (run.cause.type, run.cause.loc) == ("item_limit", ("inputs", "x"))
+    assert run.cause.ctx is not None and run.cause.ctx["series"] == "x"
+    assert run.with_max_items(3).resume().outputs == {"total": 6, "same": [1, 2, 3]}
+    # nothing loops over it here
+    assert _sharing(total).run({"x": [1, 2, 3]}, max_items=2).outputs == {"total": 6}
+
+
+def test_a_graph_input_a_node_loops_over_is_needed_to_run_up_to_that_node() -> None:
+    graph = _sharing(total, same)
+
+    assert list(graph.inputs_up_to(["n1"])) == ["x"]
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({}, up_to=["n1"])
+    assert refused.value.problems[0].type == "missing_input"
+    assert graph.run({}, up_to=["letters"]).results["n1"] == {"result": None}
+
+
+def test_a_subgraph_node_given_a_constant_list_calls_a_node_inside_per_item() -> None:
+    a, b = _seen("a", Series[int]), _seen("b", float)
+    used = subgraph("used", title="Used", description="For a test.")(
+        make_graph(
+            a,
+            b,
+            edges=[],
+            inputs={"x": ["a.value", "b.value"]},
+            outputs={"a": "a.result", "b": "b.result"},
+        )
+    )
+    graph = Graph.compile(
+        make_graph(used, constants={"used.x": [1, 2]}, outputs={"b": "used.b"}),
+        registry_of(a, b, used),
+    )
+    run = graph.run()
+
+    assert run.outputs == {"a": "list [1, 2]", "b": ["float 1.0", "float 2.0"]}
+    assert graph.run(max_items=1).cause == Problem(
+        type="item_limit",
+        loc=("used", "x"),
+        msg="used.x has 2 items, more than this run's max_items of 1. Raise max_items and resume the run.",
+        ctx={"series": "used.x", "items": 2, "max_items": 1},
+    )
+
+
+def test_a_constant_list_inside_a_loop_is_gone_through_for_each_item_of_it() -> None:
+    """The node that reads only the constant list still has a call per item of the list its subgraph runs over."""
+
+    @node("lines", title="Lines", description="For a test.")
+    def lines() -> Series[int]:
+        return [1, 2]
+
+    a, b = _seen("a", Series[int]), _seen("b", float)
+    used = subgraph("used", title="Used", description="For a test.")(
+        make_graph(
+            a,
+            b,
+            ("whole", whole),
+            edges=[],
+            inputs={"x": ["a.value", "b.value"], "y": "whole.value"},
+            outputs={"a": "a.result", "b": "b.result", "y": "whole.result"},
+        )
+    )
+    graph = Graph.compile(
+        make_graph(
+            lines,
+            used,
+            edges=[("lines.result", "used.y")],
+            constants={"used.x": [1, 2]},
+            outputs={"b": "used.b"},
+        ),
+        registry_of(lines, whole, a, b, used),
+    )
+
+    assert graph.outputs["b"].loops == ["lines.result", "used.x"]
+    assert graph.run().outputs["b"] == [["float 1.0", "float 2.0"]] * 2
+
+
+def test_a_field_an_item_lacks_fails_the_call_for_that_item_inside_a_subgraph() -> None:
+    @node("people", title="People", description="For a test.")
+    def people() -> Series[dict[str, Any]]:
+        return [{"name": "Ida"}, {}]
+
+    a, b = _seen("a", Series[Any]), _seen("b", Any)
+    used = subgraph("used", title="Used", description="For a test.")(
+        make_graph(b, a, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs={"b": "b.result"})
+    )
+    graph = Graph.compile(
+        make_graph(people, used, edges=[("people.result.name", "used.x")]),
+        registry_of(people, a, b, used),
+    )
+    run = graph.run(up_to=["used"])
+
+    assert run.cause is not None
+    assert run.cause.type == "invalid_edge_value_no_such_field"

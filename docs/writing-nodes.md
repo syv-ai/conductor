@@ -572,7 +572,7 @@ print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": Fal
 
 Here no edge reaches `value`, so nothing says what `T` is, and the caller's value is taken as it is.
 
-One graph input may feed several nodes. It then has the narrowest type of their inputs, and `T` becomes that type:
+One graph input may feed several nodes. It then has the type of the input that takes the least, and `T` becomes that type:
 
 ```python
 @registry.node("double", title="Double", description="Doubles a number.")
@@ -584,7 +584,7 @@ both = Graph.compile(make_graph(double, keep, edges=[], inputs={"number": ["doub
 print(both.inputs["number"].type, both.outputs["kept"].type)  # int int
 ```
 
-Every input gets the caller's value as it is. So two inputs where neither takes all the other's values, such as an `int` and a `str`, can't share a graph input. That is the problem [`graph_input_used_two_ways`](problems.md#graph_input_used_two_ways). The rules are in `python -m conductor.about a-node-for-any-type`.
+Each input reads the value by its own type, as it does on an edge. So an `int` and a `float` can share a graph input: it is an `int`, and the `float` gets `2.0` for `2`. An `int` and a `str` can't, since neither takes all the other's values. That is the problem [`graph_input_used_two_ways`](problems.md#graph_input_used_two_ways). The rules are in `python -m conductor.about a-node-for-any-type`.
 
 ### The name of a column
 

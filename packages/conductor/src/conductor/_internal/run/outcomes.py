@@ -50,12 +50,25 @@ import polars as pl
 from typing_extensions import sentinel
 
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath
-from conductor._internal.graph import CollectingInput, Edge, EdgeInput
+from conductor._internal.graph import (
+    GRAPH,
+    CollectingInput,
+    ConstantInput,
+    Edge,
+    reads_whole_graph_input,
+)
 from conductor._internal.problem import InvalidCallError, run_problems
+from conductor._internal.series import SeriesItems, StoredSeries
 from conductor._internal.table import own_copy
 from conductor._internal.types import UnreadableFieldError, field_of
 
-from .blueprint import BlueprintFunctionNode, RunBlueprint, loop_body_of
+from .blueprint import (
+    BlueprintFunctionNode,
+    BlueprintInput,
+    BlueprintSubgraphNode,
+    RunBlueprint,
+    loop_body_of,
+)
 from .outcome import NoneInput, NotReady, Outcome, Skipped, Unanswered
 
 #: Returned in place of a value when the outcomes are asked about any item of a loop, and some item may have a
@@ -87,6 +100,7 @@ class RunOutcomes:
 
     __slots__ = (
         "_by_node",
+        "_lists_given",
         "_out_of_order",
         "blueprint",
         "constants",
@@ -125,6 +139,8 @@ class RunOutcomes:
         self.constants = constants
         #: The nodes whose outcomes ``record`` wrote out of item order. ``copy`` sorts them.
         self._out_of_order: set[NodePath] = set()
+        #: The lists that ``_list_given`` has worked out, by the path, the name and the item indexes.
+        self._lists_given: dict[tuple[NodePath, str, ItemIndexes], StoredSeries] = {}
         self.for_any_item: dict[
             BlueprintFunctionNode,
             dict[str, Any] | Skipped | NoneInput | Literal[NotReady.NOT_READY],
@@ -250,19 +266,101 @@ class RunOutcomes:
         """
         every_item_indexes, complete = [prefix], True
         for depth in range(len(prefix), len(loops)):
-            series_node, output = loops[depth]
-            of_series_node = self._by_node[series_node]
             one_loop_deeper: list[ItemIndexes] = []
             for item_indexes in every_item_indexes:
-                outcome = of_series_node.get(item_indexes)
-                if outcome is None or not outcome.has_outputs:
+                series = self.series(loops[depth], item_indexes)
+                if series is NotReady.NOT_READY:
                     complete = False
                     continue
-                one_loop_deeper.extend(
-                    (*item_indexes, index) for index in range(length(outcome.outputs[output]))
-                )
+                one_loop_deeper.extend((*item_indexes, index) for index in range(length(series)))
             every_item_indexes = one_loop_deeper
         return every_item_indexes, complete
+
+    def series(self, loop: tuple[NodePath, str], item_indexes: ItemIndexes) -> Any:
+        """Returns the list a loop runs over, for the item ``item_indexes`` of the loops around it.
+
+        ``series((("lines",), "result"), ())`` is ``["a", "b"]`` in the example.
+
+        Returns:
+            The list as a run stores it. ``None`` or ``SKIPPED`` when that is what there is in its place, and
+            ``NOT_READY`` when it isn't known yet.
+        """
+        path, output = loop
+        of_node = self._by_node.get(path)
+        if of_node is None:
+            return self._list_given(path, output, item_indexes)
+        outcome = of_node.get(item_indexes)
+        if outcome is None or not outcome.has_outputs:
+            return NotReady.NOT_READY
+        return outcome.outputs[output]
+
+    def lists_there_from_the_start(
+        self, loops: Iterable[tuple[NodePath, str]]
+    ) -> Iterator[tuple[tuple[NodePath, str], list[Any]]]:
+        """Yields those of ``loops`` that run over a list no call returns, with the list: a caller's, or a constant."""
+        for path, name in sorted(loops):
+            node = None if path == GRAPH else self.blueprint.nodes[path]
+            if node is None:
+                given = self.graph_inputs.get(name)
+            elif isinstance(node, BlueprintSubgraphNode) and name in node.inputs:
+                origin = node.inputs[name].origin
+                given = origin.value if isinstance(origin, ConstantInput) else None
+            else:
+                given = None
+            if given is not None:
+                yield (path, name), given
+
+    def _list_given(self, path: NodePath, name: str, item_indexes: ItemIndexes) -> Any:
+        """Returns the list a graph input has, for ``series``: the caller's, or what the subgraph node at ``path`` gets
+        for its input ``name``.
+
+        No call returned it, so it isn't an outcome. It is worked out once and kept.
+        """
+        key = (path, name, item_indexes)
+        if key in self._lists_given:
+            return self._lists_given[key]
+        node = None if path == GRAPH else self.blueprint.nodes[path]
+        if node is None:
+            # one that only nodes switched off take is none of the graph's, so it has no items
+            missing = NotReady.NOT_READY if name in self.blueprint.graph_inputs else SKIPPED
+            given = self.graph_inputs.get(name, missing)
+        else:
+            assert isinstance(node, BlueprintSubgraphNode), (
+                "only a subgraph node has inputs to loop over"
+            )
+            if name not in node.inputs:
+                return SKIPPED
+            given = self._list_read(node.inputs[name], item_indexes)
+        if given is None or given is SKIPPED or given is NotReady.NOT_READY:
+            return given
+        if node is not None and not node.inputs[name].keeps_none_items:
+            given = [item for item in given if item is not None]
+        read = self._lists_given[key] = SeriesItems(given)
+        return read
+
+    def _list_read(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
+        """Returns the list the input of a subgraph node gets, for ``_list_given``.
+
+        An item may lack the field that an edge names. Then the error is kept in the item's place, and the call for
+        that item fails with it (``read_output``).
+        """
+        origin = blueprint_input.origin
+        if isinstance(origin, ConstantInput):
+            return own_copy(origin.value)
+        if reads_whole_graph_input(origin):
+            return self.graph_inputs.get(origin.sources[0].output, NotReady.NOT_READY)
+        assert isinstance(origin, CollectingInput), "a Series input that edges lead to collects"
+        try:
+            return RunOutcomes.collect(self, blueprint_input, item_indexes)
+        except UnreadableFieldError:
+            pass
+        items: list[Any] = []
+        for index in range(length(self.series(origin.series, item_indexes[: len(origin.loops)]))):
+            try:
+                items.append(self.read_edges(origin.sources, (*item_indexes, index)))
+            except UnreadableFieldError as unreadable:
+                items.append(unreadable)
+        return items
 
     # -- the arguments of a call -------------------------------------------------------------------------------
 
@@ -303,10 +401,14 @@ class RunOutcomes:
             else:  # missing, in a run that goes up to other nodes
                 ready = False
         none_input: str | None = None
+        for name in node.without_none:
+            if arguments[name] is None:
+                none_input = name
+                break
         fault: InvalidCallError | None = None
-        for name, node_input in node.edge_inputs.items():
+        for name, blueprint_input in node.edge_inputs.items():
             try:
-                value = self.read_input(node_input, item_indexes)
+                value = self.read_input(blueprint_input, item_indexes)
             # Keep going: a later input may get SKIPPED, which skips the call.
             except UnreadableFieldError as unreadable:
                 if fault is None:
@@ -322,7 +424,7 @@ class RunOutcomes:
             # Keep going: a later input may get SKIPPED, which skips the call.
             if value is NotReady.NOT_READY:
                 ready = False
-            elif value is None and none_input is None and not node_input.port.whole.optional:
+            elif value is None and none_input is None and not blueprint_input.takes_none:
                 none_input = name
             arguments[name] = value
         if not ready:
@@ -333,18 +435,14 @@ class RunOutcomes:
             return NoneInput(node.compiled_node.outputs_when_none_input, none_input)
         return self.align_lists(node, arguments) if node.lists_from_same_loop else arguments
 
-    def read_input(self, node_input: EdgeInput | CollectingInput, item_indexes: ItemIndexes) -> Any:
-        """Returns what one input of a node gets for the call at ``item_indexes``.
+    def read_input(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
+        """Returns what one of a node's ``edge_inputs`` gets for the call at ``item_indexes``.
 
         ``shout.line`` gets ``"b"`` at ``(1,)``, and ``join.texts`` gets ``["A!", "B!"]`` at ``()``.
         """
-        match node_input:
-            case EdgeInput():
-                return self.read_edges(node_input.sources, item_indexes)
-            case CollectingInput():
-                return self.collect(node_input, item_indexes)
-            case _:
-                assert_never(node_input)
+        if isinstance(blueprint_input.origin, CollectingInput):
+            return self.collect(blueprint_input, item_indexes)
+        return self.read_edges(blueprint_input.origin.sources, item_indexes)
 
     def read_edges(self, edges: tuple[Edge, ...], item_indexes: ItemIndexes) -> Any:
         """Returns what the edges into one input give for the call at ``item_indexes``.
@@ -360,10 +458,10 @@ class RunOutcomes:
         best: Any = SKIPPED
         for edge in edges:
             value = self.read_output(
-                self.blueprint.function_nodes[edge.node],
+                edge.node,
                 edge.output,
                 item_indexes,
-                edge.wired_to.field,
+                edge.field,
                 one_item=edge.per_item,
             )
             if value is NotReady.NOT_READY:
@@ -377,27 +475,28 @@ class RunOutcomes:
 
     def read_output(
         self,
-        node: BlueprintFunctionNode,
+        path: NodePath,
         output: str,
         item_indexes: ItemIndexes,
         field: str | None,
         *,
         one_item: bool,
     ) -> Any:
-        """Returns what an edge reads from the output ``output`` of ``node``, for the call at ``item_indexes``.
+        """Returns what an edge reads from the output ``output`` of the node at ``path``, for the call at ``item_indexes``.
 
         In the example, the edge into ``shout.line`` reads one item of ``lines.result``. At ``(1,)`` it reads ``"b"``.
         The edge into ``join.texts`` reads ``shout.result``. At ``(1,)`` it reads ``"B!"``.
 
         Args:
-            node: The function node whose output it is.
+            path: The path of the function node whose output it is. For one item of a list a graph input has, it is
+                ``GRAPH`` or the path of the subgraph node.
             output: The output's name.
             item_indexes: The item indexes of the call that reads it.
             field: The field of the output that the edge reads. ``None`` for the whole value.
             one_item: Whether the output is a ``Series`` and the edge reads one item of it.
 
         Returns:
-            The value, which may be ``None`` or ``SKIPPED``. ``NOT_READY`` when ``node`` has no outcome yet for these
+            The value, which may be ``None`` or ``SKIPPED``. ``NOT_READY`` when the node has no outcome yet for these
             item indexes, or is waiting for a person. When asked about any item, because ``item_indexes`` lacks an
             index for a loop it needs, it returns ``MAY_HAVE_VALUE`` if an item may have a value. If none can, it
             returns the ``None`` or ``SKIPPED`` that every item would get.
@@ -406,19 +505,13 @@ class RunOutcomes:
             UnreadableFieldError: The edge reads a field of a value, and the value has no such field, or the field
                 is ``SKIPPED``.
         """
-        depth = len(node.loops)
-        outcome = self._by_node[node.node_path].get(item_indexes[:depth])
-        if outcome is None or not outcome.has_outputs:
-            if (
-                len(item_indexes) < depth
-            ):  # asked about any item of a loop that the source node is inside
-                would_be = self.for_any_item[node]
-                if isinstance(would_be, dict):
-                    return MAY_HAVE_VALUE
-                return would_be if would_be is NotReady.NOT_READY else would_be.outputs[output]
-            return NotReady.NOT_READY
-        value = outcome.outputs[output]
-        if value is None or value is SKIPPED:
+        depth = self.blueprint.depths[path]
+        if (
+            len(item_indexes) < depth
+        ):  # asked about any item of a loop that the source node is inside
+            return self._for_any_item(path, output, item_indexes)
+        value = self.series((path, output), item_indexes[:depth])
+        if value is None or value is SKIPPED or value is NotReady.NOT_READY:
             return value
         if not one_item:
             return value if field is None else field_of(value, field)
@@ -426,12 +519,35 @@ class RunOutcomes:
             index = item_indexes[depth]
         except IndexError:  # asked about any item of this list, which exists
             return MAY_HAVE_VALUE
-        if field is None:
-            return value[index]
-        return value.cell(field, index)
+        item = value[index] if field is None else value.cell(field, index)
+        if type(item) is UnreadableFieldError:  # kept in its place by _list_read
+            raise item
+        return item
 
-    def collect(self, node_input: CollectingInput, item_indexes: ItemIndexes) -> Any:
-        """Returns the list a collecting input gets for the call at ``item_indexes``.
+    def _for_any_item(self, path: NodePath, output: str, item_indexes: ItemIndexes) -> Any:
+        """Returns what ``read_output`` gives when asked about any item, for the node at ``path``, which is inside loops
+        that ``item_indexes`` has no index for."""
+        function = self.blueprint.function_nodes.get(path)
+        if function is None:
+            node = self.blueprint.nodes[path]
+            assert isinstance(node, BlueprintSubgraphNode), (
+                "only a subgraph node has inputs to loop over"
+            )
+            if output not in node.inputs:
+                return SKIPPED
+            origin = node.inputs[output].origin
+            if isinstance(origin, ConstantInput) or reads_whole_graph_input(origin):
+                return MAY_HAVE_VALUE
+            value = self.read_input(node.inputs[output], item_indexes)
+            missing = value is None or value is SKIPPED or value is NotReady.NOT_READY
+            return value if missing else MAY_HAVE_VALUE
+        would_be = self.for_any_item[function]
+        if isinstance(would_be, dict):
+            return MAY_HAVE_VALUE
+        return would_be if would_be is NotReady.NOT_READY else would_be.outputs[output]
+
+    def collect(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
+        """Returns the list an input that collects a loop gets for the call at ``item_indexes``.
 
         In the example, ``join.texts`` at ``()`` gets ``["A!", "B!"]``: what the edge from ``shout.result`` reads for
         ``(0,)`` and for ``(1,)``.
@@ -443,15 +559,21 @@ class RunOutcomes:
             any item of an outer loop: ``MAY_HAVE_VALUE``, or the ``SKIPPED``, ``NOT_READY`` or ``None`` that every
             item gets.
         """
-        series_node = self.blueprint.function_nodes[node_input.series[0]]
-        depth, keeps_none_items = len(series_node.loops), node_input.port.keeps_none_items
+        node_input = blueprint_input.origin
+        assert isinstance(node_input, CollectingInput)
+        depth, keeps_none_items = len(node_input.loops), blueprint_input.keeps_none_items
         if len(item_indexes) < depth:
             return _may_have_value(
                 self.read_edges(node_input.sources, item_indexes), keeps_none_items
             )
         item_indexes = item_indexes[:depth]
         loop = node_input.series
-        sources = [self.blueprint.function_nodes[edge.node] for edge in node_input.sources]
+        # one that isn't a function node is the list itself, in no loop over it
+        sources = [
+            self.blueprint.function_nodes[edge.node]
+            for edge in node_input.sources
+            if edge.node in self.blueprint.function_nodes
+        ]
         for_any_item = self._for_any_item_of(loop, sources, item_indexes).read_edges(
             node_input.sources, item_indexes
         )
@@ -462,7 +584,7 @@ class RunOutcomes:
         if (
             len(edges) == 1 and edges[0].per_item
         ):  # the input collects the list itself: its items, or one field of each item
-            field = edges[0].wired_to.field
+            field = edges[0].field
             if field is not None:
                 return series.field_as_list(field)
             return (
@@ -508,13 +630,7 @@ class RunOutcomes:
         value = _may_have_value(for_any_item, keeps_none_items)
         if value is not MAY_HAVE_VALUE:
             return value
-        node_path, output = loop
-        outcome = self._by_node[node_path].get(item_indexes)
-        return (
-            outcome.outputs[output]
-            if outcome is not None and outcome.has_outputs
-            else NotReady.NOT_READY
-        )
+        return self.series(loop, item_indexes)
 
     def _for_any_item_of(
         self,
@@ -533,6 +649,7 @@ class RunOutcomes:
             item_indexes: The item indexes of the call that returned the list.
         """
         any_item = type(self).sharing(self)
+        any_item._lists_given = self._lists_given
         for node in loop_body_of(loop, sources):
             any_item.for_any_item[node] = any_item.arguments_for(node, item_indexes)
         return any_item

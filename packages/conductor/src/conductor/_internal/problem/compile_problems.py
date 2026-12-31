@@ -961,15 +961,14 @@ def input_takes_only_a_constant(
 def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) -> str:
     """An input takes a graph input, and its type doesn't fit that of another input of the same graph input.
 
-    A caller gives a graph input one value, and each input it feeds gets that very value. So the graph input has the
-    narrowest type of those inputs: the one whose every value each of the others takes as it is. ``int`` beside
-    ``int | None``, ``Any`` or a type variable is ``int``, and ``int`` beside ``Annotated[int, Param(ge=0)]`` is the
-    one with the limit.
+    Each input a graph input feeds reads the caller's value by its own type. So the graph input has the type of one of
+    those inputs: the one whose every value each of the others takes, converting it where an edge would. ``int`` beside
+    ``float``, ``Any`` or ``int | None`` is ``int``, and ``int`` beside ``Annotated[int, Param(ge=0)]`` is the one with
+    the limit.
 
     This problem says that the inputs have no such type. ``int`` and ``str`` have none. Nor do ``ge=0`` and ``le=9``,
-    or ``Literal["a", "b"]`` and ``Literal["b", "c"]``, since each has values the other refuses. Nor do ``int`` and
-    ``float``, since a ``float`` input takes an ``int`` only by converting it. A limit and choices are compared only for
-    being the same, so ``ge=0`` and ``ge=5`` have none either.
+    or ``Literal["a", "b"]`` and ``Literal["b", "c"]``, since each has values the other refuses. A limit and choices are
+    compared only for being the same, so ``ge=0`` and ``ge=5`` have none either.
 
     The first input, in the order the nodes run in, is taken as right, or the narrowest of those that fit it. The
     problem is on each input that doesn't fit that one. A title, a description or a widget is never in question, and
@@ -988,7 +987,7 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to take all the other's values as they are. Give each input a graph input of its own."
+    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to take all the other's values. Give each input a graph input of its own."
 
 
 @COMPILE_PROBLEMS.problem

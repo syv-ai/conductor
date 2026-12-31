@@ -18,8 +18,9 @@ Compiling never raises for a wrong graph. Each fault becomes a ``Problem`` in th
 node and input it's on, and the nodes it stops can't be called (``unfinished.py``).
 
 The ``Compiler`` here walks one record twice. First it reads which inputs each node has. That gives the type of each
-graph input. Then it compiles each node, with the types that arrive at its inputs. It keeps what it has found so far:
-the nodes compiled, the inputs that take a graph input and the problems. ``compile_record`` in ``subgraphs.py``
+graph input. Then it compiles each node, with the types that arrive at its inputs. An input that takes a graph input has
+an edge into it, as one wired to an output has, so both follow the same rules. It keeps what it has found so far: the
+nodes compiled, the inputs that take a graph input and the problems. ``compile_record`` in ``subgraphs.py``
 makes one for the record and one for each subgraph in it.
 """
 
@@ -54,7 +55,7 @@ from conductor._internal.record import (
     SourcesEntry,
     graph_inputs_taken,
 )
-from conductor._internal.types import Param, Type, choice_key, narrowest, not_taking
+from conductor._internal.types import Param, choice_key
 
 from .branches import conflicting_edges, required_by_input, required_for
 from .edge_types import (
@@ -71,11 +72,11 @@ from .input import (
     ConstantInput,
     Edge,
     EdgeInput,
-    GraphInput,
     Input,
     MissingInput,
 )
 from .loops import node_loops
+from .narrowest import narrowest, takes_every_value
 from .node import (
     CompiledFunctionNode,
     CompiledNode,
@@ -108,6 +109,20 @@ class _DeclaredInputs:
     ports: Mapping[str, Port]
     constants: Mapping[str, ConstantInput | MissingInput]
     added: tuple[str, ...] = ()
+
+
+class _GraphInputType(NamedTuple):
+    """The type of one graph input, before the nodes are compiled.
+
+    Attributes:
+        port: The input whose type it is.
+        known: Whether the type is known already. If not, it is only what the type variables of the inputs it feeds allow.
+            What edges bind them to says the rest, so the type binds no variable, and is settled once every node is
+            compiled (``Compiler._graph_inputs``).
+    """
+
+    port: Port
+    known: bool
 
 
 class _Taker(NamedTuple):
@@ -159,7 +174,6 @@ class Compiler:
             Every compiler in one ``Graph.compile`` call shares it.
         circles: Each subgraph that contains itself, by its id and version, with the id of the node in it that leads
             back. Every compiler shares it too, and none of these is in ``compiled_subgraphs``.
-        in_subgraph: Whether the record is a subgraph's, whose graph inputs may get no value from the node that uses it.
         problems: The problems found so far at each node, by the node's id.
         graph_problems: The problems found so far of the graph's own inputs and outputs.
         resolved: The definition each node of the record names, at its version, by node id. A node whose definition
@@ -167,7 +181,7 @@ class Compiler:
         subgraphs: The subgraph each node of the record that uses one names, by node id.
         order: The id of every node of the record, in the order they are compiled and run in, once it is compiled.
         nodes: Each node compiled so far, by id.
-        known_types: The type of each graph input whose type the declared inputs alone say, by name (``_known_types``).
+        graph_input_types: The type of each graph input that a node takes, by name, as far as the declared inputs say it.
         takers: Each input found so far that takes a graph input the record declares, in the order found.
         record: The graph record being compiled.
         position: Each node's index among the record's node ids, sorted. It breaks ties in the order of the nodes.
@@ -181,12 +195,9 @@ class Compiler:
         definitions: Definitions[Any],
         compiled_subgraphs: Mapping[tuple[str, int], Graph[Any]],
         circles: Mapping[tuple[str, int], str],
-        *,
-        in_subgraph: bool,
     ) -> None:
         self.record, self.definitions = record, definitions
         self.compiled_subgraphs, self.circles = compiled_subgraphs, circles
-        self.in_subgraph = in_subgraph
         self.problems: dict[str, list[Problem]] = {node_id: [] for node_id in record.nodes}
         self.graph_problems: list[Problem] = []
         self.resolved: dict[str, NodeDefinition] = {}
@@ -203,7 +214,7 @@ class Compiler:
         }
         self.order: list[str] = []
         self.nodes: dict[str, CompiledNode] = {}
-        self.known_types: Mapping[str, Type] = {}
+        self.graph_input_types: Mapping[str, _GraphInputType] = {}
         self.takers: list[_Taker] = []
         self.inputs: dict[str, Port] = {}
         self.outputs: dict[str, Port] = {}
@@ -223,7 +234,7 @@ class Compiler:
             for node_id in self.order
             if (inputs := self._declared_inputs(node_id)) is not None
         }
-        self.known_types = self._known_types(declared)
+        self.graph_input_types = self._graph_input_types(declared)
         for node_id, inputs in declared.items():
             match self.resolved[node_id]:
                 case FunctionDefinition() as function:
@@ -247,44 +258,43 @@ class Compiler:
 
     # -- the graph's inputs and outputs -----------------------------------------
 
-    def _known_types(self, declared: Mapping[str, _DeclaredInputs]) -> dict[str, Type]:
-        """Returns the type of each graph input whose type is known before anything is bound, by name.
+    def _graph_input_types(
+        self, declared: Mapping[str, _DeclaredInputs]
+    ) -> dict[str, _GraphInputType]:
+        """Returns the type of each graph input the record declares and a node takes, by name.
 
-        That is the narrowest type of the inputs that take it, as they are declared. It binds the type variables of
-        those inputs, as the type of an output does. Say ``n`` goes to an input of ``int`` and to one of ``T``. Then
-        ``n`` is ``int``, and so is ``T``.
+        That is the narrowest type of the inputs that take it, as they are declared (``narrowest``). It binds the type
+        variables of those inputs, as the type of an output does. Say ``n`` goes to an input of ``int`` and to one of
+        ``T``. Then ``n`` is ``int``, and so is ``T``.
 
-        A graph input is left out where its inputs don't agree. It is left out too where an input with a type variable
-        is as narrow as the narrowest, read by the variable's bound or ``Any``. What an edge binds the variable to may
-        then be narrower still, so the type is known only once the edges have bound it (``_graph_inputs``).
+        It isn't known yet where an input with a type variable is as narrow as the narrowest, read by the variable's
+        bound or ``Any``. What an edge binds the variable to may then be narrower still.
         """
-        taking: dict[str, list[Type]] = {}
+        taking: dict[str, list[Port]] = {}
         for node_id, inputs in declared.items():
             entries = self.record.nodes[node_id].inputs
             for name, port in inputs.ports.items():
                 match entries.get(name):
-                    case GraphInputEntry(graph_input=graph_input) if name not in inputs.constants:
-                        taking.setdefault(graph_input, []).append(port.whole)
+                    case GraphInputEntry(graph_input=graph_input) if (
+                        graph_input in self.record.inputs and name not in inputs.constants
+                    ):
+                        taking.setdefault(graph_input, []).append(port)
                     case _:
                         pass
-        known: dict[str, Type] = {}
-        for graph_input, types in taking.items():
-            found = narrowest(types)
-            still_open = any(one.variables and one.closed == found.closed for one in types)
-            if (
-                graph_input in self.record.inputs
-                and not still_open
-                and not not_taking(found, types)
-            ):
-                known[graph_input] = found
-        return known
+        types: dict[str, _GraphInputType] = {}
+        for graph_input, ports in taking.items():
+            found = narrowest(ports)
+            still_open = any(
+                port.whole.variables and port.whole.closed == found.whole.closed for port in ports
+            )
+            types[graph_input] = _GraphInputType(found, known=not still_open)
+        return types
 
     def _graph_inputs(self) -> dict[str, Port]:
         """Returns each graph input the nodes take, by name, in the order found, as the port a caller gives.
 
-        A caller gives one value, and each input that takes the graph input gets that very value. So the graph input
-        has the narrowest type of those inputs, now that their type variables are bound (``narrowest``). An input that
-        doesn't take each value of that type as it is gets ``graph_input_used_two_ways`` and no value.
+        Its type is the narrowest of the inputs that take it, now that their type variables are bound. An input that
+        may refuse a value of that type gets ``graph_input_used_two_ways`` and no value.
 
         The default is the record's, converted by the type. One the type refuses is ``invalid_value`` at the first
         input that has the type, and the graph input is required. It isn't read where the inputs don't agree.
@@ -296,32 +306,54 @@ class Compiler:
         for taker in self.takers:
             taken_by.setdefault(taker.graph_input, []).append(taker)
         ports: dict[str, Port] = {}
-        refusing: dict[str, frozenset[Type]] = {}
+        refused: set[_Taker] = set()
         offered = self.record.inputs_offered
         for name, takers in taken_by.items():
-            types = [taker.port.whole for taker in takers]
-            found = self.known_types.get(name) or narrowest(types)
-            refusing[name] = not_taking(found, types)
-            typed = [taker for taker in takers if taker.port.whole.hint == found.hint]
+            given = self.graph_input_types[name]
+            if not given.known:
+                given = given._replace(port=narrowest([taker.port for taker in takers]))
+            edge = Edge.from_graph_input(name, given.port)
+            if not given.known:
+                self._settle(edge, takers)
+            not_agreeing = {taker for taker in takers if not takes_every_value(taker.port, edge)}
+            refused |= not_agreeing
+            typed = [taker for taker in takers if taker.port.whole.hint == given.port.whole.hint]
             default, declared = REQUIRED, self.record.inputs[name].default
-            if declared is not MISSING and not refusing[name]:
+            if declared is not MISSING and not not_agreeing:
                 try:
                     default = ConstantValidator(typed[0].node_id, typed[0].port)(declared)
-                except InvalidCallError as refused:
-                    self.graph_problems += refused.problems
+                except InvalidCallError as invalid:
+                    self.graph_problems += invalid.problems
             if name in offered:
                 ports[name] = _graph_port(
                     name,
                     [taker.port for taker in typed],
                     default,
                     offered[name],
-                    shown_by=[t.port for t in takers if t.port.whole not in refusing[name]],
+                    shown_by=[taker.port for taker in takers if taker not in not_agreeing],
                 )
         # last first, so each problem goes in before the places after it move
         for taker in reversed(self.takers):
-            if taker.port.whole in refusing[taker.graph_input]:
+            if taker in refused:
                 self._refuse_graph_input(taker)
         return ports
+
+    def _settle(self, edge: Edge, takers: Sequence[_Taker]) -> None:
+        """Puts ``edge`` in each input of ``takers``, for a graph input whose type was known only once every node was
+        compiled."""
+        for taker in takers:
+            node = self.nodes.get(taker.node_id)
+            # its node may have been left out since, by a hook that failed
+            if node is None:
+                continue
+            match node.inputs[taker.port.name]:
+                case EdgeInput() | CollectingInput() as node_input:
+                    settled = replace(node_input, sources=(edge,))
+                    self.nodes[node.id] = replace(
+                        node, inputs={**node.inputs, taker.port.name: settled}
+                    )
+                case _:
+                    pass
 
     def _refuse_graph_input(self, taker: _Taker) -> None:
         """Adds ``graph_input_used_two_ways`` at an input that doesn't agree with the others on their graph input.
@@ -536,9 +568,6 @@ class Compiler:
         if definition.compute_outputs is not None:
             # an input with edges from several branches gets any one of their types, and a Series one item of its list
             arriving = {
-                name: (graph_input.item or graph_input).bare
-                for name, graph_input in self._graph_input_types(node_record, ports).items()
-            } | {
                 name: union_of(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
@@ -609,8 +638,8 @@ class Compiler:
         It goes in four steps:
 
         1. Each input gets its compiled input. That's the one ``_constant_inputs`` made, with a constant typed by a
-           type variable read again by the type it is bound to (``_bound_constant``), or else its default, its
-           graph input (``_graph_input``) or its edges (``_edge_input``).
+           type variable read again by the type it is bound to (``_bound_constant``), or else its default, the edge from
+           its graph input (``_graph_input``) or its edges (``_edge_input``).
         2. Inputs whose edges can't be used together are refused (``conflicting_edges``).
         3. The node's loops are worked out from the inputs, and inputs the loops can't give a value are refused
            (``node_loops``).
@@ -638,12 +667,20 @@ class Compiler:
             for name in ports
             if name in edges and name not in constants
         }
+        for name in ports.keys() - constants.keys():
+            match node_record.inputs.get(name):
+                case GraphInputEntry(graph_input=graph_input) if (
+                    given := self.graph_input_types.get(graph_input)
+                ) is not None and given.known:
+                    sources[name] = [Edge.from_graph_input(graph_input, given.port)]
+                case _:
+                    pass
         bound = None
         refused_defaults: Mapping[str, list[Problem]] = {}
         if any(
             port.whole.variables for port in ports.values()
         ):  # bind the type variables, so the compiled node's ports have none left
-            bound = bound_types(ports, sources, self._graph_input_types(node_record, ports))
+            bound = bound_types(ports, sources)
             self.problems[node_id] += alike_unions(node_id, bound)
             ports, refused = bind_ports(node_id, ports, bound)
             refused_defaults = {
@@ -690,10 +727,7 @@ class Compiler:
             inputs[name] = MissingInput(inputs[name].port)
         loops, inputs, problems = node_loops(node_id, inputs)
         self.problems[node_id] += problems
-        needs = {
-            name: required_by_input(each, self.nodes, in_subgraph=self.in_subgraph)
-            for name, each in inputs.items()
-        }
+        needs = {name: required_by_input(each, self.nodes) for name, each in inputs.items()}
         return _InputPlans(inputs, loops, needs, bound)
 
     def _edge_input(self, node_id: str, port: Port, sources: list[Edge] | None) -> Input:
@@ -721,17 +755,16 @@ class Compiler:
         # one that collects gets one value per call, and is refused (node_loops)
         return EdgeInput(port, tuple(sources), loops)
 
-    def _graph_input(self, node_id: str, port: Port, name: str) -> GraphInput | MissingInput:
-        """Returns the compiled input of ``port`` on ``node_id``, whose value the caller gives as the graph input
-        ``name``, and keeps it in ``takers``.
+    def _graph_input(self, node_id: str, port: Port, name: str) -> Input:
+        """Returns the compiled input of ``port`` on ``node_id``, which takes the graph input ``name``, and keeps it in
+        ``takers``.
 
-        The record declares the graph input, with its default if it has one. A graph input the record doesn't declare
-        is ``graph_input_not_declared``. The input's own declared default plays no part: a graph input the record
-        declares with no default is required.
+        It has an edge from the graph input, as an edge from an output of the graph input's type. The input's own
+        declared default plays no part: a graph input the record declares with no default is required. One the record
+        doesn't declare is ``graph_input_not_declared``.
 
-        Several inputs may take one graph input. Say ``strip.line`` and ``shout.line`` both name ``line``. Then a
-        caller's ``line="a"`` is the value of both. The type of the graph input, and whether these inputs agree on it,
-        is known once every input that takes it is (``_graph_inputs``).
+        An input that may refuse a value of the type gets none. Its problem is added once every input that takes the
+        graph input is known (``_graph_inputs``).
         """
         if name not in self.record.inputs:
             self.problems[node_id].append(
@@ -739,26 +772,14 @@ class Compiler:
             )
             return MissingInput(port)
         self.takers.append(_Taker(name, node_id, port, place=len(self.problems[node_id])))
-        return GraphInput(port, name)
-
-    def _graph_input_types(
-        self, node_record: NodeRecord, ports: Mapping[str, Port]
-    ) -> dict[str, Type]:
-        """Returns the type of the graph input that each of a node's inputs takes, by the input's name.
-
-        One whose type isn't known yet is left out (``_known_types``). So is a ``Series`` that goes to an input that
-        isn't one, such as one of ``T``. The input gets the whole list, and a type variable stands for one value.
-        """
-        types: dict[str, Type] = {}
-        for name, port in ports.items():
-            match node_record.inputs.get(name):
-                case GraphInputEntry(graph_input=graph_input) if graph_input in self.known_types:
-                    known = self.known_types[graph_input]
-                    if port.is_series or known.item is None:
-                        types[name] = known
-                case _:
-                    pass
-        return types
+        given = self.graph_input_types[name]
+        edge = Edge.from_graph_input(name, given.port)
+        if not given.known:
+            # it will have the input's own type, or a narrower one
+            edge = replace(edge, type=collects_and_expected_type(port, [edge])[1])
+        if not takes_every_value(port, edge):
+            return MissingInput(port)
+        return self._edge_input(node_id, port, [edge])
 
     def _constant_inputs(
         self, node_id: str, node_record: NodeRecord, ports: Mapping[str, Port]
@@ -870,7 +891,7 @@ class Compiler:
                     values[name] = value
                 case None:
                     values[name] = ports[name].default
-                case GraphInput() | EdgeInput() | CollectingInput():
+                case EdgeInput() | CollectingInput():
                     # an input a hook reads takes only a constant, so _constant_inputs refused any other entry
                     raise AssertionError(f"the input {name!r} a hook reads got no constant")
         try:
@@ -919,8 +940,9 @@ class Compiler:
             }
 
             def order(edge: Edge) -> tuple[int, int, str]:
-                node, output, field = edge.wired_to.node, edge.wired_to.output, edge.wired_to.field
-                return self.position[node], places[node, output], field or ""
+                assert edge.wired_to is not None, "an input that edges lead to takes no graph input"
+                node, output = edge.wired_to.node, edge.wired_to.output
+                return self.position[node], places[node, output], edge.field or ""
 
             edges.sort(key=order)
         return edges

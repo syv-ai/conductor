@@ -34,8 +34,9 @@ from collections.abc import Iterable, Mapping
 from typing import Literal, NamedTuple, assert_never
 
 from conductor._internal.base import NodePath
+from conductor._internal.port import Port
 
-from .input import CollectingInput, ConstantInput, Edge, EdgeInput, GraphInput, Input, MissingInput
+from .input import GRAPH, CollectingInput, ConstantInput, Edge, EdgeInput, Input, MissingInput
 from .node import CompiledNode, CompiledSubgraphNode, RequiredBranch
 
 #: The depth of a question about a node inside a subgraph, asked from outside the loops the subgraph node is in.
@@ -43,7 +44,7 @@ NOT_INSIDE = -1
 
 
 class GraphInputGets(NamedTuple):
-    """The reason "the graph input ``name`` gets ``None``", or "is skipped", for a subgraph's graph.
+    """The reason "the graph input ``name`` gets ``None``, which it doesn't take", or "is skipped", for a subgraph's graph.
 
     A subgraph is worked out once, for every node that uses it. So its reasons name its graph inputs, and each such
     node looks up what its own inputs may get (``WhyNoValue.with_inputs``).
@@ -71,10 +72,17 @@ class WhyNoValue(NamedTuple):
     skipped: frozenset[Reason] = frozenset()
 
     @classmethod
-    def of_graph_input(cls, name: str) -> WhyNoValue:
-        """Returns the reasons of a subgraph's graph input: what the subgraph node's input ``name`` gets."""
+    def of_graph_input(cls, port: Port, *, in_subgraph: bool) -> WhyNoValue:
+        """Returns the reasons of the graph input ``port``: a ``None`` its type takes, as an output of that type.
+
+        A subgraph's also has what the subgraph node's input of that name gets.
+        """
+        given = _TAKES_NONE if port.whole.gives_none else cls()
+        if not in_subgraph:
+            return given
         return cls(
-            frozenset([GraphInputGets(name, "none")]), frozenset([GraphInputGets(name, "skipped")])
+            given.none | {GraphInputGets(port.name, "none")},
+            frozenset([GraphInputGets(port.name, "skipped")]),
         )
 
     def with_inputs(self, inputs: Mapping[str, WhyNoValue]) -> WhyNoValue:
@@ -111,8 +119,7 @@ class NoValues:
 
         Args:
             nodes: The graph's nodes, each after the nodes it reads from.
-            graph_inputs: What each graph input may get, by name. One a caller gives isn't here: its value is of its
-                type, and every input it feeds takes each value of that type.
+            graph_inputs: Why each graph input may have no value, by name (``WhyNoValue.of_graph_input``).
         """
         self._nodes, self._graph_inputs = nodes, graph_inputs
         #: The same for the graph of each subgraph node, by node id. They come first, so a subgraph far inside others
@@ -142,10 +149,13 @@ class NoValues:
 
         Args:
             path: The node's path from this graph, such as ``("loud", "shout")`` for one inside the subgraph node
-                ``loud``.
+                ``loud``. ``GRAPH`` for a graph input.
             output: The output's name.
             depth: In how many of the loops around the node the item is known. More than there are is all of them.
         """
+        if path == GRAPH:
+            # one that only nodes switched off take isn't here
+            return self._graph_inputs.get(output, WhyNoValue())
         node = self._nodes[path[0]]
         if node.off:
             return WhyNoValue(skipped=_INSIDE)
@@ -177,20 +187,26 @@ class NoValues:
         """Returns why an input may get no value for one call, when the item is known in ``depth`` loops.
 
         A ``None`` that the input takes is a value. The input that an edge leads to decides that, by its own type. A
-        node inside a subgraph gets what the subgraph node's input took, so a graph input's reasons are passed on.
+        node inside a subgraph gets what the subgraph node's input took, so a ``None`` refused there is no value here
+        either.
         """
         found = self._arriving(node_input, depth)
-        if node_input.sources and node_input.port.whole.optional:
-            return found._replace(none=frozenset())
-        return found
+        if not node_input.port.whole.optional:
+            return found
+        refused_around = frozenset(
+            reason
+            for edge in node_input.sources
+            if edge.is_from_graph_input
+            for reason in found.none
+            if isinstance(reason, GraphInputGets)
+        )
+        return found._replace(none=refused_around)
 
     def _arriving(self, node_input: Input, depth: int) -> WhyNoValue:
         """Returns why what arrives at an input may be no value, whether or not the input takes a ``None``."""
         match node_input:
             case ConstantInput() | MissingInput():
                 return WhyNoValue()
-            case GraphInput(name=name):
-                return self._graph_inputs.get(name, WhyNoValue())
             case EdgeInput(sources=edges):
                 return self._joined([self._edge(edge, depth) for edge in edges])
             case CollectingInput(port=port, series=series, loops=loops, sources=edges):
@@ -206,13 +222,18 @@ class NoValues:
 
     def _edge(self, edge: Edge, depth: int) -> WhyNoValue:
         """Returns why what ``edge`` carries may be no value, when the item is known in ``depth`` loops."""
-        wired_to, own_depth = edge.wired_to, len(edge.loops)
+        own_depth = len(edge.loops)
         if edge.per_item and depth > own_depth:
             # one item of a list that is there, or one field of it
-            item = self._nodes[wired_to.node].outputs[wired_to.output].type
+            wired_to = edge.wired_to
+            item = (
+                edge.type
+                if wired_to is None
+                else self._nodes[wired_to.node].outputs[wired_to.output].type
+            )
             return _TAKES_NONE if edge.type.gives_none or item.gives_none else WhyNoValue()
         value = self.output(edge.node, edge.output, depth)
-        if edge.per_item or depth < own_depth or wired_to.field is None:
+        if edge.per_item or depth < own_depth or edge.field is None:
             return value
         return WhyNoValue(value.none | _INSIDE, value.skipped) if edge.type.gives_none else value
 
