@@ -29,10 +29,6 @@ _DEFINITIONS = "#/$defs/"
 #: another document alone, and this makes one of any.
 _KEPT = "https://kept.invalid/"
 
-#: The key put on a definition pydantic writes for a type alias, and taken off after. A definition a host wrote may
-#: read the same, and doesn't get it.
-_ALIAS = "conductor_alias"
-
 #: The keywords of a JSON schema whose value is data, not a schema, so a ``$ref`` in it names nothing.
 _DATA = frozenset({"const", "default", "enum", "examples"})
 
@@ -92,34 +88,33 @@ def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False
     return changed
 
 
-def _without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
-    """Returns the JSON schema ``written`` without the definitions pydantic wrote for type aliases (``_ALIAS``).
+def without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns the JSON schema ``written`` without each definition that is only a ``$ref`` to another.
 
     ``{"Boss": {"$ref": "#/$defs/Person"}}`` says nothing that ``Person`` doesn't, so each ``$ref`` to ``Boss``
-    becomes one to ``Person``.
+    becomes one to ``Person``. Pydantic writes such a definition for a type alias.
     """
-    # the root is an alias too, for a type that is one
-    root = {key: value for key, value in written.items() if key != _ALIAS}
-    definitions = root.get("$defs", {})
-    stands_for = {
+    definitions = written.get("$defs", {})
+    leads_to = {
         f"{_DEFINITIONS}{name}": definition["$ref"]
         for name, definition in definitions.items()
-        if isinstance(definition, dict) and _ALIAS in definition
+        if isinstance(definition, dict) and definition.keys() == {"$ref"}
     }
-    if not stands_for:
-        return root
 
     def followed(ref: str) -> str:
-        while ref in stands_for:
-            ref = stands_for[ref]
+        # definitions a host wrote may lead back to themselves, and those stay
+        seen: set[str] = set()
+        while ref in leads_to and ref not in seen:
+            seen.add(ref)
+            ref = leads_to[ref]
         return ref
 
-    root["$defs"] = {
+    kept = {
         name: definition
         for name, definition in definitions.items()
-        if f"{_DEFINITIONS}{name}" not in stands_for
+        if followed(ref := f"{_DEFINITIONS}{name}") == ref
     }
-    changed: JsonSchemaValue = _with_refs(root, followed)
+    changed: JsonSchemaValue = _with_refs({**written, "$defs": kept} if kept else written, followed)
     return changed
 
 
@@ -136,10 +131,6 @@ class JsonSchemaOfParts(GenerateJsonSchema):
     A schema with a ``$ref`` that isn't simply one of its own definitions, such as ``"#"``, ``"#/definitions/Point"``
     or an anchor, is kept as the host wrote it, ``$defs`` included. Such a ``$ref`` may count from the root of the
     host's schema, so it is right where that is the whole, and a reader can't follow it deeper inside another type.
-
-    A type alias of a class that refers to itself is written as the class, not as a definition of its own. Pydantic
-    keeps such an alias on the class, conductor's own (``Type._built``) among them, so the schema of
-    ``list[Person]`` would have the definition or not by which types were built before it.
     """
 
     def generate(self, schema: CoreSchema, mode: JsonSchemaMode = "validation") -> JsonSchemaValue:
@@ -147,7 +138,7 @@ class JsonSchemaOfParts(GenerateJsonSchema):
         written: JsonSchemaValue = _with_refs(
             super().generate(schema, mode), lambda ref: ref.removeprefix(_KEPT)
         )
-        return _without_aliases(written)
+        return written
 
     def generate_inner(self, schema: Any) -> JsonSchemaValue:
         """Returns the schema of one part of a type, with what a host wrote in it made fit for the whole."""
@@ -156,9 +147,6 @@ class JsonSchemaOfParts(GenerateJsonSchema):
             name = self.json_to_defs_refs[JsonRef(written["$ref"])]
             if name in self.definitions:
                 self.definitions[name] = self._fit(self.definitions[name])
-                # a reference with a ref of its own is how pydantic builds a type alias
-                if schema["type"] == "definition-ref":
-                    self.definitions[name] = {**self.definitions[name], _ALIAS: True}
         return self._fit(written)
 
     def _from_a_class(self, written: JsonSchemaValue) -> JsonSchemaValue:
