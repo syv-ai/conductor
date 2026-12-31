@@ -750,6 +750,31 @@ def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():
         ]
 
 
+def test_a_choice_of_a_port_one_version_declares_is_checked_though_another_version_has_a_hook():
+    @node("form", title="Form", description="For a test.", compute_added_inputs=_fields)
+    def form_v1(names: list[str], **values: str) -> str:
+        return "".join(values.values())
+
+    @node(
+        "form",
+        title="Form",
+        description="For a test.",
+        replaces=form_v1,
+        upgrade=Upgrade(dropped_inputs=("names",)),
+    )
+    def form(mode: Literal["one", "all"] = "one") -> str:
+        return mode
+
+    registry = NodeRegistry()
+    registry.add(form)
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        registry.with_titles(nodes={"form": {"inputs": {"mode": {"choices": {"on": "En"}}}}})
+    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
+        ("not_in_registry", ["nodes", "form", "inputs", "mode", "choices", "on", "[key]"])
+    ]
+
+
 def test_a_title_reaches_the_version_whose_hook_gives_the_port_and_the_one_that_declares_it():
     @node("form", title="Form", description="For a test.")
     def form_v1(a: str) -> str:

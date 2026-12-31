@@ -522,15 +522,20 @@ def _has_parts(port: Port) -> bool:
     return len(options) == 1 and (typing.get_origin(options[0]) is list or is_typeddict(options[0]))
 
 
-def _made_up(port: Port) -> Any:
+def _made_up(port: Port, within: tuple[Any, ...] = ()) -> Any:
     """Makes up a value for a port, within its limits.
+
+    Args:
+        port: The port, or one part of a port's type.
+        within: Each ``TypedDict`` around this port that a value is being made up for. None can be made up for one that
+            requires itself, since the value would never end.
 
     Returns:
         The value, as the port's type reads it, or ``_CANNOT`` when no value can be made up.
     """
     read = port.whole.argument_validator.validate_python
     for item in _candidates(
-        port.type.options[0] if len(port.type.options) == 1 else None, port.param
+        port.type.options[0] if len(port.type.options) == 1 else None, port.param, within
     ):
         try:
             return read([item, item] if port.is_series else item)
@@ -540,23 +545,25 @@ def _made_up(port: Port) -> Any:
     return _CANNOT
 
 
-def _candidates(hint: Any, param: Param) -> list[Any]:
+def _candidates(hint: Any, param: Param, within: tuple[Any, ...]) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
     The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
     allow, and at least one, since a hook that reads an empty list may have nothing to do. A ``TypedDict`` gets the keys
-    it can't leave out.
+    it can't leave out, and nothing when it is one of ``within``.
     """
     origin = typing.get_origin(hint)
     if origin is Literal:
         return [typing.get_args(hint)[0]]
     if origin is list:
-        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False), within)
         return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
     if is_typeddict(hint):
+        if hint in within:
+            return []
         fields = type_fields(hint)
         given = {
-            name: _made_up(Port(name, fields[name], is_output=False))
+            name: _made_up(Port(name, fields[name], is_output=False), (*within, hint))
             for name in hint.__required_keys__
         }
         return [] if any(value is _CANNOT for value in given.values()) else [given]

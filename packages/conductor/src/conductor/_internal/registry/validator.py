@@ -123,9 +123,9 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
             hooks = _hooks(definition)
             for side, ports in named.items():
                 for name, port_titles in ports.items():
-                    if any(hook.may_give(name) for hook in hooks[side]):
-                        continue
                     if name not in declared[side]:
+                        if any(hook.may_give(name) for hook in hooks[side]):
+                            continue
                         refuse(
                             ("nodes", node_id, side, name),
                             "'{key}' isn't one of the {side} the node '{node}' declares",
