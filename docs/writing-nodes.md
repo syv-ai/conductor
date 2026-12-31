@@ -265,7 +265,7 @@ def amount_of(invoice: SupplierInvoice) -> int:
 print(amount_of.describe().inputs[0].type)  # invoice
 ```
 
-Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class once, before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
 
 Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 

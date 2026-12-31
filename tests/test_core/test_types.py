@@ -5,6 +5,7 @@ test picks one place where a hint could be read two ways, and checks that it is 
 """
 
 import datetime
+import functools
 import math
 from dataclasses import dataclass
 from datetime import date
@@ -42,8 +43,16 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     JsonValue,
+    PlainValidator,
     Strict,
     StringConstraints,
+    conbytes,
+    condate,
+    condecimal,
+    confloat,
+    conint,
+    conlist,
+    constr,
     model_validator,
     with_config,
 )
@@ -498,21 +507,15 @@ def _in_a_row(hint: Any) -> Any:
         (Annotated[int, Field(max_digits=2)], "max_digits"),
         (Annotated[float, Field(decimal_places=2)], "decimal_places"),
         (Annotated[str, Field(allow_inf_nan=False)], "allow_inf_nan"),
-        (Annotated[int, Field(allow_inf_nan=True)], "allow_inf_nan"),
-        (Annotated[int, Field(fail_fast=True)], "fail_fast"),
-        (Annotated[int, Field(union_mode="smart")], "union_mode"),
-        (Annotated[str, Field(discriminator="kind")], "discriminator"),
         (Annotated[int, Field(max_digits=2, pattern="^1")], "max_digits"),
         (Annotated[str, AllowInfNan(False)], "allow_inf_nan"),
-        (Annotated[int, FailFast()], "fail_fast"),
-        (Annotated[str, Discriminator("kind")], "discriminator"),
         (Annotated[str, Ge(0)], "ge"),
     ],
 )
 def test_a_check_of_pydantics_that_doesnt_fit_its_type_is_refused_where_the_node_is_declared(
     hint: Any, check: str, held: Any
 ) -> None:
-    """Pydantic builds some of these and then refuses every value, and raises a bare error for the others."""
+    """Pydantic builds these, and then refuses every value or checks nothing."""
     with pytest.raises(NodeDeclarationError) as raised:
         node("count")(_returning_its_input(held(hint)))
     (problem,) = raised.value.problems
@@ -536,6 +539,93 @@ def test_a_check_of_pydantics_that_doesnt_fit_its_type_is_refused_where_the_node
 def test_a_check_of_pydantics_that_fits_its_type_is_taken(hint: Any) -> None:
     node("count")(_returning_its_input(hint))
     node("count")(_returning_its_input(_in_a_row(hint)))
+
+
+_LIMITS_OF_A_NUMBER = [{"strict": True}, *({k: 1} for k in ("gt", "ge", "lt", "le", "multiple_of"))]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, _in_a_row, lambda h: list[h], lambda h: h | None])
+@pytest.mark.parametrize(
+    ("made", "arguments"),
+    [
+        (made, one)
+        for made, arguments in [
+            (conint, _LIMITS_OF_A_NUMBER),
+            (confloat, [*_LIMITS_OF_A_NUMBER, {"allow_inf_nan": False}]),
+            (
+                condecimal,
+                [
+                    *_LIMITS_OF_A_NUMBER,
+                    {"max_digits": 5},
+                    {"decimal_places": 2},
+                    {"max_digits": 5, "decimal_places": 2},
+                    {"allow_inf_nan": False},
+                ],
+            ),
+            (
+                constr,
+                [
+                    {"strict": True},
+                    {"strip_whitespace": True},
+                    {"to_upper": True},
+                    {"to_lower": True},
+                    {"min_length": 1},
+                    {"max_length": 5},
+                    {"pattern": "^a"},
+                ],
+            ),
+            (conbytes, [{"strict": True}, {"min_length": 1}, {"max_length": 5}]),
+            (functools.partial(conlist, int), [{"min_length": 1}, {"max_length": 5}]),
+            (
+                condate,
+                [{"strict": True}, *({k: date(2026, 1, 1)} for k in ("gt", "ge", "lt", "le"))],
+            ),
+        ]
+        for one in [{}, *arguments]
+    ],
+)
+def test_a_constrained_type_of_pydantics_is_taken_with_any_of_its_arguments(
+    made: Any, arguments: dict[str, Any], held: Any
+) -> None:
+    """``condecimal(gt=0)`` keeps ``max_digits=None`` in its hint, which is no limit."""
+    node("count")(_returning_its_input(held(made(**arguments))))
+
+
+class _Cat(BaseModel, frozen=True):
+    kind: Literal["cat"]
+
+
+class _Kitten(BaseModel, frozen=True):
+    kind: Literal["cat"]
+
+
+class _Dog(BaseModel, frozen=True):
+    kind: Literal["dog"]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, lambda h: list[h], _in_a_row])
+@pytest.mark.parametrize(
+    ("hint", "reason"),
+    [
+        (Annotated[_Cat | _Dog, Field(discriminator="kin")], "'kin'"),
+        (Annotated[_Cat | _Kitten, Field(discriminator="kind")], "mapped to multiple choices"),
+        (Annotated[_Cat | int, Discriminator("kind")], "'int' is not a valid discriminated union"),
+        (Annotated[str, Field(discriminator="kind")], "'str' is not a valid discriminated union"),
+        (Annotated[int, FailFast()], "'fail_fast'"),
+        (Annotated[int, Field(union_mode="smart")], "'union_mode'"),
+        (Annotated[int, Field(allow_inf_nan=True)], "'allow_inf_nan'"),
+        (Annotated[float, PlainValidator(float), Strict()], "'strict'"),
+    ],
+)
+def test_what_pydantic_refuses_to_build_is_refused_with_its_reason(
+    hint: Any, reason: str, held: Any
+) -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert problem.type == "type_not_supported"
+    assert reason in problem.msg
+    assert "errors.pydantic.dev" not in problem.msg
 
 
 @pytest.mark.parametrize("held", [lambda h: h, lambda h: list[h], _in_a_row])

@@ -42,7 +42,7 @@ from pathlib import Path
 from re import Pattern
 from typing import Annotated, Any
 from uuid import UUID
-from weakref import WeakSet
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -169,9 +169,9 @@ OWN_TYPES: dict[str, Any] = {own_id: named for named, (own_id, _) in NAMES.items
 #: What conductor itself writes in the ids of types that aren't classes, so no class can have it as its id either.
 _WRITTEN_IN_IDS = frozenset({"row", "Literal"})
 
-#: The classes a node or a type was built with while they had no ``@host_type``: as a type by the class's name, or as a
-#: dataclass of outputs. A declaration that came later would hold for the nodes after it alone, so it is refused.
-_TAKEN_AS_IT_IS: WeakSet[type] = WeakSet()
+#: What each class a node or a type was built with was taken for: the declaration it had, its class's name included, or
+#: ``None`` for a dataclass that listed a node's outputs. Another declaration would hold for the nodes after it alone.
+_TAKEN: WeakKeyDictionary[type, TypeDeclaration | None] = WeakKeyDictionary()
 
 #: The attribute ``@host_type`` stores a class's ``TypeDeclaration`` in, read only by ``_own_declaration``.
 _DECLARATION = "__conductor_type__"
@@ -285,7 +285,7 @@ def host_type[C: type](
             (``conductors_own_type_id``), the title is blank (``blank_text``), either isn't text, or ``accepts`` has something that isn't a
             class. Then, once the class is given, ``invalid_declaration_argument`` if it is one conductor names
             itself (``conductors_own_type``), ``type_not_frozen`` if it is a dataclass or a pydantic model that isn't,
-            ``type_declared_too_late`` if a node or a type was built with it already,
+            ``type_declared_too_late`` if a node or a type was built with it under another declaration, or none,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
             pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
@@ -325,7 +325,7 @@ def host_type[C: type](
                 )
             )
         _check_frozen(cls)
-        if cls in _TAKEN_AS_IT_IS:
+        if _TAKEN.get(cls, stored) != stored:
             raise NodeDeclarationError(
                 declaration_problems.type_declared_too_late(id=id, cls=cls.__qualname__)
             )
@@ -392,9 +392,13 @@ def declaration_of(cls: type) -> TypeDeclaration:
         NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, ``type_not_frozen`` for a
             dataclass or a model that isn't, and ``type_name_not_an_id`` if the class's name can't be an id.
     """
-    declared = _own_declaration(cls)
-    if declared is not None:
-        return declared
+    declared = _own_declaration(cls) or _by_its_name(cls)
+    _TAKEN.setdefault(cls, declared)
+    return declared
+
+
+def _by_its_name(cls: type) -> TypeDeclaration:
+    """Returns the declaration of a class that has none of its own, as ``declaration_of`` says, or refuses the class."""
     if not (declares_fields(cls) or issubclass(cls, Enum)):
         suggested_id, suggested_title = _suggested_declaration(cls)
         raise NodeDeclarationError(
@@ -406,7 +410,7 @@ def declaration_of(cls: type) -> TypeDeclaration:
         )
     _check_frozen(cls)
     try:
-        named = TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
+        return TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
     except ValidationError as error:
         faults = [shape_error(fault, fault["loc"]) for fault in error.errors()]
         suggested_id, suggested_title = _suggested_declaration(cls)
@@ -419,8 +423,6 @@ def declaration_of(cls: type) -> TypeDeclaration:
                 suggested_title=suggested_title,
             )
         ) from None
-    _TAKEN_AS_IT_IS.add(cls)
-    return named
 
 
 def is_declared(cls: type) -> bool:
@@ -431,7 +433,7 @@ def is_declared(cls: type) -> bool:
     """
     if _own_declaration(cls) is not None:
         return True
-    _TAKEN_AS_IT_IS.add(cls)
+    _TAKEN[cls] = None
     return False
 
 

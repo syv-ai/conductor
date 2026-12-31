@@ -22,6 +22,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
+    refused_by_pydantic,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
@@ -30,6 +31,7 @@ from pydantic import (
     AfterValidator,
     AllowInfNan,
     BaseModel,
+    FailFast,
     Field,
     Strict,
     StringConstraints,
@@ -170,3 +172,29 @@ def test_the_checks_a_piece_of_pydantics_metadata_sets_are_given_by_name() -> No
     assert checks_named_by(Field(max_digits=3).metadata[0]) == {"max_digits": 3}
     assert checks_named_by(StringConstraints(to_lower=True)) == {"to_lower": True}
     assert checks_named_by(AfterValidator(abs)) == {}
+
+
+def test_a_refusal_of_pydantics_own_is_told_from_an_error_a_hosts_class_raises() -> None:
+    """Pydantic's is a bare ``TypeError`` or ``RuntimeError``, or a ``PydanticUserError`` with a link in its text."""
+
+    class Broken:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            raise TypeError("a mistake of the host's")
+
+    def reason(hint: Any) -> str | None:
+        with pytest.raises((TypeError, RuntimeError)) as raised:
+            TypeAdapter(hint)
+        return refused_by_pydantic(raised.value)
+
+    class Cat(BaseModel):
+        name: str
+
+    assert reason(Annotated[int, FailFast()]) == (
+        "Unable to apply constraint 'fail_fast' to schema of type 'int'"
+    )
+    assert "'str'" in (reason(Annotated[str, Field(discriminator="kind")]) or "")
+    assert reason(Annotated[Cat | int, Field(discriminator="kind")]) == (
+        "Model 'Cat' needs a discriminator field for key 'kind'"
+    )
+    assert reason(Broken) is None

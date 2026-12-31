@@ -1821,6 +1821,38 @@ def test_host_type_after_a_node_took_the_class_as_it_is_is_refused(made: Any, us
     assert "before the first node or type that uses it" in problem.msg
 
 
+def test_another_host_type_after_a_node_took_the_class_is_refused() -> None:
+    @host_type("address", title="Address")
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        street: str
+
+    declared(_an_input(Address))
+
+    for id, title in [("place", "Address"), ("address", "Place")]:
+        (problem,) = _refused(lambda: host_type(id, title=title)(Address)).problems  # noqa: B023
+        assert problem.type == "type_declared_too_late"
+    assert declared(_the_return(Address)).describe().outputs[0].type == "address"
+
+
+def test_the_same_host_type_again_is_taken_after_a_node_took_the_class() -> None:
+    """A module that declares a library's class may be loaded again."""
+    cls = _late_model()
+    for _ in range(2):
+        host_type("address", title="Address", accepts=[str])(cls)
+        assert declared(_an_input(cls)).describe().inputs[0].type == "address"
+
+
+def test_a_host_type_that_says_what_the_class_went_by_is_refused_if_it_listed_outputs() -> None:
+    cls = _late_dataclass()
+    declared(_the_return(cls))
+    declared(_an_input(cls))
+
+    (problem,) = _refused(lambda: host_type("Address", title="Address")(cls)).problems
+
+    assert problem.type == "type_declared_too_late"
+
+
 def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
     class Email(str):
         pass

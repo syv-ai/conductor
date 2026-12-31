@@ -18,7 +18,7 @@ import dataclasses
 import functools
 import inspect
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -76,6 +76,7 @@ from conductor._internal.base import (
     looked_up,
     parts_of,
     plain_json,
+    refused_by_pydantic,
     schemas_in,
     under_definitions,
     union_of,
@@ -420,13 +421,15 @@ class Type:
         parts = list(hint_parts(self.hint))
         for part in parts:
             _check_written(part)
+        # Each is kept until all are checked, since a Type is built out of those inside it, and made anew once dropped.
+        inside = [Type(part) for part in parts if get_origin(part) in (*_KINDS, Annotated)]
         # a Series' or Table's own rule comes after what's written in the hint, which names the fault more closely
-        for part in parts:
-            if get_origin(part) in _KINDS:
-                Type(part)._check_own_arguments()
+        for one in inside:
+            if get_origin(one.hint) in _KINDS:
+                one._check_own_arguments()
             # pydantic itself reads a TypedDict's field, so a check there that doesn't fit is found here
-            elif get_origin(part) is Annotated and Type(part)._sets_a_check:
-                Type(part).schema  # noqa: B018
+            elif one._sets_a_check:
+                one.schema  # noqa: B018
         # each of these raises for a fault in what it builds: the schema, a Series of rows stored as a table, a
         # part of the schema a node may not declare, the id of a class that is no type as it is, named values that don't
         # read back, and choices that can't be read
@@ -666,7 +669,6 @@ class Type:
                 option = Type(option).carried
             options.append(option)
         read: Any = union_of(options)
-        named = [(other, checks) for other in others if (checks := checks_named_by(other))]
         if metadata := (*others, *([param] if param.limits or param.choices is not None else [])):
             read = annotated(read, *metadata)
         # Every type writes and reads by JSON_CONFIG: a float that isn't finite as text, and bytes as base64. Pydantic
@@ -686,8 +688,15 @@ class Type:
             return adapter
 
         try:
-            for metadata, checks in named:
-                if unknown := _not_taken_by(built, union_of(options), metadata, checks):
+            # pydantic builds some checks and then refuses every value, as max_digits on an int. They are held to the
+            # type by the rule a Param's limits are, each by itself
+            for other in others:
+                checks = checks_named_by(other)
+                if checks and (
+                    unknown := not_taken(
+                        built(annotated(union_of(options), other)).core_schema, checks
+                    )
+                ):
                     raise NodeDeclarationError(
                         declaration_problems.param_limit_not_supported(
                             unknown_limits=unknown, type=as_written(bare)
@@ -719,10 +728,14 @@ class Type:
                 declaration_problems.type_not_supported(type=self.id, reason=str(missing))
             ) from None
         # a part that is no type, or a text that can't be read, may make pydantic raise anything
-        except Exception:
+        except Exception as error:
             _ = self.id  # a type that can't be named is refused for that first
             refuse_what_is_no_type(self.hint)
-            raise
+            if (reason := refused_by_pydantic(error)) is None:
+                raise
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=self.id, reason=reason)
+            ) from error
         return read, adapter
 
     @property
@@ -1128,30 +1141,6 @@ def _check_series_alone(hint: Any) -> None:
         for member in members
     ):
         raise NodeDeclarationError(declaration_problems.series_beside_another_type())
-
-
-def _not_taken_by(
-    built: Callable[[Any], TypeAdapter[Any]], hint: Any, metadata: Any, checks: Mapping[str, Any]
-) -> list[str]:
-    """Returns the checks of one piece of pydantic's own metadata that ``hint`` doesn't take, by name.
-
-    Pydantic builds some of them and then refuses every value, as ``max_digits`` on an ``int`` (``not_taken``), and
-    raises for others, as ``fail_fast`` on a ``str``. They are held to their type by the rule a ``Param``'s limits are.
-
-    Args:
-        built: Builds pydantic's adapter of a hint.
-        hint: The hint without the metadata.
-        metadata: The metadata, such as ``FailFast()``.
-        checks: The checks it sets, by name (``checks_named_by``).
-    """
-    try:
-        schema = built(annotated(hint, metadata)).core_schema
-    except SchemaError:  # a check of a value that is no such check, like max_digits="x"
-        raise
-    except Exception:  # noqa: BLE001  pydantic raises any of several errors for a check that doesn't fit
-        built(hint)  # raises where the type itself is at fault
-        return sorted(checks)
-    return not_taken(schema, checks)
 
 
 def _check_written(part: Any) -> None:

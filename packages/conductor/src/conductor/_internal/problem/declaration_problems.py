@@ -96,8 +96,9 @@ def param_limit_not_supported(*, unknown_limits: list[str], type: str) -> str:
     annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` and ``Field(ge=0)`` as ``ge=0``, ``Len(1, 3)`` as
     ``min_length=1, max_length=3``, ``StringConstraints(min_length=1, pattern="x")`` and ``constr(...)`` as
     ``min_length=1, pattern="x"``), so the rule is the same for both. Pydantic's other checks are held to it too:
-    ``to_lower`` of a ``StringConstraints``, and ``max_digits``, ``allow_inf_nan``, ``fail_fast``, ``union_mode`` and
-    ``discriminator``, of a ``Field`` or written alone as ``AllowInfNan(False)``.
+    ``to_lower`` of a ``StringConstraints``, and ``max_digits``, ``decimal_places`` and ``allow_inf_nan=False`` of a
+    ``Field``, or written alone as ``AllowInfNan(False)``. One pydantic itself refuses to build, such as ``FailFast()`` on
+    an ``int`` or a discriminator the models don't have, is ``type_not_supported`` with pydantic's reason.
 
     A type takes a limit where pydantic has a rule for it: ``ge`` on a number, a date or a duration, ``min_length``
     on a text, a list or a table, ``pattern`` on a text. A host's own type takes it when its schema converts a value
@@ -1705,14 +1706,16 @@ def type_name_not_an_id(
 
 @DECLARATION_PROBLEMS.problem
 def type_declared_too_late(*, id: str, cls: str) -> str:
-    """``@host_type`` is put on a class that a node or a type was already built with.
+    """``@host_type`` gives a class another id, title or ``accepts`` than a node or a type was already built with.
 
-    A frozen model, a frozen dataclass or an enum with no ``@host_type`` goes by its name, and a dataclass as a return
-    type lists the outputs. A declaration that came after would give the class another id for the nodes declared later
-    alone, so it would depend on which module is imported first.
+    A pydantic model, a dataclass or an enum with no ``@host_type`` goes by its name, and a dataclass as a return type
+    lists the outputs. Another declaration after that would hold for the nodes declared later alone, so it would depend
+    on which module is imported first. The same declaration again, as when a module is loaded again, is fine.
 
-    To fix it, declare the class before the first node or type that uses it. Write ``@host_type`` right above the class.
-    For a library's class, call ``host_type(...)(TheClass)`` in one module, and import the class from there.
+    To fix it, declare the class once, before the first node or type that uses it. Write ``@host_type`` right above the
+    class. For a library's class, call ``host_type(...)(TheClass)`` in one module, and import the class from there. In a
+    notebook, run the cell with the class again, which makes a new class, and then the cells of its nodes. A node that
+    was refused counts too.
 
     Args:
         id: The id given to ``@host_type``.
@@ -1732,8 +1735,9 @@ def type_declared_too_late(*, id: str, cls: str) -> str:
         declaration_refused(lambda: host_type("shoe", title="Shoe")(Shoe))
     """
     return (
-        f"@host_type('{id}') comes too late for {cls}: a node or a type was already built with it as it is. "
-        "Declare the class before the first node or type that uses it."
+        f"@host_type('{id}') comes too late for {cls}: a node or a type was already built with the class, and it says "
+        "something else about it. Declare the class once, before the first node or type that uses it. In a notebook, "
+        "run the cell with the class again first."
     )
 
 
