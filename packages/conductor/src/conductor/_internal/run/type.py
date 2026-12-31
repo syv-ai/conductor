@@ -36,7 +36,7 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.context import C
-from conductor._internal.graph import Graph, LimitsValidator
+from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
 from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
 from .asked import Asked, asked_of
@@ -767,7 +767,7 @@ class Run(Generic[C]):
         where the new run goes on.
         """
         return self.graph.with_inputs(
-            {**self._outcomes.graph_inputs, **inputs},
+            {**self._outcomes.graph_inputs, **INPUTS_MAPPING(inputs)},
             max_items=self.max_items,
             previous=self,
             forget=forget,
@@ -951,8 +951,9 @@ class Run(Generic[C]):
             InvalidCallError: The graph's own problems, if it has any and ``saved`` isn't a run of an unfinished graph.
                 ``saved_run_of_another_graph`` if ``saved`` was written for another graph. ``saved_run_unreadable`` if
                 ``saved`` isn't a saved run of this graph. Its ``where`` names the key, node, output and call number,
-                and it quotes no value.
+                and it quotes no value. ``invalid_argument`` if ``graph`` isn't a ``Graph``.
         """
+        InstanceValidator(Graph, named="Graph", function="Run.from_json", argument="graph")(graph)
         return run_from_json(Run, saved, graph)
 
     def to_json(self) -> str:
@@ -989,6 +990,9 @@ def make_run[C](
     blueprint = graph._blueprint
     reusable = ReusableOutcomes()
     if previous is not None:
+        InstanceValidator(Run, named="Run", function="graph.with_inputs", argument="previous")(
+            previous
+        )
         reusable = ReusableOutcomes.from_previous(
             previous._outcomes,
             previous._reusable,

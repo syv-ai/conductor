@@ -672,8 +672,8 @@ def several_edges_into_one_input(node_id: str, input: str, /, *, sources: list[s
     ``SKIPPED`` (the reference has the rule, under "Branches"). A ``Series`` input follows the same rule.
 
     To fix it, add a node with an input for each edge, and wire them there. When the edges come from outputs of one
-    function node, and a call gives a value to only one of them, give those outputs the default ``SKIPPED`` instead:
-    that makes them branches, which may share an input.
+    function node, and a call gives a value to only one of them, give those outputs the default ``SKIPPED`` instead, as
+    in ``big: int = SKIPPED``: that makes them branches, which may share an input.
 
     Args:
         node_id: The node.
@@ -689,7 +689,8 @@ def several_edges_into_one_input(node_id: str, input: str, /, *, sources: list[s
     """
     return (
         f"'{input}' has edges from {comma_separated(sources)}, and more than one of them can give it a value on the same call. "
-        "Add a node with an input for each edge."
+        "Only edges from different branches of one node, or from nodes after them, may share an input, and a branch is "
+        "an output whose default is SKIPPED, as in big: int = SKIPPED. Otherwise, add a node with an input for each edge."
     )
 
 

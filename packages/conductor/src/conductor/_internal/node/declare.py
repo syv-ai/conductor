@@ -62,7 +62,7 @@ from .type import (
     output_names,
     version_number,
 )
-from .validator import DeclarationValidator
+from .validator import DECLARATION_ARGUMENTS, DeclarationValidator
 
 
 class NodeDecorator(Protocol):
@@ -154,6 +154,7 @@ def node(
 
     def make[**P, R](target: NodeFunction[P, R], /) -> FunctionDefinition[P, R]:
         try:
+            DeclarationValidator("@node", DECLARATION_ARGUMENTS)({"function": target})
             if inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target):
                 raise NodeDeclarationError(declaration_problems.async_run())
             inputs, context, outputs, return_shape = _read_signature(
@@ -304,7 +305,7 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         NodeDeclarationError: An argument is refused, or ``replaces``, ``upgrade`` and ``version`` don't fit
             together. Its ``loc`` is the id, unless the id itself is refused.
     """
-    read = DeclarationValidator(declared_with)(arguments)
+    read = DeclarationValidator(declared_with, DECLARATION_ARGUMENTS)(arguments)
     id, replaces, upgrade = read["id"], read["replaces"], read["upgrade"]
     # the version comes first, so each fault below names it
     number = version_number(read["version"], replaces)
@@ -367,9 +368,7 @@ def _read_signature(
     """
     # a hint written as text is built here, and from Python 3.14 every hint is
     forget_built_hints()
-    parameters = (
-        inspect.signature(function).parameters
-    )  # done first, so something that isn't a function gets Python's own "is not a callable object"
+    parameters = inspect.signature(function).parameters
     hints = typing.get_type_hints(function, include_extras=True)
     inputs: dict[str, Port] = {}
     context: ContextParameter | None = None

@@ -48,6 +48,7 @@ from conductor._internal.base import (
 )
 from conductor._internal.port import Port, answer_by_output, outputs_schema, without_skipped
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     call_problems,
     conductor_error,
@@ -429,7 +430,7 @@ def _check_picks(port: Port, answer: Any, choices: tuple[Choice, ...] | None) ->
     if choices is not None:
         check_one_of(choices, picks)
     if len(set(picks)) != len(picks):
-        raise conductor_error("picked_twice", "a choice is picked twice")
+        raise conductor_error("picked_twice", ConstantMessage.PICKED_TWICE)
 
 
 def _by_place(

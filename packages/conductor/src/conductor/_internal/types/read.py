@@ -52,6 +52,7 @@ from conductor._internal.base import (
     value_parts,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     in_conductors_words,
     no_json_form,
     raised_again,
@@ -410,11 +411,7 @@ def _written(value: Any) -> Any:
 
 def _no_frame_here() -> PydanticCustomError:
     """The refusal of a frame where no table is read, or where one inside a value may not take it (``FramesInside``)."""
-    return no_json_form(
-        "a frame is read as it is only where a run is given it for a table, or a union with one, and inside another"
-        " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
-        " give its rows as a list with one object per row"
-    )
+    return no_json_form(ConstantMessage.FRAME_NOT_TAKEN_HERE)
 
 
 def written_as_json[T](title: str, value: Any, write: Callable[[], T]) -> T:

@@ -64,7 +64,7 @@ from pydantic import BaseModel, ValidationError
 from typing_extensions import is_typeddict, sentinel
 
 from conductor._internal.context import ContextParameter
-from conductor._internal.graph import Graph
+from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
     EventValidator,
     FunctionDefinition,
@@ -121,7 +121,11 @@ def check_registry[C](
 
     Returns:
         The problems found. Those about ``examples`` come first, then each node's, in the registry's order.
+
+    Raises:
+        InvalidCallError: ``invalid_argument`` if ``registry`` isn't a ``NodeRegistry``.
     """
+    _require_a_registry(registry, "check_registry")
     found: list[Problem] = []
     by_version: dict[tuple[str, int], list[Mapping[str, Any]]] = {}
     for key, calls in examples.items():
@@ -172,8 +176,9 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
 
     Raises:
         InvalidCallError: ``invalid_event``, as the block ends, for the first value the type refused, if the block
-            didn't raise it itself.
+            didn't raise it itself. ``invalid_argument`` if ``registry`` isn't a ``NodeRegistry``.
     """
+    _require_a_registry(registry, "emitted")
     events: list[Any] = []
     event_type = registry.event_type
     scope = CallScope(EventValidator(event_type), events.append) if event_type is not None else None
@@ -186,6 +191,17 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
             scope.close()
     if scope is not None and scope.refused is not None:
         raise InvalidCallError([scope.refused])
+
+
+def _require_a_registry(given: Any, function: str) -> None:
+    """Refuses what ``function`` was given if it isn't a registry.
+
+    Raises:
+        InvalidCallError: ``invalid_argument``.
+    """
+    InstanceValidator(NodeRegistry, named="NodeRegistry", function=function, argument="registry")(
+        given
+    )
 
 
 def _problems_of(

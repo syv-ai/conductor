@@ -1015,7 +1015,7 @@ closing = run_alone(close, ticket="T-7")</pre>
   <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
   <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'escalate_to': the value is not "ida" or "bo".
-  ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"'}]}</pre></template>
+  ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"', 'ctx': {'expected': '"ida" or "bo"'}}]}</pre></template>
   <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}</pre><p class="small">Read from its JSON form, a number in quotes is text.</p></template>
@@ -1058,7 +1058,7 @@ print(declined.cause.ctx)
 print(declined.waiting, declined.resume().status)
 print([w.id for w in declined.again().waiting])</pre>
       <pre class="out">declined answer_declined ('approve', 1)
-A person declined to answer, so the run ended here. The calls made before keep their results. Call run.again() to start a new run that asks again.
+A person declined to answer, so the run ended here. The calls made before keep their results. Start a new run from it to ask again.
 {'reason': 'Too long to judge'}
 [] declined
 ['approve@1~23c82614']</pre>
@@ -1157,7 +1157,7 @@ print([w.id for w in first.waiting], [w.id for w in same.waiting])</pre><pre cla
 print([w.id for w in moved.waiting])
 refused(lambda: moved.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@1~0451ee1e']
 not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'waiting', 'moved_to': 'approve@1~0451ee1e'}</pre></template>
   <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again({"text": "another long line\nok"})
 print([w.id for w in changed.waiting])
@@ -1166,17 +1166,17 @@ answer_stale ('approve', 0)
   The call 'approve@0~0451ee1e' names now waits under 'approve@0~848a1d59', since its inputs or its node's code changed after that id was written. Use that id instead.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'current': 'approve@0~848a1d59'}</pre></template>
   <template id="id-case-3"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@00": True, "nope": True}))</pre><pre class="out" data-slot="out">not_waiting ('approve',)
-  The id 'approve@00' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@00'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@00', 'status': 'waiting'}
 not_waiting ('nope',)
-  The id 'nope' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'nope'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'nope', 'status': 'waiting'}</pre></template>
   <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('approve', 0)
   The call 'approve@0' names is answered twice in one run.with_answers. Give it one answer.
   ctx: {'waiting_id': 'approve@0'}</pre></template>
   <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume()
 refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is complete. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is complete. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'complete'}</pre></template>
 </section>
 

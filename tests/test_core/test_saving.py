@@ -1907,7 +1907,9 @@ def test_a_saved_run_whose_lists_disagree_is_refused_saying_which(
     assert problem.ctx == {
         "where": "outcomes.echo",
         "reason": reason,
-        "errors": [{"type": "saved_lists_disagree", "loc": [], "msg": reason}],
+        "errors": [
+            {"type": "saved_lists_disagree", "loc": [], "msg": reason, "ctx": {"fault": reason}}
+        ],
     }
     assert problem.msg.endswith(f"{reason}. Start a new run.")
 
