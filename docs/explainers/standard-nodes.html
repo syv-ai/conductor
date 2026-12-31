@@ -1013,8 +1013,8 @@ not_text</pre>
   </div>
     <div class="ctrl-row">
       <div class="stack">
-        <p class="muted"><code>value</code> is a type variable <code>T</code>, and so are the outputs. When a graph is compiled, <code>T</code> becomes the type on the edge into <code>value</code>. Wire in the <code>int</code> of <code>text-length</code>, and both branches are <code>int</code>. A node wired after a branch is checked against <code>int</code>. Wire <code>then</code> into <code>text-uppercase.text</code>, a <code>str</code>, and <a href="graph-record-and-compiling.html#compiling">compiling</a> reports it.</p>
-        <p class="small">With no edge into <code>value</code>, say a constant, the type stays <code>Any</code>. The palette's runs show that. There each node is alone, so <code>control-if</code>'s outputs are <code>Any</code>.</p>
+        <p class="muted"><code>value</code> is a type variable <code>T</code>, and so are the outputs. When a graph is compiled, <code>T</code> becomes the type that arrives at <code>value</code>. Wire in the <code>int</code> of <code>text-length</code>, and both branches are <code>int</code>. A node wired after a branch is checked against <code>int</code>. Wire <code>then</code> into <code>text-uppercase.text</code>, a <code>str</code>, and <a href="graph-record-and-compiling.html#compiling">compiling</a> reports it.</p>
+        <p class="small">A <a href="graph-record-and-compiling.html#record">graph input</a> brings its type too, when another input it feeds says one. With only a constant, the type stays <code>Any</code>. The palette's runs show that. There each node is alone, so <code>control-if</code>'s outputs are <code>Any</code>.</p>
       </div>
       <div class="sample">
         <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.if_,

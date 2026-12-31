@@ -76,7 +76,7 @@ class PortDescription(ConductorModel):
         type: The id of the type of one value. For a ``Series``, that is one item's type. For an output of a
             subgraph from inside loops, it is what the node inside returns for one item. A table's type id names its
             columns.
-        type_variables: The names of the type variables the hint leaves open, for an edge to fill in. Two ports
+        type_variables: The names of the type variables the hint leaves open, for a graph to fill in. Two ports
             that share a name have the same type once it is filled in.
         json_schema: The JSON schema of one value, the same value ``type`` names. A table's schema says
             what each of its columns holds. A port with ``choices`` has their ids as its ``enum``. A limit JSON Schema
@@ -95,7 +95,7 @@ class PortDescription(ConductorModel):
             partly, as its JSON, and isn't made a host's class. That is ``Any``, ``object``, ``JsonValue`` or a type
             variable nothing fills in, at any depth of the type: ``dict[str, Any]``'s values, a model's field of
             ``Any``, or the extra fields of a model that allows them. In a compiled graph's ``describe()`` it says what
-            the edges made of the type, so ``value: T`` is ``false`` where an edge binds ``T``. ``graph.values_of`` may
+            the graph made of the type, so ``value: T`` is ``false`` where something binds ``T``. ``graph.values_of`` may
             not find a host's class in such a constant.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
             each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes

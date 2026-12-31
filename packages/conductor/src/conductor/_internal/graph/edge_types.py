@@ -1,4 +1,4 @@
-"""The types an edge carries and expects, and the problem that says why an edge doesn't fit its input.
+"""The types that arrive at a node's inputs, and the problem that says why an edge doesn't fit its input.
 
 ``types/fit.py`` says whether one type may be passed to another. This module works out, for an input of a compiled
 node and the edges wired into it:
@@ -6,8 +6,8 @@ node and the edges wired into it:
 - the type each edge must carry: the input's own type, or one item or row of it when the input collects
   (``collects_and_expected_type``);
 - the type an edge reads from one field of an output (``field_type``);
-- what the edges bind the node's type variables to (``bound_by_edges``, ``bind_ports``), and the problem for a
-  variable bound to a union JSON can't tell apart (``alike_unions``);
+- what the edges and the graph inputs bind the node's type variables to (``bound_types``, ``bind_ports``), and the
+  problem for a variable bound to a union JSON can't tell apart (``alike_unions``);
 - the ``type_mismatch`` problem for an edge that doesn't fit, which names the fix where one mistake explains it
   (``first_mismatch``).
 
@@ -84,35 +84,50 @@ def first_mismatch(node_id: str, port: Port, expected: Type, sources: list[Edge]
     return None
 
 
-def bound_by_edges(
-    ports: Mapping[str, Port], sources: Mapping[str, list[Edge] | None]
+def bound_types(
+    ports: Mapping[str, Port],
+    sources: Mapping[str, list[Edge] | None],
+    graph_inputs: Mapping[str, Type],
 ) -> dict[TypeVar, Any]:
-    """Returns the type each type variable of a node's inputs gets from the edges into them.
+    """Returns the type each type variable of a node's inputs gets from what arrives at them.
 
-    If the edges into two inputs that share a variable carry ``int`` and ``str``, the variable gets ``int | str``. The
-    members come in the order of the inputs, and of the edges into each.
+    If ``int`` and ``str`` arrive at two inputs that share a variable, the variable gets ``int | str``. What the edges
+    carry comes first, in the order of the inputs and of the edges into each. The graph inputs come after, in the
+    order of the inputs. An edge's ``None`` never reaches ``value: T``, but a caller's does, so a graph input of
+    ``int | None`` binds ``T`` to ``int | None``.
 
-    Only an edge binds a variable. A constant, a default or a graph input binds nothing. A variable that no edge
-    binds becomes its bound, or else ``Any``, when the ports are bound.
+    A constant or a default binds nothing. A variable that nothing binds becomes its bound, or else ``Any``, when the
+    ports are bound.
+
+    Args:
+        ports: The node's inputs, by name.
+        sources: What the edges into each input carry, by the input's name.
+        graph_inputs: The type of the graph input that each input takes, by the input's name, where it is known.
     """
     arriving: dict[TypeVar, list[Any]] = {}
+
+    def bind(found: Mapping[TypeVar, Any] | None) -> None:
+        for variable, hint in (found or {}).items():
+            arriving.setdefault(variable, []).append(hint)
+
     for name, port in ports.items():
         edge_sources = sources.get(name)
         if not port.whole.variables or not edge_sources:
             continue
         expected = collects_and_expected_type(port, edge_sources)[1]
         for source in edge_sources:
-            for variable, hint in (expected.fits(source.type) or {}).items():
-                arriving.setdefault(variable, []).append(hint)
+            bind(expected.fits(source.type))
+    for name, graph_input in graph_inputs.items():
+        bind(ports[name].whole.fits(graph_input, none_arrives=True))
     return {variable: union_of(hints) for variable, hints in arriving.items()}
 
 
 def alike_unions(node_id: str, bound: Mapping[TypeVar, Any]) -> list[Problem]:
-    """Returns a ``union_members_alike_bound`` for each type variable of ``node_id`` that its edges bind to a union
-    whose members JSON writes alike, such as ``str | date``.
+    """Returns a ``union_members_alike_bound`` for each type variable of ``node_id`` that is bound to a union whose
+    members JSON writes alike, such as ``str | date``.
 
     ``@node`` refuses such a union where it is declared (``union_members_alike``). Its members were each declared on
-    their own, so only the union the edges make is checked here.
+    their own, so only the union they make together is checked here.
     """
     found: list[Problem] = []
     for variable, hint in bound.items():
