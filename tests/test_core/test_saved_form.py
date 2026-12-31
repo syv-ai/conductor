@@ -27,6 +27,7 @@ from conductor import (
     Param,
     Question,
     Run,
+    RunNotCompleteError,
     Series,
     Table,
     host_type,
@@ -1292,9 +1293,8 @@ def test_outputs_as_json_are_of_a_complete_run_and_a_value_with_no_json_form_nam
     None
 ):
     graph = _everything()
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunNotCompleteError):
         graph.run(_inputs("a")).outputs_to_json()
-    assert [problem.type for problem in refused.value.problems] == ["run_not_complete"]
 
     @node("odd", title="Odd", description="For a test.")
     def odd(text: str) -> Any:

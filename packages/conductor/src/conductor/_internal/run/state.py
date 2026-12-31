@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from threading import Event as ThreadEvent
 from typing import ClassVar, Literal, Self, get_args
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, PrivateAttr, model_validator
 
 from conductor._internal.base import ConductorModel, ItemIndexes, NodePath
 from conductor._internal.problem import Problem, run_problems, saved_lists_disagree
@@ -129,6 +129,27 @@ class EndedEarly(ConductorModel):
     status: Literal[_EndedEarly, "cancelled", "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
+    # What the function of the call that failed raised, for whoever reads the run's outputs in this process. An
+    # exception has no JSON form, so a run read back has None.
+    _raised: BaseException | None = PrivateAttr(default=None)
+
+    @classmethod
+    def by_failure(cls, cause: Problem, raised: BaseException | None) -> Self:
+        """Returns the early end of a run one of whose calls failed.
+
+        Args:
+            cause: The problem the call failed with.
+            raised: What the node's function raised. ``None`` when it raised nothing, as when what it returned was
+                refused or it ran past its ``attempt_timeout``.
+        """
+        ended = cls(status="failed", cause=cause)
+        ended._raised = raised
+        return ended
+
+    @property
+    def raised(self) -> BaseException | None:
+        """What the node's function raised, for a run that failed in this process. ``None`` otherwise."""
+        return self._raised
 
     @property
     def for_good(self) -> bool:

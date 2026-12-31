@@ -1030,7 +1030,7 @@ def divide(n: int) -&gt; float:
 
 
 run = Graph.compile(make_graph(divide), registry).run({"n": 0})
-print(run.status, repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed Problem(type='execution_failed', loc=('divide',), msg="The node raised ZeroDivisionError, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is. Its developer can find the details in the conductor log.", ctx={'error': 'ZeroDivisionError'})</pre></div></div><div class="panel" data-i="4" hidden><script type="text/x-python">
+print(run.status, repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed Problem(type='execution_failed', loc=('divide',), msg="The node raised ZeroDivisionError. Its developer can find the details in the conductor log. It isn't retried: only an ExternalError, or a class in Policy(retry_on=), is.", ctx={'error': 'ZeroDivisionError'})</pre></div></div><div class="panel" data-i="4" hidden><script type="text/x-python">
 registry = NodeRegistry()
 </script><pre data-lang="py">def ask_if_sure() -&gt; bool:
     raise Ask("Sure?")
@@ -1105,7 +1105,7 @@ print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).r
   </figure>
   </div>
   <div class="prose wide-prose">
-    <p class="muted">The examples use four helpers from the page's setup, one for each moment. <code>declaration_refused(lambda: ...)</code> catches a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>problems(record)</code> compiles a <a href="graph-record-and-compiling.html#record">graph record</a>, <code>refused(lambda: ...)</code> catches an <code>InvalidCallError</code>, and <code>why_it_stopped(run)</code> returns <a href="running-and-streaming.html#status"><code>run.cause</code></a>. In the four core sections, an example's last line calls its section's helper, so the problem turns up where the section's text says a host finds it.</p>
+    <p class="muted">The examples use four helpers from the page's setup, one for each moment. <code>declaration_refused(lambda: ...)</code> catches a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>problems(record)</code> compiles a <a href="graph-record-and-compiling.html#record">graph record</a>, <code>refused(lambda: ...)</code> catches an <code>InvalidCallError</code> or a <code>RunNotCompleteError</code>, and <code>why_it_stopped(run)</code> returns <a href="running-and-streaming.html#status"><code>run.cause</code></a>. In the four core sections, an example's last line calls its section's helper, so the problem turns up where the section's text says a host finds it.</p>
   </div>
 </section>
 
@@ -1359,7 +1359,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
       ] },
     { short: "running", title: "A run keeps why it stopped",
       cap: [
-        "A run that ends early doesn't raise. [run.resume()](running-and-streaming.html#start) returns the run, its status says how it ended, and [run.cause](running-and-streaming.html#status) is the problem it stopped on. Resuming goes on from where it stopped, unless the host [cancelled](running-and-streaming.html#stream) it, which ends it for good.",
+        "A run that ends early doesn't raise. [run.resume()](running-and-streaming.html#start) returns the run, its status says how it ended, and [run.cause](running-and-streaming.html#status) is the problem it stopped on. Resuming goes on from where it stopped, unless the host [cancelled](running-and-streaming.html#stream) it, which ends it for good. Only reading the outputs of a run that isn't complete raises: RunNotCompleteError, with that problem.",
         "For a call that failed, loc is the node's id and the call's [item indexes](series-and-tables.html#indexes), one for each [loop](series-and-tables.html#loop) the node is inside. This node is in no loop, so its loc is the id alone. A run that stopped as a whole, on a [timeout](running-and-streaming.html#limits) or a [cancel](running-and-streaming.html#stream), has an empty loc.",
         "A stream sends the same problem as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed.",
         "A host that declines a question with [run.with_decline](asking-a-person.html#answering) ends the run for good: the new run it returns is declined, and its cause is [answer_declined](asking-a-person.html#answering).",
@@ -1463,7 +1463,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
   }
   const SECTIONS = [
     { id: "compile", name: "Compiling a graph", where: "It is listed in [graph.problems](graph-record-and-compiling.html#walls). [Compiling](graph-record-and-compiling.html#compiling) doesn't raise for it." },
-    { id: "call", name: "Refused calls", where: "It is raised as InvalidCallError, in error.problems." },
+    { id: "call", name: "Refused calls", where: "It is raised as InvalidCallError, in error.problems. Only run_not_complete is raised as RunNotCompleteError." },
     { id: "run", name: "Why a run stopped", where: "It is the run's [run.cause](running-and-streaming.html#status). A run that stops while it runs also has it as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed. [answer_declined](asking-a-person.html#answering) is set by [run.with_decline](asking-a-person.html#answering) on the run it returns, with no stream and no event. A [worker](serving-runs.html#pieces) serving runs writes it on a run_end that comes alone." },
     { id: "declare", name: "Declaring a node", where: "It is raised as [NodeDeclarationError](nodes-and-types.html#faults) where the node, type or registry is declared, usually at import." },
     { id: "check", name: "check_registry", where: "It is returned by conductor.testing.check_registry, in a test." },

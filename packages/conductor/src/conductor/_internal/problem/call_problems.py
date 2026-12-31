@@ -1,8 +1,9 @@
-"""The problems a refused call raises, in its ``InvalidCallError``.
+"""The problems a refused call raises, in its ``InvalidCallError`` or ``RunNotCompleteError``.
 
 This is the "Refused calls" section of the problems page. A call such as ``graph.run`` or ``run.with_answers`` checks
 what it is given before it does anything. If something is wrong, it raises ``InvalidCallError`` with these problems,
-and nothing changes.
+and nothing changes. Only ``run_not_complete`` is about the run and not a value given, so it is raised as
+``RunNotCompleteError``.
 
 Code that reports one imports this module and calls the kind, like
 ``call_problems.missing_input("inputs", name, name=name)``.
@@ -21,7 +22,8 @@ from .type import ProblemCatalogue
 CALL_PROBLEMS = ProblemCatalogue(
     "Refused calls",
     "A call raises these as `InvalidCallError` when it is given something it can't act on. That is `graph.run`, "
-    "`run.with_answers`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. `loc` says what "
+    "`run.with_answers`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. "
+    "`run_not_complete` alone is raised as `RunNotCompleteError`, since it refuses nothing a caller gave. `loc` says what "
     'in the call is wrong. It can be an argument (`("timeout",)`), a name inside one (`("inputs", "text")`), the '
     'steps to the fault in a graph record or a saved run (`("record", "nodes", "u", "node")`), or the node the '
     'problem is about, with the parameter that is wrong (`("approve",)`, `("who", "ctx")`).',
@@ -993,9 +995,10 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
 
 @CALL_PROBLEMS.problem
 def run_not_complete(*loc: str | int, status: str) -> str:
-    """``run.outputs`` is read on a run that isn't complete yet, such as one that waits for a person.
+    """``run.outputs`` is read on a run that hasn't ended, such as one that waits for a person.
 
-    A run that ended before it was complete, such as one that failed, is ``run_not_complete_ended``.
+    It is raised as a ``RunNotCompleteError``, not as an ``InvalidCallError``, since no value was refused. For a run that
+    ended without completing, such as one that failed, the error has the run's ``cause`` in place of this problem.
 
     To fix it, answer what is waiting and call ``resume()``. Or read ``run.results``, which has every node's outputs so
     far.
@@ -1009,28 +1012,6 @@ def run_not_complete(*loc: str | int, status: str) -> str:
         refused(lambda: waiting.outputs)
     """
     return f"The run is {status}, so it has no outputs yet. run.results has the outputs so far."
-
-
-@CALL_PROBLEMS.problem
-def run_not_complete_ended(*loc: str | int, status: str, reason: str) -> str:
-    """``run.outputs`` is read on a run that ended before it was complete, such as one that failed or was cancelled.
-
-    To fix it, do what the message of ``run.cause`` says, which ``ctx.reason`` repeats. A run that is ``failed``,
-    ``stopped`` or ``timed_out`` goes on with ``resume()``. One that is ``cancelled`` or ``declined`` ended for good,
-    and ``run.again()`` starts a new run from it. Or read ``run.results``, which has every node's outputs so far.
-
-    Args:
-        loc: ``"outputs"``.
-        status: The run's status: ``failed``, ``stopped``, ``timed_out``, ``cancelled`` or ``declined``.
-        reason: The message of the problem that ended the run, ``run.cause``.
-
-    Example:
-        stopped = Graph.compile(make_graph(words, upper), registry).run({"text": "a b c"}, max_items=2)
-        refused(lambda: stopped.outputs)
-    """
-    return (
-        f"The run is {status}, so it has no outputs. run.results has the outputs so far. {reason}"
-    )
 
 
 @CALL_PROBLEMS.problem

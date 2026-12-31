@@ -58,6 +58,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `several_edges_into_one_input` says which edges may share an input, and that `= SKIPPED` makes an output a branch.
   - `not_a_node` says what was given.
   - `not_waiting`, `unknown_graph_input`, `run_cancelled` and `answer_declined` name no Python, since a client meets them over HTTP too.
+- **Reading the outputs of a run that isn't complete raises `RunNotCompleteError` (breaking).** `run.outputs` and `run.outputs_to_json()` raised `InvalidCallError`, which is pydantic's `ValidationError`. So a bug in a node was a 422 in a FastAPI route that answers those, and on `RefusalRoute`. The new error is no `ValidationError` and no `ValueError`, so there it is a 500. A value a caller gives that is refused is an `InvalidCallError` as before.
+  - Its problem is the run's `cause`. A run that is `ready`, `waiting` or `running` has none, and then it is `run_not_complete`, as before. The code `run_not_complete_ended` is gone.
+  - It is raised from what the node's function raised, with its traceback, when the run failed in the same process. A run read back from JSON has no exception. A failed run keeps the exception, and with it the call's arguments and context, for as long as the run is in memory.
+  - Its text begins with the call that failed: `fetch@1: The node raised KeyError. ...`. It quotes no text of the exception.
+  - **What a host changes:** an `except InvalidCallError`, `ValidationError` or `ValueError` around `run.outputs` catches `RunNotCompleteError`. So does a `Policy(retry_on=)` of a node that reads the outputs of a run inside it.
+- **`execution_failed` says what failed and where the details are before what is retried (fix).** Its code, `loc` and `ctx` are the same. A problem saved with the old sentence is shown with it, not in a host's own words.
 - **The PyPI page of `syv-conductor` opens with an example (docs).**
 
 ## [4.7.0]

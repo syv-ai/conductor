@@ -37,7 +37,13 @@ from conductor._internal.base import (
 )
 from conductor._internal.context import C
 from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
-from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
+from conductor._internal.problem import (
+    InvalidCallError,
+    Problem,
+    RunNotCompleteError,
+    call_problems,
+    run_problems,
+)
 
 from .asked import Asked, asked_of
 from .blueprint import BlueprintFunctionNode, outcome_loc
@@ -892,18 +898,17 @@ class Run(Generic[C]):
         """The graph's outputs by name, once the run is complete.
 
         ``results`` works on a run that isn't complete.
+
+        Raises:
+            RunNotCompleteError: The run isn't complete. Its problem is the run's ``cause``, or ``run_not_complete`` for
+                a run that hasn't ended. It is raised from what the node raised, when the run failed in this process.
         """
         status, cause = status_of(self._outcomes, self._last_resume)
         if status != "complete":
-            raise InvalidCallError(
-                [
-                    call_problems.run_not_complete("outputs", status=status)
-                    if cause is None
-                    else call_problems.run_not_complete_ended(
-                        "outputs", status=status, reason=cause.msg
-                    )
-                ]
-            )
+            ended = self._last_resume
+            raise RunNotCompleteError(
+                cause or call_problems.run_not_complete("outputs", status=status)
+            ) from (ended.raised if isinstance(ended, EndedEarly) else None)
         return outputs_of(self.graph, self._outcomes)
 
     def outputs_to_json(self) -> str:
@@ -913,8 +918,8 @@ class Run(Generic[C]):
         columns, ``inf`` and ``nan`` as text, and a host's own type by its own schema.
 
         Raises:
-            InvalidCallError: ``run_not_complete`` or ``run_not_complete_ended`` if the run isn't complete.
-                ``run_unwritable``, naming the output, if a value can't be written as JSON.
+            RunNotCompleteError: The run isn't complete, as for ``outputs``.
+            InvalidCallError: ``run_unwritable``, naming the output, if a value can't be written as JSON.
         """
         return outputs_to_json(self)
 

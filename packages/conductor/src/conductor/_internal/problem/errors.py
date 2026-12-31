@@ -8,16 +8,18 @@ pydantic's ``ValidationError``. Here is who meets what, and when:
     a node's developer        NodeDeclarationError (raised)               the module that declares the node is imported
     a graph's author          a Problem in graph.problems (not raised)    the graph is compiled
     a caller                  InvalidCallError (raised)                   graph.run, run.resume, ... is given a wrong value
-    whoever reads a run       a Problem as run.cause                      a run ended early
+    whoever reads a run       a Problem as run.cause (not raised)         a run ended early
+                              RunNotCompleteError (raised)                the outputs of a run that isn't complete are read
 
-Only two of these are raised. A graph with problems is data, so an editor can show the problems while the graph is
-being drawn. A run that ends early doesn't raise either: ``run.resume()`` returns the run, and ``run.cause`` says
-why it stopped.
+A graph with problems is data, so an editor can show the problems while the graph is being drawn. A run that ends
+early doesn't raise either: ``run.resume()`` returns the run, and ``run.cause`` says why it stopped. Only its outputs
+can't be read.
 
     ConductorError
     ├── NodeDeclarationError    a node was declared wrong; also a TypeError
     ├── InvalidCallError        a call on a graph or a run was given a value it can't use; also pydantic's
     │                           ValidationError, and so a ValueError
+    ├── RunNotCompleteError     the outputs of a run that isn't complete were read
     └── NodeError               a node failed, with a message for people; not retried
         └── ExternalError         the outside world failed; retried
 
@@ -620,7 +622,7 @@ class InvalidCallError(ValidationError, ConductorError):
     backslash and five characters after the ``a``.
 
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``Run.from_json``, ``Graph.compile``
     (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
@@ -702,6 +704,33 @@ def _writable(value: Any) -> Any:
     if isinstance(value, list):
         return [_writable(part) for part in value]
     return value
+
+
+class RunNotCompleteError(ConductorError):
+    """The outputs of a run were read, and the run isn't complete.
+
+    ``run.outputs`` and ``run.outputs_to_json()`` raise it, whatever the run's status. Say the node ``fetch`` raised a
+    ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunNotCompleteError: fetch: The node raised
+    KeyError. ...``, from the ``KeyError`` itself.
+
+    It isn't pydantic's ``ValidationError``, as ``InvalidCallError`` is, since nothing the caller gave was refused. So a
+    web host that answers a ``ValidationError`` with a 422 answers this one as any other error of the server.
+
+    Its text begins with the call that failed, written as a place (``fetch@1`` for the second item), and quotes no text
+    of the node's exception, as a problem never does. That exception is the ``__cause__``, with its traceback, when the
+    run failed in this process and the node's function raised. A run read back with ``Run.from_json`` has none.
+
+    To read a run that may not be complete, look at ``run.status`` first. ``run.results`` has the outputs so far.
+
+    Attributes:
+        problems: One problem. It is ``run.cause`` for a run that ended early or was ended, and ``run_not_complete`` for
+            one that is ``ready``, ``waiting`` or ``running``.
+    """
+
+    def __init__(self, problem: Problem) -> None:
+        """Makes the error from why the run has no outputs."""
+        text = f"{place_text(problem.loc)}: {problem.msg}" if problem.loc else problem.msg
+        super().__init__([problem], text)
 
 
 class NodeError(ConductorError):

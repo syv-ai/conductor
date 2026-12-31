@@ -15,7 +15,7 @@ from typing import Annotated, Protocol, TypedDict
 import polars as pl
 from conductor import (
     Ask, Context, Graph, GraphRecord, InvalidCallError, NodeDeclarationError, NodeError, NodeRegistry,
-    Param, Policy, Problem, Run, SKIPPED, Series, Table, Upgrade, emit, host_type, make_graph, node, subgraph, type_fields,
+    Param, Policy, Problem, Run, RunNotCompleteError, SKIPPED, Series, Table, Upgrade, emit, host_type, make_graph, node, subgraph, type_fields,
 )
 from conductor.testing import check_registry
 
@@ -106,10 +106,10 @@ def problems(record: dict | GraphRecord, nodes: NodeRegistry = registry) -> list
 
 
 def refused(call: Callable[[], object]) -> list[Problem]:
-    """The problems a call is refused for: it raises ``InvalidCallError``, which lists them."""
+    """The problems a call is refused for: it raises an error that lists them."""
     try:
         call()
-    except InvalidCallError as error:
+    except (InvalidCallError, RunNotCompleteError) as error:
         return error.problems
     raise AssertionError("the call was not refused")
 

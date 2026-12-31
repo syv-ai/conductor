@@ -27,6 +27,7 @@ from conductor import (
     Param,
     Policy,
     Run,
+    RunNotCompleteError,
     Series,
     Table,
     host_type,
@@ -305,12 +306,9 @@ def test_a_failed_run_has_no_outputs_but_its_results_say_what_it_did():
     ).run({"n": [0, 1, 2]})
 
     assert run.status == "failed" and run.results["e"]["result"][0] == 0
-    try:
+    with pytest.raises(RunNotCompleteError) as refused:
         run.outputs
-    except InvalidCallError as error:
-        assert error.problems[0].type == "run_not_complete_ended"
-    else:
-        raise AssertionError("outputs of a failed run")
+    assert refused.value.problems == [run.cause]
 
 
 def test_the_last_progress_event_of_a_node_is_always_sent():

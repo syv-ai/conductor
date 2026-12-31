@@ -232,6 +232,8 @@ A run never changes in place. `with_answers` and `resume` each return a new run,
 
 The answer is checked before anything runs. A wrong one raises `InvalidCallError`, and the run stays as it was. `resume()` carries on from where the run stopped, and no node is called twice for the same invoice.
 
+`run.outputs` is there once the run is complete. Before that, or when a node failed, reading it raises `RunNotCompleteError`, which says why. That one is no `ValidationError`, as `InvalidCallError` is: nothing the caller gave was wrong.
+
 To stop without an answer, `run.with_decline(waiting, reason=...)` ends the run for good: it is `declined`, nothing more is called, and what ran stays in its results, such as Ida's approval. To ask again, start a new run with `run.again()`. To turn one invoice down and let the run go on, answer it `False` (`python -m conductor.about asking-a-person`).
 
 ## Run it again with a change

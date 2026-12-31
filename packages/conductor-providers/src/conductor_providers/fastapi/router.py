@@ -86,6 +86,9 @@ class RefusalRoute(APIRoute):
     isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused value in: a
     refusal never quotes what the request sent (``python -m conductor.about errors``).
 
+    A ``RunNotCompleteError``, as when a route reads the outputs of a run whose node failed, is no refusal: it is a 500,
+    as any other error of the server.
+
     ``run_router``'s routes use it. Give it to a router of your own, ``APIRouter(route_class=RefusalRoute)``, and a
     route that calls the ``Worker`` or conductor needs no ``try`` of its own.
     """

@@ -35,7 +35,9 @@ from conductor import (  # noqa: E402
 )
 from conductor_providers import RunView, StoredRun, Worker  # noqa: E402
 from conductor_providers.fastapi import RefusalRoute, run_router  # noqa: E402
-from fastapi import APIRouter, Depends, FastAPI, Header  # noqa: E402
+from fastapi import APIRouter, Depends, FastAPI, Header, Request  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.routing import APIRoute  # noqa: E402
 from pydantic import BaseModel, Field, ValidationError  # noqa: E402
 
 from tests.test_providers.in_memory import (  # noqa: E402
@@ -839,6 +841,46 @@ async def test_an_invalid_call_error_from_a_guard_given_to_include_router_is_ans
 
     assert refused.status_code == 422
     assert [problem["type"] for problem in refused.json()["detail"]] == ["not_an_author"]
+
+
+@pytest.mark.parametrize("route_class", [APIRoute, RefusalRoute])
+async def test_a_nodes_bug_in_a_hosts_own_route_is_a_500_and_a_wrong_input_a_422(
+    route_class: type[APIRoute],
+) -> None:
+    """The host answers pydantic's ``ValidationError`` with a 422, as many do. A node's bug isn't one, and nothing of
+    its exception reaches the client."""
+    registry = NodeRegistry()
+
+    @registry.node("double", title="Double", description="For a test.")
+    def double(n: int) -> int:
+        if n == 13:
+            raise ValueError("private")
+        return 2 * n
+
+    graph = Graph.compile(make_graph(double), registry)
+    routes = APIRouter(route_class=route_class)
+
+    @routes.post("/double")
+    async def run_double(inputs: dict[str, Any]) -> dict[str, Any]:
+        return graph.run(inputs).outputs
+
+    app = FastAPI()
+    app.include_router(routes)
+
+    @app.exception_handler(ValidationError)
+    async def refused(request: Request, error: ValidationError) -> JSONResponse:
+        return JSONResponse({"detail": error.errors()}, status_code=422)
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        doubled = await client.post("/double", json={"n": 2})
+        wrong = await client.post("/double", json={"n": "x"})
+        failed = await client.post("/double", json={"n": 13})
+
+    assert doubled.json() == {"result": 4}
+    assert wrong.status_code == 422
+    assert [error["type"] for error in wrong.json()["detail"]] == ["invalid_input"]
+    assert (failed.status_code, failed.text) == (500, "Internal Server Error")
 
 
 @pytest.mark.parametrize("dependencies", ["read a header", "read nothing"])

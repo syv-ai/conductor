@@ -106,8 +106,8 @@ def execution_failed(*loc: str | int, error: str) -> str:
         why_it_stopped(Graph.compile(make_graph(divide), registry).run({"n": 0}))
     """
     return (
-        f"The node raised {error}, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is."
-        " Its developer can find the details in the conductor log."
+        f"The node raised {error}. Its developer can find the details in the conductor log. It isn't retried: only an"
+        " ExternalError, or a class in Policy(retry_on=), is."
     )
 
 

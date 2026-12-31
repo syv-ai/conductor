@@ -55,7 +55,7 @@ print(run.results["shout"])  # {'result': 'HI THERE!'}
 print(run.outputs)           # {'result': 7}
 ```
 
-`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name, and those of a node inside a [subgraph](subgraphs.md#finding-what-happened-inside) by its path. `run.outputs_to_json()` and `run.results_to_json()` write them as JSON text, each value by its type.
+`run.outputs` is what the graph returns. `run.results` has the outputs of every node, by node id and then by output name, and those of a node inside a [subgraph](subgraphs.md#finding-what-happened-inside) by its path. Reading `run.outputs` of a run that isn't complete raises `RunNotCompleteError`, which says why, and `run.results` works on any run. `run.outputs_to_json()` and `run.results_to_json()` write them as JSON text, each value by its type.
 
 You can also say exactly how a graph is wired. Each place in it is written `"node.name"`:
 
