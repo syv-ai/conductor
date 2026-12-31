@@ -134,7 +134,7 @@ def node_record(definition_id, *, version=1, constants=None, graph_inputs=(), so
     return NodeRecord(node=definition_id, version=version, inputs=inputs)
 
 
-def codes(graph):
+def problem_types(graph):
     return [p.type for p in graph.problems]
 
 
@@ -1531,7 +1531,7 @@ def test_a_series_that_may_not_be_none_refuses_none_and_a_default_of_none():
     with pytest.raises(InvalidCallError) as refused:
         compiled_graph(f).run({"xs": None})
     assert [p.type for p in refused.value.problems] == ["invalid_input"]
-    assert codes(compiled_graph(f, constants={"f.xs": None})) == ["invalid_value"]
+    assert problem_types(compiled_graph(f, constants={"f.xs": None})) == ["invalid_value"]
 
     def g(xs: Series[int] = None) -> int:  # type: ignore[assignment]
         return 0
@@ -1559,7 +1559,7 @@ def test_a_constant_of_a_series_input_is_checked_item_by_item_at_compile_and_arr
     def with_constant(values):
         return compiled_graph(total, constants={"total.xs": values})
 
-    assert codes(with_constant([1, -1])) == ["invalid_value"]
+    assert problem_types(with_constant([1, -1])) == ["invalid_value"]
     assert with_constant([1, 2]).run().results["total"]["result"] == "list:3"
 
 
@@ -1590,7 +1590,7 @@ def test_a_subclass_output_fits_an_input_of_its_parent_type_and_not_the_other_wa
 
     assert compiled_graph(make, on_str).run({"x": "a"}).results["on_str"]["result"] == "Text"
     mistyped = make_graph(plain, on_text, edges=[("plain.result", "on_text.t")])
-    assert codes(compiled_graph(plain, on_text, record=mistyped)) == ["type_mismatch"]
+    assert problem_types(compiled_graph(plain, on_text, record=mistyped)) == ["type_mismatch"]
 
 
 def test_a_bool_and_a_date_reach_the_next_node_as_their_own_type():
@@ -2093,7 +2093,7 @@ def test_a_hook_is_not_called_when_a_value_it_needs_has_none():
     graph = compiled_graph(fan, outputs={"result": "fan.result"})
     assert (
         seen == []
-        and codes(graph) == ["input_has_no_value_constant_only"]
+        and problem_types(graph) == ["input_has_no_value_constant_only"]
         and graph.problems[0].loc == ("fan", "n")
     )
 
@@ -2116,7 +2116,7 @@ def test_an_input_an_added_inputs_hook_reads_takes_no_edge_and_the_hook_is_not_c
     graph = compiled_graph(
         number, joiner, record=make_graph(number, joiner, edges=[("number.result", "joiner.n")])
     )
-    assert codes(graph) == ["input_takes_only_a_constant"] and seen == []
+    assert problem_types(graph) == ["input_takes_only_a_constant"] and seen == []
 
 
 def test_each_version_has_its_own_hooks():
@@ -2291,7 +2291,7 @@ def test_a_hook_is_given_any_for_an_input_whose_edge_is_refused_as_for_one_nothi
             },
         ),
     )
-    assert codes(graph) == ["unknown_output"] and arrived == [Any]
+    assert problem_types(graph) == ["unknown_output"] and arrived == [Any]
     assert [o.type for o in graph.describe().nodes["n"].outputs] == ["Any"]
 
 
@@ -2300,7 +2300,7 @@ def test_a_series_of_tables_from_a_hook_compiles_with_no_problems():
         return {}
 
     assert (
-        codes(
+        problem_types(
             compiled_graph(
                 node(
                     "h",
@@ -2326,7 +2326,7 @@ def test_a_hint_from_a_hook_naming_a_class_that_is_not_declared_is_the_hooks_pro
         return lambda: {"result": hint}
 
     for hint in (Sheet, Series[Sheet]):
-        assert codes(
+        assert problem_types(
             compiled_graph(
                 node("h", title="H", description="For a test.", compute_outputs=giving(hint))(h),
                 outputs={"result": "h.result"},
@@ -2650,7 +2650,7 @@ def test_annotated_metadata_that_is_not_a_param_is_pydantics_so_a_note_is_ignore
         declared(limited),
         record=GraphRecord(nodes={"l": node_record("x", constants={"x": -1})}),
     )
-    assert codes(graph) == ["invalid_value"]
+    assert problem_types(graph) == ["invalid_value"]
 
 
 def test_params_stacked_on_an_alias_merge_as_pydantics_fields_do_the_later_one_winning():
@@ -2665,7 +2665,9 @@ def test_params_stacked_on_an_alias_merge_as_pydantics_fields_do_the_later_one_w
         {"type": "text-input"},
         {"type": "string", "minLength": 1},
     )
-    assert codes(compiled_graph(declared(f), constants={"x.separator": ""})) == ["invalid_value"]
+    assert problem_types(compiled_graph(declared(f), constants={"x.separator": ""})) == [
+        "invalid_value"
+    ]
 
 
 def test_a_param_on_a_series_item_is_the_fields_own_and_refuses_a_negative_int_or_a_bool():

@@ -240,7 +240,7 @@ class ProblemExample:
 
 
 def problem_examples() -> dict[str, str]:
-    """Returns the example of each kind of problem on the problems page, by the kind's code.
+    """Returns the example of each kind of problem on the problems page, by the kind's type.
 
     A kind's example is the first Python block in its section. A kind with no example gets an empty string.
     """
@@ -251,7 +251,7 @@ def problem_examples() -> dict[str, str]:
     return examples
 
 
-def run_problem_example(code: str) -> ProblemExample:
+def run_problem_example(problem_type: str) -> ProblemExample:
     """Runs a kind's example on the problems page, after the page's setup, in the directory it is called in.
 
     The page's setup is its first Python block. The example runs in a module of its own, named ``problems_page``, since
@@ -259,20 +259,20 @@ def run_problem_example(code: str) -> ProblemExample:
     it as it reads a file's. Its last line must be an expression, which gives the problems it made.
 
     Args:
-        code: The kind's code.
+        problem_type: The kind's type.
 
     Returns:
         The example, the problems it made, and the declaration errors it raised on the way.
     """
-    example = problem_examples()[code]
-    assert example, f"{code} has no example"
+    example = problem_examples()[problem_type]
+    assert example, f"{problem_type} has no example"
     *body, last = ast.parse(example).body
-    assert isinstance(last, Expr), f"{code}: the example's last line gives its problems"
+    assert isinstance(last, Expr), f"{problem_type}: the example's last line gives its problems"
     setup = re.findall(r"```python\n(.*?)```", problems_page(), re.S)[0]
     page = ModuleType("problems_page")
     before = sys.modules.get(page.__name__)
     sys.modules[page.__name__] = page
-    where = f"problems page: {code}"
+    where = f"problems page: {problem_type}"
     linecache.cache[where] = (len(example), None, example.splitlines(keepends=True), where)
     try:
         exec(compile(setup, "problems page: setup", "exec"), page.__dict__)  # noqa: S102  the page's own code

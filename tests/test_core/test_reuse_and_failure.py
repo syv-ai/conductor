@@ -369,7 +369,7 @@ def unreadable_page(page: int, /) -> str:
 def test_a_node_error_made_from_a_declared_problem_fails_the_call_with_that_problem(
     error_class: type[NodeError],
 ) -> None:
-    """A node package raises its declared kinds as they are, so a call's cause is the kind's code, message and ctx.
+    """A node package raises its declared kinds as they are, so a call's cause is the kind's type, message and ctx.
 
     ``ExternalError.from_problem`` makes an ``ExternalError``, which is retried.
     """

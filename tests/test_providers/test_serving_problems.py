@@ -13,7 +13,7 @@ from conductor_providers import SERVING_PROBLEMS
 from tests.test_core.sentences import wrong_fills
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
-#: Each kind of the catalogue, by its code.
+#: Each kind of the catalogue, by its type.
 KINDS = {kind.type: kind for kind in SERVING_PROBLEMS}
 
 
@@ -39,7 +39,7 @@ def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
 def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:
     """The page has one marker, which the docs build fills in from ``SERVING_PROBLEMS``.
 
-    Each kind of problem gets a heading named after its code.
+    Each kind of problem gets a heading named after its type.
     """
     page = PAGE.read_text()
     filled = fill_placeholders(page)

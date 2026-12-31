@@ -39,7 +39,7 @@ from typing import Any, Concatenate, Generic, overload
 from pydantic import JsonValue
 
 from conductor._internal.context import C
-from conductor._internal.graph import Graph
+from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
     DeclarationValidator,
     EventValidator,
@@ -64,6 +64,9 @@ from conductor._internal.utils import comma_separated, plural, qualified_name
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
 from .validator import REGISTRY_ARGUMENTS, TitlesValidator
+
+_NODE_ID = InstanceValidator(str, named="str", function="registry.upgrade", argument="node_id")
+_TO = InstanceValidator(int, named="int", function="registry.upgrade", argument="to")
 
 
 def _takes_the_arguments_of[**P, R](
@@ -620,6 +623,8 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
           if it has no default, and it runs on its default if it has one. Drops apply before renames, by old
           names, so a rename may land on a dropped name.
 
+        With no node id, each node is moved after those it reads, so the order of the record's keys never matters.
+
         A node already at that version stays as it is. A subgraph is a node like any other: it moves to the newest
         version of the subgraph, and the nodes inside belong to that version. The record returned is a new one, and it
         isn't compiled. Compile it to show the author what the newer version makes of it. Compiling never upgrades on its own.
@@ -631,7 +636,8 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         Raises:
             TypeError: ``to`` is given with no ``node_id``, since a version is that of one node.
-            InvalidCallError: The problems of every node that can't be moved, and then none is. The record has no node
+            InvalidCallError: The problems of every node that can't be moved, and then none is. ``node_id`` or ``to`` is of another
+                type (``invalid_argument``), the record has no node
                 ``node_id``, this registry doesn't have a node or the version it is saved at, or a node can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
@@ -640,6 +646,10 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         """
         if to is not None and node_id is None:
             raise TypeError("registry.upgrade takes to= only with the id of the node to move")
+        if node_id is not None:
+            _NODE_ID(node_id)
+        if to is not None:
+            _TO(to)
         return upgraded(self._nodes, record, node_id, to=to)
 
 

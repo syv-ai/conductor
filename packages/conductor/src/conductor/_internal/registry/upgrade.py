@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any
 
+from conductor._internal.graph import node_order
 from conductor._internal.node import NodeDefinition, RewriteValidator, Upgrade, gone_inputs
 from conductor._internal.problem import (
     InvalidCallError,
@@ -51,6 +52,9 @@ def upgraded(
 ) -> GraphRecord:
     """Returns ``record`` with one node moved to another version, or with every node moved to its newest.
 
+    A step may drop an output that an input downstream reads, and that input can then take a constant from a rewrite. So
+    each node is moved after those it reads.
+
     This is ``registry.upgrade``, whose docstring says what each step does.
 
     Args:
@@ -64,7 +68,7 @@ def upgraded(
     """
     graph = RecordValidator()(record)
     problems: list[Problem] = []
-    for moved_id in graph.nodes if node_id is None else [node_id]:
+    for moved_id in node_order(graph.nodes)[0] if node_id is None else [node_id]:
         try:
             graph = _with_node_moved(nodes, graph, moved_id, to)
         except InvalidCallError as refused:

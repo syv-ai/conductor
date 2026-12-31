@@ -352,7 +352,7 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 ```python
 from typing import Any
 
-from conductor import Graph, NodeRegistry, SubgraphDefinition, make_graph, subgraph
+from conductor import Graph, NodeRegistry, SubgraphDefinition
 
 
 def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tuple[str, int], list[Problem]]:
@@ -372,27 +372,9 @@ def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tup
                 to_follow += problems
     return found
 
-
-subgraphs: NodeRegistry[None] = NodeRegistry()  # yours
-inner = subgraph(
-    "inner",
-    '{"nodes": {"x": {"node": "nowhere"}}}',
-    title="Inner", description="Names a node that isn't there.",
-)
-outer = subgraph(
-    "outer",
-    '{"nodes": {"a": {"node": "inner"}, "b": {"node": "inner"}}}',
-    title="Outer", description="Uses the broken one twice.",
-)
-subgraphs.add(inner, outer)
-
-broken = Graph.compile(make_graph(outer), subgraphs)
-print([(problem.type, problem.loc) for problem in broken.problems])  # [('subgraph_has_problems', ('outer',))]
-for (subgraph_id, version), problems in inside_subgraphs(broken, subgraphs).items():
-    print(subgraph_id, version, [(problem.type, problem.loc) for problem in problems])
-# outer 1 [('subgraph_has_problems', ('a',)), ('subgraph_has_problems', ('b',))]
-# inner 1 [('unknown_node', ('x',))]
 ```
+
+Say `outer` uses `inner` twice, and `inner` has a node your registry doesn't have. A graph with `outer` in it then gives two entries. That of `("outer", 1)` has a `subgraph_has_problems` for each `inner`, and that of `("inner", 1)` has the `unknown_node`, once.
 
 ### Dates
 

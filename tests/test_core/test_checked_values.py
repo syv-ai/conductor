@@ -2382,7 +2382,7 @@ def test_true_is_refused_for_a_number_alike_in_a_record_a_list_of_records_and_a_
 
 
 def test_true_returned_or_answered_for_a_number_is_refused_with_one_code_wherever_it_is():
-    """A node's return and a person's answer are read strictly, and refuse ``True`` for a number with the same code an
+    """A node's return and a person's answer are read strictly, and refuse ``True`` for a number with the same type an
     input gets: in a ``Series``, a list, a field of a host's own model, and as a whole.
 
     Pydantic's strict check refuses it as ``int_type`` or ``float_type``, which a host is shown as
@@ -3139,15 +3139,15 @@ def test_a_list_of_frames_answers_a_question_at_once_and_queued():
     queued = json.loads(json.dumps(graph.answers_as_json({waiting.id: answer})))
     assert run.with_answers(queued).resume().results["tables"]["result"][0].equals(answer[0])
     wrong = [answer[0].drop("day")]
-    codes = []
+    types = []
     for refuse in (
         lambda: run.with_answers(waiting, wrong),
         lambda: graph.answers_as_json({waiting.id: wrong}),
     ):
         with pytest.raises(InvalidCallError) as refused:
             refuse()
-        codes.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
-    assert codes == [["column_missing"]] * 2
+        types.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
+    assert types == [["column_missing"]] * 2
 
 
 def test_a_list_of_frames_is_a_nodes_own_default():

@@ -1625,7 +1625,7 @@ async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
     assert answer.status_code == 422, answer.text
     (problem,) = answer.json()["detail"]
     assert problem["type"] == "invalid_record"
-    if code is not None:  # pydantic names a key that isn't UTF-8 with a code of its own
+    if code is not None:  # pydantic names a key that isn't UTF-8 with a type of its own
         assert problem["ctx"]["errors"][0]["type"] == code
 
 

@@ -1,6 +1,6 @@
 """Tests of ``conductor_nodes.PROBLEMS``, the catalogue of every kind of problem the nodes fail with.
 
-A host words each problem in its own language by its code and its ``ctx``. So every code a node fails with must be
+A host words each problem in its own language by its type and its ``ctx``. So every type a node fails with must be
 declared there, and each failure's message must be the one its kind writes from its ``ctx``.
 """
 
@@ -37,7 +37,7 @@ _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 #: What a name that isn't in a module's namespace stands for.
 _UNKNOWN = object()
 
-#: Each kind of the catalogue, by its code.
+#: Each kind of the catalogue, by its type.
 KINDS = {kind.type: kind for kind in conductor_nodes.PROBLEMS}
 
 #: A table of one row, for ``table-collect`` and ``logic-compare``.
@@ -107,7 +107,7 @@ def _run_failure(name: str) -> tuple[str, str, dict[str, Any]]:
 def _compile_failure(name: str) -> tuple[str, str, dict[str, Any]]:
     """The code, the message and the ``ctx`` of the ``NodeError`` behind the compile failure ``name``.
 
-    A hook that raises a ``NodeError`` is ``compute_hook_failed``, which keeps the error's code, message and ``ctx``.
+    A hook that raises a ``NodeError`` is ``compute_hook_failed``, which keeps the error's type, message and ``ctx``.
     """
     (problem,) = Graph.compile(COMPILE_FAILURES[name], conductor_nodes.registry).problems
     assert problem.type == "compute_hook_failed"
@@ -171,7 +171,7 @@ def _declared(found: object) -> bool:
 
 
 def _faults(module: ModuleType, tree: Module) -> list[str]:
-    """Every place in a module's source that could fail a node with a code ``conductor_nodes.PROBLEMS`` doesn't have.
+    """Every place in a module's source that could fail a node with a type ``conductor_nodes.PROBLEMS`` doesn't have.
 
     Names are resolved in the module's namespace, so an alias such as ``Fail`` for ``NodeError``, or a subclass of it,
     is found as what it is. So is ``from_problem`` under another name.
@@ -193,7 +193,7 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
         ):
             faults.append(f"{where} builds a Problem by hand")
         if isinstance(callee, type) and issubclass(callee, NodeError):
-            faults.append(f"{where} makes a {callee.__name__} with a code of its own")
+            faults.append(f"{where} makes a {callee.__name__} with a type of its own")
         if getattr(callee, "__func__", None) is _FROM_PROBLEM or (
             isinstance(found.func, Attribute) and found.func.attr == "from_problem"
         ):

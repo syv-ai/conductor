@@ -1176,7 +1176,7 @@ def _rank(word: str, everyone: Series[str]) -> int:
 
 
 def _one_value_problems(graph: Graph[Any]) -> list[tuple[Any, ...]]:
-    """Returns each problem's code, ``loc`` and message."""
+    """Returns each problem's type, ``loc`` and message."""
     return [(p.type, p.loc, p.msg) for p in graph.problems]
 
 

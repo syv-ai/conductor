@@ -11,6 +11,7 @@ its own: a node pinned at an old version runs that version.
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from itertools import permutations
 from typing import Annotated, Any
 
 import pytest
@@ -331,6 +332,139 @@ def test_an_upgrade_with_no_node_id_moves_every_node_to_its_newest_version():
     assert {node.version for node in both.nodes.values()} == {1}
 
 
+@dataclass(frozen=True)
+class TwoOut:
+    left: str
+    right: str
+
+
+@dataclass(frozen=True)
+class RightOut:
+    right: str
+
+
+@node("sends-two", title="Sends two", description="For a test.")
+def sends_two_v1() -> TwoOut:
+    return TwoOut("a", "b")
+
+
+@node(
+    "sends-two",
+    title="Sends two",
+    description="For a test.",
+    replaces=sends_two_v1,
+    upgrade=Upgrade(dropped_outputs=("left",)),
+)
+def sends_two() -> RightOut:
+    return RightOut("b")
+
+
+@node("passes", title="Passes", description="For a test.")
+def passes_v1(text: str) -> TwoOut:
+    return TwoOut(text, text)
+
+
+@node(
+    "passes",
+    title="Passes",
+    description="For a test.",
+    replaces=passes_v1,
+    upgrade=Upgrade(dropped_outputs=("left",)),
+)
+def passes(text: str) -> RightOut:
+    return RightOut(text)
+
+
+@node("fills", title="Fills", description="For a test.")
+def fills_v1(text: str = "", other: str = "") -> str:
+    return text
+
+
+@node(
+    "fills",
+    title="Fills",
+    description="For a test.",
+    replaces=fills_v1,
+    upgrade=Upgrade(rewrite=lambda constants: {"text": "new", **constants}),
+)
+def fills(text: str = "", other: str = "") -> str:
+    return text
+
+
+def _reads(**sources: tuple[str, str]) -> dict[str, Any]:
+    """The record of a ``fills``, with each input wired to a node's output."""
+    return {
+        "node": "fills",
+        "inputs": {
+            name: {"sources": [{"node": node_id, "output": output}]}
+            for name, (node_id, output) in sources.items()
+        },
+    }
+
+
+@pytest.mark.parametrize("keys", permutations(["a", "m", "z"]))
+def test_an_upgrade_of_a_whole_graph_moves_a_node_after_those_it_reads_whatever_the_order_of_the_keys(
+    keys: tuple[str, ...],
+):
+    """``fills`` can take a constant only once ``sends-two`` has dropped the output its edge came from."""
+    nodes = {
+        "a": _reads(text=("m", "left")),
+        "m": {"node": "sends-two"},
+        "z": _reads(text=("m", "left"), other=("a", "result")),
+    }
+    moved = registry_of(sends_two, fills).upgrade({"nodes": {k: nodes[k] for k in keys}})
+
+    new = {"text": {"constant": "new"}}
+    assert moved == GraphRecord.model_validate(
+        {
+            "nodes": {
+                "a": {"node": "fills", "version": 2, "inputs": new},
+                "m": {"node": "sends-two", "version": 2},
+                "z": {
+                    "node": "fills",
+                    "version": 2,
+                    "inputs": {**new, "other": _reads(other=("a", "result"))["inputs"]["other"]},
+                },
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("keys", permutations(["a", "b", "m"]))
+def test_an_upgrade_of_a_graph_with_a_cycle_gives_one_answer_whatever_the_order_of_the_keys(
+    keys: tuple[str, ...],
+):
+    """No order puts each node after those it reads. The first by id goes first, as when a graph is compiled."""
+    nodes = {
+        "a": _reads(other=("b", "left")),
+        "b": {"node": "passes", "inputs": _reads(text=("a", "result"))["inputs"]},
+        "m": _reads(text=("b", "left")),
+    }
+    moved = registry_of(passes, fills).upgrade({"nodes": {k: nodes[k] for k in keys}})
+
+    new = {"text": {"constant": "new"}}
+    assert {n: record.model_dump(mode="json")["inputs"] for n, record in moved.nodes.items()} == {
+        "a": new,
+        "b": nodes["b"]["inputs"],
+        "m": new,
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "argument"),
+    [((["r"],), "node_id"), ((5,), "node_id"), (("r", "2"), "to"), (("r", 2.0), "to")],
+)
+def test_a_node_id_or_a_version_of_another_type_is_refused_by_the_arguments_name(
+    given: tuple[Any, ...], argument: str
+):
+    node_id, to = (*given, None)[:2]
+    with pytest.raises(InvalidCallError) as refused:
+        _registry().upgrade(_graph(), node_id, to=to)
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.loc) == ("invalid_argument", (argument,))
+    assert problem.ctx["function"] == "registry.upgrade"
+
+
 def test_an_upgrade_of_a_whole_graph_names_every_node_it_can_not_move_and_moves_none():
     record = GraphRecord(
         nodes={
@@ -627,7 +761,7 @@ def test_a_rewrite_that_returns_no_dict_of_input_names_is_refused_at_the_node_wi
     """A rewrite that forgets its ``return``, or returns a list, is refused at the node, never a bare exception.
 
     It is a kind of its own, with pydantic's error, as a hook's return is: ``ctx.error`` of the kind a ``NodeError``
-    from the rewrite gives is only ever that error's code.
+    from the rewrite gives is only ever that error's type.
     """
     [problem] = _bye_upgraded_by(lambda values: returned).problems
     assert (problem.type, problem.loc, problem.ctx) == (

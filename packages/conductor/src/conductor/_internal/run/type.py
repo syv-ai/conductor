@@ -345,7 +345,9 @@ class Run(Generic[C]):
 
         What it gives is ``run.progress`` as it is after those calls. A call this run has an outcome for, or may reuse one
         for, counts as finished, so the calls left are ``total - finished - waiting``. A node behind one that costs
-        something has the total ``None``, and so may one behind a call that failed.
+        something has the total ``None``, and so may one behind a call that failed. It doesn't say why it stopped, such as at
+        a call that failed or at the ``timeout``. For that, go up to the same nodes with ``run.resume(up_to=[...])``, and
+        read the run's ``status`` and ``cause``.
 
         No context is given, since a node that takes one can't cost nothing. This run is left as it was, and what the
         calls returned isn't kept, so ``resume`` makes them again.

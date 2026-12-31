@@ -869,7 +869,7 @@ def invalid_argument(
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
-    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
+    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``, and ``registry.upgrade`` its ``node_id`` as a ``str`` and its ``to`` as an ``int``: anything else is ``is_instance_of``. A type
     checker finds most of these faults too.
 
     To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each

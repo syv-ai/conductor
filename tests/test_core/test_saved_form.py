@@ -736,7 +736,7 @@ def test_a_saved_declined_call_no_decline_could_have_left_is_refused(damage: Any
 
 
 def test_a_failed_run_saved_under_a_code_no_kind_has_reads_back_with_it_as_it_was_and_resumes():
-    """A problem in a saved run is the record of what went wrong then, so it is never rewritten. A kind's code or its
+    """A problem in a saved run is the record of what went wrong then, so it is never rewritten. A kind's type or its
     ``ctx`` may have changed since, as between two major versions, so a host shows the ``msg`` it can't word itself."""
     broken = [True]
 

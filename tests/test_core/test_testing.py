@@ -125,7 +125,7 @@ def test_a_node_built_from_a_graph_runs_its_example_as_any_node_does():
 def test_a_subgraph_whose_graph_does_not_compile_is_reported_with_its_graphs_problems(
     examples: dict[str, Any],
 ):
-    """The subgraph uses upper, which the registry doesn't have. One fault gives one code, whether or not the
+    """The subgraph uses upper, which the registry doesn't have. One fault gives one type, whether or not the
     subgraph has an example."""
     (problem,) = check_registry(registry_of(shout), examples=examples)
 
@@ -305,7 +305,7 @@ def breaks(names: str) -> dict[str, Any]:
 
 
 def test_each_code_check_registry_returns_is_in_the_catalogue_conductor_testing_exports():
-    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its codes."""
+    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its types."""
     returned = {
         problem.type for problem in check_registry(registry_of(breaks), examples={"nowhere": [{}]})
     }
@@ -600,7 +600,7 @@ def test_an_upgrade_that_returns_none_is_upgrade_broken_and_the_other_nodes_are_
 def test_each_problem_behind_a_check_is_one_problem_with_its_message_and_its_code():
     """A ``check_registry`` problem is about one problem behind it.
 
-    Its ``reason`` is that problem's message, and its ``problem`` that problem's code, so a test reads both without
+    Its ``reason`` is that problem's message, and its ``problem`` that problem's type, so a test reads both without
     unpacking anything. An example with two faults gives two problems. This holds for every kind alike.
     """
 
