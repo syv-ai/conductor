@@ -1481,7 +1481,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
     let hookNote = "";
     if (n.computes_outputs) hookNote += "<p class=\"note\">Its outputs are worked out by <a href=\"nodes-and-types.html#hooks\"><code>compute_outputs</code></a> when a graph is compiled, so <code>registry.describe()</code> lists none. With the example below they are " +
       n.compiled_outputs.map((o) => "<code>" + esc(o.name) + "</code> (" + esc(typeOf(o)) + ")").join(", ") + ".</p>";
-    if (n.added_inputs) hookNote += "<p class=\"note\"><a href=\"nodes-and-types.html#hooks\"><code>compute_added_inputs</code></a> adds an input for each column named. With the example below it adds " +
+    if (n.added_inputs) hookNote += "<p class=\"note\"><a href=\"nodes-and-types.html#hooks\"><code>compute_added_inputs</code></a> adds inputs by the node's constants. With the example below it adds " +
       added.map((i) => "<code>" + esc(i.name) + "</code> (" + esc(typeOf(i)) + ")").join(", ") + ".</p>";
     const ex = Object.entries(n.example).map(([k, v]) => '<div><span class="k">' + esc(k) + " = </span><span class=\"v\">" + esc(py(v)) + "</span></div>").join("");
     const res = Object.entries(n.results).map(([k, v]) => {

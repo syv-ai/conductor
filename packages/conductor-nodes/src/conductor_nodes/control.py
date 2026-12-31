@@ -38,6 +38,9 @@ _ELSE = "else"
 #: Checks a name as conductor checks every name in a graph record.
 _NAME: TypeAdapter[str] = TypeAdapter(Name)
 
+#: Where a text that can't be a case's name goes, for the messages that refuse one. It holds for both nodes with cases.
+_WHERE_TEXT_GOES = "The text a person reads goes in its 'title', and the text a case of 'control-switch' matches in its 'equals'."
+
 
 @PROBLEMS.problem
 def case_name_invalid(*, case: str, separators: str) -> str:
@@ -58,7 +61,7 @@ def case_name_invalid(*, case: str, separators: str) -> str:
     """
     return (
         f"A case can't be named '{case}'. A name can't be empty, and can't contain any of {separators}. Give the "
-        "case a short name, and put the text a person reads in its title."
+        f"case a short name. {_WHERE_TEXT_GOES}"
     )
 
 
@@ -80,8 +83,8 @@ def case_name_taken(*, case: str) -> str:
         case: The name.
     """
     return (
-        f"A case can't be named '{case}', since the node uses that name itself. Give the case another name; its "
-        "title can be any text."
+        f"A case can't be named '{case}', since the node uses that name itself. Give the case another name. "
+        f"{_WHERE_TEXT_GOES}"
     )
 
 
@@ -134,8 +137,8 @@ class Case(TypedDict):
     reword.
 
     Attributes:
-        name: The name of the case's output, and on ``control-if`` of its input. A graph whose case is renamed has to
-            be wired again. Like any name in a graph record, it isn't empty and has no ``.``, ``/``, ``@`` or ``~``.
+        name: The name of the case's input and output. A graph whose case is renamed has to be wired again. Like any name in a
+            graph record, it isn't empty and has no ``.``, ``/``, ``@`` or ``~``.
         title: The title of each port the case names. It can be any text that isn't blank, and rewording it breaks no
             edge.
     """
@@ -148,9 +151,13 @@ class Case(TypedDict):
 class SwitchCase(Case):
     """One case of ``control-switch``, such as ``{"name": "v3_5", "equals": "3.5"}``.
 
-    It is a ``Case`` that may also say the text it matches.
+    Its ``name`` is a key, like a node's id, that edges are wired to. Its ``title`` is what a person sees, and what you
+    reword. Its ``equals`` is the text it matches.
 
     Attributes:
+        name: The name of the case's output. Like any name in a graph record, it isn't empty and has no ``.``, ``/``,
+            ``@`` or ``~``.
+        title: The title of that output. It can be any text that isn't blank.
         equals: The text that takes this case. It can be any text, also one that can't be a name, such as ``3.5`` or
             ``else``. Without it, the case matches its ``name``.
     """

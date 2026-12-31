@@ -160,7 +160,7 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 `control-if` is if / else if / else. Its `cases` are written in the graph, and each has a yes-or-no input and an output, both by the case's name. The first case whose input is yes gets `value`, and when none is, the output `else` gets it. Each output is a branch: its default is `SKIPPED`, so the nodes after the other outputs are skipped. With no `cases` given there is one, `then`: the input `then`, and the outputs `then` and `else`. The yes or no comes from another node, usually `logic-compare`. It has no default, so a case that nothing is wired to is `input_has_no_value` when the graph is compiled.
 
-A condition that is `None` isn't yes, so the next case is tried, and `else` gets the value when none is yes. `logic-not`, `logic-all` and `logic-any` aren't called with a `None` and give `None` themselves, so that goes to `else` too: when an answer is missing, both it and its `logic-not` do. A condition from a branch not taken skips the node, as it skips any node.
+A condition that is `None` isn't yes, so the next case is tried, and `else` gets the value when none is yes. `logic-not`, `logic-all` and `logic-any` aren't called with a `None` and give `None` themselves, and a `None` from them isn't yes either. A condition from a branch not taken skips the node, as it skips any node.
 
 `control-switch` has the same `cases`, one output each and one more called `else`, and takes the case that matches the text it gets as `case`.
 
