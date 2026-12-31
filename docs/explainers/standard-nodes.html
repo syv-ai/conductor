@@ -979,7 +979,7 @@ for word in ("Conductor", "Hello", "Hi"):
            ("text-lowercase.result", "text-concat.a"),
            ("control-choose.result", "text-concat.b")],
     constants={"logic-compare.relation": "greater", "logic-compare.other": 3,
-               "control-choose.if_true": "long", "control-choose.if_false": "short",
+               "control-choose.then": "long", "control-choose.otherwise": "short",
                "text-concat.separator": ": "}), conductor_nodes.registry)
 for word in ("Hello", "Hi"):
     print(graph.run({"text": word, "value": word}).outputs)</pre>

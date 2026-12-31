@@ -499,8 +499,8 @@ def test_choose_gives_the_first_value_when_the_switch_is_on_and_the_second_when_
                 "node": "control-choose",
                 "inputs": {
                     "when": {"graph_input": "when"},
-                    "if_true": {"constant": "High"},
-                    "if_false": {"constant": "Low"},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
                 },
             }
         },
@@ -523,8 +523,8 @@ def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
                 "node": "control-choose",
                 "inputs": {
                     "when": {"constant": True},
-                    "if_true": {"sources": [{"node": "decide", "output": "then"}]},
-                    "if_false": {"constant": "y"},
+                    "then": {"sources": [{"node": "decide", "output": "then"}]},
+                    "otherwise": {"constant": "y"},
                 },
             },
         },
@@ -588,8 +588,8 @@ IF_ELSE = {
             "node": "control-choose",
             "inputs": {
                 "when": {"sources": [{"node": "large", "output": "result"}]},
-                "if_true": {"constant": "High"},
-                "if_false": {"constant": "Low"},
+                "then": {"constant": "High"},
+                "otherwise": {"constant": "Low"},
             },
         },
         "up": {

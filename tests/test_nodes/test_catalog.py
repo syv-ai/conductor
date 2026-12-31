@@ -66,7 +66,7 @@ EXAMPLES = {
         {"value": 1, "case": "b", "cases": [{"name": "a"}, {"name": "b"}]},
         {"value": 1, "case": "z", "cases": [{"name": "a"}]},
     ],
-    "control-choose": [{"when": True, "if_true": "a", "if_false": "b"}],
+    "control-choose": [{"when": True, "then": "a", "otherwise": "b"}],
     "control-default": [{"value": None, "fallback": "x"}, {"value": "y", "fallback": "x"}],
     "series-split": [{"value": ["a", "b"]}],
     "series-collect": [{"values": ["a", "b"]}],

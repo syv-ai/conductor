@@ -237,8 +237,8 @@ def switch[T](value: T, case: str, cases: _Cases) -> dict[str, Any]:
     description="Gives the first value when the switch is on, and the second when it is off.",
     policy=Policy(costs_nothing=True),
 )
-def choose[T](when: bool, if_true: T, if_false: T) -> Annotated[T, Param(title="Chosen")]:
-    """Returns ``if_true`` when ``when`` is true, and ``if_false`` when it is false.
+def choose[T](when: bool, then: T, otherwise: T) -> Annotated[T, Param(title="Chosen")]:
+    """Returns ``then`` when ``when`` is true, and ``otherwise`` when it is false.
 
     Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
     makes it no branch: wire the outputs of a ``control-if`` into it and it is always skipped. Give it values from
@@ -247,7 +247,7 @@ def choose[T](when: bool, if_true: T, if_false: T) -> Annotated[T, Param(title="
     ``when`` is a plain yes or no. When it is ``None`` the node isn't called and gives ``None``, though a
     ``control-if`` with the same answer takes ``else``.
     """
-    return if_true if when else if_false
+    return then if when else otherwise
 
 
 @registry.node(
