@@ -103,3 +103,4 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `run_not_complete_ended` is gone. The error's problem is `run.cause` itself. | Take the code out of your own words for problems: `with_sentences` refuses one it doesn't know. Read the status from `run.status`. |
 | `execution_failed` has a new sentence, with the same `ctx`. | Nothing. One in a run saved by 4.x is shown with the old sentence, also where you have words of your own for the code. |
 | `subgraph("loud", title=...)(record)` and `registry.subgraph("loud", title=...)(record)` are one call. | Write `subgraph("loud", record, title=...)`. The old form is a `TypeError`. |
+| `deprecation=Deprecation(header="Use version 2")` is `deprecated="Use version 2"`, and `Deprecation` is gone. | Write the parts you used as one text. An editor that reads `deprecation.header` of a description reads `deprecated`. |

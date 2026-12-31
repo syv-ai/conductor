@@ -27,7 +27,7 @@ from conductor._internal.port import Port, PortDescription, PortTitles, ReturnSh
 from conductor._internal.record import GraphRecord
 
 from .describe import NodeDescription, NodeTitles
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .running_calls import RunningCalls
 
 if TYPE_CHECKING:
@@ -115,7 +115,7 @@ class _Version:
             looks at it. It is this version's: for a record's node or a ``Waiting``, read
             ``registry[id].versions[version].extra``.
         docs: Longer markdown help, for when the description isn't enough.
-        deprecation: Set when this version is going away: what to tell a person, and what to use instead.
+        deprecated: What to use instead, for a version that is going away. ``None`` for one that isn't.
         replaces: The version before this one, with the same id, or ``None`` for a first version. It may be of
             the other kind.
         upgrade: How a graph moves from ``replaces`` to this version. Used only when ``replaces`` is set.
@@ -129,7 +129,7 @@ class _Version:
     tags: tuple[str, ...] = ()
     extra: Mapping[str, JsonValue] = dataclasses.field(default_factory=dict[str, JsonValue])
     docs: str | None = None
-    deprecation: Deprecation | None = None
+    deprecated: str | None = None
     replaces: NodeDefinition | None = None
     upgrade: Upgrade = Upgrade()
 
@@ -407,7 +407,7 @@ def description_of(
         tags=list(definition.tags),
         extra=dict(definition.extra),
         docs=definition.docs,
-        deprecation=definition.deprecation,
+        deprecated=definition.deprecated,
         inputs=inputs,
         outputs=outputs,
         asks=asks,

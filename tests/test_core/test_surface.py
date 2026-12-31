@@ -34,7 +34,6 @@ from conductor import (
     PROBLEMS,
     SKIPPED,
     CallCount,
-    Deprecation,
     ExternalError,
     Graph,
     InvalidCallError,
@@ -157,8 +156,6 @@ def test_a_compiled_graph_prints_a_one_line_summary():
 
 
 def test_a_record_prints_only_what_is_not_at_its_default():
-    assert repr(Deprecation()) == "Deprecation()"
-    assert repr(Deprecation(header="Gone")) == "Deprecation(header='Gone')"
     assert (
         repr(Problem(type="cycle", msg="m", loc=("a",)))
         == "Problem(type='cycle', loc=('a',), msg='m')"
@@ -170,7 +167,6 @@ def test_a_record_prints_a_field_set_back_to_its_default_value_as_absent():
 
     The repr shows the data, not how the record was built.
     """
-    assert repr(Deprecation(header=None)) == "Deprecation()"
     assert repr(Problem(type="cycle", msg="m", ctx={})) == "Problem(type='cycle', msg='m')"
 
 

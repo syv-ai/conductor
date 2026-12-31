@@ -39,6 +39,7 @@ from typing import Annotated, Any, TypedDict
 from annotated_types import Ge
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     InstanceOf,
     JsonValue,
@@ -69,6 +70,7 @@ from conductor._internal.port import (
     outputs_schema,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     NodeDeclarationError,
     argument_errors,
@@ -84,7 +86,7 @@ from conductor._internal.problem import (
 from conductor._internal.record import WrittenValuesValidator
 from conductor._internal.types import NotBlank, Type, written_as_json
 
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .type import (
     FunctionDefinition,
     HookName,
@@ -425,6 +427,17 @@ def _a_function(given: Any) -> Callable[..., Any]:
     )
 
 
+def _a_notice(given: Any) -> Any:
+    """Takes the text of ``deprecated=``, which ``NotBlank`` then checks.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``string_type`` for anything else, such as ``True``, saying what to write.
+    """
+    if isinstance(given, str):
+        return given
+    raise in_conductors_words("string_type", ConstantMessage.NOT_WHAT_TO_USE_INSTEAD)
+
+
 def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     """Returns ``extra`` if every number in it is finite, by the one rule for a number that enters (``finite_json_text``).
 
@@ -458,7 +471,7 @@ class DeclarationArguments(TypedDict, total=False):
     extra: Extra
     docs: StrictStr | None
     policy: InstanceOf[Policy]
-    deprecation: InstanceOf[Deprecation] | None
+    deprecated: Annotated[NotBlank, BeforeValidator(_a_notice)] | None
     compute_added_inputs: Callable[..., Any] | None
     compute_outputs: Callable[..., Any] | None
     replaces: Annotated[NodeDefinition, PlainValidator(node_definition)] | None

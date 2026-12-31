@@ -46,7 +46,6 @@ from conductor import (
     SKIPPED,
     Ask,
     Choice,
-    Deprecation,
     ExternalError,
     Graph,
     GraphInputRecord,
@@ -309,8 +308,8 @@ def _faults(
         ({"description": None}, [("string_type", ["description"])]),
         ({"category": None}, [("string_type", ["category"])]),
         ({"docs": 5}, [("string_type", ["docs"])]),
-        # a string deprecation was taken, and failed only at registry.describe()
-        ({"deprecation": "soon"}, [("is_instance_of", ["deprecation"])]),
+        ({"deprecated": True}, [("string_type", ["deprecated"])]),
+        ({"deprecated": " "}, [("blank_text", ["deprecated"])]),
         ({"replaces": "x"}, [("not_a_node", ["replaces"])]),
         ({"upgrade": {}}, [("dataclass_exact_type", ["upgrade"])]),
         # an Upgrade's fields were taken as given, and failed only at registry.upgrade
@@ -1243,7 +1242,7 @@ def test_describe_is_the_node_as_json_with_no_keys_beyond_its_own():
         "tags",
         "extra",
         "docs",
-        "deprecation",
+        "deprecated",
         "inputs",
         "outputs",
         "takes_added_inputs",
@@ -1706,7 +1705,7 @@ def test_a_hosts_widget_may_keep_a_field_with_no_json_form_out_of_its_json() -> 
     assert EntityPicker(source=Client()).model_dump(mode="json") == {"type": "entity-picker"}
 
 
-# -- versions, policy, deprecation -------------------------------------------------------------
+# -- versions, policy, deprecated --------------------------------------------------------------
 
 
 def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_settings():
@@ -1715,7 +1714,7 @@ def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_setti
         title="V1",
         description="For a test.",
         policy=Policy(retries=1),
-        deprecation=Deprecation(header="Use v3"),
+        deprecated="Use v3",
     )
     def v1(x: str) -> str:
         return "one"
@@ -1734,11 +1733,8 @@ def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_setti
         Policy(retries=2),
         Policy(concurrency=3),
     ]
-    assert v3.versions[1].deprecation == Deprecation(header="Use v3") and v3.deprecation is None
-    assert (
-        v3.versions[1].describe().deprecation.header == "Use v3"
-        and v3.describe().deprecation is None
-    )
+    assert v3.versions[1].deprecated == "Use v3" and v3.deprecated is None
+    assert v3.versions[1].describe().deprecated == "Use v3" and v3.describe().deprecated is None
     assert 4 not in v3.versions
     with pytest.raises(TypeError):  # a definition is frozen, so its versions can't be changed
         v3.versions[4] = v3  # type: ignore[index]
@@ -1777,22 +1773,19 @@ def test_a_policy_takes_its_fields_by_position_in_the_order_hosts_wrote_them():
     )
 
 
-def test_a_deprecation_is_kept_as_written_and_is_never_a_problem():
-    @node("old", title="Old", description="For a test.", deprecation=Deprecation())
-    def old(x: str) -> str:
-        return x
-
-    @node(
-        "going",
-        title="Going",
-        description="For a test.",
-        deprecation=Deprecation(header="Going", alternative="new"),
-    )
+def test_a_deprecated_node_keeps_its_text_as_written_and_is_never_a_problem():
+    @node("going", title="Going", description="For a test.", deprecated="Use the node new.")
     def going(x: str) -> str:
         return x
 
-    assert old.deprecation == Deprecation() and going.deprecation.alternative == "new"
+    assert going.deprecated == "Use the node new."
     assert compiled_graph(going).problems == []
+
+
+@pytest.mark.parametrize("declare", [node, _subgraph_of_nothing])
+def test_deprecated_true_is_refused_with_what_to_write(declare: Callable[..., object]):
+    with pytest.raises(NodeDeclarationError, match="deprecated: it takes a text that says what to"):
+        declare("x", title="X", description="For a test.", deprecated=True)
 
 
 def test_a_chain_written_wrong_is_refused_where_it_is_written():

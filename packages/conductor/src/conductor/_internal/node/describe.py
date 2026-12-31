@@ -15,8 +15,6 @@ from conductor._internal.base import ConductorModel
 from conductor._internal.port import PortDescription, PortTitles
 from conductor._internal.types import NotBlank
 
-from .policy import Deprecation
-
 
 @with_config(ConfigDict(strict=True, extra="forbid"))
 class NodeTitles(TypedDict, total=False):
@@ -64,7 +62,7 @@ class NodeDescription(ConductorModel):
         tags: Words a palette can filter by.
         extra: The host's own data on the node. Conductor never looks at it.
         docs: A longer text or a link about the node.
-        deprecation: The notice that this version is going away, if it is.
+        deprecated: What to use instead, for a version that is going away. ``None`` for one that isn't.
         inputs: The node's inputs.
         outputs: The node's outputs.
         asks: Whether a call may wait for a person. That is a function that raises ``Ask``, or a subgraph with such
@@ -83,7 +81,7 @@ class NodeDescription(ConductorModel):
     tags: list[str]
     extra: dict[str, JsonValue]
     docs: str | None
-    deprecation: Deprecation | None
+    deprecated: str | None
     inputs: list[PortDescription]
     outputs: list[PortDescription]
     asks: bool

@@ -17,7 +17,6 @@ import pytest
 from annotated_types import Ge
 from conductor import (
     Choice,
-    Deprecation,
     Graph,
     GraphRecord,
     InvalidCallError,
@@ -222,7 +221,7 @@ wrapped = subgraph(
     make_graph(upper),
     title="Wrapped",
     description="For a test.",
-    deprecation=Deprecation(header="Gone"),
+    deprecated="Gone",
 )
 
 REGISTRY = registry_of(
@@ -375,7 +374,6 @@ def test_what_a_host_saves_reads_back_as_it_was_written():
             msg="The node is part of a cycle, so the graph cannot run.",
             ctx={},
         ),
-        Deprecation(header="Gone", alternative="Use upper."),
         Choice(id="a", title="A"),
         Textarea(),
     ]
@@ -1776,7 +1774,7 @@ def test_a_table_returned_inside_a_subgraph_is_offered_whole_as_one_value():
     }
 
 
-def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_its_deprecation():
+def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_it_is_deprecated():
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -1786,10 +1784,7 @@ def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_its_deprecati
         REGISTRY,
     )
     assert list(graph.inputs) == ["text"] and graph.run({"text": "a"}).outputs == {"result": "A"}
-    assert (
-        REGISTRY.describe().nodes[[n.id for n in REGISTRY].index("wrapped")].deprecation.header
-        == "Gone"
-    )
+    assert REGISTRY.describe().nodes[[n.id for n in REGISTRY].index("wrapped")].deprecated == "Gone"
 
 
 @node("pair", title="Pair", description="For a test.")
@@ -2022,11 +2017,11 @@ def test_describe_lists_every_node_of_a_half_broken_graph_and_which_definitions_
     }
 
 
-def test_describe_gives_each_node_the_deprecation_of_the_version_its_record_names():
+def test_describe_gives_each_node_the_deprecated_text_of_the_version_its_record_names():
     """A saved graph keeps the version it names, so an editor reads that version's notice, not the newest's. A
     version or node the registry doesn't have has none."""
 
-    @node("shout", title="Shout", description="For a test.", deprecation=Deprecation(header="Old"))
+    @node("shout", title="Shout", description="For a test.", deprecated="Old")
     def shout_v1(text: str) -> str:
         return text
 
@@ -2047,21 +2042,16 @@ def test_describe_gives_each_node_the_deprecation_of_the_version_its_record_name
         registry,
     )
     described = graph.describe().nodes
-    assert {node_id: d.deprecation for node_id, d in described.items()} == {
+    assert {node_id: d.deprecated for node_id, d in described.items()} == {
         "gone": None,
         "new": None,
         "none": None,
-        "old": Deprecation(header="Old"),
+        "old": "Old",
     }
-    assert json.loads(graph.describe().model_dump_json())["nodes"]["old"]["deprecation"] == {
-        "header": "Old",
-        "description": None,
-        "alternative": None,
-        "migration": None,
-    }
+    assert json.loads(graph.describe().model_dump_json())["nodes"]["old"]["deprecated"] == "Old"
 
 
-def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_no_longer_compiles():
+def test_a_deprecated_release_of_a_subgraph_shows_it_is_deprecated_even_when_it_no_longer_compiles():
     """An old release of an embedded graph is the one most likely to break as the nodes around it move on, and it
     is then that the editor most needs to say a newer release exists."""
     gone_since = make_graph(registry_of(upper, tail)["tail"])
@@ -2070,7 +2060,7 @@ def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_n
         gone_since,
         title="Flow",
         description="For a test.",
-        deprecation=Deprecation(header="Newer"),
+        deprecated="Newer",
     )
     release_2 = subgraph(
         "flow", make_graph(upper), title="Flow", description="For a test.", replaces=release_1
@@ -2082,8 +2072,8 @@ def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_n
     )
 
     old, new = graph.describe().nodes["f"], graph.describe().nodes["g"]
-    assert (old.found, old.deprecation) == (False, Deprecation(header="Newer"))
-    assert (new.found, new.deprecation) == (True, None)
+    assert (old.found, old.deprecated) == (False, "Newer")
+    assert (new.found, new.deprecated) == (True, None)
 
 
 def test_described_nodes_come_in_the_order_a_run_counts_them():
@@ -2136,9 +2126,9 @@ def test_a_node_that_did_not_compile_is_described_in_its_place():
 
 def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record_is_described():
     """``describe()`` lists the nodes of the graph it is called on, and a subgraph node is one node there. Its own
-    deprecation is that of its release, and the nodes inside are described with its record."""
+    ``deprecated`` is that of its release, and the nodes inside are described with its record."""
 
-    @node("old", title="Old", description="For a test.", deprecation=Deprecation(header="Old"))
+    @node("old", title="Old", description="For a test.", deprecated="Old")
     def old(text: str) -> str:
         return text
 
@@ -2147,9 +2137,9 @@ def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record
     registry = registry_of(old, flow)
 
     outer = Graph.compile(make_graph(flow), registry)
-    assert [(d.node, d.deprecation) for d in outer.describe().nodes.values()] == [("flow", None)]
+    assert [(d.node, d.deprecated) for d in outer.describe().nodes.values()] == [("flow", None)]
     inside = Graph.compile(registry["flow"].graph, registry).describe().nodes
-    assert [d.deprecation for d in inside.values()] == [Deprecation(header="Old")]
+    assert [d.deprecated for d in inside.values()] == ["Old"]
 
 
 def _described(

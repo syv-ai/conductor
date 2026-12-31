@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import Literal, assert_never
 
 from conductor._internal.base import ConductorModel, Name, NodePath, place_text
-from conductor._internal.node import Deprecation
 from conductor._internal.port import PortDescription
 from conductor._internal.problem import Problem
 
@@ -92,8 +91,8 @@ class GraphNodeDescription(ConductorModel):
             input loops over it. A node that didn't compile has no input types to go by.
         inputs: Its inputs as compiled. Empty when it didn't compile.
         outputs: Its outputs as compiled. Empty when it didn't compile.
-        deprecation: The notice that this version is going away, as its ``@node`` or ``subgraph`` gives it, or
-            ``None`` when it isn't. It is the version the record names, which need not be the newest, so an editor
+        deprecated: What to use instead, for a version that is going away, as its ``@node`` or ``subgraph`` says
+            it. ``None`` for one that isn't. It is the version the record names, which need not be the newest, so an editor
             can tell the graph's author to move on (``registry.upgrade``). A node whose definition was found has it
             even when it didn't compile, and one whose definition or version wasn't found has ``None``.
     """
@@ -105,7 +104,7 @@ class GraphNodeDescription(ConductorModel):
     per_item_of: str | None = None
     inputs: list[NodeInputDescription] = []
     outputs: list[PortDescription] = []
-    deprecation: Deprecation | None = None
+    deprecated: str | None = None
 
 
 class GraphDescription(ConductorModel):

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from conductor import SKIPPED, Ask, Choice, Context, Deprecation, ExternalError, Param, Policy, Series, Upgrade, node
+from conductor import SKIPPED, Ask, Choice, Context, ExternalError, Param, Policy, Series, Upgrade, node
 from conductor.widgets import Textarea
 
 
@@ -55,7 +55,7 @@ def review(proposal: str, team: list[str]) -> Review:
 def fetch_v1(url: Annotated[str, Param(title="URL")]) -> Annotated[str, Param(title="Body")]:
     return f"<html>{url}</html>"
 
-@node("fetch", title="Fetch", description="Fetches a web page.", category="http", policy=Policy(retries=3, retry_delay=0.5, attempt_timeout=10.0, concurrency=4, retry_on=(TimeoutError,)), replaces=node("fetch", title="Fetch v1", description="Fetches a web page.", deprecation=Deprecation(header="Use version 2"))(fetch_v1), upgrade=Upgrade(renamed_inputs={"url": "address"}))
+@node("fetch", title="Fetch", description="Fetches a web page.", category="http", policy=Policy(retries=3, retry_delay=0.5, attempt_timeout=10.0, concurrency=4, retry_on=(TimeoutError,)), replaces=node("fetch", title="Fetch v1", description="Fetches a web page.", deprecated="Use version 2")(fetch_v1), upgrade=Upgrade(renamed_inputs={"url": "address"}))
 def fetch(address: Annotated[str, Param(title="Address")]) -> Annotated[str, Param(title="Body")]:
     if not address:
         raise ExternalError("no address")          # retried, like any retry_on class

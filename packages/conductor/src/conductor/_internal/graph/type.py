@@ -150,7 +150,7 @@ class Graph(Generic[C]):
     _event_validator: EventValidator | None
     #: The definition each node of the record names, at the version it names, by node id. ``None`` when it isn't
     #: found. Every node of the record is here, in the order the nodes run in, those that didn't compile too, so
-    #: ``describe()`` can show each in its place, with its version's deprecation.
+    #: ``describe()`` can show each in its place, with its version's ``deprecated``.
     _definitions: dict[str, NodeDefinition | None]
 
     @staticmethod
@@ -359,7 +359,7 @@ class Graph(Generic[C]):
         Only a node that couldn't be compiled at all has ``found`` false, and no inputs or outputs. Its problems say
         why. The reasons are listed in ``python -m conductor.about compiling``.
 
-        Each node's ``deprecation`` is that of the version its record names, which need not be the newest. A node
+        Each node's ``deprecated`` is that of the version its record names, which need not be the newest. A node
         that didn't compile has it too, when its definition was found at that version, as an old release of a
         subgraph whose graph no longer compiles.
 
@@ -377,12 +377,12 @@ class Graph(Generic[C]):
             node_record = self.record.nodes[node_id]
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            deprecation = None if definition is None else definition.deprecation
+            deprecated = None if definition is None else definition.deprecated
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(
                     node=node_record.node,
                     version=node_record.version,
-                    deprecation=deprecation,
+                    deprecated=deprecated,
                     found=False,
                     problems=own,
                 )
@@ -390,7 +390,7 @@ class Graph(Generic[C]):
             nodes[node_id] = GraphNodeDescription(
                 node=node_record.node,
                 version=node_record.version,
-                deprecation=deprecation,
+                deprecated=deprecated,
                 found=True,
                 problems=own,
                 per_item_of=innermost_series(compiled_node.loops),

@@ -106,6 +106,9 @@ class ConstantMessage(StrEnum):
     NO_SOURCES = "an input's sources must list at least one output"
     NOT_A_TABLE = "a table must be a frame, or a list with one object per row"
     NOT_ONE_KIND_OF_ENTRY = "an input must get exactly one of a constant, a graph input or sources"
+    NOT_WHAT_TO_USE_INSTEAD = (
+        "it takes a text that says what to use instead, such as 'Use version 2'"
+    )
     OUTPUT_HAS_FIELD = "a graph output names a field, and a graph output can only be a whole output"
     PICKED_TWICE = "a choice is picked twice"
     SET_HAS_NO_ORDER = "a set has no order, so its items could come in a different order each time"

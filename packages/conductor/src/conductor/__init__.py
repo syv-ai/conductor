@@ -34,7 +34,6 @@ from conductor._internal.graph import (
 )
 from conductor._internal.make_graph import make_graph
 from conductor._internal.node import (
-    Deprecation,
     FunctionDefinition,
     NodeDefinition,
     NodeDescription,
@@ -99,7 +98,6 @@ __all__ = [
     "SubgraphDefinition",
     "Upgrade",
     "Policy",
-    "Deprecation",
     "Param",
     "Context",
     "Series",

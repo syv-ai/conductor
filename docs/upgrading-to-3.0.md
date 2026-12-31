@@ -152,24 +152,24 @@ It takes about two minutes for 10,000 runs, so allow for that while 2.x is stopp
 from collections.abc import Sized
 from typing import Annotated, Any
 
-from conductor import Deprecation, Param, Policy
+from conductor import Param, Policy
 from conductor.widgets import Textarea
 
 free = Policy(costs_nothing=True)
-old = Deprecation(header="Use Compare", description="Compare asks the same question.", alternative="logic-compare")
+old = "Use Compare (logic-compare), which asks the same question."
 
 
-@registry.node("logic-equals", title="Equals", description="Tells whether two values are the same.", category="logic", policy=free, deprecation=old)
+@registry.node("logic-equals", title="Equals", description="Tells whether two values are the same.", category="logic", policy=free, deprecated=old)
 def equals[T](value: T, other: T) -> Annotated[bool, Param(title="Equal")]:
     return value == other
 
 
-@registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free, deprecation=old)
+@registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free, deprecated=old)
 def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
     return value is None or (isinstance(value, Sized) and len(value) == 0)
 
 
-@registry.node("text-contains", title="Contains", description="Tells whether a text contains another.", category="text", policy=free, deprecation=old)
+@registry.node("text-contains", title="Contains", description="Tells whether a text contains another.", category="text", policy=free, deprecated=old)
 def contains(
     text: Annotated[str, Param(widget=Textarea())], needle: Annotated[str, Param(min_length=1)], case_sensitive: bool = True
 ) -> Annotated[bool, Param(title="Contains")]:

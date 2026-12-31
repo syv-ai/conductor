@@ -1,8 +1,4 @@
-"""Settings a node's author gives beside the function: ``Policy`` and ``Deprecation``.
-
-``Policy`` says how the engine calls the node: how many calls may run at once, and whether a failed call is tried
-again. ``Deprecation`` is a notice, shown in an editor, that a version of the node is going away.
-"""
+"""``Policy``, how the engine calls a node: how many calls may run at once, and whether a failed call is tried again."""
 
 from __future__ import annotations
 
@@ -12,8 +8,6 @@ from typing import Final, Literal
 from pydantic import ConfigDict
 from pydantic import Field as PydanticField
 from pydantic.dataclasses import dataclass
-
-from conductor._internal.base import ConductorModel
 
 #: The longest wait, in seconds, a policy may set and the scheduler makes: ``threading.TIMEOUT_MAX``, the most a
 #: thread can wait for anything, about 292 years. A retry's delay, doubled at each retry, stops growing there.
@@ -90,21 +84,3 @@ class Policy:
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
     on_failure: Literal["fail", "skip"] = "fail"
-
-
-class Deprecation(ConductorModel):
-    """A notice that a version of a node is going away, for an editor to show beside the node.
-
-    A graph that uses a deprecated node still works, so this is never a ``Problem``. Every part is optional text.
-
-    Attributes:
-        header: The notice in one line, for a badge or a title, like ``"Use version 2"``.
-        description: Why the version is going away, in a sentence or two.
-        alternative: The id of the node to use instead.
-        migration: How to move a graph off this version.
-    """
-
-    header: str | None = None
-    description: str | None = None
-    alternative: str | None = None
-    migration: str | None = None

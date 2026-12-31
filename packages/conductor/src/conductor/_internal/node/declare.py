@@ -48,7 +48,7 @@ from conductor._internal.record import GivenRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
 
 from .hook import Hook
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .source import read_code
 from .type import (
     FunctionDefinition,
@@ -83,7 +83,7 @@ def node(
     extra: Mapping[str, JsonValue] = MappingProxyType({}),
     docs: str | None = None,
     policy: Policy = Policy(),
-    deprecation: Deprecation | None = None,
+    deprecated: str | None = None,
     compute_added_inputs: Callable[..., Mapping[str, object]] | None = None,
     compute_outputs: Callable[..., Mapping[str, object]] | None = None,
     replaces: NodeDefinition | None = None,
@@ -112,7 +112,8 @@ def node(
         extra: The host's own JSON about the node. Conductor keeps it and never looks at it.
         docs: Longer help text.
         policy: How the engine calls the node: how many calls at once, retries and a time limit.
-        deprecation: A notice that this version is going away.
+        deprecated: What to use instead of this version, such as ``"Use version 2"``, as text an editor shows. It
+            says that the version is going away.
         compute_added_inputs: A hook that adds inputs, which the function takes as ``**kwargs``. It runs when a
             graph is compiled, or written by ``make_graph``.
         compute_outputs: A hook that gives every output. It runs when ``compute_added_inputs`` does. The function
@@ -143,7 +144,7 @@ def node(
             "extra": extra,
             "docs": docs,
             "policy": policy,
-            "deprecation": deprecation,
+            "deprecated": deprecated,
             "compute_added_inputs": compute_added_inputs,
             "compute_outputs": compute_outputs,
             "replaces": replaces,
@@ -239,7 +240,7 @@ def subgraph(
     tags: list[str] | tuple[str, ...] = (),
     extra: Mapping[str, JsonValue] = MappingProxyType({}),
     docs: str | None = None,
-    deprecation: Deprecation | None = None,
+    deprecated: str | None = None,
     replaces: NodeDefinition | None = None,
     upgrade: Upgrade | None = None,
 ) -> SubgraphDefinition:
@@ -273,7 +274,7 @@ def subgraph(
             "tags": tags,
             "extra": extra,
             "docs": docs,
-            "deprecation": deprecation,
+            "deprecated": deprecated,
             "replaces": replaces,
             "upgrade": upgrade,
         },
@@ -338,7 +339,7 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         "tags": tuple(read["tags"]),
         "extra": MappingProxyType(dict(read["extra"])),
         "docs": read["docs"],
-        "deprecation": read["deprecation"],
+        "deprecated": read["deprecated"],
         "replaces": replaces,
         "upgrade": upgrade or Upgrade(),
     }

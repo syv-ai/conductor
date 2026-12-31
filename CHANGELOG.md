@@ -71,6 +71,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **`subgraph` takes its record as an argument (breaking).** `subgraph("loud", record, title=...)` returns the node, where it returned a function that took the record. The same goes for `registry.subgraph`. Before, a forgotten `(record)` gave no error, and no node.
   - `subgraph` and `registry.upgrade` are typed as taking what `Graph.compile` takes: a `GraphRecord`, its JSON text or that JSON as a dict. A dict ran before, and a type checker refused it.
   - **What a host changes:** `subgraph("loud", title=...)(record)` is `subgraph("loud", record, title=...)`.
+- **`deprecated="Use version 2"` says that a version is going away, and `Deprecation` is gone (breaking).** It is one text, on `@node` and `subgraph`, that says what to use instead. It was `deprecation=Deprecation(header=..., description=..., alternative=..., migration=...)`.
+  - `deprecated=True` is refused where the node is declared, with what to write.
+  - `definition.deprecated`, `NodeDescription.deprecated` and `GraphNodeDescription.deprecated` are the text, or `None`. They were `deprecation`.
 
 ## [4.7.0]
 

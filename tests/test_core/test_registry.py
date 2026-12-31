@@ -14,7 +14,6 @@ from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
-    Deprecation,
     FunctionDefinition,
     Graph,
     GraphRecord,
@@ -271,18 +270,6 @@ def test_remove_takes_a_node_out_and_the_types_only_it_declared():
 
     assert "echo" not in registry
     assert "registry-test-text" not in registry.types
-
-
-def test_a_deprecation_may_name_an_alternative_the_registry_does_not_have():
-    """A deprecated node may point to an alternative that isn't on the registry.
-
-    Which nodes a registry offers is up to the host. Leaving the alternative out should never break the notice.
-    """
-    registry = NodeRegistry()
-
-    registry.add(_node("old", deprecation=Deprecation(alternative="new", migration="Use new.")))
-
-    assert "old" in registry
 
 
 # --- defaults ---------------------------------------------------------------
