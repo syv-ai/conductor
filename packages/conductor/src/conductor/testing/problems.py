@@ -13,7 +13,7 @@ Each kind of problem is a function, and calling it makes the ``Problem``::
 
 Every problem here is about one version of a node, so its ``loc`` is ``(node_id, version)``. A check that a node
 fails because of a problem conductor reports, such as an example that doesn't compile, gives one problem for each
-problem behind it. Its ``ctx.reason`` is that problem's message, its ``ctx.problem`` its code (its ``type``) and its ``ctx.loc`` its
+problem behind it. Its ``ctx.reason`` is that problem's message, its ``ctx.problem`` its ``type`` and its ``ctx.loc`` its
 ``loc``, as it is, so a test reads all three without unpacking anything. These kinds name their own ``loc``
 ``place``, since ``loc`` is their key for the one behind them.
 
@@ -97,7 +97,7 @@ def hook_failed(*place: str | int, reason: str, problem: str, loc: list[str | in
     Args:
         place: The node and its version.
         reason: The message of the problem that compiling the node reported.
-        problem: That problem's code, such as ``compute_hook_raised``.
+        problem: That problem's type, such as ``compute_hook_raised``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
@@ -128,7 +128,7 @@ def example_hook_failed(*place: str | int, reason: str, problem: str, loc: list[
     Args:
         place: The node and its version.
         reason: The message of the problem that compiling reported.
-        problem: That problem's code, such as ``compute_hook_raised``.
+        problem: That problem's type, such as ``compute_hook_raised``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
@@ -160,7 +160,7 @@ def upgrade_broken(
         place: The node and the older version.
         newest: The version it was upgraded to.
         reason: The message of the problem that ``registry.upgrade`` raised or compiling reported.
-        problem: That problem's code, such as ``invalid_value``.
+        problem: That problem's type, such as ``invalid_value``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
@@ -196,11 +196,11 @@ def subgraph_broken(*place: str | int, reason: str, problem: str, loc: list[str 
     Args:
         place: The subgraph and its version.
         reason: The message of the problem that compiling its graph reported.
-        problem: That problem's code, such as ``unknown_node``.
+        problem: That problem's type, such as ``unknown_node``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
-        capitals = subgraph("capitals", title="Capitals", description="Puts a text in capitals.")(make_graph(upper))
+        capitals = subgraph("capitals", make_graph(upper), title="Capitals", description="Puts a text in capitals.")
         checked = NodeRegistry()
         checked.add(capitals)
         check_registry(checked)
@@ -249,7 +249,7 @@ def example_run_failed(
 ) -> str:
     """A node's example ran, and the run ended early.
 
-    The run failed, was stopped, was cancelled or timed out. ``ctx.problem`` is the code of the problem the run ended
+    The run failed, was stopped, was cancelled or timed out. ``ctx.problem`` is the type of the problem the run ended
     on. When the node raised an exception of its own, the message names the exception's class.
 
     To fix it, fix the node or the example.
@@ -262,7 +262,7 @@ def example_run_failed(
         place: The node and its version.
         status: How the run ended.
         reason: The message of the problem the run ended on. For an exception the node raised, its class name.
-        problem: That problem's code, such as ``execution_failed``.
+        problem: That problem's type, such as ``execution_failed``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
@@ -290,7 +290,7 @@ def example_not_compiled(*place: str | int, reason: str, problem: str, loc: list
     Args:
         place: The node and its version.
         reason: The message of the problem that compiling reported.
-        problem: That problem's code, such as ``unknown_input``.
+        problem: That problem's type, such as ``unknown_input``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
@@ -314,7 +314,7 @@ def example_refused(*place: str | int, reason: str, problem: str, loc: list[str 
     Args:
         place: The node and its version.
         reason: The message of the problem the run was refused for.
-        problem: That problem's code, such as ``context_missing``.
+        problem: That problem's type, such as ``context_missing``.
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:

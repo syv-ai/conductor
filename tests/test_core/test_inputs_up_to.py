@@ -43,7 +43,7 @@ def _registry() -> NodeRegistry[None]:
             "right": {"node": "r", "output": "result"},
         },
     }
-    registry.add(subgraph("pair", title="Pair", description="For a test.")(pair))
+    registry.add(subgraph("pair", pair, title="Pair", description="For a test."))
     # its input ``right`` reaches only a node switched off, two subgraphs down
     nested = {
         "inputs": {"left": {}, "right": {}},
@@ -57,7 +57,7 @@ def _registry() -> NodeRegistry[None]:
             "right": {"node": "p", "output": "right"},
         },
     }
-    registry.add(subgraph("nested", title="Nested", description="For a test.")(nested))
+    registry.add(subgraph("nested", nested, title="Nested", description="For a test."))
     return registry
 
 

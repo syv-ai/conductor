@@ -1,6 +1,6 @@
 """Declaring a kind of problem with a function.
 
-Each kind of problem is one function under ``@catalogue.problem``, and its code is the function's name. Its
+Each kind of problem is one function under ``@catalogue.problem``, and its type is the function's name. Its
 parameters say where the problem is and what it carries. A positional-only parameter is a part of ``loc``, and a keyword-only one is a key of ``ctx``. The
 string the function returns is the message. A function whose signature doesn't fit these rules is refused as soon
 as it is declared.
@@ -92,9 +92,9 @@ def test_a_place_the_sentence_does_not_read_is_in_loc_alone() -> None:
     assert (made.loc, made.ctx) == (("study", 2), {"until": "noon"})
 
 
-def test_a_catalogue_lists_its_kinds_and_their_codes() -> None:
-    assert catalogue.codes == {"unknown_shelf", "room_closed"}
-    assert [kind.code for kind in catalogue] == ["unknown_shelf", "room_closed"]
+def test_a_catalogue_lists_its_kinds_and_their_types() -> None:
+    assert catalogue.types == {"unknown_shelf", "room_closed"}
+    assert [kind.type for kind in catalogue] == ["unknown_shelf", "room_closed"]
 
 
 def test_a_kind_has_a_sentence_with_a_replacement_field_for_each_ctx_key_and_a_type_for_its_ctx() -> (
@@ -177,7 +177,7 @@ def test_a_signature_outside_the_three_rules_is_refused_where_it_is_declared(
         ProblemCatalogue().problem(say)
 
 
-def test_a_second_kind_with_the_same_code_is_refused_where_it_is_declared() -> None:
+def test_a_second_kind_with_the_same_type_is_refused_where_it_is_declared() -> None:
     """The second kind raises right away, so the module that declares it fails to import.
 
     That way no problems page and no host ever sees two kinds it can't tell apart.
@@ -190,7 +190,7 @@ def test_a_second_kind_with_the_same_code_is_refused_where_it_is_declared() -> N
     declared.problem(shelf_missing)
 
     with pytest.raises(
-        TypeError, match="shelf_missing: a kind with this code is declared before it"
+        TypeError, match="shelf_missing: a kind with this type is declared before it"
     ):
         declared.problem(shelf_missing)
 
@@ -200,11 +200,11 @@ def test_every_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> N
         for kind in declared:
             filled = kind.sentence.format(**{key: "x" for key in kind.ctx_type.__annotations__})
 
-            assert "{" not in filled and "}" not in filled, kind.code
+            assert "{" not in filled and "}" not in filled, kind.type
 
 
-def test_ctx_error_is_only_a_developers_code_or_an_exceptions_class() -> None:
-    """A kind takes ``error`` only when its docstring says the key holds a ``NodeError``'s ``code`` or an exception's
+def test_ctx_error_is_only_a_developers_type_or_an_exceptions_class() -> None:
+    """A kind takes ``error`` only when its docstring says the key holds a ``NodeError``'s ``type`` or an exception's
     class name. Any other text, such as pydantic's reason for a schema it can't build, is a ``reason``, and a value
     refusal says why in ``ctx.errors``."""
     for declared in _CATALOGUES:
@@ -216,17 +216,17 @@ def test_ctx_error_is_only_a_developers_code_or_an_exceptions_class() -> None:
             said = " ".join(
                 re.split(r"\n    \w|\n\n", arguments.split("    error: ", 1)[1])[0].split()
             )
-            assert "class name" in said or ("``NodeError``" in said and "``code``" in said), (
-                kind.code,
+            assert "class name" in said or ("``NodeError``" in said and "``type``" in said), (
+                kind.type,
                 said,
             )
 
 
 def test_no_kind_takes_both_error_and_errors() -> None:
-    """``ctx.error`` is a developer's code or an exception's class, and a value refusal says why in ``ctx.errors``,
-    with pydantic's codes. So no kind has both: a key means one thing on every kind that has it."""
+    """``ctx.error`` is a developer's type or an exception's class, and a value refusal says why in ``ctx.errors``,
+    with pydantic's types. So no kind has both: a key means one thing on every kind that has it."""
     both = [
-        kind.code
+        kind.type
         for declared in _CATALOGUES
         for kind in declared
         if {"error", "errors"} <= kind.ctx_type.__annotations__.keys()
@@ -257,9 +257,9 @@ def test_joined_sections_keep_their_order_titles_and_texts_and_refuse_a_kind_two
     study.problem(shelf_full)
     house = ProblemCatalogue.joined(hall, study)
 
-    assert ([(kind.code, kind.section) for kind in house], house.sections) == (
+    assert ([(kind.type, kind.section) for kind in house], house.sections) == (
         [("door_locked", "Hall"), ("shelf_full", "Study")],
         {"Hall": "Met in the hall.", "Study": "Met in the study."},
     )
-    with pytest.raises(TypeError, match="door_locked: a kind with this code is declared before it"):
+    with pytest.raises(TypeError, match="door_locked: a kind with this type is declared before it"):
         ProblemCatalogue.joined(hall, hall)

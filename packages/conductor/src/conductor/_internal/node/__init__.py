@@ -18,7 +18,7 @@ The package has these parts:
 - ``hook.py`` has ``Hook``, a function that works out some of a node's inputs or outputs when a graph is compiled.
 - ``source.py`` reads the function's source once: its code as text, with the code of what it uses from its own
   package, for the code fingerprint, and whether it raises ``Ask``.
-- ``policy.py`` has ``Policy``, how the engine calls a node, and ``Deprecation``, a notice that it is going away.
+- ``policy.py`` has ``Policy``, how the engine calls a node.
 - ``running_calls.py`` has ``RunningCalls``, which counts how many calls of a node are running at once.
 - ``describe.py`` has ``NodeDescription``, a node as an editor's palette shows it, and ``NodeTitles``, a
   registry's own words for a node, which ``type.py``'s ``retitled`` gives it.
@@ -30,7 +30,7 @@ The package has these parts:
 from .declare import node, subgraph
 from .describe import NodeDescription, NodeTitles
 from .hook import Hook
-from .policy import LONGEST_WAIT, Deprecation, Policy
+from .policy import LONGEST_WAIT, Policy
 from .running_calls import RunningCalls
 from .type import (
     FunctionDefinition,
@@ -67,7 +67,6 @@ __all__ = [
     "LONGEST_WAIT",
     "DeclarationValidator",
     "EventValidator",
-    "Deprecation",
     "Extra",
     "FunctionDefinition",
     "Hook",

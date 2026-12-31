@@ -222,7 +222,7 @@ def test_the_problems_page_has_every_kind_of_problem_with_its_sentence_its_ctx_k
 
     assert "<!-- problems:" not in page and "<!-- problems:" not in about.get_content()
     for kind in [*PROBLEMS, *REGISTRY_CHECK_PROBLEMS]:
-        assert f"### `{kind.code}`" in page and f"> {kind.sentence}" in page
+        assert f"### `{kind.type}`" in page and f"> {kind.sentence}" in page
     for section in PROBLEMS.sections:
         assert f"\n## {section}\n" in page
     entry = about.get_section("context-missing")

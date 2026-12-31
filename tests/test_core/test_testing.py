@@ -92,7 +92,7 @@ def who(ctx: Context[Session], text: str) -> str:
     return text
 
 
-shout = subgraph("shout", title="Shout", description="For a test.")(make_graph(upper))
+shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
 
 GOOD_EXAMPLES: dict[Any, list[dict[str, Any]]] = {
     "upper": [{"text": "a", "times": 2}],
@@ -125,7 +125,7 @@ def test_a_node_built_from_a_graph_runs_its_example_as_any_node_does():
 def test_a_subgraph_whose_graph_does_not_compile_is_reported_with_its_graphs_problems(
     examples: dict[str, Any],
 ):
-    """The subgraph uses upper, which the registry doesn't have. One fault gives one code, whether or not the
+    """The subgraph uses upper, which the registry doesn't have. One fault gives one type, whether or not the
     subgraph has an example."""
     (problem,) = check_registry(registry_of(shout), examples=examples)
 
@@ -149,8 +149,12 @@ def _wraps(used: str, version: int = 1) -> dict[str, Any]:
 
 
 def _wrapped(subgraph_id: str, record: dict[str, Any], **options: Any) -> SubgraphDefinition:
-    return subgraph(subgraph_id, title=subgraph_id, description="For a test.", **options)(
-        GraphRecord.model_validate(record)
+    return subgraph(
+        subgraph_id,
+        GraphRecord.model_validate(record),
+        title=subgraph_id,
+        description="For a test.",
+        **options,
     )
 
 
@@ -206,7 +210,8 @@ def test_an_older_versions_example_runs_beside_the_newer_version_its_graph_uses(
 
 def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_they_are():
     """Each problem behind ``subgraph_broken`` says where it is in the subgraph's graph, in ``ctx.loc``."""
-    twice = subgraph("twice", title="Twice", description="For a test.")(
+    twice = subgraph(
+        "twice",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -221,7 +226,9 @@ def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_the
                 },
                 "outputs": {"result": {"node": "a", "output": "result"}},
             }
-        )
+        ),
+        title="Twice",
+        description="For a test.",
     )
 
     assert [
@@ -238,7 +245,8 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
     An edge from a missing node and an output a node lacks end in an input; a hook's name that is no name ends in
     the name; a missing context ends in the node's ``Context`` parameter.
     """
-    edges = subgraph("edges", title="Edges", description="For a test.")(
+    edges = subgraph(
+        "edges",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -253,7 +261,9 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
                 },
                 "outputs": {"result": {"node": "j", "output": "result"}},
             }
-        )
+        ),
+        title="Edges",
+        description="For a test.",
     )
     checked = check_registry(
         registry_of(upper, who, columns, edges),
@@ -295,12 +305,12 @@ def breaks(names: str) -> dict[str, Any]:
 
 
 def test_each_code_check_registry_returns_is_in_the_catalogue_conductor_testing_exports():
-    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its codes."""
+    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its types."""
     returned = {
         problem.type for problem in check_registry(registry_of(breaks), examples={"nowhere": [{}]})
     }
     assert returned == {"example_for_no_node", "hook_failed"}
-    assert returned <= REGISTRY_CHECK_PROBLEMS.codes
+    assert returned <= REGISTRY_CHECK_PROBLEMS.types
 
 
 def test_a_hook_that_fails_on_made_up_values_or_an_example_is_hook_failed():
@@ -462,11 +472,15 @@ def test_an_older_subgraph_whose_input_gets_no_value_upgrades_without_an_example
     def pass_on[T](value: T) -> T:
         return value
 
-    wrapped_v1 = subgraph("wrapped", title="Wrapped v1", description="For a test.")(
-        make_graph(pass_on)
+    wrapped_v1 = subgraph(
+        "wrapped", make_graph(pass_on), title="Wrapped v1", description="For a test."
     )
-    wrapped = subgraph("wrapped", title="Wrapped", description="For a test.", replaces=wrapped_v1)(
-        make_graph(pass_on)
+    wrapped = subgraph(
+        "wrapped",
+        make_graph(pass_on),
+        title="Wrapped",
+        description="For a test.",
+        replaces=wrapped_v1,
     )
 
     assert found(registry_of(pass_on, wrapped)) == []
@@ -586,7 +600,7 @@ def test_an_upgrade_that_returns_none_is_upgrade_broken_and_the_other_nodes_are_
 def test_each_problem_behind_a_check_is_one_problem_with_its_message_and_its_code():
     """A ``check_registry`` problem is about one problem behind it.
 
-    Its ``reason`` is that problem's message, and its ``problem`` that problem's code, so a test reads both without
+    Its ``reason`` is that problem's message, and its ``problem`` that problem's type, so a test reads both without
     unpacking anything. An example with two faults gives two problems. This holds for every kind alike.
     """
 

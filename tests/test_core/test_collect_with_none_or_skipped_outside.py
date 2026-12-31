@@ -162,20 +162,27 @@ def items_and_note(text: str, note: str | None) -> Listed:
 
 
 REGISTRY.subgraph(
-    "pair-then-up-or-none", title="Pair then up", description="A pair, in capitals, or none."
-)(make_graph(pair, up_or_none, edges=[("pair.result", "up-or-none.a")]))
+    "pair-then-up-or-none",
+    make_graph(pair, up_or_none, edges=[("pair.result", "up-or-none.a")]),
+    title="Pair then up",
+    description="A pair, in capitals, or none.",
+)
 
 
 REGISTRY.subgraph(
-    "items-then-up", title="Items then up", description="Each word of a text, in capitals."
-)(make_graph(items, up, edges=[("items.result", "up.a")]))
+    "items-then-up",
+    make_graph(items, up, edges=[("items.result", "up.a")]),
+    title="Items then up",
+    description="Each word of a text, in capitals.",
+)
 
 
 REGISTRY.subgraph(
     "pair-then-items-then-up",
+    make_graph(pair, items, up, edges=[("pair.result", "items.text"), ("items.result", "up.a")]),
     title="Pair then items then up",
     description="Each word of a pair, in capitals.",
-)(make_graph(pair, items, up, edges=[("pair.result", "items.text"), ("items.result", "up.a")]))
+)
 
 
 def ran(
@@ -720,9 +727,6 @@ def both(a: str, b: Series[str]) -> str:
 
 REGISTRY.subgraph(
     "summary-and-letters",
-    title="Summary and letters",
-    description="A text in capitals beside its letters in capitals.",
-)(
     make_graph(
         up,
         chars,
@@ -730,7 +734,9 @@ REGISTRY.subgraph(
         both,
         edges=[("chars.result", "maybe.a"), ("up.result", "both.a"), ("maybe.result", "both.b")],
         inputs={"text": ["up.a", "chars.a"]},
-    )
+    ),
+    title="Summary and letters",
+    description="A text in capitals beside its letters in capitals.",
 )
 
 
@@ -902,9 +908,6 @@ def test_a_subgraph_in_a_loop_shows_a_list_per_item_and_none_where_its_series_wa
 
 REGISTRY.subgraph(
     "words-up-and-letters",
-    title="Words and letters",
-    description="Each word in capitals, and each letter of each word.",
-)(
     make_graph(
         items,
         up,
@@ -912,7 +915,9 @@ REGISTRY.subgraph(
         maybe,
         edges=[("items.result", "up.a"), ("items.result", "chars.a"), ("chars.result", "maybe.a")],
         outputs={"words": "up.result", "letters": "maybe.result"},
-    )
+    ),
+    title="Words and letters",
+    description="Each word in capitals, and each letter of each word.",
 )
 
 

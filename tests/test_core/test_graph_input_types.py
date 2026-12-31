@@ -199,7 +199,7 @@ def test_a_hook_gets_the_type_of_a_graph_input_and_is_called_once() -> None:
 def test_a_subgraph_node_and_a_node_switched_off_say_the_type_of_a_graph_input_as_any_node_does() -> (
     None
 ):
-    inner = subgraph("inner", title="Inner", description="For a test.")(make_graph(whole))
+    inner = subgraph("inner", make_graph(whole), title="Inner", description="For a test.")
     record: dict[str, Any] = {
         "inputs": {"x": {}},
         "nodes": {
@@ -404,13 +404,19 @@ def test_each_node_inside_a_subgraph_gets_the_value_the_narrowest_of_their_types
     source = node("gives", title="Gives", description="For a test.")(gives)
     a, b = _seen("a", wide), _seen("b", narrow)
     ends = {"a": "a.result", "b": "b.result"}
-    used = subgraph("s1", title="Inner", description="For a test.")(
-        make_graph(a, b, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs=ends)
+    used = subgraph(
+        "s1",
+        make_graph(a, b, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs=ends),
+        title="Inner",
+        description="For a test.",
     )
     registry = registry_of(source, a, b, used)
     if levels == 2:
-        used = subgraph("s2", title="Outer", description="For a test.")(
-            make_graph(used, inputs={"x": "s1.x"}, outputs={"a": "s1.a", "b": "s1.b"})
+        used = subgraph(
+            "s2",
+            make_graph(used, inputs={"x": "s1.x"}, outputs={"a": "s1.a", "b": "s1.b"}),
+            title="Outer",
+            description="For a test.",
         )
         registry.add(used)
     alone = Graph.compile(make_graph(source, b, outputs={"b": "b.result"}), registry)
@@ -445,14 +451,17 @@ def test_a_node_inside_a_subgraph_is_called_per_item_of_a_list_its_node_is_given
         return [{"a": 1}, {"a": 2}]
 
     a, b = _seen("a", Any), _seen("b", Series[_Closed])
-    used = subgraph("used", title="Used", description="For a test.")(
+    used = subgraph(
+        "used",
         make_graph(
             a,
             b,
             edges=[],
             inputs={"x": ["a.value", "b.value"]},
             outputs={"a": "a.result", "b": "b.result"},
-        )
+        ),
+        title="Used",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(rows, used, outputs={"a": "used.a", "b": "used.b"}),
@@ -479,14 +488,17 @@ def test_a_hook_inside_a_subgraph_is_told_the_type_of_the_value_its_node_gets() 
         return 1
 
     real = _seen("real", float)
-    inner = subgraph("inner", title="Inner", description="For a test.")(
+    inner = subgraph(
+        "inner",
         make_graph(
             hooked,
             real,
             edges=[],
             inputs={"x": ["hooked.value", "real.value"]},
             outputs={"passed": "hooked.result", "seen": "real.result"},
-        )
+        ),
+        title="Inner",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(
@@ -556,8 +568,11 @@ def _wrapped(inner: Any, levels: int) -> tuple[Any, list[Any]]:
     for level in range(levels):
         ports = {name: f"{made[-1].id}.{name}" for name in ("a", "b")}
         made.append(
-            subgraph(f"level{level}", title="Level", description="For a test.")(
-                make_graph(made[-1], inputs={"x": f"{made[-1].id}.x"}, outputs=ports)
+            subgraph(
+                f"level{level}",
+                make_graph(made[-1], inputs={"x": f"{made[-1].id}.x"}, outputs=ports),
+                title="Level",
+                description="For a test.",
             )
         )
     return made[-1], made
@@ -584,7 +599,7 @@ def test_each_input_of_a_graph_input_reads_the_value_by_its_own_type(
     record = make_graph(a, b, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs=ends)
     registry = registry_of(a, b)
     if levels is not None:
-        used, made = _wrapped(subgraph("in", title="In", description="For a test.")(record), levels)
+        used, made = _wrapped(subgraph("in", record, title="In", description="For a test."), levels)
         registry.add(*made)
         ports = {"a": f"{used.id}.a", "b": f"{used.id}.b"}
         record = make_graph(used, inputs={"x": f"{used.id}.x"}, outputs=ports)
@@ -698,14 +713,17 @@ def test_a_graph_input_a_node_loops_over_is_needed_to_run_up_to_that_node() -> N
 
 def test_a_subgraph_node_given_a_constant_list_calls_a_node_inside_per_item() -> None:
     a, b = _seen("a", Series[int]), _seen("b", float)
-    used = subgraph("used", title="Used", description="For a test.")(
+    used = subgraph(
+        "used",
         make_graph(
             a,
             b,
             edges=[],
             inputs={"x": ["a.value", "b.value"]},
             outputs={"a": "a.result", "b": "b.result"},
-        )
+        ),
+        title="Used",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(used, constants={"used.x": [1, 2]}, outputs={"b": "used.b"}),
@@ -730,7 +748,8 @@ def test_a_constant_list_inside_a_loop_is_gone_through_for_each_item_of_it() -> 
         return [1, 2]
 
     a, b = _seen("a", Series[int]), _seen("b", float)
-    used = subgraph("used", title="Used", description="For a test.")(
+    used = subgraph(
+        "used",
         make_graph(
             a,
             b,
@@ -738,7 +757,9 @@ def test_a_constant_list_inside_a_loop_is_gone_through_for_each_item_of_it() -> 
             edges=[],
             inputs={"x": ["a.value", "b.value"], "y": "whole.value"},
             outputs={"a": "a.result", "b": "b.result", "y": "whole.result"},
-        )
+        ),
+        title="Used",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(
@@ -761,8 +782,11 @@ def test_a_field_an_item_lacks_fails_the_call_for_that_item_inside_a_subgraph() 
         return [{"name": "Ida"}, {}]
 
     a, b = _seen("a", Series[Any]), _seen("b", Any)
-    used = subgraph("used", title="Used", description="For a test.")(
-        make_graph(b, a, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs={"b": "b.result"})
+    used = subgraph(
+        "used",
+        make_graph(b, a, edges=[], inputs={"x": ["a.value", "b.value"]}, outputs={"b": "b.result"}),
+        title="Used",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(people, used, edges=[("people.result.name", "used.x")]),
@@ -1102,12 +1126,15 @@ def test_a_graph_whose_type_is_unknown_runs_up_to_the_nodes_that_do_not_take_it(
 
 
 def test_a_subgraph_finds_its_types_in_the_registry_the_graph_is_compiled_with() -> None:
-    inner = subgraph("inner", title="Inner", description="For a test.")(
+    inner = subgraph(
+        "inner",
         {
             "inputs": {"x": {"type": "Series[document]"}},
             "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
             "outputs": {"same": {"node": "same", "output": "result"}},
-        }
+        },
+        title="Inner",
+        description="For a test.",
     )
     record = make_graph(inner)
     without = registry_of(same, inner)
@@ -1192,8 +1219,8 @@ def test_a_subgraph_that_declares_a_type_lets_a_none_in_to_the_nodes_that_take_i
         return value or 0
 
     def used(declared: dict[str, Any]) -> Graph:
-        inner = subgraph("used", title="Used", description="For a test.")(
-            _declared(declared, fill, whole).record
+        inner = subgraph(
+            "used", _declared(declared, fill, whole).record, title="Used", description="For a test."
         )
         return Graph.compile(
             make_graph(inner, constants={"used.x": None})
@@ -1291,8 +1318,8 @@ _ZIPPED: dict[str, Any] = {
 
 
 def test_a_list_stays_paired_with_what_a_node_made_of_its_items() -> None:
-    inner = subgraph("inner", title="Inner", description="For a test.")(_ZIPPED)
-    around = subgraph("around", title="Around", description="For a test.")(make_graph(inner))
+    inner = subgraph("inner", _ZIPPED, title="Inner", description="For a test.")
+    around = subgraph("around", make_graph(inner), title="Around", description="For a test.")
 
     @node("give", title="Give", description="For a test.")
     def give() -> Series[str]:
@@ -1338,7 +1365,7 @@ def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
             name: {"node": name, "output": "result"} for name in ("half", "both", "across")
         },
     }
-    inner = subgraph("inner", title="Inner", description="For a test.")(record)
+    inner = subgraph("inner", record, title="Inner", description="For a test.")
     graph = Graph.compile(
         make_graph(
             give,
@@ -1481,12 +1508,15 @@ def test_the_json_schema_tells_an_editor_how_a_type_is_written() -> None:
 
 
 def test_what_collects_from_a_subgraph_switched_off_is_skipped() -> None:
-    inner = subgraph("inner", title="Inner", description="For a test.")(
+    inner = subgraph(
+        "inner",
         {
             "inputs": {"x": {"type": "Series[int]"}},
             "nodes": {"whole": {"node": "whole", "inputs": {"value": {"graph_input": "x"}}}},
             "outputs": {"whole": {"node": "whole", "output": "result"}},
-        }
+        },
+        title="Inner",
+        description="For a test.",
     )
     record = make_graph(inner, total)
     off = record.nodes["inner"].model_copy(update={"off": True})
@@ -1519,7 +1549,8 @@ def test_a_subgraph_called_per_item_pairs_a_whole_list_with_what_was_made_of_it(
     def paired(scores: Series[int], texts: Series[str]) -> str:
         return " ".join(f"{score}:{text}" for score, text in zip(scores, texts, strict=True))
 
-    inner = subgraph("each", title="Each", description="For a test.")(
+    inner = subgraph(
+        "each",
         {
             "inputs": {"name": {}, "scores": {"type": "Series[int | None]"}},
             "nodes": {
@@ -1536,7 +1567,9 @@ def test_a_subgraph_called_per_item_pairs_a_whole_list_with_what_was_made_of_it(
                 },
             },
             "outputs": {"paired": {"node": "paired", "output": "result"}},
-        }
+        },
+        title="Each",
+        description="For a test.",
     )
     given: dict[str, Any] = {
         "caller": {"graph_input": "scores"},
@@ -1585,7 +1618,8 @@ def test_a_branch_inside_a_subgraph_that_reads_a_list_that_may_be_none_is_not_re
     def way(value: Series[int | None]) -> dict[str, Any]:
         return {"p": 1}
 
-    inner = subgraph("inner", title="Inner", description="For a test.")(
+    inner = subgraph(
+        "inner",
         {
             "inputs": {"one": {}, "list": {}},
             "nodes": {
@@ -1596,7 +1630,9 @@ def test_a_branch_inside_a_subgraph_that_reads_a_list_that_may_be_none_is_not_re
                 "whole": {"node": "whole", "output": "result"},
                 "p": {"node": "way", "output": "p"},
             },
-        }
+        },
+        title="Inner",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(

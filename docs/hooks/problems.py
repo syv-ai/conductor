@@ -13,11 +13,11 @@ from typing import Any
 from conductor.about import fill_placeholders, problems_page
 from mkdocs.structure.files import File, Files
 
-#: The section the problems page ends with: the codes of ``syv-conductor-nodes``, which the core's reference can't
+#: The section the problems page ends with: the problems of ``syv-conductor-nodes``, which the core's reference can't
 #: list, since the core doesn't import its companions.
 _NODES = """## The ready-made nodes
 
-The nodes of `syv-conductor-nodes` fail with codes of their own, declared in `conductor_nodes.PROBLEMS` and not in `PROBLEMS.codes`. A call that fails has one as its `run.cause`, with `loc` the call's. A `compute_...` hook that fails is `compute_hook_failed` when the graph is compiled, with the code as `ctx.error` and its `ctx` as `ctx.error_ctx`.
+The nodes of `syv-conductor-nodes` fail with problems of their own, declared in `conductor_nodes.PROBLEMS` and not in `PROBLEMS`. A call that fails has one as its `run.cause`, with `loc` the call's. A `compute_...` hook that fails is `compute_hook_failed` when the graph is compiled, with its type as `ctx.error` and its `ctx` as `ctx.error_ctx`.
 
 <!-- problems: conductor_nodes.PROBLEMS -->
 """

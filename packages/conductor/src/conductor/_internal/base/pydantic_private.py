@@ -178,7 +178,7 @@ def refused_by_pydantic(error: Exception) -> str | None:
 
 @functools.cache
 def pydantic_error_keys() -> Mapping[str, tuple[str, ...]]:
-    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's code.
+    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's type.
 
     ``greater_than_equal`` has ``ge``, and ``missing`` has none.
     """

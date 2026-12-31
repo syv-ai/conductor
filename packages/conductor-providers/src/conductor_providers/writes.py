@@ -48,8 +48,8 @@ from conductor_providers.store import (
     run_write,
 )
 
-#: Each of conductor's kinds of problem, by its code. Calling one makes the problem, from its ``loc`` and its ``ctx``.
-_KINDS = {kind.code: kind for kind in PROBLEMS}
+#: Each of conductor's kinds of problem, by its type. Calling one makes the problem, from its ``loc`` and its ``ctx``.
+_KINDS = {kind.type: kind for kind in PROBLEMS}
 
 #: conductor's refusal of an argument of the wrong type, which names the function the caller called.
 _INVALID_ARGUMENT = _KINDS["invalid_argument"]
@@ -383,7 +383,7 @@ def _checked_waiting_id(waiting_id: str) -> str:
         _CANCELLED_RUN.with_decline(waiting_id)
     except InvalidCallError as refused:
         (problem,) = refused.problems
-        if problem.type == _INVALID_ARGUMENT.code:
+        if problem.type == _INVALID_ARGUMENT.type:
             raise _refused_argument("waiting_id", "decline", problem) from None
         return str(problem.ctx["waiting_id"])
     raise AssertionError("a cancelled run took a decline")

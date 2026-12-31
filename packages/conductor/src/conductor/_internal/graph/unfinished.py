@@ -27,12 +27,12 @@ from conductor._internal.record import (
 #: The problems of a graph input itself, though each is reported at one of the node inputs that take it: inputs that
 #: disagree on its type, and a default its type refuses.
 _OF_A_GRAPH_INPUT = frozenset(
-    {compile_problems.graph_input_used_two_ways.code, compile_problems.invalid_value.code}
+    {compile_problems.graph_input_used_two_ways.type, compile_problems.invalid_value.type}
 )
 
 #: The problems of the type a graph input declares. Each names the graph input, and is at no node.
 _OF_A_DECLARED_TYPE = frozenset(
-    {compile_problems.unknown_type.code, compile_problems.graph_input_type_invalid.code}
+    {compile_problems.unknown_type.type, compile_problems.graph_input_type_invalid.type}
 )
 
 
@@ -86,7 +86,7 @@ class Unfinished:
         used_two_ways = {
             problem.ctx["graph_input"]
             for problem in problems
-            if problem.type == compile_problems.graph_input_used_two_ways.code
+            if problem.type == compile_problems.graph_input_used_two_ways.type
         }
         offered = record.inputs_offered.keys()
         not_taken = record.inputs.keys() - self._taking.keys() - set(typed_inputs)

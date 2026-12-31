@@ -42,6 +42,7 @@ from conductor import (
     RUN_GOING_ON,
     SKIPPED,
     Ask,
+    Context,
     ExternalError,
     Graph,
     GraphRecord,
@@ -1794,7 +1795,7 @@ def test_a_call_on_a_thread_that_fails_after_a_hand_back_is_made_again_and_fails
         calls.append(x)
         if fails == "by raising":
             time.sleep(0.2)
-            raise NodeError("The card was refused.", code="refused")
+            raise NodeError("The card was refused.", type="refused")
         release.wait(BOUND)
         return x
 
@@ -2794,7 +2795,7 @@ def test_a_call_that_fails_after_the_host_stopped_the_run_leaves_it_as_the_host_
     def fail_the_first_time() -> list[str]:
         calls.append("lines")
         if len(calls) == 1:
-            raise NodeError("no lines", code="no_lines")
+            raise NodeError("no lines", type="no_lines")
         return ["a"]
 
     ended = _stopped_in_the_call(stop, fail_the_first_time)
@@ -2819,7 +2820,7 @@ def test_a_call_longer_than_the_timeout_that_fails_ends_the_run_failed_on_every_
     def slow(text: str) -> str:
         calls.append(text)
         time.sleep(0.05)
-        raise NodeError("refused", code="refused")
+        raise NodeError("refused", type="refused")
 
     ended = Graph.compile(make_graph(slow), registry_of(slow)).run({"text": "x"}, timeout=0.01)
     again = ended.resume(timeout=0.01)
@@ -3753,7 +3754,8 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
     def upper(text: str) -> str:
         return text.upper()
 
-    inner = subgraph("twice", title="Twice", description="For a test.")(
+    inner = subgraph(
+        "twice",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -3766,7 +3768,9 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
                 },
                 "outputs": {"result": {"node": "v", "output": "result"}},
             }
-        )
+        ),
+        title="Twice",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(("w", words), ("sub", inner)),
@@ -3800,7 +3804,7 @@ def test_each_status_is_in_one_of_three_groups_going_on_ended_early_and_ended_fo
 
     @node("fails", title="Fails", description="For a test.")
     def fails(text: str) -> str:
-        raise NodeError("The service is down.", code="service_down")
+        raise NodeError("The service is down.", type="service_down")
 
     @node("echo", title="Echo", description="For a test.")
     def echo(text: str) -> str:
@@ -3811,3 +3815,54 @@ def test_each_status_is_in_one_of_three_groups_going_on_ended_early_and_ended_fo
     assert echoes.with_inputs({"text": "a"}).status in RUN_GOING_ON
     assert failing.run({"text": "a"}).status in RUN_ENDED_EARLY
     assert echoes.run({"text": "a"}).status in RUN_ENDED_FOR_GOOD
+
+
+# --- graph.stream -----------------------------------------------------------
+
+
+async def test_a_graph_streams_the_run_it_makes_of_its_inputs_with_every_argument_of_both() -> None:
+    @node("words", title="Words", description="For a test.")
+    def words(text: str) -> Series[str]:
+        return text.split()
+
+    @node("loud", title="Loud", description="For a test.")
+    def loud(ctx: Context[str], word: str) -> str:
+        return word.upper() + ctx
+
+    registry: NodeRegistry[str] = NodeRegistry(context_type=str)
+    registry.add(words, loud)
+    graph = Graph.compile(make_graph(words, loud), registry)
+
+    short = [e async for e in graph.stream({"text": "a b"}, context="!", checkpoint_every=0)]
+    ready = graph.with_inputs({"text": "a b"})
+    long = [e async for e in ready.stream(context="!", checkpoint_every=0)]
+    # when a checkpoint is made depends on when the last was taken, so only that there is one is compared
+    assert {e.type for e in short} == {e.type for e in long} >= {"run_checkpoint", "run_end"}
+    assert short[-1].run.outputs == {"result": ["A!", "B!"]}
+
+    first = short[-1].run
+    again = [
+        e
+        async for e in graph.stream({"text": "a b"}, previous=first, forget=["words"], context="!")
+    ]
+    assert {e.loc for e in again if e.type == "node_start"} == {("words",), ("loud",)}
+    only = [e async for e in graph.stream({"text": "a b"}, up_to=iter(["words"]), context="!")]
+    assert only[-1].run.status == "ready"
+    stopped = [e async for e in graph.stream({"text": "a b"}, max_items=1, context="!")]
+    assert stopped[-1].run.status == "stopped"
+
+
+def test_a_graph_refuses_a_wrong_stream_at_the_call_before_any_event() -> None:
+    @node("words", title="Words", description="For a test.")
+    def words(text: str) -> str:
+        return text
+
+    graph = Graph.compile(make_graph(words), registry_of(words))
+    for wrong, kind in (
+        (lambda: graph.stream(), "missing_input"),
+        (lambda: graph.stream({"text": "a"}, timeout=0), "invalid_limit"),
+        (lambda: graph.stream({"text": "a"}, up_to=["b"]), "node_not_in_graph"),
+    ):
+        with pytest.raises(InvalidCallError) as refused:
+            wrong()
+        assert refused.value.problems[0].type == kind
