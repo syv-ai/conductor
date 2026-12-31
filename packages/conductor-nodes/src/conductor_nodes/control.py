@@ -12,7 +12,8 @@ Another node works out the yes or no, and you wire it in: ``logic-compare``, joi
 where there are several, or ``logic-not``. ``control-switch`` takes the case that matches the text it gets.
 
 ``control-choose`` is no branch. It takes two values and gives one of them, by a yes or no. Wire the same yes or no
-into it and into a ``control-if``, and each way gets a value of its own, such as a fixed text per way.
+into it and into a ``control-if``, and each way gets a value of its own, such as a fixed text per way. To both, a
+``None`` isn't yes.
 
 ``control-if``, ``control-switch`` and ``control-default`` pass ``value`` on, so it can be anything.
 ``control-default`` only checks whether it is ``None``. Its type is a type variable, and the outputs take the type of
@@ -297,15 +298,15 @@ def switch[T](
     description="Gives the first value when the switch is on, and the second when it is off.",
     policy=Policy(costs_nothing=True),
 )
-def choose[T](when: bool, then: T, otherwise: T) -> Annotated[T, Param(title="Chosen")]:
-    """Returns ``then`` when ``when`` is true, and ``otherwise`` when it is false.
+def choose[T](when: bool | None, then: T, otherwise: T) -> Annotated[T, Param(title="Chosen")]:
+    """Returns ``then`` when ``when`` is true, and ``otherwise`` when it is false or ``None``.
 
     Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
     makes it no branch: wire the outputs of a ``control-if`` into it and it is always skipped. Give it values from
     before the ``control-if`` instead, such as a fixed text for each way.
 
-    ``when`` is a plain yes or no. When it is ``None`` the node isn't called and gives ``None``, though a
-    ``control-if`` with the same answer takes ``else``.
+    A ``None`` isn't yes, as for ``control-if``. So wired from one answer, this node gives ``otherwise`` whenever a
+    plain ``control-if`` takes ``else``. When ``when`` is from a branch not taken, the node is skipped.
     """
     return then if when else otherwise
 

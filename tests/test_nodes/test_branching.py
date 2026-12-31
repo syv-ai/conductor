@@ -512,6 +512,61 @@ def test_choose_gives_the_first_value_when_the_switch_is_on_and_the_second_when_
     assert graph.run({"when": False}).outputs == {"result": "Low"}
 
 
+def test_a_none_is_no_yes_to_an_if_and_a_choose_wired_from_one_answer() -> None:
+    """Both take the second way, so the value and the text chosen for its way stay together."""
+    record = {
+        "inputs": {"answer": {}},
+        "nodes": {
+            "way": {
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"graph_input": "answer"}},
+            },
+            "label": {
+                "node": "control-choose",
+                "inputs": {
+                    "when": {"graph_input": "answer"},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
+                },
+            },
+        },
+        "outputs": {
+            "then": {"node": "way", "output": "then"},
+            "else": {"node": "way", "output": "else"},
+            "label": {"node": "label", "output": "result"},
+        },
+    }
+    graph = Graph.compile(record, REGISTRY)
+
+    assert graph.problems == []
+    assert graph.run({"answer": True}).outputs == {"then": "x", "else": None, "label": "High"}
+    assert graph.run({"answer": None}).outputs == {"then": None, "else": "x", "label": "Low"}
+
+
+def test_choose_is_skipped_when_its_yes_or_no_is_from_a_branch_not_taken() -> None:
+    record = {
+        "nodes": {
+            "decide": {
+                "node": "control-if",
+                "inputs": {"value": {"constant": True}, "then": {"constant": False}},
+            },
+            "choose": {
+                "node": "control-choose",
+                "inputs": {
+                    "when": {"sources": [{"node": "decide", "output": "then"}]},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
+                },
+            },
+        },
+        "outputs": {"result": {"node": "choose", "output": "result"}},
+    }
+
+    run = Graph.compile(record, REGISTRY).run()
+
+    assert run.status == "complete" and run.outputs == {"result": None}
+
+
 def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
     record = {
         "nodes": {

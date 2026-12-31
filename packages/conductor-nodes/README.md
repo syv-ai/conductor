@@ -200,7 +200,7 @@ The conditions of a `control-if` are small nodes of their own, and a host's edit
 - A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
 - Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
-- `control-choose` gives `then` or `otherwise` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text. `when` is a plain yes or no: a `None` there gives `None`, though `control-if` takes `else`. `logic-compare` always answers yes or no.
+- `control-choose` gives `then` or `otherwise` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text. A `None` isn't yes here either, so it gives `otherwise`.
 
 Here a number is large above 100, medium from 10 to 100, and small otherwise. "And" is `logic-all`:
 
