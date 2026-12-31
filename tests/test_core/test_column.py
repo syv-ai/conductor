@@ -415,6 +415,19 @@ def _rows_of_every_shape() -> list[Any]:
         a: ReadOnly[int]
         b: Annotated[int, Param(ge=0)]
 
+    limits: dict[str, Any] = {"ge": 0}
+
+    class Computed(TypedDict):
+        limited: Annotated[int, Param(**limits)]
+        picked: Literal[f"{'region'}s"]  # type: ignore[valid-type]
+
+    class Unwritable:
+        def __repr__(self) -> str:
+            raise RuntimeError
+
+    class Noted(TypedDict):
+        amount: Annotated[int, Unwritable()]
+
     class Pair[T](TypedDict):
         value: T
         amount: int
@@ -473,7 +486,18 @@ def _rows_of_every_shape() -> list[Any]:
         more: int
 
     functional: Any = TypedDict("functional", {"a b": int, "class": int})  # noqa: UP013
-    typed_dicts = [Sale, Child, ReadOnlyRow, Pair, Pair[int], PairOfTexts, Loud, functional]
+    typed_dicts = [
+        Sale,
+        Child,
+        ReadOnlyRow,
+        Computed,
+        Noted,
+        Pair,
+        Pair[int],
+        PairOfTexts,
+        Loud,
+        functional,
+    ]
     dataclasses = [Parent, ChildOfParent, OnPlain, Slotted, Slotted[int]]
     dataclasses.append(make_dataclass("made", [("b", int), ("a", str)]))
     models = [Model, ChildModel, Box, Box[int], BoxOfTexts, create_model("made", b=int, a=str)]

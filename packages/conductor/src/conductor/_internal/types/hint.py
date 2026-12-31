@@ -211,11 +211,12 @@ def field_names(hint: Any) -> tuple[str, ...]:
         origin, "__no_type_check__", False
     ):  # typing.get_type_hints gives none for such a class
         return ()
-    # a class's annotations in the order typing.get_type_hints gives them, as text, so none of them is evaluated
+    # a class's annotations in the order typing.get_type_hints gives them. FORWARDREF lets a name that isn't defined yet
+    # stand; STRING would run each annotation with stand-ins for its values, which Param(**limits) refuses
     written = dict.fromkeys(
         name
         for cls in reversed(origin.__mro__)
-        for name in typing_extensions.get_annotations(cls, format=Format.STRING)
+        for name in typing_extensions.get_annotations(cls, format=Format.FORWARDREF)
     )
     if not dataclasses.is_dataclass(origin):
         return tuple(written)
