@@ -98,7 +98,7 @@ class GraphInputRecord(_GraphPortRecord):
         Raises:
             PydanticCustomError: ``columns_without_a_table``.
         """
-        if self.columns is not None and not names_a_table(self.type or ""):
+        if self.columns is not None and (self.type is None or not names_a_table(self.type)):
             raise conductor_error(
                 "columns_without_a_table",
                 "columns are those of a Table, and the graph input's type names none",

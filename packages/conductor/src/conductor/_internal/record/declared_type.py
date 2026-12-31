@@ -7,7 +7,7 @@ A graph input is an output whose value a caller gives, and a record may say its 
     {"type": "Table", "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]}
 
 A type is written by its id: ``int``, ``Decimal`` or ``Table`` for one of conductor's own, and the id of its
-``@host_type`` for a host's. Around it go ``list[...]``, ``Series[...]`` and ``| None``, as in a node's Python signature.
+``@host_type`` for a host's, or ``box[int]`` for a generic model's. Around it go ``list[...]``, ``Series[...]`` and ``| None``, as in a node's Python signature.
 A table's columns are written beside it, as a table's own JSON has them without their values. They are a list, so their
 order is kept in a store that sorts the keys of an object.
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, Field
@@ -35,6 +35,9 @@ from .node import JSON_ONLY, WRITABLE
 #: One type's id, or one of the signs between them. The spaces between them mean nothing.
 _WORD = re.compile(rf"{TYPE_ID.pattern}|\S")
 
+#: The signs an id has a space around or after, as in ``pair[int, str | None]``.
+_SPACED = {"|": " | ", ",": ", ", ":": ": "}
+
 #: The types another one is written inside, as in ``list[int]``.
 _AROUND: dict[str, Any] = {"list": list, "Series": Series}
 
@@ -48,7 +51,8 @@ def hint_of(text: str, named: Callable[[str], Any]) -> Any:
 
     Args:
         text: The type.
-        named: Returns the type with an id. It is called for each id in the text, but the one before a ``[``.
+        named: Returns the type with an id. It is called for each id in the text but the ``list`` and ``Series`` that
+            another type is written inside. The id of a generic model has its brackets: ``box[int]``.
 
     Raises:
         PydanticCustomError: ``not_a_type`` if the text isn't written as a type is.
@@ -68,16 +72,26 @@ def hint_of(text: str, named: Callable[[str], Any]) -> Any:
             if not words or words.popleft() != word:
                 raise fault
 
+    def in_brackets() -> str:
+        inside: list[str] = []
+        while not inside or inside.count("[") > inside.count("]"):
+            if not words:
+                raise fault
+            inside.append(words.popleft())
+        return _spaced(inside)
+
     def one() -> Any:
         type_id = words.popleft() if words else ""
         if not TYPE_ID.fullmatch(type_id):
             raise fault
-        if type_id in _AROUND and words and words[0] == "[":
+        if not words or words[0] != "[":
+            hint = named(type_id)
+        elif type_id in _AROUND:
             take("[")
             hint = with_arguments(_AROUND[type_id], (one(),))
             take("]")
         else:
-            hint = named(type_id)
+            hint = named(type_id + in_brackets())
         if words and words[0] == "|":
             take("|", "None")
             hint = union_of((hint, type(None)))
@@ -89,26 +103,36 @@ def hint_of(text: str, named: Callable[[str], Any]) -> Any:
     return hint
 
 
-def _as_written(text: str) -> str:
-    """Checks how the text of a type is written, and returns it with the spaces a Python signature has, so that one type
-    is written one way in every record.
+def _spaced(words: Iterable[str]) -> str:
+    return "".join(_SPACED.get(word, word) for word in words)
+
+
+def as_written(text: str) -> str:
+    """Returns the text of a type with the spaces a Python signature has, so that one type is written one way."""
+    return _spaced(_WORD.findall(text))
+
+
+def _checked(text: str) -> str:
+    """Checks how the text of a type is written, and returns it ``as_written``.
 
     Raises:
         PydanticCustomError: ``not_a_type``.
     """
     hint_of(text, lambda _: Any)
-    return "".join(_WORD.findall(text)).replace("|", " | ")
+    return as_written(text)
 
 
 def names_a_table(text: str) -> bool:
-    """Whether the type that ``text`` writes is a ``Table``, or has one in it."""
-    return "Table" in _WORD.findall(text)
+    """Whether the type that ``text`` writes is a ``Table``, or a ``list`` or ``Series`` of one."""
+    ids: list[str] = []
+    hint_of(text, ids.append)
+    return "Table" in ids
 
 
 #: The text of a type, as a record declares it.
 DeclaredType = Annotated[
     str,
-    AfterValidator(_as_written),
+    AfterValidator(_checked),
     Field(
         description="A type by its id: one of conductor's own, such as str, int, float, bool, date, Decimal, Any or "
         "Table, or one of the registry's. Or list[...] or Series[...] of a type, with | None after one that may be None.",

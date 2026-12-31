@@ -876,13 +876,15 @@ def test_columns_are_those_of_the_table_wherever_it_stands(declared: str) -> Non
         ({"type": ""}, ("type",), "not_a_type"),
         ({"type": "int | str"}, ("type",), "not_a_type"),
         ({"type": "list[]"}, ("type",), "not_a_type"),
-        ({"type": "str[int]"}, ("type",), "not_a_type"),
+        ({"type": "box[int"}, ("type",), "not_a_type"),
+        ({"type": "box[int]]"}, ("type",), "not_a_type"),
         ({"type": "2"}, ("type",), "not_a_type"),
         ({"type": "int]"}, ("type",), "not_a_type"),
         ({"type": "list[" * 5000}, ("type",), "not_a_type"),
         ({"type": "int", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"type": "Tables", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "box[Table]", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"type": "Table", "columns": []}, ("columns",), "too_short"),
         (
             {"type": "Table", "columns": _REGION_AND_AMOUNT[:1] * 2},
@@ -940,6 +942,49 @@ def test_the_graph_says_whether_a_caller_gives_one_of_a_hosts_type_or_a_series()
     assert Run.from_json(run.to_json(), several).outputs == run.outputs
 
 
+@host_type("pair", title="Pair")
+class Pair[A, B](BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    a: A
+    b: B
+
+
+_Spaced = TypedDict("_Spaced", {"a name": int})
+
+
+@pytest.mark.parametrize(
+    ("of", "a", "wrong"),
+    [
+        (Pair[int, str], 1, "one"),
+        (Pair[int | None, str], None, "one"),
+        (Pair[list[Pair[int, str]], str], [{"a": 1, "b": "x"}], 1),
+        (Pair[_Spaced, str], {"a name": 1}, 1),
+    ],
+)
+def test_a_generic_models_id_is_declared_as_the_registry_lists_it(
+    of: type, a: object, wrong: object
+) -> None:
+    registry = NodeRegistry(types=[of])
+    registry.add(same)
+    [type_id] = registry.types
+
+    for written in (type_id, type_id.replace(" ", "")):
+        graph = Graph.compile(
+            {
+                "inputs": {"x": {"type": f"Series[{written}]"}},
+                "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+                "outputs": {"same": {"node": "same", "output": "result"}},
+            },
+            registry,
+        )
+        assert (graph.problems, graph.inputs["x"].type) == ([], type_id)
+        value = {"a": a, "b": "x"}
+        assert graph.run({"x": [value]}).outputs == {"same": [of(**value)]}
+        with pytest.raises(InvalidCallError):
+            graph.run({"x": [value | {"a": wrong}]})
+
+
 def test_a_column_may_be_of_a_hosts_type() -> None:
     columns = [{"name": "status", "type": "status.v2-draft"}, {"name": "of", "type": "document"}]
     registry = NodeRegistry(types=[Status])
@@ -966,6 +1011,7 @@ def test_a_column_may_be_of_a_hosts_type() -> None:
     [
         ({"type": "itn"}, ["itn"]),
         ({"type": "Series[document]"}, ["document"]),
+        ({"type": "dict[str,int]"}, ["dict[str, int]"]),
         (
             {
                 "type": "Table",

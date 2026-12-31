@@ -19,7 +19,7 @@ from conductor._internal.problem import (
     in_conductors_words,
     shape_error,
 )
-from conductor._internal.record import GraphInputRecord, hint_of
+from conductor._internal.record import GraphInputRecord, as_written, hint_of
 from conductor._internal.table import Table
 from conductor._internal.types import OWN_TYPES, Type
 
@@ -44,7 +44,8 @@ def declared_port(name: str, declared: GraphInputRecord, types: Mapping[str, Any
     """
     assert declared.type is not None, "the record declares the graph input's type"
     unknown: dict[str, None] = {}
-    known: dict[str, Any] = {**types, **OWN_TYPES}
+    known: dict[str, Any] = {as_written(type_id): cls for type_id, cls in types.items()}
+    known.update(OWN_TYPES)
 
     def named(type_id: str) -> Any:
         if type_id not in known:

@@ -79,7 +79,7 @@ print(graph.problems[0].msg)  # The graph record gives 'by' a value that isn't v
 
 From there on, the graph input is an output of that type. A node that doesn't take it has the problem an edge would give it.
 
-A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it as in a Python signature. Conductor's own types, such as `int`, `str`, `date`, `Decimal`, `Any` and `Table`, are always there. A class of your own has the id you give it with `@host_type`, and is there when a node in the registry uses it, or when you name it with `NodeRegistry(types=[...])`. So a node that reads one page stays as it is, and the graph says whether a caller gives one or several:
+A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it as in a Python signature. Conductor's own types, such as `int`, `str`, `date`, `Decimal`, `Any` and `Table`, are always there. A class of your own has the id you give it with `@host_type`, and is there when a node in the registry uses it, or when you name it with `NodeRegistry(types=[...])`. A generic model's id has its arguments, as in `box[int]`. So a node that reads one page stays as it is, and the graph says whether a caller gives one or several:
 
 ```python
 from conductor import Graph, NodeRegistry, host_type, node

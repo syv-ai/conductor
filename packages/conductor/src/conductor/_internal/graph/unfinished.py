@@ -41,7 +41,8 @@ class Unfinished:
 
     A node can't be called when a problem is on it, or when it reads such a node, at any distance. A problem of a graph
     input is on every node that takes it. The compiler reports it at one of them, and which one depends on their ids, or
-    at none where the type it declares can't be used. A problem of the graph's own outputs, or of a graph input nobody takes, is on no node.
+    at none where the type it declares can't be used. A problem of the graph's own outputs, or of a graph input nobody
+    takes, is on no node.
 
     Attributes:
         nodes: The ids of the nodes that can't be called.
