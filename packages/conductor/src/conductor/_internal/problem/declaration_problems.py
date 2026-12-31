@@ -93,7 +93,7 @@ def param_limit_not_supported(*, unknown_limits: list[str], type: str) -> str:
     the input's type.
 
     Pydantic would build the type, then fail on every value it is given, or take ``True`` as a number. An
-    annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` as ``ge=0``, ``Len(1, 3)`` as
+    annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` and ``Field(ge=0)`` as ``ge=0``, ``Len(1, 3)`` as
     ``min_length=1, max_length=3``, ``StringConstraints(min_length=1, pattern="x")`` and ``constr(...)`` as
     ``min_length=1, pattern="x"``), so the rule is the same for both. The rest of a ``StringConstraints``, such as
     ``to_lower``, is held to it too.
@@ -563,8 +563,7 @@ def default_invalid(
     An editor shows the default, and a saved graph stores it, both as JSON. ``ctx.reason`` and ``ctx.errors`` say what
     the type refused, as they do for ``invalid_value``.
 
-    To fix it, give a default of the input's type that can be written as JSON. A ``Param`` is no default: its limits and
-    its title go in the hint, as in ``n: Annotated[int, Param(ge=0)] = 1``.
+    To fix it, give a default of the input's type that can be written as JSON.
 
     Args:
         default: The default, as Python writes it.
@@ -597,6 +596,31 @@ def default_none_not_taken() -> str:
         declaration_refused(lambda: node("maybe", title="Maybe", description="Passes the text on as it is.")(maybe))
     """
     return "the default is None, but the type doesn't take None. Write the type with | None, like str | None."
+
+
+@DECLARATION_PROBLEMS.problem
+def default_not_a_value(*, default: str) -> str:
+    """An input or output has a ``Field(...)`` or a ``Param(...)`` as its default, as in ``n: int = Field(gt=0)``.
+
+    It says what values the input takes, and is no value itself. A node is still a function, so calling it without the
+    input, as a test does, would hand it the ``Field``.
+
+    To fix it, write it in the hint, and the default after it: ``n: Annotated[int, Field(gt=0)] = 3``.
+
+    Args:
+        default: What was written as the default, ``Field(...)`` or the ``Param``.
+
+    Example:
+        from pydantic import Field
+
+
+        def repeat_by_default(text: str, times: int = Field(default=1, gt=0)) -> str:
+            return text * times
+
+
+        declaration_refused(lambda: node("repeat")(repeat_by_default))
+    """
+    return f"the default is {default}, which says what values there may be and is no value. Write it in the hint, and a default after it, as in n: Annotated[int, Field(gt=0)] = 3."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -941,33 +965,35 @@ def parameter_not_by_name() -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def pydantic_field_in_hint() -> str:
-    """An input's or output's hint has pydantic's ``Field(...)`` in it.
+def field_argument_not_supported(*, arguments: list[str]) -> str:
+    """Pydantic's ``Field(...)`` on an input or output has an argument that says something only about a field of a model.
 
-    On an input or an output, the title, the description and the limits are written one way: on ``Param``, which takes
-    them by the same names as ``Field``. So ``Field(...)`` is refused anywhere in the hint: on the parameter, on the
-    return type, on an item (``Series[Annotated[int, Field(ge=0)]]``), on a field of a ``TypedDict`` and on a column of a
-    table's row type.
+    ``Annotated[int, Field(title="Times", ge=0)]`` is read as ``Annotated[int, Param(title="Times", ge=0)]``, and what
+    else a ``Field`` checks, such as ``max_digits`` or ``discriminator``, is checked as in pydantic. The rest is about a
+    model's field: an alias, a default, ``exclude``, ``examples``, ``frozen`` and the like. It would be left out
+    unsaid, so it is refused, at any depth of the hint. A ``Field(...)`` on a field of your own model or dataclass takes
+    everything, since it belongs to that class.
 
-    A type that carries its own limits is still fine. ``PositiveInt``, ``constr(min_length=1)`` and
-    ``Annotated[int, annotated_types.Gt(0)]`` are read just as pydantic reads them, the last as ``Param(gt=0)``. ``Field(...)`` on the fields of
-    your own model or dataclass is fine too, since it belongs to that class.
+    To fix it, take the argument off. An input or output is named by its parameter or field, so it has no alias. A
+    default is written after the type, as in ``times: Annotated[int, Field(ge=0)] = 1``. An example goes in the
+    ``description``.
 
-    To fix it, write the same thing on ``Param``, like ``Annotated[int, Param(ge=0)]``.
+    Args:
+        arguments: The arguments, by name.
 
     Example:
         from pydantic import Field
 
 
-        def repeat(text: str, times: Annotated[int, Field(ge=0)] = 1) -> str:
+        def repeat_by_alias(text: str, times: Annotated[int, Field(alias="n", ge=0)] = 1) -> str:
             return text * times
 
 
-        declaration_refused(lambda: node("repeat", title="Repeat", description="Repeats a text.")(repeat))
+        declaration_refused(lambda: node("repeat")(repeat_by_alias))
     """
     return (
-        "the hint uses pydantic's Field(...). An input or output takes its title, description and limits from Param, "
-        "so write Annotated[int, Param(ge=0)] where you had Annotated[int, Field(ge=0)]."
+        f"the hint's Field takes {comma_separated(arguments)} only on a field of a model. Take it off. An input or output is "
+        "named by its parameter or field, and a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3."
     )
 
 
@@ -1066,40 +1092,6 @@ def predicate_refuses_every_number(*, predicate: str) -> str:
         declaration_refused(lambda: node("odd_ratio", title="Odd ratio", description="Passes a ratio on.")(odd_ratio))
     """
     return f"{predicate} asks for a number that isn't finite, and an input can never be given one. Remove it."
-
-
-@DECLARATION_PROBLEMS.problem
-def pydantic_discriminator_in_hint() -> str:
-    """An input's or output's hint has pydantic's ``Field(discriminator=...)`` on a union.
-
-    pydantic's ``Discriminator`` says which member of a union a value is, without ``Field``.
-
-    To fix it, write ``Annotated[Cat | Dog, Discriminator("kind")]``.
-
-    Example:
-        from typing import Literal
-
-        from pydantic import BaseModel, Field
-
-
-        class Cat(BaseModel):
-            kind: Literal["cat"]
-
-
-        class Dog(BaseModel):
-            kind: Literal["dog"]
-
-
-        def pet(animal: Annotated[Cat | Dog, Field(discriminator="kind")]) -> str:
-            return animal.kind
-
-
-        declaration_refused(lambda: node("pet", title="Pet", description="Says what kind of animal it is.")(pet))
-    """
-    return (
-        'the hint uses pydantic\'s Field(discriminator=...). Write Annotated[Cat | Dog, Discriminator("kind")] where you had '
-        'Annotated[Cat | Dog, Field(discriminator="kind")].'
-    )
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1887,9 +1879,8 @@ def version_not_after(*, declared_with: str, id: str, version: int, replaced: in
 def widget_outside_param() -> str:
     """A widget is written in ``Annotated`` next to the type, instead of on ``Param``.
 
-    Other metadata in ``Annotated`` belongs to pydantic, and is read the way pydantic reads it. The one exception is
-    ``Field(...)``, which is refused (see ``pydantic_field_in_hint``). A widget there would be ignored, and the input
-    would show no control.
+    Other metadata in ``Annotated`` belongs to pydantic, and is read the way pydantic reads it. A widget there would be
+    ignored, and the input would show no control.
 
     To fix it, put the widget on the input's ``Param``, like ``Annotated[str, Param(widget=Textarea())]``.
 

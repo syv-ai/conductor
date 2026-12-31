@@ -6,6 +6,7 @@ test picks one place where a hint could be read two ways, and checks that it is 
 
 import datetime
 import math
+from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
@@ -312,41 +313,182 @@ def test_a_pydantic_type_keeps_the_limits_it_has() -> None:
 _LIMIT = Field(ge=0)
 
 
-class _LimitedRow(TypedDict):
+class _FieldRow(TypedDict):
     times: Annotated[int, _LIMIT]
 
 
+class _ParamRow(TypedDict):
+    times: Annotated[int, Param(ge=0)]
+
+
 @pytest.mark.parametrize(
-    "hint",
+    ("field", "param"),
     [
-        Annotated[int, _LIMIT],
-        Annotated[int, _LIMIT] | None,
-        Annotated[int, Field(title="Times")],
-        Annotated[Annotated[int, _LIMIT], Param(title="Times")],
-        Series[Annotated[int, _LIMIT]],
-        list[Annotated[int, _LIMIT]],
-        dict[str, Annotated[int, _LIMIT]],
+        (Annotated[int, _LIMIT], Annotated[int, Param(ge=0)]),
+        (Annotated[int, Field(..., gt=0)], Annotated[int, Param(gt=0)]),
+        (Annotated[int, _LIMIT] | None, Annotated[int, Param(ge=0)] | None),
+        (Annotated[int, _LIMIT] | str, Annotated[int, Param(ge=0)] | str),
+        (Series[Annotated[int, _LIMIT]], Series[Annotated[int, Param(ge=0)]]),
+        (Annotated[Series[int], _LIMIT], Annotated[Series[int], Param(ge=0)]),
+        (list[Annotated[int, _LIMIT]], list[Annotated[int, Param(ge=0)]]),
+        (dict[str, Annotated[int, _LIMIT]], dict[str, Annotated[int, Param(ge=0)]]),
+        (Table[_FieldRow], Table[_ParamRow]),
+        (
+            Annotated[float, Field(title="Share", description="Of the whole.", ge=0, lt=1)],
+            Annotated[float, Param(title="Share", description="Of the whole.", ge=0, lt=1)],
+        ),
+        (
+            Annotated[str, Field(min_length=1, max_length=3, pattern="^a")],
+            Annotated[str, Param(min_length=1, max_length=3, pattern="^a")],
+        ),
+        (Annotated[int, Field(multiple_of=5)], Annotated[int, Param(multiple_of=5)]),
     ],
-    ids=["alone", "optional", "a-title", "inside-a-param", "in-a-series", "in-a-list", "in-a-dict"],
+    ids=[
+        "alone",
+        "required",
+        "optional",
+        "on-a-member",
+        "in-a-series",
+        "on-a-series",
+        "in-a-list",
+        "in-a-dict",
+        "a-column",
+        "with-texts",
+        "of-a-text",
+        "a-step",
+    ],
 )
-def test_a_pydantic_field_in_a_hint_is_refused_showing_the_param_to_write(hint: Any) -> None:
-    with pytest.raises(
-        NodeDeclarationError,
-        match=r"value: the hint uses pydantic's Field\(\.\.\.\).*Annotated\[int, Param\(ge=0\)\]",
-    ) as raised:
-        node("count", title="Count", description="For a test.")(_returning_its_input(hint))
-    assert raised.value.problems[0].type == "pydantic_field_in_hint"
+def test_pydantics_field_in_a_hint_is_read_as_the_param_with_the_same_arguments(
+    field: Any, param: Any
+) -> None:
+    """On an input and on an output, at any depth, so an editor is shown the same for both."""
+
+    def described(hint: Any) -> list[Any]:
+        definition = node("count")(_returning_its_input(hint))
+        returned = node("count")(_returning(hint))
+        return [*definition.describe().inputs, *returned.describe().outputs]
+
+    assert described(field) == described(param)
+
+
+def test_a_limit_of_a_field_is_checked_on_each_value() -> None:
+    @node("repeat")
+    def repeat(text: str, times: Annotated[int, Field(gt=0, le=3)] = 1) -> str:
+        return text * times
+
+    graph = Graph.compile(make_graph(repeat, inputs={"times": "repeat.times"}), registry_of(repeat))
+
+    assert graph.run({"text": "a", "times": 3}).outputs == {"result": "aaa"}
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({"text": "a", "times": 4})
+    assert [problem.type for problem in refused.value.problems] == ["invalid_input"]
+
+
+def test_of_a_field_and_a_param_on_one_hint_the_last_wins_argument_by_argument() -> None:
+    def titled(
+        count: Annotated[int, Field(title="A", ge=1), Param(title="B", constant_only=True)] = 1,
+    ) -> str:
+        return ""
+
+    def untitled(count: Annotated[Annotated[int, Param(title="A", ge=1)], Field(ge=0)] = 1) -> str:
+        return ""
+
+    (one,), (other,) = (node("x")(each).describe().inputs for each in (titled, untitled))
+
+    assert (one.title, one.constant_only, one.json_schema["minimum"]) == ("B", True, 1)
+    assert (other.title, other.json_schema["minimum"]) == ("A", 0)
 
 
 @pytest.mark.parametrize(
-    "returned",
-    [Annotated[int, _LIMIT], Table[_LimitedRow]],
-    ids=["an-output", "a-column-of-a-table"],
+    ("hint", "refused"),
+    [
+        (Annotated[float, Field(allow_inf_nan=False)], math.inf),
+        (Annotated[Decimal, Field(max_digits=3, decimal_places=1)], "1.25"),
+        (Annotated[str, Field(pattern="^a", coerce_numbers_to_str=True)], "b"),
+    ],
+    ids=["finite", "digits", "beside-a-pattern"],
 )
-def test_a_pydantic_field_in_an_output_is_refused(returned: Any) -> None:
-    with pytest.raises(NodeDeclarationError) as raised:
-        node("count", title="Count", description="For a test.")(_returning(returned))
-    assert raised.value.problems[0].type == "pydantic_field_in_hint"
+def test_what_else_a_field_checks_is_pydantics_as_other_metadata_is(
+    hint: Any, refused: Any
+) -> None:
+    @node("give")
+    def give(value: Any) -> Any:
+        return refused
+
+    take = node("take")(_returning_its_input(hint))
+    graph = Graph.compile(
+        make_graph(give, take, edges=[("give.result", "take.value")], constants={"give.value": 0}),
+        registry_of(give, take),
+    )
+
+    assert graph.run().cause.type == "invalid_edge_value"
+
+
+def test_a_field_that_tells_a_union_apart_is_read_as_the_discriminator() -> None:
+    pet = node("pet")(
+        _returning_its_input(Annotated[_Tabby | _Siamese, Field(discriminator="kind")])
+    )
+    assert _run(pet, value={"kind": "siamese"}).outputs == {"result": "kind='siamese'"}
+
+
+class _NamedRow(TypedDict):
+    times: Annotated[int, Field(alias="n")]
+
+
+@pytest.mark.parametrize(
+    ("hint", "arguments"),
+    [
+        (Annotated[int, Field(alias="n", ge=0)], ["alias"]),
+        (Annotated[int, Field(validation_alias="n")], ["validation_alias"]),
+        (Annotated[int, Field(exclude=True, frozen=True)], ["exclude", "frozen"]),
+        (Annotated[int, Field(default=3)], ["default"]),
+        (Annotated[int | None, Field(default=None)], ["default"]),
+        (Annotated[list[int], Field(default_factory=list)], ["default_factory"]),
+        (
+            Annotated[int, Field(examples=[1], json_schema_extra={"a": 1})],
+            ["examples", "json_schema_extra"],
+        ),
+        (list[Annotated[int, Field(repr=False)]], ["repr"]),
+        (Table[_NamedRow], ["alias"]),
+        (_NamedRow, ["alias"]),
+    ],
+)
+def test_an_argument_of_a_field_that_is_for_a_models_field_is_refused_by_name(
+    hint: Any, arguments: list[str]
+) -> None:
+    for function in (_returning_its_input(hint), _returning(hint)):
+        with pytest.raises(NodeDeclarationError) as raised:
+            node("count")(function)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.ctx) == (
+            "field_argument_not_supported",
+            {"arguments": arguments},
+        )
+        assert f"Field takes {', '.join(arguments)}" in problem.msg
+
+
+@pytest.mark.parametrize("written", [Field(gt=0), Field(default=3, gt=0), Param(gt=0)], ids=repr)
+def test_a_field_or_a_param_written_as_the_default_is_refused_and_says_to_write_it_in_the_hint(
+    written: Any,
+) -> None:
+    """The function is called directly in a test, and would get the ``Field`` itself for the input left out."""
+
+    def on_an_input(n: int = written) -> int:
+        return n
+
+    @dataclass
+    class Counted:
+        n: int = written
+
+    def on_an_output() -> Counted:
+        return Counted()
+
+    for function in (on_an_input, on_an_output):
+        with pytest.raises(NodeDeclarationError) as raised:
+            node("count")(function)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.loc) == ("default_not_a_value", ("count", "n"))
+        assert "n: Annotated[int, Field(gt=0)] = 3" in problem.msg
 
 
 @host_type("tabby", title="Tabby")
@@ -363,11 +505,7 @@ class _Siamese(BaseModel, frozen=True):
 @pytest.mark.parametrize(
     ("kind", "hint"),
     [
-        ("pydantic_field_in_hint", Annotated[int, Field(ge=0)]),
-        (
-            "pydantic_discriminator_in_hint",
-            Annotated[_Tabby | _Siamese, Field(discriminator="kind")],
-        ),
+        ("field_argument_not_supported", Annotated[int, Field(alias="n")]),
         ("timezone_in_hint", Annotated[datetime.datetime, Timezone(None)]),
         ("unit_in_hint", Annotated[float, Unit("m")]),
         ("predicate_alias_in_hint", Annotated[str, LowerCase]),
@@ -375,7 +513,6 @@ class _Siamese(BaseModel, frozen=True):
     ],
     ids=[
         "a-pydantic-field",
-        "a-pydantic-discriminator",
         "a-timezone",
         "a-unit",
         "a-predicate-alias",
@@ -437,36 +574,6 @@ def test_choices_a_converting_check_moves_off_are_refused_when_the_node_is_decla
     with pytest.raises(NodeDeclarationError) as raised:
         node("count", title="Count", description="For a test.")(_returning_its_input(hint))
     assert raised.value.problems[0].type == "choices_invalid_changed_by_a_check"
-
-
-def test_a_pydantic_field_that_tells_a_union_apart_is_refused_showing_the_discriminator_to_write() -> (
-    None
-):
-    from pydantic import Discriminator, Field
-
-    @host_type("cat", title="Cat")
-    class Cat(BaseModel, frozen=True):
-        kind: Literal["cat"] = "cat"
-
-    @host_type("dog", title="Dog")
-    class Dog(BaseModel, frozen=True):
-        kind: Literal["dog"] = "dog"
-
-    with pytest.raises(
-        NodeDeclarationError,
-        match=r"value: the hint uses pydantic's Field\(discriminator=\.\.\.\).*Annotated\[Cat \| Dog, Discriminator\(\"kind\"\)\]",
-    ) as raised:
-        node("pet", title="Pet", description="For a test.")(
-            _returning_its_input(Annotated[Cat | Dog, Field(discriminator="kind")])
-        )
-    assert raised.value.problems[0].type == "pydantic_discriminator_in_hint" and "Param" not in str(
-        raised.value
-    )
-
-    pet = node("pet", title="Pet", description="For a test.")(
-        _returning_its_input(Annotated[Cat | Dog, Discriminator("kind")])
-    )
-    assert _run(pet, value={"kind": "dog"}).outputs == {"result": "kind='dog'"}
 
 
 @host_type("tern", title="Tern")

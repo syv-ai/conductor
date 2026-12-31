@@ -257,7 +257,7 @@ def test_a_param_given_as_the_default_is_shown_as_it_is_written():
         node("x", title="X", description="For a test.")(repeat)
 
     (problem,) = raised.value.problems
-    assert (problem.type, problem.loc) == ("default_invalid", ("x", "times"))
+    assert (problem.type, problem.loc) == ("default_not_a_value", ("x", "times"))
     assert problem.ctx["default"] == "Param(title='Times', gt=0)"
 
 

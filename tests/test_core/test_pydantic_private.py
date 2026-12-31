@@ -17,6 +17,7 @@ from annotated_types import Ge, MaxLen
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
     checks_only_a_limit,
+    field_checks,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -24,7 +25,16 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     with_described_classes,
     without_guessed_key,
 )
-from pydantic import AfterValidator, AllowInfNan, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    AllowInfNan,
+    BaseModel,
+    Field,
+    Strict,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
 
@@ -140,3 +150,13 @@ def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
 
     for error in raised.value.errors():
         assert tuple(error.get("ctx", {})) == pydantic_error_keys()[error["type"]]
+
+
+def test_a_fields_checks_are_given_as_a_person_would_write_them_beside_it() -> None:
+    """A ``Field`` keeps a pattern and its other rarer checks in one object of a private class."""
+    field = Field(ge=1, pattern="^a", max_digits=3, strict=True)
+    alone = Field(max_digits=3).metadata
+
+    assert {*map(repr, field_checks(field))} == {
+        *map(repr, [Ge(1), Strict(), StringConstraints(pattern="^a"), *alone])
+    }

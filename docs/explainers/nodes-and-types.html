@@ -680,7 +680,7 @@ True</pre>
   </div>
 
   <div class="prose" style="margin-top:1.5rem">
-    <p class="muted">On a node's input or output, pydantic's <code>Field(...)</code> is refused (<code>pydantic_field_in_hint</code>). Pydantic's own metadata, like <code>annotated_types.Ge(0)</code>, still works.</p>
+    <p class="muted">Pydantic's <code>Field(title="Times", ge=0)</code> in a hint is read as the same <code>Param</code>, and so is a limit like <code>annotated_types.Ge(0)</code>. An argument that is about a model's field, such as <code>alias</code>, is refused (<code>field_argument_not_supported</code>).</p>
   </div>
 </section>
 
@@ -1274,16 +1274,16 @@ except NodeDeclarationError as error:
       <pre class="out">param_limit_not_supported
 short (version 1).text: pydantic has no rule for ge on str. Remove it from the hint, or check the value in the node instead.</pre>
     </div>
-    <div class="fault-view" id="fault-view-5" hidden data-label="pydantic's Field in a hint">
+    <div class="fault-view" id="fault-view-5" hidden data-label="an alias in a Field">
       <pre data-lang="py">try:
     @node("stretch", title="Stretch", description="Repeats a text.")
-    def stretch(text: str, times: Annotated[int, Field(ge=0)] = 1) -&gt; str: ...
+    def stretch(text: str, times: Annotated[int, Field(alias="n", ge=0)] = 1) -&gt; str: ...
 except NodeDeclarationError as error:
     print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
-      <pre class="out">pydantic_field_in_hint
-stretch (version 1).times: the hint uses pydantic's Field(...). An input or output takes its title, description and limits from Param, so write Annotated[int, Param(ge=0)] where you had Annotated[int, Field(ge=0)].</pre>
+      <pre class="out">field_argument_not_supported
+stretch (version 1).times: the hint's Field takes alias only on a field of a model. Take it off. An input or output is named by its parameter or field, and a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3.</pre>
     </div>
     <div class="fault-view" id="fault-view-6" hidden data-label="a widget beside the type">
       <pre data-lang="py">try:

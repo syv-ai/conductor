@@ -13,6 +13,7 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``field_checks`` reads the object of a private class that a ``Field`` keeps its pattern and its rarer checks in.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
@@ -22,7 +23,9 @@ import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
+from pydantic import Field, StringConstraints
 from pydantic._internal import _validators
+from pydantic.fields import FieldInfo
 from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
@@ -121,6 +124,23 @@ def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
         **schema,
         "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
     }
+
+
+def field_checks(field: FieldInfo) -> Iterator[Any]:
+    """Yields what a ``Field`` checks a value with, each check as it is written in ``Annotated`` by itself.
+
+    A ``Field(ge=0, strict=True)`` keeps ``Ge(0)`` and ``Strict()`` in its ``metadata``. It keeps a pattern together with
+    ``max_digits`` and the like, in one object of a private class, so the pattern is given as pydantic's own
+    ``StringConstraints``.
+    """
+    for check in field.metadata:
+        pattern = getattr(check, "pattern", None)
+        if pattern is None:
+            yield check
+            continue
+        yield StringConstraints(pattern=pattern)
+        others: dict[str, Any] = {k: v for k, v in vars(check).items() if k != "pattern"}
+        yield from Field(**others).metadata
 
 
 @functools.cache

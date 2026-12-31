@@ -70,6 +70,7 @@ from .place import (
 )
 from .pydantic_private import (
     checks_only_a_limit,
+    field_checks,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -106,6 +107,7 @@ __all__ = [
     "checks_only_a_limit",
     "enum_members",
     "fields_of",
+    "field_checks",
     "finite_json_text",
     "forget_built_hints",
     "guessed_limit",

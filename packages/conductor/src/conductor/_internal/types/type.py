@@ -108,7 +108,16 @@ from .hint import (
 )
 from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of
 from .json_schema import DescribedJsonSchema, takes_null
-from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
+from .param import (
+    CHOICES,
+    LIMITS,
+    SIZED,
+    Param,
+    as_written,
+    model_only_arguments,
+    not_taken,
+    split_hint,
+)
 from .rules import with_rules, with_strict_rules
 
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.
@@ -380,8 +389,7 @@ class Type:
         of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
-        A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
-        walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
+        A rule about the hint as its author wrote it, such as an alias in a ``Field(...)``, walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
         a field of a host's own model. The rules for a set, for bytes and for choices inside the type read the schema
         pydantic built (``_check_built``), which is what really checks and writes a value, so they reach inside a
         host's model too. The rules a type's own schema holds, its ``Param`` among them, reach as far as conductor
@@ -391,8 +399,8 @@ class Type:
         ``TypedDict``'s field (``param_limit_not_supported``).
 
         Raises:
-            NodeDeclarationError: Pydantic's ``Field(...)`` in the hint (``pydantic_field_in_hint``, or
-                ``pydantic_discriminator_in_hint`` with a discriminator), a ``Timezone`` (``timezone_in_hint``), a
+            NodeDeclarationError: A ``Field(...)`` in the hint with an argument for a model's field
+                (``field_argument_not_supported``), a ``Timezone`` (``timezone_in_hint``), a
                 ``Unit`` (``unit_in_hint``), a named predicate written as metadata (``predicate_alias_in_hint``),
                 a set anywhere (``type_not_supported_set``), a secret (``type_not_supported_secret``), an
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
@@ -1114,18 +1122,18 @@ def _check_written(part: Any) -> None:
 
     ``check_declared`` calls it for every hint ``hint_parts`` finds, and an ``Annotated``'s metadata is found as a
     part of its own. Pydantic would build ``Timezone`` and ``Unit``, and a named predicate such as ``LowerCase``
-    written as metadata, and check nothing. Its ``Field(...)`` belongs on a model's field, and a ``Param`` goes in
-    a node's hint. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
+    written as metadata, and check nothing. An alias or a default in a ``Field(...)`` means something only on a field of
+    a model. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
     that decodes its value, such as ``Json[int]`` or ``Base64Bytes``, refuses the decoded value the next time it is
     checked.
 
     Raises:
         NodeDeclarationError: The kinds ``check_declared`` lists for each of these.
     """
-    if isinstance(part, FieldInfo):
-        if part.discriminator is not None:
-            raise NodeDeclarationError(declaration_problems.pydantic_discriminator_in_hint())
-        raise NodeDeclarationError(declaration_problems.pydantic_field_in_hint())
+    if isinstance(part, FieldInfo) and (arguments := model_only_arguments(part)):
+        raise NodeDeclarationError(
+            declaration_problems.field_argument_not_supported(arguments=arguments)
+        )
     if isinstance(part, Timezone):
         raise NodeDeclarationError(declaration_problems.timezone_in_hint())
     if isinstance(part, Unit):
