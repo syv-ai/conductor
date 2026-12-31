@@ -461,21 +461,25 @@ def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
     """Returns ``definition`` with a registry's own words for it (``registry.with_titles``).
 
     The title and description ``titles`` gives replace the node's own. Each port it names gets its titles on top of
-    any it has (``Port.retitled``). Every older version it replaces is retitled the same way, each port where that
-    version declares it. A subgraph's ports are its graph's inputs and outputs, so only its title and description
+    any it has (``Port.retitled``). A hook gets them for the ports it gives (``Hook.retitled``), since those exist only
+    when a graph is compiled. Every older version it replaces is retitled the same way, each port where that version
+    has it. A subgraph's ports are its graph's inputs and outputs, so only its title and description
     are here.
     """
     title = titles.get("title", definition.title)
     description = titles.get("description", definition.description)
     replaces = None if definition.replaces is None else retitled(definition.replaces, titles)
     match definition:
-        case FunctionDefinition():
+        case FunctionDefinition(compute_added_inputs=added_inputs, compute_outputs=outputs):
+            input_titles, output_titles = titles.get("inputs", {}), titles.get("outputs", {})
             return dataclasses.replace(
                 definition,
                 title=title,
                 description=description,
-                _inputs=_retitled_ports(definition._inputs, titles.get("inputs", {})),
-                outputs=_retitled_ports(definition.outputs, titles.get("outputs", {})),
+                _inputs=_retitled_ports(definition._inputs, input_titles),
+                outputs=_retitled_ports(definition.outputs, output_titles),
+                compute_added_inputs=added_inputs and added_inputs.retitled(input_titles),
+                compute_outputs=outputs and outputs.retitled(output_titles),
                 replaces=replaces,
             )
         case SubgraphDefinition():

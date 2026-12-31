@@ -16,6 +16,7 @@ from conductor import (
     NodeRegistry,
     Param,
     Run,
+    Upgrade,
     host_type,
     make_graph,
     node,
@@ -593,3 +594,212 @@ def test_a_title_for_a_type_the_registry_doesnt_have_or_a_blank_one_is_refused(t
     (problem,) = refused.value.problems
     assert problem.type == "invalid_declaration_argument"
     assert [(error["type"], error["loc"]) for error in problem.ctx["errors"]] == [fault]
+
+
+# -- the ports a hook gives --------------------------------------------------------------------------
+
+
+def _fields(names: list[str]) -> dict[str, object]:
+    return {name: Literal["upper", "lower"] for name in names}
+
+
+def _titled_fields(names: list[str], titled: bool) -> dict[str, object]:
+    mine = Param(title="Mine", description="My own.")
+    return {name: Annotated[str, mine] if titled else str for name in names}
+
+
+def _hooked() -> NodeRegistry[None]:
+    """A registry with ``form``, which has an input and an output for each of its ``names``."""
+    registry = NodeRegistry()
+
+    @registry.node(
+        "form",
+        title="Form",
+        description="For a test.",
+        compute_added_inputs=_fields,
+        compute_outputs=_titled_fields,
+    )
+    def form(names: list[str], titled: bool = False, **values: str) -> dict[str, str]:
+        return values
+
+    return registry
+
+
+#: Titles for the input and the output that the hooks of ``form`` give for the name ``a``.
+FORM = {
+    "form": {
+        "inputs": {"a": {"title": "Bogstav", "choices": {"upper": "Store"}}},
+        "outputs": {"a": {"title": "Svar", "description": "Det valgte."}},
+    }
+}
+
+
+def _form(registry: NodeRegistry[None], *, titled: bool = False) -> Graph[None]:
+    """A graph of ``form`` with the names ``a`` and ``b``, both its inputs and both its outputs the graph's own."""
+    record = make_graph(
+        registry["form"],
+        constants={"form.names": ["a", "b"], "form.titled": titled},
+        inputs={"a": "form.a", "b": "form.b"},
+        outputs={"a": "form.a", "b": "form.b"},
+    )
+    return Graph.compile(record, registry)
+
+
+#: What the inputs ``a`` and ``b`` of ``form`` show with ``FORM``, and what its outputs do.
+FORM_INPUTS = [("a", "Bogstav", None, ["Store", "lower"]), ("b", None, None, ["upper", "lower"])]
+FORM_OUTPUTS = [("a", "Svar", "Det valgte.", None), ("b", None, None, None)]
+
+
+def test_a_port_a_hook_gives_shows_its_title_wherever_a_host_reads_a_compiled_graph():
+    registry = _hooked().with_titles(nodes=FORM)
+    graph = _form(registry)
+
+    assert graph.problems == []
+    node = graph.describe().nodes["form"]
+    assert _ports(each.port for each in node.inputs)[-2:] == FORM_INPUTS
+    assert _ports(node.outputs) == FORM_OUTPUTS
+    assert _ports(graph.inputs.values()) == FORM_INPUTS
+    assert _ports(graph.outputs.values()) == FORM_OUTPUTS
+
+    registry.add(subgraph("filled", title="Filled", description="For a test.")(graph.record))
+    filled = next(n for n in registry.describe().nodes if n.id == "filled")
+    assert (_ports(filled.inputs), _ports(filled.outputs)) == (FORM_INPUTS, FORM_OUTPUTS)
+
+
+def _in_a_subregistry(titled: NodeRegistry[None]) -> NodeRegistry[None]:
+    host = NodeRegistry(category="forms")
+    host.add_subregistry(titled)
+    return host
+
+
+def _replaced(titled: NodeRegistry[None]) -> NodeRegistry[None]:
+    host = _hooked()
+    host.replace(titled["form"])
+    return host
+
+
+@pytest.mark.parametrize(
+    "pass_on",
+    [
+        _in_a_subregistry,
+        _replaced,
+        lambda titled: titled.filter(lambda _: True),
+        lambda titled: titled.with_titles(nodes={"form": {"title": "Formular"}}),
+    ],
+    ids=["add-subregistry", "replace", "filter", "titled-again"],
+)
+def test_the_titles_of_a_hooks_ports_go_with_the_node(pass_on):
+    graph = _form(pass_on(_hooked().with_titles(nodes=FORM)))
+
+    assert _ports(graph.inputs.values()) == FORM_INPUTS
+    assert _ports(graph.outputs.values()) == FORM_OUTPUTS
+
+
+def test_titles_given_again_for_a_hooks_port_go_on_top_of_the_earlier_ones():
+    again = {
+        "form": {
+            "inputs": {"a": {"choices": {"lower": "Små"}}, "b": {"title": "Andet"}},
+            "outputs": {"a": {"title": "Valg"}},
+        }
+    }
+    first = _hooked().with_titles(nodes=FORM)
+    graph = _form(first.with_titles(nodes=again))
+
+    assert _ports(graph.inputs.values()) == [
+        ("a", "Bogstav", None, ["Store", "Små"]),
+        ("b", "Andet", None, ["upper", "lower"]),
+    ]
+    assert _ports(graph.outputs.values())[0] == ("a", "Valg", "Det valgte.", None)
+    assert _ports(_form(first).inputs.values()) == FORM_INPUTS
+
+
+def test_a_title_a_hook_gives_its_port_wins_over_the_registrys():
+    """A hook may take it from a constant, so it is the graph author's, as a graph input's title in the record is."""
+    graph = _form(_hooked().with_titles(nodes=FORM), titled=True)
+
+    assert _ports(graph.outputs.values())[0] == ("a", "Mine", "My own.", None)
+
+
+def test_titles_of_a_hooks_ports_change_no_fingerprint_and_no_saved_run():
+    plain, titled = _form(_hooked()), _form(_hooked().with_titles(nodes=FORM))
+    run = plain.run({"a": "upper", "b": "lower"})
+
+    assert titled.fingerprint == plain.fingerprint
+    assert Run.from_json(run.to_json(), titled).to_json() == run.to_json()
+    assert titled.run({"a": "upper", "b": "lower"}).to_json() == run.to_json()
+
+
+def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():
+    """``inputs`` and ``outputs`` are told apart, and so is a port the node declares itself: no hook gives that one."""
+    registry = NodeRegistry()
+
+    @registry.node("pick", title="Pick", description="For a test.", compute_outputs=_fields)
+    def pick(names: list[str], mode: Literal["one", "all"] = "one") -> dict[str, str]:
+        return dict.fromkeys(names, "upper")
+
+    registry.with_titles(nodes={"pick": {"outputs": {"anything": {"title": "Hvad som helst"}}}})
+    _hooked().with_titles(nodes={"form": {"inputs": {"anything": {"choices": {"x": "X"}}}}})
+    for titles, loc in [
+        ({"inputs": {"mod": {"title": "Måde"}}}, ["inputs", "mod"]),
+        ({"inputs": {"mode": {"choices": {"on": "En"}}}}, ["inputs", "mode", "choices", "on"]),
+    ]:
+        with pytest.raises(NodeDeclarationError) as refused:
+            registry.with_titles(nodes={"pick": titles})
+        assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
+            ("not_in_registry", ["nodes", "pick", *loc, "[key]"])
+        ]
+
+
+def test_a_choice_of_a_port_one_version_declares_is_checked_though_another_version_has_a_hook():
+    @node("form", title="Form", description="For a test.", compute_added_inputs=_fields)
+    def form_v1(names: list[str], **values: str) -> str:
+        return "".join(values.values())
+
+    @node(
+        "form",
+        title="Form",
+        description="For a test.",
+        replaces=form_v1,
+        upgrade=Upgrade(dropped_inputs=("names",)),
+    )
+    def form(mode: Literal["one", "all"] = "one") -> str:
+        return mode
+
+    registry = NodeRegistry()
+    registry.add(form)
+
+    with pytest.raises(NodeDeclarationError) as refused:
+        registry.with_titles(nodes={"form": {"inputs": {"mode": {"choices": {"on": "En"}}}}})
+    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
+        ("not_in_registry", ["nodes", "form", "inputs", "mode", "choices", "on", "[key]"])
+    ]
+
+
+def test_a_title_reaches_the_version_whose_hook_gives_the_port_and_the_one_that_declares_it():
+    @node("form", title="Form", description="For a test.")
+    def form_v1(a: str) -> str:
+        return a
+
+    @node(
+        "form",
+        title="Form",
+        description="For a test.",
+        replaces=form_v1,
+        upgrade=Upgrade(dropped_inputs=("a",)),
+        compute_added_inputs=_fields,
+    )
+    def form(names: list[str] = ["a"], **values: str) -> str:
+        return "".join(values.values())
+
+    registry = NodeRegistry()
+    registry.add(form)
+    titled = registry.with_titles(nodes={"form": {"inputs": {"a": {"title": "Bogstav"}}}})
+
+    for version in (1, 2):
+        record = {
+            "nodes": {
+                "form": {"node": "form", "version": version, "inputs": {"a": {"graph_input": "a"}}}
+            },
+            "inputs": {"a": {}},
+        }
+        assert Graph.compile(record, titled).inputs["a"].title == "Bogstav"

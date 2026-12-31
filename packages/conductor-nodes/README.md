@@ -83,10 +83,14 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 
 **`conductor_nodes.control`** (category `control`): send a value one way or another.
 
-- `control-decide`, Decision: Sends the value one way when the switch is on and the other way when it is off.
-- `control-switch`, Switch: Sends the value down the branch named by the case, or down 'other' when no branch has that name.
+- `control-if`, If / else if / else: Sends the value down the way of the first case that is yes, or down 'else' when none is.
+- `control-switch`, Switch: Sends the value down the branch named by the case, or down 'else' when no branch has that name.
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
+
+## Joining texts
+
+`text-join` puts the parts of a loop back into one text, with a blank line between them. Its `separator` is a list a person picks from: a blank line, a new line, a space, a comma or nothing. In a record it is the text itself, `"\n\n"`, `"\n"`, `" "`, `", "` or `""`, and any other is `invalid_value`. For a separator of your own, write a node of your own.
 
 ## Loops: one row at a time
 
@@ -154,42 +158,111 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 ## Branches
 
-`control-decide` sends its `value` to `if_true` or `if_false`, by `when`. Each is a branch: an output whose default is `SKIPPED`. The nodes after the other output are skipped. `when` comes from a node that answers yes or no, usually `logic-compare`. `when` has no default, so a graph that wires nothing to it and gives it no value is `input_has_no_value` when it is compiled.
+`control-if` is if / else if / else. Its `cases` are written in the graph, and each has a yes-or-no input and an output, both by the case's name. The first case whose input is yes gets `value`, and when none is, the output `else` gets it. Each output is a branch: its default is `SKIPPED`, so the nodes after the other outputs are skipped. With no `cases` given there is one, `then`: the input `then`, and the outputs `then` and `else`. The yes or no comes from another node, usually `logic-compare`. It has no default, so a case that nothing is wired to is `input_has_no_value` when the graph is compiled. One that is missing in a run, `None` or from a branch not taken, takes no way at all, since the node isn't called.
 
-`control-switch` has one output per name in its `cases`, and one more called `other`. You can wire several branches into one input, and that node takes whichever one has the value.
+`control-switch` has the same `cases`, one output each and one more called `else`, and takes the case whose name is its `case`.
+
+A case is `{"name": "large", "title": "More than 1.5 million"}`:
+
+- Edges are wired to the `name`. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
+- The `title` is what a person sees, on each port of the case. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
+- `control-switch` matches the `name`, never the `title`. A value like `"3.5"` can't be a name. For such values, use `control-if` with a `logic-compare` for each case.
+
+You can wire several branches into one input, and that node takes whichever one has the value.
+
+A port with no title shows its name, `then` or `else`. A host shows its own words for them with `with_titles`, and a case the graph titles keeps that title:
+
+```python
+in_danish = conductor_nodes.registry.with_titles(
+    nodes={
+        "control-if": {
+            "title": "Hvis / ellers",
+            "inputs": {"then": {"title": "Hvis"}},
+            "outputs": {"then": {"title": "Så"}, "else": {"title": "Ellers"}},
+        }
+    }
+)
+plain = Graph.compile(
+    {"nodes": {"if": {"node": "control-if", "inputs": {"value": {"constant": 1}, "then": {"constant": True}}}}}, in_danish
+)
+print([port.title for port in plain.describe().nodes["if"].outputs])  # ['Så', 'Ellers']
+```
 
 `control-default` gives its `value`, or its `fallback` when the value is `None`.
 
-## An if/else
+## If, else if, else
 
-An if/else is a few small nodes, and a host's editor may draw them as one card:
+The conditions of a `control-if` are small nodes of their own, and a host's editor may draw them as one card:
 
 - `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression), `is_empty` or `is_not_empty`. Each is a choice with a title, so a host can show and translate the list. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`, and a table or a polars `Series` with `not_a_single_value`. `ignore_case` compares two texts in lower case.
-- A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes the else way. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
+- A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
 - Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
-- `control-choose` gives `if_true` or `if_false` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-decide`, and each way gets a value of its own, such as a fixed text.
+- `control-choose` gives `if_true` or `if_false` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text.
 
-Here a text longer than 3 goes up in capitals and is labelled `long`, and any other goes down in small letters and is labelled `short`. The two ways join at `text-concat.a`:
+Here a number is large above 100, medium from 10 to 100, and small otherwise. "And" is `logic-all`:
 
 ```python
-from conductor_nodes import control, logic, text
+from conductor_nodes import control, logic, math
+
+sized = Graph.compile(
+    make_graph(
+        math.round_to,
+        ("above-100", logic.compare),
+        ("from-10", logic.compare),
+        ("to-100", logic.compare),
+        ("from-10-to-100", logic.all_of),
+        ("size", control.if_),
+        edges=[
+            ("math-round.result", "above-100.value"),
+            ("math-round.result", "from-10.value"),
+            ("math-round.result", "to-100.value"),
+            ("from-10.result", "from-10-to-100.value_1"),
+            ("to-100.result", "from-10-to-100.value_2"),
+            ("math-round.result", "size.value"),
+            ("above-100.result", "size.large"),
+            ("from-10-to-100.result", "size.medium"),
+        ],
+        constants={
+            "above-100.relation": "greater",
+            "above-100.other": 100,
+            "from-10.relation": "at_least",
+            "from-10.other": 10,
+            "to-100.relation": "at_most",
+            "to-100.other": 100,
+            "size.cases": [{"name": "large", "title": "More than 100"}, {"name": "medium", "title": "10 to 100"}],
+        },
+        outputs={"large": "size.large", "medium": "size.medium", "small": "size.else"},
+    ),
+    conductor_nodes.registry,
+)
+print(sized.run({"value": 250}).outputs)  # {'large': 250.0, 'medium': None, 'small': None}
+print(sized.run({"value": 50}).outputs)  # {'large': None, 'medium': 50.0, 'small': None}
+print(sized.run({"value": 5}).outputs)  # {'large': None, 'medium': None, 'small': 5.0}
+```
+
+`control-if` takes the first case that is yes, so `medium` would do with `from-10` alone.
+
+And here a text longer than 3 goes up in capitals and is labelled `long`, and any other goes down in small letters and is labelled `short`. The two ways join at `text-concat.a`:
+
+```python
+from conductor_nodes import text
 
 labelled = Graph.compile(
     make_graph(
         text.length,
         logic.compare,
-        control.decision,
+        control.if_,
         control.choose,
         text.uppercase,
         text.lowercase,
         text.concat,
         edges=[
             ("text-length.result", "logic-compare.value"),
-            ("logic-compare.result", "control-decide.when"),
+            ("logic-compare.result", "control-if.then"),
             ("logic-compare.result", "control-choose.when"),
-            ("control-decide.if_true", "text-uppercase.text"),
-            ("control-decide.if_false", "text-lowercase.text"),
+            ("control-if.then", "text-uppercase.text"),
+            ("control-if.else", "text-lowercase.text"),
             ("text-uppercase.result", "text-concat.a"),
             ("text-lowercase.result", "text-concat.a"),
             ("control-choose.result", "text-concat.b"),
@@ -211,10 +284,17 @@ print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: sh
 The outputs take the type of whatever is wired to `value`:
 
 ```python
-from conductor_nodes.control import decision
-
-graph = Graph.compile(make_graph(conductor_nodes.text.length, decision, edges=[("text-length.result", "control-decide.value")]), conductor_nodes.registry)
-print([field.type for field in graph.describe().nodes["control-decide"].outputs])  # ['int', 'int']
+graph = Graph.compile(
+    make_graph(
+        text.length,
+        control.if_,
+        edges=[("text-length.result", "control-if.value")],
+        inputs={"holds": "control-if.then"},
+        outputs={"yes": "control-if.then", "no": "control-if.else"},
+    ),
+    conductor_nodes.registry,
+)
+print([field.type for field in graph.describe().nodes["control-if"].outputs])  # ['int', 'int']
 ```
 
 ## Good to know

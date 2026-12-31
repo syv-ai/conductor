@@ -20,7 +20,7 @@ def division_by_zero() -> str:
     """``math-divide`` or ``math-modulo`` was given 0 as the number to divide by.
 
     To fix it, give a second number other than 0, or send a 0 another way first with ``logic-compare`` and
-    ``control-decide``.
+    ``control-if``.
     """
     return "Cannot divide by 0. Give a second number other than 0."
 
