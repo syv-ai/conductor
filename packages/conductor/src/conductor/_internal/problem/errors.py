@@ -719,32 +719,43 @@ class RunError(ConductorError):
 
     ``run.outputs`` and ``run.outputs_to_json()`` raise it for a run that isn't complete, whatever its status. Say the
     node ``fetch`` raised a ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunError: fetch: The
-    node raised KeyError. ...``, from the ``KeyError`` itself. ``run.to_json()``, ``run.outputs_to_json()`` and
+    node raised KeyError. ...``. ``run.to_json()``, ``run.outputs_to_json()`` and
     ``run.results_to_json()`` raise it for a value JSON can't write, which a node has put there. So do ``run.waiting`` and
-    ``run.asked`` for one in what a person is shown, and ``run.again()`` and ``run.with_inputs()`` for an input the run
-    has that its type no longer takes.
+    ``run.asked`` for one in what a person is shown.
 
     It isn't pydantic's ``ValidationError``, as ``InvalidCallError`` is, since nothing the caller gave was refused. So a
     web host that answers a ``ValidationError`` with a 422 answers this one as any other error of the server.
 
     Its text begins with the problem's ``loc`` (``fetch.1`` is the call for the second item), and quotes no text of the
-    node's exception, as a problem never does. That exception is the ``__cause__`` when the run failed in this process and
-    the node's function raised. It has no traceback, since a run that kept one would keep every variable of the call and
-    of what led to it. The ``conductor`` log has the traceback, but for a ``NodeError``, which isn't logged. A run read
-    back with ``Run.from_json`` has no exception.
+    node's exception, as a problem never does. When the node's function raised in this process, the error is raised from
+    the node's traceback, as text, so whoever reads this error's traceback sees both. A run read back with
+    ``Run.from_json`` has none.
 
     To read a run that may not be complete, look at ``run.status`` first. ``run.results`` has the outputs so far.
 
     Attributes:
         problems: One problem. For the outputs of a run that ended early or was ended, it is ``run.cause``. For one that
             is ``ready``, ``waiting`` or ``running``, it is ``run_not_complete``. For a value a node spoiled, it is
-            ``run_unwritable``, ``run_unwritable_message``, ``question_unwritable`` or ``run_input_refused``.
+            ``run_unwritable``, ``run_unwritable_message`` or ``question_unwritable``.
     """
 
     def __init__(self, problem: Problem) -> None:
         """Makes the error from why the run can't give what was read."""
         text = f"{_loc_text(problem)}: {problem.msg}" if problem.loc else problem.msg
         super().__init__([problem], text)
+
+
+class NodeTracebackError(Exception):
+    """The traceback of what a node raised, as text. A ``RunError`` is raised from it, so Python shows it above.
+
+    A run keeps the text and not the exception, whose frames hold every variable of the call and of the code that ran the
+    graph. ``concurrent.futures`` shows the traceback of another process the same way.
+    """
+
+    def __str__(self) -> str:
+        """The traceback, on lines of its own."""
+        (text,) = self.args
+        return f"\n{text}"
 
 
 class NodeError(ConductorError):

@@ -3085,9 +3085,8 @@ def test_a_run_given_rows_under_a_function_outside_their_table_runs_again_only_w
 
     run = Graph.compile(make_graph(heights), registry_of(heights)).run({"tables": [_ROWS]})
 
-    with pytest.raises(RunError) as refused:
+    with pytest.raises(InvalidCallError) as refused:
         run.again()
-    assert refused.value.problems[0].type == "run_input_refused"
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
     assert run.again({"tables": [_ROWS]}).outputs == {"result": 1}
 

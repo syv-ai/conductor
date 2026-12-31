@@ -23,9 +23,10 @@ from __future__ import annotations
 import sys
 import time
 from asyncio import Event as AsyncioEvent
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
+from traceback import TracebackException
 from typing import ClassVar, Literal, Self, get_args
 
 from pydantic import ConfigDict, PrivateAttr, model_validator
@@ -130,9 +131,9 @@ class EndedEarly(ConductorModel):
     status: Literal[_EndedEarly, "cancelled", "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
-    # What the function of the call that failed raised, for whoever reads the run's outputs in this process. An
-    # exception has no JSON form, so a run read back has None.
-    _raised: BaseException | None = PrivateAttr(default=None)
+    # The traceback of what the failed call raised, as text, for whoever reads the run's outputs in this process. It may
+    # quote any value, so it is in no JSON, repr or problem, and a run read back has none.
+    _traceback: str | None = PrivateAttr(default=None)
 
     @classmethod
     def by_failure(cls, cause: Problem, raised: BaseException | None) -> Self:
@@ -140,18 +141,17 @@ class EndedEarly(ConductorModel):
 
         Args:
             cause: The problem the call failed with.
-            raised: What the node's function raised, already logged. It is kept as ``_without_frames`` leaves it.
-                ``None`` when it raised nothing, as when what it returned was refused or it ran past its
-                ``attempt_timeout``.
+            raised: What the node's function raised. Only its traceback is kept, as text. ``None`` when it raised
+                nothing, as when what it returned was refused or it ran past its ``attempt_timeout``.
         """
         ended = cls(status="failed", cause=cause)
-        ended._raised = None if raised is None else _without_frames(raised)
+        ended._traceback = None if raised is None else _traceback_text(raised)
         return ended
 
     @property
-    def raised(self) -> BaseException | None:
-        """What the node's function raised, for a run that failed in this process. ``None`` otherwise."""
-        return self._raised
+    def traceback(self) -> str | None:
+        """The traceback of what the node's function raised, for a run that failed in this process. Else ``None``."""
+        return self._traceback
 
     @property
     def for_good(self) -> bool:
@@ -181,48 +181,38 @@ class EndedEarly(ConductorModel):
         raise saved_lists_disagree(wrong)
 
 
-def _without_frames(raised: BaseException) -> BaseException | None:
-    """Returns ``raised`` with no traceback, nor on any exception it leads to, for a run to keep.
+def _traceback_text(raised: BaseException) -> str:
+    """Returns the traceback of ``raised`` as Python prints it, with those of the exceptions it was raised from.
 
-    A traceback holds the frames of the call and of every function that led to it, the host's own included, with all
-    their variables. A run that kept one would keep the run it was resumed from, and so every run before that.
+    An exception the host is handling as the run goes on is left out. Python makes it the ``__context__`` of whatever a
+    node raises meanwhile. It is often the ``RunError`` of the try before, which shows that try's text, so each text would
+    hold every one before it.
 
-    An exception that is being handled where the run goes on is left alone. It is the host's, and Python makes it the
-    ``__context__`` of whatever a node raises meanwhile. Its traceback is for the host to log, so the link to it is
-    taken off in its place. It is ``None`` for a node that raised that very exception.
+    Printing a traceback runs code of the host's, such as a ``__getattr__`` Python asks for the name a ``NameError`` may
+    have meant. A fault there mustn't end the run, so the text then says that alone.
     """
-    handled = _reached(sys.exception())
-    if id(raised) in handled:
-        return None
-    for error in _reached(raised, stop_at=handled).values():
-        # past a __setattr__ of the class's own, as of a frozen dataclass
-        BaseException.__setattr__(error, "__traceback__", None)
-        for link in ("__cause__", "__context__"):
-            if id(getattr(error, link)) in handled:
-                BaseException.__setattr__(error, link, None)
-    return raised
-
-
-def _reached(
-    error: BaseException | None, stop_at: Collection[int] = ()
-) -> dict[int, BaseException]:
-    """Returns ``error`` and every exception it leads to, by its ``id``: causes, contexts and members of a group.
-
-    Args:
-        error: The exception to start at. ``None`` reaches nothing.
-        stop_at: The ids of exceptions to go no further at. They are left out.
-    """
-    reached: dict[int, BaseException] = {}
-    left = [error]
-    while left:
-        found = left.pop()
-        if found is None or id(found) in reached or id(found) in stop_at:
-            continue
-        reached[id(found)] = found
-        left += [found.__cause__, found.__context__]
-        if isinstance(found, BaseExceptionGroup):
-            left += found.exceptions
-    return reached
+    handled = sys.exception()
+    try:
+        shown = TracebackException.from_exception(raised)
+        left = [(raised, shown)]
+        while left:
+            error, its = left.pop()
+            if error.__cause__ is handled:
+                its.__cause__ = None
+            if error.__context__ is handled:
+                its.__context__ = None
+            linked = [(error.__cause__, its.__cause__), (error.__context__, its.__context__)]
+            if isinstance(error, BaseExceptionGroup):
+                linked += zip(error.exceptions, its.exceptions or [], strict=False)
+            # an exception reached twice is shown once, so the second time it isn't there
+            left += [
+                (below, its_own)
+                for below, its_own in linked
+                if below is not None and its_own is not None
+            ]
+        return "".join(shown.format())
+    except Exception as error:  # noqa: BLE001  the run ends with its node's failure, not with this one
+        return f"{type(raised).__name__}, whose traceback can't be shown: that raised {type(error).__name__}\n"
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a

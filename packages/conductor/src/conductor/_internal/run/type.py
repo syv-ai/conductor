@@ -36,9 +36,10 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.context import C
-from conductor._internal.graph import Graph, InstanceValidator, LimitsValidator
+from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
 from conductor._internal.problem import (
     InvalidCallError,
+    NodeTracebackError,
     Problem,
     RunError,
     call_problems,
@@ -773,15 +774,9 @@ class Run(Generic[C]):
 
         ``up_to=["answer"]`` asks only for what the node ``answer`` needs, as ``graph.with_inputs`` does. Say it again
         where the new run goes on.
-
-        Raises:
-            InvalidCallError: As ``graph.with_inputs`` raises it, for what is given here.
-            RunError: ``run_input_refused``, for an input not given here whose value in this run its type no longer
-                takes, as when a node changed it.
         """
-        return self.graph._with_inputs(
-            inputs,
-            self._outcomes.graph_inputs,
+        return self.graph.with_inputs(
+            {**self._outcomes.graph_inputs, **INPUTS_MAPPING(inputs)},
             max_items=self.max_items,
             previous=self,
             forget=forget,
@@ -917,14 +912,16 @@ class Run(Generic[C]):
 
         Raises:
             RunError: The run isn't complete. Its problem is the run's ``cause``, or ``run_not_complete`` for
-                a run that hasn't ended. It is raised from what the node raised, when the run failed in this process.
+                a run that hasn't ended. When the run failed in this process, it is raised from the node's traceback, as
+                text.
         """
         status, cause = status_of(self._outcomes, self._last_resume)
         if status != "complete":
             ended = self._last_resume
+            traceback = ended.traceback if isinstance(ended, EndedEarly) else None
             raise RunError(
                 cause or reading_problems.run_not_complete("outputs", status=status)
-            ) from (ended.raised if isinstance(ended, EndedEarly) else None)
+            ) from (None if traceback is None else NodeTracebackError(traceback))
         return outputs_of(self.graph, self._outcomes)
 
     def outputs_to_json(self) -> str:

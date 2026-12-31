@@ -761,29 +761,6 @@ class Graph(Generic[C]):
                 (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every fault in the inputs
                 is listed.
         """
-        return self._with_inputs(
-            inputs, {}, max_items=max_items, previous=previous, forget=forget, up_to=up_to
-        )
-
-    def _with_inputs(
-        self,
-        inputs: Mapping[str, object],
-        kept: Mapping[str, object],
-        *,
-        max_items: int | None,
-        previous: Run[Any] | None,
-        forget: Collection[str],
-        up_to: Collection[str] | None,
-    ) -> Run[C]:
-        """Returns what ``with_inputs`` does, for ``run.with_inputs`` too, whose run has a value for every input.
-
-        ``kept`` has the values of that run. One the caller gives another value for isn't read. The rest is as
-        ``with_inputs`` takes it.
-
-        Raises:
-            InvalidCallError: As ``with_inputs`` raises it.
-            RunError: ``run_input_refused``, if a value of ``kept`` is refused.
-        """
         from conductor._internal.run import HowFar, NodeIdsValidator, make_run
 
         how_far = HowFar(self, up_to, function="graph.with_inputs")
@@ -792,7 +769,7 @@ class Graph(Generic[C]):
         forgotten = NodeIdsValidator(
             self._blueprint.nodes, function="graph.with_inputs", argument="forget"
         )(forget)
-        given = self._inputs_validator(inputs, needs=how_far.needs, kept=kept)
+        given = self._inputs_validator(inputs, needs=how_far.needs)
         return make_run(self, given, limits["max_items"], previous, forgotten)
 
     def run(

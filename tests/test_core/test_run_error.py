@@ -11,8 +11,10 @@ import pickle
 import time
 from asyncio import run as run_async
 from collections.abc import Callable
+from concurrent.futures import Future
 from threading import Barrier
 from threading import Event as ThreadEvent
+from traceback import format_exception
 from typing import Any
 from weakref import ref
 
@@ -173,11 +175,10 @@ def test_the_text_of_a_problem_of_the_whole_run_is_its_message_alone() -> None:
     assert run.cause is not None and str(_refused(run)) == run.cause.msg
 
 
-def test_the_nodes_own_exception_is_the_cause_and_the_log_has_its_traceback(
+def test_it_is_raised_from_the_nodes_traceback_which_the_log_has_too(
     caplog: LogCaptureFixture,
 ) -> None:
-    """The run keeps the exception without its traceback, and the log has it in full by then, with those of the
-    exceptions it was raised from."""
+    """A developer who reads the outputs sees where the node failed, and what that was raised from."""
     nodes = NodeRegistry()
 
     @nodes.node("read", title="Read", description="For a test.")
@@ -187,37 +188,47 @@ def test_the_nodes_own_exception_is_the_cause_and_the_log_has_its_traceback(
         except ValueError as error:
             raise LookupError("private") from error
 
-    cause = _refused(Graph.compile(make_graph(read), nodes).run({"text": "a"})).__cause__
+    refused = _refused(Graph.compile(make_graph(read), nodes).run({"text": "a"}))
 
-    assert type(cause) is LookupError and type(cause.__cause__) is ValueError
-    assert (cause.__traceback__, cause.__cause__.__traceback__) == (None, None)
-    assert "raise LookupError" in caplog.text and "return int(text)" in caplog.text
+    shown = "".join(format_exception(refused))
+    for seen in (str(refused.__cause__), shown, caplog.text):
+        assert "return int(text)" in seen and 'raise LookupError("private")' in seen
+    assert shown.index("raise LookupError") < shown.index("run.outputs")
 
 
 class _Held:
     """An object a test can follow with a weak reference."""
 
 
-def _group(error: Exception) -> Exception:
-    return ExceptionGroup("two", [error, KeyError("b")])
+class _Keeps(Exception):
+    """An exception that holds another in an attribute, as ``tenacity.RetryError`` holds a ``Future``."""
+
+    def __init__(self, held: object) -> None:
+        super().__init__("kept")
+        self.held = held
 
 
-def _from_a_cycle(error: Exception) -> Exception:
-    other = KeyError("b")
-    error.__cause__, other.__context__ = other, error
-    return error
+def _in_a_future(error: Exception) -> Exception:
+    future: Future[None] = Future()
+    future.set_exception(error)
+    return _Keeps(future)
 
 
 @pytest.mark.parametrize(
-    "raised",
-    [lambda error: error, _group, _from_a_cycle],
-    ids=["alone", "in a group", "in a cycle"],
+    "wrapped",
+    [
+        lambda error: error,
+        lambda error: ExceptionGroup("two", [error, KeyError("b")]),
+        lambda error: LookupError([error]),
+        _in_a_future,
+    ],
+    ids=["alone", "in a group", "in its args", "in a future"],
 )
 def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_from(
-    raised: Callable[[Exception], Exception], monkeypatch: MonkeyPatch
+    wrapped: Callable[[Exception], Exception], monkeypatch: MonkeyPatch
 ) -> None:
     """A host tries a failed run again until it works. The run it has then holds no run, context or variable of the
-    tries before, nor of the function that resumed it, whatever the exception holds other exceptions by."""
+    tries before, nor of the function that resumed it, however the exception holds others."""
     # pytest keeps every log record, each with its traceback
     monkeypatch.setattr(logging.getLogger("conductor"), "disabled", True)
     nodes = NodeRegistry(context_type=_Held)
@@ -227,7 +238,8 @@ def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_fro
         try:
             raise ValueError("inner")
         except ValueError as error:
-            raise raised(TypeError("outer")) from error
+            caught = error
+        raise wrapped(caught)
 
     graph = Graph.compile(make_graph(fail), nodes)
     freed: list[ref[Any]] = []
@@ -247,45 +259,155 @@ def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_fro
     assert [held() for held in freed] == [None] * 15
 
 
-def test_an_exception_the_host_is_handling_keeps_its_traceback() -> None:
-    """Python hangs the exception being handled on whatever is raised meanwhile, a node's too. It is the host's, so it
-    is left as it is, and the run doesn't keep it."""
-    try:
-        raise KeyError("the host's")
-    except KeyError as handled:
-        run = WORDS.run({"text": "bad"})
-        assert handled.__traceback__ is not None
-
-    cause = _refused(run).__cause__
-    assert cause is not None and cause.__context__ is None
-
-
-def test_an_exception_of_a_module_can_be_raised_again_and_fails_each_run() -> None:
+def test_an_exception_is_left_as_the_node_raised_it() -> None:
+    """The node may share it with the host, as one of a module or of a ``Future``, and the host may be handling another."""
     nodes, down = NodeRegistry(), ValueError("down")
+    down.__cause__ = below = KeyError("below")
 
     @nodes.node("fail", title="Fail", description="For a test.")
     def fail(text: str) -> str:
         raise down
 
-    graph = Graph.compile(make_graph(fail), nodes)
-    runs = [graph.run({"text": "a"}) for _ in range(2)]
+    try:
+        raise LookupError("the host's")
+    except LookupError as handled:
+        Graph.compile(make_graph(fail), nodes).run({"text": "a"})
+        assert handled.__traceback__ is not None and down.__context__ is handled
 
-    assert [_refused(run).__cause__ for run in runs] == [down, down]
-    assert down.__traceback__ is None
+    assert down.__traceback__ is not None and down.__cause__ is below
+    assert (down.args, vars(down)) == (("down",), {})
 
 
-def test_a_node_error_is_the_cause_too() -> None:
-    raised = NodeError("No paper.", code="no_paper")
+class _Unprintable(Exception):
+    def __str__(self) -> str:
+        raise RuntimeError("no text")
+
+
+class _Unreadable:
+    """An object whose missing names can't be asked for, which Python does to explain a ``NameError``."""
+
+    def __getattr__(self, name: str) -> object:
+        raise RuntimeError(name)
+
+    def look(self) -> object:
+        return missing_name  # type: ignore[name-defined]  # noqa: F821
+
+
+def _raise(error: Exception) -> None:
+    raise error
+
+
+def _recurse(text: str) -> None:
+    _recurse(text)
+
+
+@pytest.mark.parametrize(
+    ("fail", "shown"),
+    [
+        (lambda: _raise(_Unprintable()), "_Unprintable"),
+        (lambda: _Unreadable().look(), "NameError"),
+        (lambda: _recurse("a"), "RecursionError"),
+        (lambda: _raise(ValueError("x" * 1_000_000)), "x" * 1_000_000),
+    ],
+    ids=["no text", "a name can't be explained", "too deep", "a long text"],
+)
+def test_an_exception_that_is_hard_to_show_still_fails_the_run_as_any_does(
+    fail: Callable[[], object], shown: str, monkeypatch: MonkeyPatch
+) -> None:
+    # pytest's own log handler raises what formatting a record raises, where any other prints it
+    monkeypatch.setattr(logging.getLogger("conductor"), "disabled", True)
+    nodes = NodeRegistry()
+
+    @nodes.node("fail", title="Fail", description="For a test.")
+    def fail_(text: str) -> str:
+        fail()
+        return text
+
+    run = Graph.compile(make_graph(fail_), nodes).run({"text": "a"})
+
+    assert run.cause is not None and run.cause.type == "execution_failed"
+    text = str(_refused(run).__cause__)
+    assert (
+        shown in text and len(text) < len(shown) + 10_000
+    )  # a recursion's frames are counted, not listed
+
+
+@pytest.mark.parametrize("grouped", [False, True], ids=["alone", "in a group"])
+def test_a_run_tried_again_while_its_error_is_handled_shows_the_new_failure_alone(
+    caplog: LogCaptureFixture, grouped: bool
+) -> None:
+    """Python hangs the error the host is handling on what the node raises, and that error shows the failure before. Were
+    it shown too, each try would show every one before it, and so would the log."""
+    nodes = NodeRegistry()
+
+    @nodes.node("fail", title="Fail", description="For a test.")
+    def fail(text: str) -> str:
+        try:
+            raise KeyError("inner")
+        except KeyError as error:
+            raise ExceptionGroup("two", [error]) if grouped else ValueError("outer") from error
+
+    run = Graph.compile(make_graph(fail), nodes).run({"text": "a"})
+    first, logged = str(_refused(run).__cause__), []
+    for _ in range(4):
+        caplog.clear()
+        try:
+            run.outputs
+        except RunError:
+            run = run.resume()
+        logged.append(len(caplog.text))
+
+    assert "inner" in first and str(_refused(run).__cause__).count("inner") == first.count("inner")
+    assert logged[-1] == logged[0]
+
+
+def test_only_the_failure_that_ends_the_run_is_formatted() -> None:
+    """Not an attempt made again, nor a call the run goes on without. A ``NodeError`` isn't logged, so its text is read
+    for the traceback alone."""
+    nodes, read = NodeRegistry(), []
+
+    class Counted(ExternalError):
+        def __str__(self) -> str:
+            read.append(self)
+            return "down"
+
+    @nodes.node(
+        "skipped",
+        title="Skipped",
+        description="For a test.",
+        policy=Policy(on_failure="skip", retries=2, retry_delay=0),
+    )
+    def skipped(text: str) -> str:
+        raise Counted("down")
+
+    @nodes.node(
+        "fetch", title="Fetch", description="For a test.", policy=Policy(retries=2, retry_delay=0)
+    )
+    def fetch(url: str) -> str:
+        raise Counted("down")
+
+    run = Graph.compile(make_graph(skipped), nodes).run({"text": "a"})
+    assert run.status == "complete" and read == []
+    Graph.compile(make_graph(fetch), nodes).run({"url": "a"})
+    assert len(set(map(id, read))) == 1
+
+
+def test_a_node_error_which_isnt_logged_shows_its_traceback_too() -> None:
     nodes = NodeRegistry()
 
     @nodes.node("print", title="Print", description="For a test.")
     def print_(text: str) -> str:
-        raise raised
+        raise NodeError("No paper.", code="no_paper")
 
     refused = _refused(Graph.compile(make_graph(print_), nodes).run({"text": "a"}))
 
-    assert refused.__cause__ is raised
+    assert 'raise NodeError("No paper."' in str(refused.__cause__)
     assert str(refused) == "print: No paper." and refused.problems[0].type == "no_paper"
+
+
+def _raised_in(refused: RunError) -> str:
+    """The last line of the node's traceback that ``refused`` is raised from: the exception, as Python prints it."""
+    return str(refused.__cause__).strip().split("\n")[-1]
 
 
 def test_when_several_calls_fail_the_cause_is_of_the_call_the_problem_names() -> None:
@@ -301,7 +423,10 @@ def test_when_several_calls_fail_the_cause_is_of_the_call_the_problem_names() ->
     run = Graph.compile(make_graph(split, fail), nodes).run({"text": "0 1 2"})
 
     refused = _refused(run)
-    assert refused.problems[0].loc == ("fail", int(str(refused.__cause__)))
+    assert refused.problems[0].loc == (
+        "fail",
+        int(_raised_in(refused).removeprefix("ValueError: ")),
+    )
 
 
 def test_a_call_that_was_retried_gives_its_last_exception() -> None:
@@ -315,7 +440,7 @@ def test_a_call_that_was_retried_gives_its_last_exception() -> None:
 
     run = Graph.compile(make_graph(fetch), nodes).run({"url": "a"})
 
-    assert str(_refused(run).__cause__) == "Attempt 2"
+    assert _raised_in(_refused(run)).endswith("ExternalError: Attempt 2")
 
 
 def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_exception() -> None:
@@ -328,7 +453,7 @@ def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_exceptio
 
     refused = _refused(run)
     assert str(refused).startswith("inner.work.1: ")
-    assert str(refused.__cause__) == "private bad"
+    assert _raised_in(refused) == "ValueError: private bad"
 
 
 def test_a_call_past_its_attempt_timeout_raised_nothing_so_there_is_no_cause() -> None:
@@ -358,17 +483,17 @@ def test_a_run_read_back_has_the_problem_and_no_exception() -> None:
 
     refused = _refused(read_back)
     assert refused.problems == [run.cause] and refused.__cause__ is None
-    assert "private" not in saved and read_back.to_json() == saved
+    assert "private" not in saved + repr(run) + repr(run.cause) and read_back.to_json() == saved
 
 
 def test_each_run_made_from_a_failed_one_has_its_own_failure() -> None:
     failed = WORDS.run({"text": "a bad"})
 
-    assert str(_refused(failed.again({"text": "bad2"})).__cause__) == "private bad2"
+    assert _raised_in(_refused(failed.again({"text": "bad2"}))) == "ValueError: private bad2"
     assert _refused(failed.with_inputs({"text": "a"})).__cause__ is None
     assert failed.again({"text": "a b"}).outputs == {"result": ["a", "b"]}
     assert _refused(failed.with_cancel()).__cause__ is None
-    assert str(_refused(failed).__cause__) == "private bad"  # the first run is as it was
+    assert _raised_in(_refused(failed)) == "ValueError: private bad"  # the first run is as it was
 
 
 def test_a_failed_run_keeps_its_exception_through_an_answer() -> None:
@@ -382,7 +507,7 @@ def test_a_failed_run_keeps_its_exception_through_an_answer() -> None:
     answered = run.with_answers(run.waiting[0], True)
 
     assert answered.status == "failed"
-    assert str(_refused(answered).__cause__) == "private bad"
+    assert _raised_in(_refused(answered)) == "ValueError: private bad"
 
 
 def test_the_run_a_stream_ends_with_has_the_exception_and_its_event_has_nothing_of_it() -> None:
@@ -393,7 +518,7 @@ def test_the_run_a_stream_ends_with_has_the_exception_and_its_event_has_nothing_
 
     ended = run_async(last_event())
 
-    assert str(_refused(ended.run).__cause__) == "private bad"
+    assert _raised_in(_refused(ended.run)) == "ValueError: private bad"
     assert "private" not in ended.model_dump_json()
 
 
@@ -403,7 +528,7 @@ def test_a_copy_of_the_run_and_a_pickled_error_keep_the_problem() -> None:
     refused = _refused(run)
     pickled = pickle.dumps(refused)
 
-    assert str(_refused(copy.copy(run)).__cause__) == "private bad"
+    assert _raised_in(_refused(copy.copy(run))) == "ValueError: private bad"
     assert b"private bad" not in pickled
     for copied in (pickle.loads(pickled), copy.deepcopy(refused)):
         assert type(copied) is RunError
@@ -420,8 +545,8 @@ def test_a_node_that_reads_the_outputs_of_a_failed_inner_run_fails_with_the_whol
     run = Graph.compile(make_graph(outer), nodes).run({"text": "bad"})
 
     assert run.cause is not None and run.cause.ctx == {"error": "RunError"}
-    inner = _refused(run).__cause__
-    assert type(inner) is RunError and str(inner.__cause__) == "private bad"
+    chain = str(_refused(run).__cause__)
+    assert chain.index("ValueError: private bad") < chain.index("RunError: work.0: The node raised")
 
 
 @pytest.mark.parametrize(
@@ -518,25 +643,20 @@ def test_an_answer_a_node_spoiled_cant_be_shown_and_the_error_names_its_call() -
     )
 
 
-@pytest.mark.parametrize("put", [object(), "no number"], ids=["no JSON form", "another type"])
-def test_an_input_of_the_run_that_a_node_spoiled_is_the_runs_fault_and_the_callers_is_the_callers(
-    put: object,
-) -> None:
+def test_an_input_the_run_keeps_is_the_callers_to_give_again() -> None:
+    """``again`` is ``with_inputs`` with the run's inputs, so one its type refuses by now is named, and can be given."""
     nodes = NodeRegistry()
 
     @nodes.node("spoil", title="Spoil", description="For a test.")
-    def spoil(items: list[int], n: int) -> int:
-        items.append(put)  # type: ignore[arg-type]
-        return n
+    def spoil(items: list[int]) -> int:
+        items.append("no number")  # type: ignore[arg-type]
+        return 1
 
-    run = Graph.compile(make_graph(spoil), nodes).run({"items": [1], "n": 1})
+    run = Graph.compile(make_graph(spoil), nodes).run({"items": [1]})
 
-    for again in (run.again, run.with_inputs):
-        with pytest.raises(RunError) as refused:
-            again({"n": 2})
-        (problem,) = refused.value.problems
-        assert (problem.type, problem.loc) == ("run_input_refused", ("inputs", "items"))
-        with pytest.raises(InvalidCallError) as wrong:
-            again({"n": "two"})
-        assert [problem.loc for problem in wrong.value.problems] == [("inputs", "n")]
+    with pytest.raises(InvalidCallError) as refused:
+        run.again()
+    assert [(problem.type, problem.loc) for problem in refused.value.problems] == [
+        ("invalid_input", ("inputs", "items"))
+    ]
     assert run.again({"items": [2]}).status == "complete"

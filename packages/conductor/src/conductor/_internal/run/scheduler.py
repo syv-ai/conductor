@@ -693,7 +693,7 @@ class Scheduler:
             node: The node of the call.
             item_indexes: Which call of the node.
             outcome: The call's outcome, or the problem it failed with.
-            raised: What the node's function raised, if it did. A run that fails with it keeps it.
+            raised: What the node's function raised, if it did. A run that fails with it keeps its traceback, as text.
         """
         # Only for speed: isinstance on a pydantic model costs four times as much, and no class derives from Problem.
         if type(outcome) is Problem:
