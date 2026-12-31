@@ -81,7 +81,7 @@ def both(first: str, second: str) -> str:
     return first + second
 
 
-loud = subgraph("loud", title="Loud", description="For a test.")(make_graph(shout))
+loud = subgraph("loud", make_graph(shout), title="Loud", description="For a test.")
 
 
 #: Set by the test when it has seen the events it waits for. A gated call can't return before this is set.

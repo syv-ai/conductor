@@ -107,7 +107,11 @@ def refused_record(
     )
 
 
-class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object], GraphRecord]):
+#: What a host may give as a graph record: a ``GraphRecord``, its JSON text, or that JSON as plain data.
+GivenRecord = GraphRecord | str | bytes | Mapping[str, object]
+
+
+class RecordValidator(Validator[GivenRecord, GraphRecord]):
     """A validator for a graph record a host hands in.
 
     It returns a ``GraphRecord`` of its own. A ``GraphRecord`` is copied whole, since its maps are plain dicts the
@@ -130,7 +134,7 @@ class RecordValidator(Validator[GraphRecord | str | bytes | Mapping[str, object]
         """
         self._kind = kind
 
-    def __call__(self, record: GraphRecord | str | bytes | Mapping[str, object]) -> GraphRecord:
+    def __call__(self, record: GivenRecord) -> GraphRecord:
         """Checks ``record`` and returns it as a ``GraphRecord``.
 
         Raises:

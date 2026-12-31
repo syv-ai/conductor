@@ -125,14 +125,17 @@ def test_an_input_a_hook_adds_is_read_with_the_type_the_hook_gave_it():
 
 
 def test_a_value_is_found_two_subgraphs_deep_with_each_subgraph_nodes_id_in_front():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(
-        _reading(_doc("deep"), default=_doc("deep-default"))
+    deep = subgraph(
+        "deep",
+        _reading(_doc("deep"), default=_doc("deep-default")),
+        title="Deep",
+        description="Reads a document.",
     )
     middle_record = {
         "nodes": {"d": {"node": "deep", "inputs": {"picked": {"constant": _doc("middle")}}}},
         "outputs": {"a": {"node": "d", "output": "a"}},
     }
-    middle = subgraph("middle", title="Middle", description="Holds deep.")(middle_record)
+    middle = subgraph("middle", middle_record, title="Middle", description="Holds deep.")
     outer = {"nodes": {"m": {"node": "middle"}}, "outputs": {"a": {"node": "m", "output": "a"}}}
 
     graph = Graph.compile(outer, registry_of(read, deep, middle))
@@ -145,8 +148,11 @@ def test_a_value_is_found_two_subgraphs_deep_with_each_subgraph_nodes_id_in_fron
 
 
 def test_a_subgraphs_default_that_its_node_leaves_unset_is_found_under_the_nodes_id():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(
-        _reading(_doc("deep"), default=_doc("deep-default"))
+    deep = subgraph(
+        "deep",
+        _reading(_doc("deep"), default=_doc("deep-default")),
+        title="Deep",
+        description="Reads a document.",
     )
     outer = {"nodes": {"d": {"node": "deep"}}, "outputs": {"a": {"node": "d", "output": "a"}}}
 
@@ -190,7 +196,7 @@ def test_a_constant_given_to_a_type_variable_stays_the_json_the_record_holds():
 
 
 def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_names_them():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(_reading({"id": 3}))
+    deep = subgraph("deep", _reading({"id": 3}), title="Deep", description="Reads a document.")
     outer = {
         "inputs": {"picked": {}},
         "nodes": {"d": {"node": "deep", "inputs": {"picked": {"graph_input": "picked"}}}},
@@ -200,7 +206,7 @@ def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_name
     fixed = Graph.compile(
         outer,
         registry_of(
-            read, subgraph("deep", title="Deep", description="Reads.")(_reading(_doc("a")))
+            read, subgraph("deep", _reading(_doc("a")), title="Deep", description="Reads.")
         ),
     )
 

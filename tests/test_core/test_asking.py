@@ -2720,7 +2720,8 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
     registry = registry_of(
         ask,
         ask2,
-        subgraph("both", title="Both", description="For a test.")(
+        subgraph(
+            "both",
             GraphRecord.model_validate(
                 {
                     "inputs": {"first": {}, "second": {}},
@@ -2733,7 +2734,9 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
                         "second": {"node": "q2", "output": "result"},
                     },
                 }
-            )
+            ),
+            title="Both",
+            description="For a test.",
         ),
     )
     run = Graph.compile(
@@ -2757,7 +2760,8 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
 
     registry = registry_of(
         vet,
-        subgraph("vetting", title="Vetting", description="For a test.")(
+        subgraph(
+            "vetting",
             GraphRecord.model_validate(
                 {
                     "inputs": {"text": {}},
@@ -2770,7 +2774,9 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
                     },
                     "outputs": {"ok": {"node": "check", "output": "result"}},
                 }
-            )
+            ),
+            title="Vetting",
+            description="For a test.",
         ),
     )
     graph = Graph.compile(make_graph(registry["vetting"]), registry)
@@ -2809,7 +2815,8 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
 
     registry = registry_of(
         form,
-        subgraph("both", title="Both", description="For a test.")(
+        subgraph(
+            "both",
             GraphRecord.model_validate(
                 {
                     "inputs": {"z1_t": {}, "z2_t": {}},
@@ -2824,7 +2831,9 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
                         "z2_b": {"node": "z2", "output": "b"},
                     },
                 }
-            )
+            ),
+            title="Both",
+            description="For a test.",
         ),
     )
     run = Graph.compile(
@@ -3146,11 +3155,11 @@ def test_describe_says_whether_a_node_asks_and_a_registry_node_takes_asks_as_nod
 
 def test_a_subgraph_asks_when_a_node_inside_it_asks_however_deep():
     registry = registry_of(approval, pay)
-    inner = registry.subgraph("inner", title="Inner", description="For a test.")(
-        make_graph(approval)
+    inner = registry.subgraph(
+        "inner", make_graph(approval), title="Inner", description="For a test."
     )
-    registry.subgraph("outer", title="Outer", description="For a test.")(make_graph(inner))
-    registry.subgraph("pays", title="Pays", description="For a test.")(make_graph(pay))
+    registry.subgraph("outer", make_graph(inner), title="Outer", description="For a test.")
+    registry.subgraph("pays", make_graph(pay), title="Pays", description="For a test.")
     asks = {entry.id: entry.asks for entry in registry.describe().nodes}
     assert asks == {"approval": True, "pay": False, "inner": True, "outer": True, "pays": False}
 
@@ -3655,8 +3664,8 @@ def test_approval_and_pay_as_a_subgraph_is_one_node_that_waits_where_approval_as
     )
     registry = registry_of(invoices, approval, pay, summary)
     approve_and_pay = registry.subgraph(
-        "approve_and_pay", title="Approve and pay", description="For a test."
-    )(record)
+        "approve_and_pay", record, title="Approve and pay", description="For a test."
+    )
     edges = [
         ("invoices.result", "approve_and_pay.invoice"),
         ("approve_and_pay.result", "summary.lines"),

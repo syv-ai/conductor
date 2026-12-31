@@ -67,7 +67,7 @@ def totals(these: Series[int], those: Series[int]) -> int:
 
 
 def _subgraph(node_id: str, *nodes: Any, **wired: Any) -> None:
-    REGISTRY.add(subgraph(node_id, title=node_id, description=node_id)(make_graph(*nodes, **wired)))
+    REGISTRY.add(subgraph(node_id, make_graph(*nodes, **wired), title=node_id, description=node_id))
 
 
 _subgraph(

@@ -339,10 +339,15 @@ def _versions_of_summed(kind: str, upgrade: Upgrade | None):
         return node(
             "summed", title="Summed", description="For a test.", replaces=older, upgrade=upgrade
         )(one.function), []
-    older = subgraph("summed", title="Summed v1", description="For a test.")(make_graph(join))
+    older = subgraph("summed", make_graph(join), title="Summed v1", description="For a test.")
     return subgraph(
-        "summed", title="Summed", description="For a test.", replaces=older, upgrade=upgrade
-    )(make_graph(one)), [join, one]
+        "summed",
+        make_graph(one),
+        title="Summed",
+        description="For a test.",
+        replaces=older,
+        upgrade=upgrade,
+    ), [join, one]
 
 
 _KINDS = pytest.mark.parametrize("kind", ["function", "subgraph"])
@@ -727,11 +732,11 @@ def test_upgrading_a_subgraph_sets_only_its_version():
             }
         )
 
-    first = subgraph("inner_graph", title="Sub", description="d")(inner_graph("inner"))
+    first = subgraph("inner_graph", inner_graph("inner"), title="Sub", description="d")
     registry = registry_of(
         echo,
-        subgraph("inner_graph", title="Sub", description="d", replaces=first)(
-            inner_graph("renamed")
+        subgraph(
+            "inner_graph", inner_graph("renamed"), title="Sub", description="d", replaces=first
         ),
     )
     graph = GraphRecord.model_validate(
@@ -786,15 +791,16 @@ def test_a_subgraph_upgrade_renaming_a_graph_input_it_does_not_have_is_refused()
     """A subgraph's renames are checked against the graph inputs and outputs of its two records."""
     inner = node("inner-x", title="Inner x", description="For a test.")(_older_x)
     record = make_graph(inner, inputs={"x": "inner-x.x"}, outputs={"r": "inner-x.result"})
-    older = subgraph("sub", title="Sub", description="For a test.")(record)
+    older = subgraph("sub", record, title="Sub", description="For a test.")
     with pytest.raises(NodeDeclarationError) as raised:
         subgraph(
             "sub",
+            record,
             title="Sub",
             description="For a test.",
             replaces=older,
             upgrade=Upgrade(renamed_inputs={"x": "y"}, renamed_outputs={"r": "s"}),
-        )(record)
+        )
 
     (problem,) = raised.value.problems
     assert (problem.type, problem.ctx) == (
@@ -981,14 +987,15 @@ def test_a_subgraphs_input_rename_moves_only_the_edge_into_that_exact_input():
             }
         )
 
-    v1 = subgraph("sub", title="Sub", description="For a test.")(inner("takes-a", "a"))
+    v1 = subgraph("sub", inner("takes-a", "a"), title="Sub", description="For a test.")
     v2 = subgraph(
         "sub",
+        inner("takes-z", "z"),
         title="Sub",
         description="For a test.",
         replaces=v1,
         upgrade=Upgrade(renamed_inputs={"a": "z"}),
-    )(inner("takes-z", "z"))
+    )
     reg = registry_of(takes_b, takes_a, takes_z, word, v2)
     word_result = {"sources": [{"node": "w", "output": "result"}]}
     stored = GraphRecord.model_validate(
@@ -1481,18 +1488,24 @@ def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_
             }
         )
 
-    v3 = subgraph("flow", title="Flow", description="For a test.", version=3)(record("tekst"))
-    v5 = subgraph("flow", title="Flow", description="For a test.", version=5, replaces=v3)(
-        record("tekst", "ekstra")
+    v3 = subgraph("flow", record("tekst"), title="Flow", description="For a test.", version=3)
+    v5 = subgraph(
+        "flow",
+        record("tekst", "ekstra"),
+        title="Flow",
+        description="For a test.",
+        version=5,
+        replaces=v3,
     )
     v6 = subgraph(
         "flow",
+        record("ekstra"),
         title="Flow",
         description="For a test.",
         version=6,
         replaces=v5,
         upgrade=Upgrade(dropped_inputs=("tekst",), dropped_outputs=("svar",)),
-    )(record("ekstra"))
+    )
     registry = registry_of(upper, v6)
     saved = GraphRecord.model_validate(
         {

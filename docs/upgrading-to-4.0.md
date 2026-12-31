@@ -374,11 +374,15 @@ def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tup
 
 
 subgraphs: NodeRegistry[None] = NodeRegistry()  # yours
-inner = subgraph("inner", title="Inner", description="Names a node that isn't there.")(
-    '{"nodes": {"x": {"node": "nowhere"}}}'
+inner = subgraph(
+    "inner",
+    '{"nodes": {"x": {"node": "nowhere"}}}',
+    title="Inner", description="Names a node that isn't there.",
 )
-outer = subgraph("outer", title="Outer", description="Uses the broken one twice.")(
-    '{"nodes": {"a": {"node": "inner"}, "b": {"node": "inner"}}}'
+outer = subgraph(
+    "outer",
+    '{"nodes": {"a": {"node": "inner"}, "b": {"node": "inner"}}}',
+    title="Outer", description="Uses the broken one twice.",
 )
 subgraphs.add(inner, outer)
 

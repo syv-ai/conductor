@@ -317,7 +317,7 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in
     def count(ctx: Context[HasDatabase], text: str) -> int:
         return len(text)
 
-    counted = subgraph("counted", title="Counted", description="For a test.")(make_graph(count))
+    counted = subgraph("counted", make_graph(count), title="Counted", description="For a test.")
     registry = app_registry(count, counted)
     assert problems_of(Graph.compile(make_graph(counted), registry)) == [
         ("subgraph_has_problems", ("counted",))
@@ -331,8 +331,11 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in
 
 
 def test_every_node_that_takes_the_context_gets_the_one_object_inside_a_subgraph_too():
-    signed = subgraph("signed", title="Signed", description="For a test.")(
-        make_graph(lines, sign, edges=[("lines.result", "sign.text")])
+    signed = subgraph(
+        "signed",
+        make_graph(lines, sign, edges=[("lines.result", "sign.text")]),
+        title="Signed",
+        description="For a test.",
     )
     record = make_graph(
         signed,
@@ -348,7 +351,7 @@ def test_every_node_that_takes_the_context_gets_the_one_object_inside_a_subgraph
 
 
 def test_a_run_whose_nodes_take_the_context_and_is_given_none_is_refused_before_any_call():
-    signed = subgraph("signed", title="Signed", description="For a test.")(make_graph(sign))
+    signed = subgraph("signed", make_graph(sign), title="Signed", description="For a test.")
     record = make_graph(
         signed,
         sign,

@@ -6,7 +6,7 @@ We'll call the graph that uses it the outer graph. The nodes inside the subgraph
 
 ## Make one
 
-You make a node from a function with `node(...)`. You make a subgraph from a graph record with `subgraph(...)`, which takes the same arguments. Here are a few small nodes, and a subgraph `shout` made from two of them:
+You make a node from a function with `node(...)`. You make a subgraph with `subgraph(...)`, which takes a graph record and then the same arguments. Here are a few small nodes, and a subgraph `shout` made from two of them:
 
 ```python
 from conductor import Graph, NodeRegistry, Series, make_graph, node, subgraph
@@ -35,8 +35,10 @@ def join(texts: Series[str]) -> str:
 
 
 shout = subgraph(
-    "shout", title="Shout", description="Turns a text into capital letters and adds an exclamation mark."
-)(make_graph(upper, exclaim))
+    "shout",
+    make_graph(upper, exclaim),
+    title="Shout", description="Turns a text into capital letters and adds an exclamation mark.",
+)
 registry.add(shout)
 ```
 
@@ -74,12 +76,14 @@ From outside, a subgraph looks like one node:
 Here is a subgraph with two inputs and two outputs:
 
 ```python
-side_by_side = subgraph("both", title="Both", description="Runs the capital letters and the exclamation mark side by side.")(
+side_by_side = subgraph(
+    "both",
     make_graph(
         upper, exclaim, edges=[],
         inputs={"loud": "upper.text", "keen": "exclaim.text"},
         outputs={"loud": "upper.result", "keen": "exclaim.result"},
-    )
+    ),
+    title="Both", description="Runs the capital letters and the exclamation mark side by side.",
 )
 registry.add(side_by_side)
 both = Graph.compile(make_graph(side_by_side), registry)
@@ -101,7 +105,7 @@ titled_record = make_graph(upper, outputs={"loud": "upper.result"}).model_copy(
         "outputs": {"loud": GraphOutputRecord(node="upper", output="result", title="Shouted text")},
     }
 )
-titled = subgraph("titled", title="Titled", description="Writes a text in capitals.")(titled_record)
+titled = subgraph("titled", titled_record, title="Titled", description="Writes a text in capitals.")
 registry.add(titled)
 titled_graph = Graph.compile(make_graph(titled), registry)
 
@@ -116,12 +120,14 @@ A subgraph can loop inside. In `per-word` below, `split` makes a list of words, 
 What does a node outside get from that? The same as if those nodes were drawn in the outer graph. `beside` is wired to both outputs, so it's called once per word, with that word's two values:
 
 ```python
-both_per_word = subgraph("per-word", title="Per word", description="Each word in capital letters, and with an exclamation mark.")(
+both_per_word = subgraph(
+    "per-word",
     make_graph(
         split, upper, exclaim,
         edges=[("split.result", "upper.text"), ("split.result", "exclaim.text")],
         outputs={"loud": "upper.result", "keen": "exclaim.result"},
-    )
+    ),
+    title="Per word", description="Each word in capital letters, and with an exclamation mark.",
 )
 registry.add(both_per_word)
 
@@ -158,8 +164,10 @@ def lines(document: str) -> Series[str]:
     return document.split(",")
 
 
-per_line = subgraph("per-line", title="Per line", description="Every line of every document, in capital letters.")(
-    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")])
+per_line = subgraph(
+    "per-line",
+    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")]),
+    title="Per line", description="Every line of every document, in capital letters.",
 )
 registry.add(per_line)
 
@@ -216,8 +224,10 @@ def settle(draft: str) -> str:
     return draft
 
 
-one_round = registry.subgraph("round", title="Round", description="Improves a draft that isn't good enough yet.")(
-    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")])
+one_round = registry.subgraph(
+    "round",
+    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")]),
+    title="Round", description="Improves a draft that isn't good enough yet.",
 )
 
 graph = Graph.compile(make_graph(one_round, one_round, one_round), registry)
@@ -305,11 +315,15 @@ def known(contacts: Table[Contact]) -> Table[Contact]:
     return contacts
 
 
-untyped = subgraph("shout-names", title="Shout names", description="Writes each name in capitals.")(
-    make_graph(each, upper, edges=[("each.result.name", "upper.text")])
+untyped = subgraph(
+    "shout-names",
+    make_graph(each, upper, edges=[("each.result.name", "upper.text")]),
+    title="Shout names", description="Writes each name in capitals.",
 )
-typed = subgraph("shout-contacts", title="Shout contacts", description="Writes each contact's name in capitals.")(
-    make_graph(known, each, upper, edges=[("known.result", "each.value"), ("each.result.name", "upper.text")])
+typed = subgraph(
+    "shout-contacts",
+    make_graph(known, each, upper, edges=[("known.result", "each.value"), ("each.result.name", "upper.text")]),
+    title="Shout contacts", description="Writes each contact's name in capitals.",
 )
 registry.add(untyped, typed)
 
@@ -329,8 +343,10 @@ So give a subgraph a first node with a precise input type.
 A subgraph with a problem can't run in any graph. Its problems are listed once, in its own graph. The outer graph has one [`subgraph_has_problems`](problems.md#subgraph_has_problems) on each node that uses it, and the message has the line that lists them:
 
 ```python
-wrong = subgraph("whisper", title="Whisper", description="Writes a text in small letters.")(
-    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}'  # no node here is called lower
+wrong = subgraph(
+    "whisper",
+    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}',
+    title="Whisper", description="Writes a text in small letters.",
 )
 registry.add(wrong)
 
@@ -393,7 +409,7 @@ saved_graphs = {"shout": ("Shout", "Writes the text in capitals and adds an excl
 request_registry = NodeRegistry()
 request_registry.add_subregistry(registry)
 request_registry.add(*(
-    subgraph(name, title=title, description=description)(record)
+    subgraph(name, record, title=title, description=description)
     for name, (title, description, record) in saved_graphs.items()
     if name not in request_registry
 ))
@@ -410,7 +426,7 @@ A small record can be a huge graph. Take 17 graphs inside one another, where eac
 ```python
 level = make_graph(upper, exclaim)
 for number in range(1, 13):
-    twice = subgraph(f"level-{number}", title=f"Level {number}", description="Uses the level below twice.")(level)
+    twice = subgraph(f"level-{number}", level, title=f"Level {number}", description="Uses the level below twice.")
     request_registry.add(twice)
     level = make_graph(("first", twice), ("second", twice))
 

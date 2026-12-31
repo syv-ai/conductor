@@ -220,7 +220,7 @@ def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
     def numbers(count: int) -> Series[int]:
         return list(range(count))
 
-    twice = subgraph("twice", title="Twice", description="For a test.")(make_graph(double, double))
+    twice = subgraph("twice", make_graph(double, double), title="Twice", description="For a test.")
     graph = Graph.compile(
         make_graph(numbers, twice, edges=[("numbers.result", "twice.value")]),
         registry_of(numbers, twice, double),

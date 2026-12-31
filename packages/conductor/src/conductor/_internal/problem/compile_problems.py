@@ -356,8 +356,10 @@ def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: 
         through: The node inside the subgraph that uses it again, or uses another subgraph that contains it.
 
     Example:
-        itself = subgraph("itself", title="Itself", description="A graph that contains itself.")(
-            GraphRecord.model_validate({"nodes": {"again": {"node": "itself"}}})
+        itself = subgraph(
+            "itself",
+            GraphRecord.model_validate({"nodes": {"again": {"node": "itself"}}}),
+            title="Itself", description="A graph that contains itself.",
         )
         looping = NodeRegistry()
         looping.add(itself)
@@ -391,8 +393,10 @@ def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, 
         graph: The Python that reads the subgraph's graph record from the registry.
 
     Example:
-        broken = subgraph("broken", title="Broken", description="A graph with a node that isn't there.")(
-            GraphRecord.model_validate({"nodes": {"x": {"node": "nowhere"}}})
+        broken = subgraph(
+            "broken",
+            GraphRecord.model_validate({"nodes": {"x": {"node": "nowhere"}}}),
+            title="Broken", description="A graph with a node that isn't there.",
         )
         with_broken = NodeRegistry()
         with_broken.add(broken)
@@ -426,8 +430,10 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
         deep = NodeRegistry()
         inside: dict[str, object] = {}
         for level in range(51):
-            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")(
-                GraphRecord.model_validate({"nodes": inside})
+            deep.add(subgraph(
+                f"level-{level}",
+                GraphRecord.model_validate({"nodes": inside}),
+                title="Level", description="One more inside.",
             ))
             inside = {"i": {"node": f"level-{level}"}}
         problems({"nodes": inside}, deep)
@@ -649,7 +655,7 @@ def series_not_nested_inside_subgraph(
         subgraphs: The ids of the subgraph nodes the series are inside.
 
     Example:
-        registry.subgraph("split", title="Split", description="Returns the words of a text.")(make_graph(words))
+        registry.subgraph("split", make_graph(words), title="Split", description="Returns the words of a text.")
         problems({"inputs": {"text": {}}, "nodes": {
             "e": {"node": "split", "inputs": {"text": {"graph_input": "text"}}},
             "w": {"node": "words", "inputs": {"text": {"graph_input": "text"}}},

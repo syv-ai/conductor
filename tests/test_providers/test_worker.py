@@ -4096,8 +4096,8 @@ def _asks_while_busy(
 
     asks = approve
     if in_subgraph:
-        asks = registry.subgraph("approval", title="Approval", description="For a test.")(
-            make_graph(approve)
+        asks = registry.subgraph(
+            "approval", make_graph(approve), title="Approval", description="For a test."
         )
     graph = make_graph(
         asks, busy, edges=[], outputs={"ok": f"{asks.id}.result", "text": "busy.result"}

@@ -215,7 +215,7 @@ def test_a_subgraph_node_has_the_seconds_of_the_nodes_inside_it():
         time.sleep(0.01)
         return line
 
-    inner = subgraph("inner", title="Inner", description="For a test.")(make_graph(nap, again))
+    inner = subgraph("inner", make_graph(nap, again), title="Inner", description="For a test.")
     graph = Graph.compile(make_graph(lines, inner), registry_of(lines, nap, again, inner))
 
     seconds = _seconds(_streamed(graph.with_inputs({"text": "a\nb"})))

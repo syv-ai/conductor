@@ -3753,7 +3753,8 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
     def upper(text: str) -> str:
         return text.upper()
 
-    inner = subgraph("twice", title="Twice", description="For a test.")(
+    inner = subgraph(
+        "twice",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -3766,7 +3767,9 @@ def test_a_none_into_a_subgraph_node_makes_its_inner_nodes_none_input_calls_as_i
                 },
                 "outputs": {"result": {"node": "v", "output": "result"}},
             }
-        )
+        ),
+        title="Twice",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(("w", words), ("sub", inner)),

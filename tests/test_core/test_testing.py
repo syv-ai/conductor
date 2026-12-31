@@ -91,7 +91,7 @@ def who(ctx: Context[Session], text: str) -> str:
     return text
 
 
-shout = subgraph("shout", title="Shout", description="For a test.")(make_graph(upper))
+shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
 
 GOOD_EXAMPLES: dict[Any, list[dict[str, Any]]] = {
     "upper": [{"text": "a", "times": 2}],
@@ -148,8 +148,12 @@ def _wraps(used: str, version: int = 1) -> dict[str, Any]:
 
 
 def _wrapped(subgraph_id: str, record: dict[str, Any], **options: Any) -> SubgraphDefinition:
-    return subgraph(subgraph_id, title=subgraph_id, description="For a test.", **options)(
-        GraphRecord.model_validate(record)
+    return subgraph(
+        subgraph_id,
+        GraphRecord.model_validate(record),
+        title=subgraph_id,
+        description="For a test.",
+        **options,
     )
 
 
@@ -205,7 +209,8 @@ def test_an_older_versions_example_runs_beside_the_newer_version_its_graph_uses(
 
 def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_they_are():
     """Each problem behind ``subgraph_broken`` says where it is in the subgraph's graph, in ``ctx.loc``."""
-    twice = subgraph("twice", title="Twice", description="For a test.")(
+    twice = subgraph(
+        "twice",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -220,7 +225,9 @@ def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_the
                 },
                 "outputs": {"result": {"node": "a", "output": "result"}},
             }
-        )
+        ),
+        title="Twice",
+        description="For a test.",
     )
 
     assert [
@@ -237,7 +244,8 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
     An edge from a missing node and an output a node lacks end in an input; a hook's name that is no name ends in
     the name; a missing context ends in the node's ``Context`` parameter.
     """
-    edges = subgraph("edges", title="Edges", description="For a test.")(
+    edges = subgraph(
+        "edges",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -252,7 +260,9 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
                 },
                 "outputs": {"result": {"node": "j", "output": "result"}},
             }
-        )
+        ),
+        title="Edges",
+        description="For a test.",
     )
     checked = check_registry(
         registry_of(upper, who, columns, edges),
@@ -461,11 +471,15 @@ def test_an_older_subgraph_whose_input_gets_no_value_upgrades_without_an_example
     def pass_on[T](value: T) -> T:
         return value
 
-    wrapped_v1 = subgraph("wrapped", title="Wrapped v1", description="For a test.")(
-        make_graph(pass_on)
+    wrapped_v1 = subgraph(
+        "wrapped", make_graph(pass_on), title="Wrapped v1", description="For a test."
     )
-    wrapped = subgraph("wrapped", title="Wrapped", description="For a test.", replaces=wrapped_v1)(
-        make_graph(pass_on)
+    wrapped = subgraph(
+        "wrapped",
+        make_graph(pass_on),
+        title="Wrapped",
+        description="For a test.",
+        replaces=wrapped_v1,
     )
 
     assert found(registry_of(pass_on, wrapped)) == []

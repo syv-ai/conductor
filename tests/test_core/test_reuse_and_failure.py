@@ -1181,7 +1181,8 @@ def test_again_with_changed_items_upstream_of_a_subgraph_gives_its_inner_constan
     def same(text: str) -> str:
         return text
 
-    inner = subgraph("tagged", title="Tagged", description="For a test.")(
+    inner = subgraph(
+        "tagged",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -1198,7 +1199,9 @@ def test_again_with_changed_items_upstream_of_a_subgraph_gives_its_inner_constan
                 },
                 "outputs": {"result": {"node": "pair", "output": "result"}},
             }
-        )
+        ),
+        title="Tagged",
+        description="For a test.",
     )
     graph = Graph.compile(
         {
@@ -3451,8 +3454,11 @@ def test_an_inner_nodes_wrong_output_fails_where_the_node_is_inside_and_names_th
     def b(y: str) -> int:
         return 1
 
-    box = subgraph("sub", title="Sub", description="For a test.")(
-        make_graph(a, b, edges=[], outputs={"a": "a.result", "b": "b.result"})
+    box = subgraph(
+        "sub",
+        make_graph(a, b, edges=[], outputs={"a": "a.result", "b": "b.result"}),
+        title="Sub",
+        description="For a test.",
     )
     graph = Graph.compile(make_graph(box), registry_of(a, b, box))
     run = graph.run({"x": "q", "y": "w"})
@@ -3717,7 +3723,7 @@ def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_doe
     def join(a: str, b: str) -> str:
         return a + b
 
-    box = subgraph("box", title="Box", description="For a test.")(make_graph(join))
+    box = subgraph("box", make_graph(join), title="Box", description="For a test.")
     graph = Graph.compile(
         make_graph(
             ("u", upper),

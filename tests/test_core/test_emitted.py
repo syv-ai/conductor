@@ -164,7 +164,7 @@ def test_calls_on_pool_threads_send_their_values_each_named_by_its_call():
 
 def test_a_node_inside_a_subgraph_is_named_through_its_subgraph_node():
     registry, lines, read = _reading()
-    inner = subgraph("loud", title="Loud", description="For a test.")(make_graph(read))
+    inner = subgraph("loud", make_graph(read), title="Loud", description="For a test.")
     registry.add(inner)
     run = Graph.compile(make_graph(lines, inner), registry).with_inputs({"text": "a b"})
 

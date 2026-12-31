@@ -406,7 +406,7 @@ def test_a_series_of_rows_returned_per_item_inside_a_subgraph_reaches_a_series_i
             "outputs": {"result": {"node": "c", "output": "result"}},
         }
     )
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     graph = Graph.compile(
         {
             "inputs": {"text": {}},

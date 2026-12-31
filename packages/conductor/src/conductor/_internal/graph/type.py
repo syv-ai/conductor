@@ -47,7 +47,13 @@ from conductor._internal.context import C, ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import LABELS, ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import (
+    LABELS,
+    ConstantEntry,
+    GivenRecord,
+    GraphRecord,
+    RecordValidator,
+)
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -149,7 +155,7 @@ class Graph(Generic[C]):
 
     @staticmethod
     def compile[R](
-        record: GraphRecord | str | bytes | Mapping[str, object],
+        record: GivenRecord,
         registry: Definitions[R],
     ) -> Graph[R]:
         """Compiles a graph record against the node definitions in ``registry``, a ``NodeRegistry``.

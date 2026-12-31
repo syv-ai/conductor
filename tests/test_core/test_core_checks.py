@@ -411,9 +411,13 @@ def test_an_upgraded_subgraph_keeps_the_name_of_its_output():
         },
         "outputs": {"result": {"node": "tail", "output": "result"}},
     }
-    v1 = subgraph("enrich", description="For a test.", title="Enrich")(enrich_v1)
-    v2 = subgraph("enrich", title="Enrich", description="For a test.", replaces=v1)(
-        GraphRecord.model_validate(enrich_v2)
+    v1 = subgraph("enrich", enrich_v1, description="For a test.", title="Enrich")
+    v2 = subgraph(
+        "enrich",
+        GraphRecord.model_validate(enrich_v2),
+        title="Enrich",
+        description="For a test.",
+        replaces=v1,
     )
     reg = registry_of(upper, lower, tail, v2)
     outer = GraphRecord.model_validate(
@@ -437,14 +441,15 @@ def test_an_upgraded_subgraph_keeps_the_name_of_its_output():
 
 
 def test_an_upgrade_moves_an_edge_reading_a_subgraphs_output_to_the_name_the_newer_version_gives_it():
-    v1 = subgraph("enrich", description="For a test.", title="Enrich")(make_graph(upper, tail))
+    v1 = subgraph("enrich", make_graph(upper, tail), description="For a test.", title="Enrich")
     v2 = subgraph(
         "enrich",
+        make_graph(lower, tail, tail, outputs={"dotted": "tail-2.result"}),
         title="Enrich",
         description="For a test.",
         replaces=v1,
         upgrade=Upgrade(renamed_outputs={"result": "dotted"}),
-    )(make_graph(lower, tail, tail, outputs={"dotted": "tail-2.result"}))
+    )
     reg = registry_of(upper, lower, tail, v2)
     outer = GraphRecord.model_validate(
         {

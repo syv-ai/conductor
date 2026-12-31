@@ -631,8 +631,11 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
     )
     graph = Graph.compile(record, registry)
     run = graph.run({"name": "home"})
-    place = registry.subgraph("place", title="Place", description="For a test.")(
-        make_graph(locate, outputs={"where": "locate.result"})
+    place = registry.subgraph(
+        "place",
+        make_graph(locate, outputs={"where": "locate.result"}),
+        title="Place",
+        description="For a test.",
     )
     outer = Graph.compile(make_graph(place, plot, edges=[("place.where", "plot.point")]), registry)
 

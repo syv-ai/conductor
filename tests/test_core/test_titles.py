@@ -172,7 +172,7 @@ def test_titles_go_on_a_new_registry_and_leave_the_one_they_came_from_as_it_was(
 def test_a_subgraph_node_shows_the_titles_of_the_nodes_inside_and_its_own():
     registry = _registry()
     inner = make_graph(registry["case"], defaults={"case.text": "a"})
-    registry.add(subgraph("shout", title="Shout", description="For a test.")(inner))
+    registry.add(subgraph("shout", inner, title="Shout", description="For a test."))
     registry = registry.with_titles(nodes={**DANISH, "shout": {"title": "Råb"}})
 
     shout = next(n for n in registry.describe().nodes if n.id == "shout")
@@ -287,7 +287,7 @@ def test_a_title_for_nothing_in_the_registry_or_a_blank_one_is_refused(titles, f
 def test_a_subgraphs_ports_are_titled_in_its_record_so_a_title_for_one_is_refused():
     registry = _registry()
     registry.add(
-        subgraph("shout", title="Shout", description="For a test.")(make_graph(registry["case"]))
+        subgraph("shout", make_graph(registry["case"]), title="Shout", description="For a test.")
     )
     with pytest.raises(NodeDeclarationError) as refused:
         registry.with_titles(nodes={"shout": {"inputs": {"text": {"title": "Tekst"}}}})
@@ -470,8 +470,12 @@ def test_a_subgraph_the_palette_leaves_out_adds_no_category():
     """An editor draws a group per category, so a category with no node listed would be an empty group."""
     registry = _categorized()
     registry.add(
-        subgraph("broken", title="Broken", description="For a test.", category="hidden")(
-            {"nodes": {"x": {"node": "gone"}}}
+        subgraph(
+            "broken",
+            {"nodes": {"x": {"node": "gone"}}},
+            title="Broken",
+            description="For a test.",
+            category="hidden",
         )
     )
     described = registry.describe()
@@ -661,7 +665,7 @@ def test_a_port_a_hook_gives_shows_its_title_wherever_a_host_reads_a_compiled_gr
     assert _ports(graph.inputs.values()) == FORM_INPUTS
     assert _ports(graph.outputs.values()) == FORM_OUTPUTS
 
-    registry.add(subgraph("filled", title="Filled", description="For a test.")(graph.record))
+    registry.add(subgraph("filled", graph.record, title="Filled", description="For a test."))
     filled = next(n for n in registry.describe().nodes if n.id == "filled")
     assert (_ports(filled.inputs), _ports(filled.outputs)) == (FORM_INPUTS, FORM_OUTPUTS)
 

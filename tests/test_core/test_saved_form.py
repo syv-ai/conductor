@@ -142,7 +142,7 @@ def _registry() -> NodeRegistry:
             "outputs": {"result": {"node": "m", "output": "result"}},
         }
     )
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     return registry
 
 

@@ -68,6 +68,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **What a worker's `nodes_for` or `context` raises is always `raised_outside_a_node` (fix).** One of conductor's own errors there gave the run its problem as the cause. Where the function read another run, a client was shown that run's failure.
 - **`execution_failed` says what failed and where the details are before what is retried (fix).** Its code, `loc` and `ctx` are the same. A problem saved with the old sentence is shown with it, not in a host's own words.
 - **The PyPI page of `syv-conductor` opens with an example (docs).**
+- **`subgraph` takes its record as an argument (breaking).** `subgraph("loud", record, title=...)` returns the node, where it returned a function that took the record. The same goes for `registry.subgraph`. Before, a forgotten `(record)` gave no error, and no node.
+  - `subgraph` and `registry.upgrade` are typed as taking what `Graph.compile` takes: a `GraphRecord`, its JSON text or that JSON as a dict. A dict ran before, and a type checker refused it.
+  - **What a host changes:** `subgraph("loud", title=...)(record)` is `subgraph("loud", record, title=...)`.
 
 ## [4.7.0]
 

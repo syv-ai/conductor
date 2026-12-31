@@ -685,7 +685,7 @@ def hook_outputs_not_named(node_id: str, /) -> str:
             return {"name": "Ida", "email": "ida@a.dk"}
 
 
-        found = subgraph("found", title="Found", description="Finds a contact.")(make_graph(contact))
+        found = subgraph("found", make_graph(contact), title="Found", description="Finds a contact.")
         refused(lambda: make_graph(found, fields, edges=[("found.result", "fields.row")]))
     """
     return (

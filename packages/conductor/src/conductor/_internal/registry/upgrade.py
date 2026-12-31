@@ -33,12 +33,17 @@ from conductor._internal.problem import (
     call_problems,
     compile_problems,
 )
-from conductor._internal.record import GraphRecord, RecordValidator, graph_inputs_taken
+from conductor._internal.record import (
+    GivenRecord,
+    GraphRecord,
+    RecordValidator,
+    graph_inputs_taken,
+)
 
 
 def upgraded(
     nodes: Mapping[str, NodeDefinition],
-    record: GraphRecord | str | bytes,
+    record: GivenRecord,
     node_id: str,
     *,
     to: int | None,

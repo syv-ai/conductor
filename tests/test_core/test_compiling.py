@@ -167,26 +167,33 @@ def refuses(mode: str = "ok") -> dict[str, Any]:
     return {}
 
 
-enrich = subgraph("enrich", title="Enrich", description="For a test.")(make_graph(upper, tail))
-inner = subgraph("inner", title="Inner", description="For a test.")(
+enrich = subgraph("enrich", make_graph(upper, tail), title="Enrich", description="For a test.")
+inner = subgraph(
+    "inner",
     GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
             "nodes": {"up": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}},
             "outputs": {"result": {"node": "up", "output": "result"}},
         }
-    )
+    ),
+    title="Inner",
+    description="For a test.",
 )
-top = subgraph("top", title="Top", description="For a test.")(
+top = subgraph(
+    "top",
     GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
             "nodes": {"inner": {"node": "inner", "inputs": {"text": {"graph_input": "text"}}}},
             "outputs": {"result": {"node": "inner", "output": "result"}},
         }
-    )
+    ),
+    title="Top",
+    description="For a test.",
 )
-defaulted = subgraph("defaulted", title="Defaulted", description="For a test.")(
+defaulted = subgraph(
+    "defaulted",
     GraphRecord.model_validate(
         {
             "inputs": {"text": {"default": "inside"}},
@@ -198,7 +205,9 @@ defaulted = subgraph("defaulted", title="Defaulted", description="For a test.")(
             },
             "outputs": {"result": {"node": "g", "output": "result"}},
         }
-    )
+    ),
+    title="Defaulted",
+    description="For a test.",
 )
 
 
@@ -207,10 +216,14 @@ def each_person(table: Table[Person]) -> Series[Person]:
     return table.to_dicts()
 
 
-team = subgraph("team", title="Team", description="For a test.")(make_graph(people))
+team = subgraph("team", make_graph(people), title="Team", description="For a test.")
 wrapped = subgraph(
-    "wrapped", title="Wrapped", description="For a test.", deprecation=Deprecation(header="Gone")
-)(make_graph(upper))
+    "wrapped",
+    make_graph(upper),
+    title="Wrapped",
+    description="For a test.",
+    deprecation=Deprecation(header="Gone"),
+)
 
 REGISTRY = registry_of(
     upper,
@@ -614,7 +627,7 @@ def test_graph_outputs_come_in_the_order_of_the_nodes_and_of_each_nodes_own_outp
 
 
 def test_a_subgraph_nodes_outputs_come_in_the_order_of_its_graphs_outputs():
-    inner = subgraph("box", title="Box", description="For a test.")(_in_every_order().record)
+    inner = subgraph("box", _in_every_order().record, title="Box", description="For a test.")
     registry = NodeRegistry()
     registry.add_subregistry(REGISTRY)
     registry.add(inner)
@@ -1676,7 +1689,8 @@ def test_a_subgraph_inside_a_subgraph_is_one_node_from_outside():
 
 
 def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():
-    renamed = subgraph("enrich", title="Enrich", description="For a test.")(
+    renamed = subgraph(
+        "enrich",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -1689,7 +1703,9 @@ def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():
                 },
                 "outputs": {"result": {"node": "end", "output": "result"}},
             }
-        )
+        ),
+        title="Enrich",
+        description="For a test.",
     )
     record = {
         "inputs": {"text": {}},
@@ -1790,18 +1806,25 @@ def formula(formula: str, **values: float) -> float:
     return sum(values.values())
 
 
-gone_inside = subgraph("gone_inside", title="Gone inside", description="For a test.")(
-    GraphRecord.model_validate({"nodes": {"x": {"node": "gone"}}, "outputs": {}})
+gone_inside = subgraph(
+    "gone_inside",
+    GraphRecord.model_validate({"nodes": {"x": {"node": "gone"}}, "outputs": {}}),
+    title="Gone inside",
+    description="For a test.",
 )
-invalid_inside = subgraph("invalid_inside", title="Invalid inside", description="For a test.")(
+invalid_inside = subgraph(
+    "invalid_inside",
     GraphRecord.model_validate(
         {
             "nodes": {"n": {"node": "nonempty", "inputs": {"text": {"constant": ""}}}},
             "outputs": {"result": {"node": "n", "output": "result"}},
         }
-    )
+    ),
+    title="Invalid inside",
+    description="For a test.",
 )
-unfed_inside = subgraph("unfed_inside", title="Unfed inside", description="For a test.")(
+unfed_inside = subgraph(
+    "unfed_inside",
     GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
@@ -1814,7 +1837,9 @@ unfed_inside = subgraph("unfed_inside", title="Unfed inside", description="For a
             },
             "outputs": {"result": {"node": "pair", "output": "result"}},
         }
-    )
+    ),
+    title="Unfed inside",
+    description="For a test.",
 )
 BROKEN = registry_of(upper, pair, nonempty, formula, gone_inside, invalid_inside, unfed_inside)
 
@@ -1936,7 +1961,8 @@ def refuses_bad(mode: str = "ok") -> dict[str, Any]:
     return {"result": mode}
 
 
-halves = subgraph("halves", title="Halves", description="For a test.")(
+halves = subgraph(
+    "halves",
     GraphRecord.model_validate(
         {
             "inputs": {"x_text": {}, "y_text": {}},
@@ -1953,10 +1979,15 @@ halves = subgraph("halves", title="Halves", description="For a test.")(
             },
             "outputs": {"result": {"node": "b", "output": "result"}},
         }
-    )
+    ),
+    title="Halves",
+    description="For a test.",
 )
-picky = subgraph("picky", title="Picky", description="For a test.")(
-    make_graph(refuses_bad, outputs={"result": "refuses_bad.result"})
+picky = subgraph(
+    "picky",
+    make_graph(refuses_bad, outputs={"result": "refuses_bad.result"}),
+    title="Picky",
+    description="For a test.",
 )
 OUTSIDE = registry_of(upper, tail, refuses_bad, both_halves, taken, enrich, halves, picky)
 
@@ -2035,10 +2066,14 @@ def test_a_deprecated_release_of_a_subgraph_shows_its_deprecation_even_when_it_n
     is then that the editor most needs to say a newer release exists."""
     gone_since = make_graph(registry_of(upper, tail)["tail"])
     release_1 = subgraph(
-        "flow", title="Flow", description="For a test.", deprecation=Deprecation(header="Newer")
-    )(gone_since)
-    release_2 = subgraph("flow", title="Flow", description="For a test.", replaces=release_1)(
-        make_graph(upper)
+        "flow",
+        gone_since,
+        title="Flow",
+        description="For a test.",
+        deprecation=Deprecation(header="Newer"),
+    )
+    release_2 = subgraph(
+        "flow", make_graph(upper), title="Flow", description="For a test.", replaces=release_1
     )
     registry = registry_of(upper, release_2)
     graph = Graph.compile(
@@ -2108,7 +2143,7 @@ def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record
         return text
 
     inner = make_graph(old, defaults={"old.text": "a"})
-    flow = subgraph("flow", title="Flow", description="For a test.")(inner)
+    flow = subgraph("flow", inner, title="Flow", description="For a test.")
     registry = registry_of(old, flow)
 
     outer = Graph.compile(make_graph(flow), registry)
@@ -2349,7 +2384,7 @@ def test_an_inner_nodes_error_is_reported_at_its_node_path_with_the_ctx_its_auth
     def unreadable(text: str) -> str:
         raise NodeError("The document could not be read.", code="unreadable", ctx=ctx)
 
-    sub = subgraph("e", title="E", description="For a test.")(make_graph(unreadable))
+    sub = subgraph("e", make_graph(unreadable), title="E", description="For a test.")
     run = Graph.compile(make_graph(sub), registry_of(unreadable, sub)).run({"text": "hi"})
 
     assert (run.status, run.cause.msg) == ("failed", "The document could not be read.")
@@ -2479,7 +2514,8 @@ def test_a_subgraphs_inputs_are_the_graph_inputs_its_record_names():
 
 
 def test_a_subgraph_whose_two_inner_inputs_name_one_graph_input_takes_one_value_that_feeds_both():
-    both = subgraph("both", title="Both", description="For a test.")(
+    both = subgraph(
+        "both",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -2496,7 +2532,9 @@ def test_a_subgraph_whose_two_inner_inputs_name_one_graph_input_takes_one_value_
                 },
                 "outputs": {"result": {"node": "b", "output": "result"}},
             }
-        )
+        ),
+        title="Both",
+        description="For a test.",
     )
     registry = registry_of(upper, tail, both_halves, both)
     assert [
@@ -2546,7 +2584,8 @@ def _nested_forty_deep() -> tuple[Any, str]:
     inner = "upper"
     for depth in range(40):
         registry.add(
-            subgraph(f"nest-{depth}", title=f"Nest {depth}", description="For a test.")(
+            subgraph(
+                f"nest-{depth}",
                 GraphRecord.model_validate(
                     {
                         "inputs": {"text": {}},
@@ -2555,7 +2594,9 @@ def _nested_forty_deep() -> tuple[Any, str]:
                         },
                         "outputs": {"result": {"node": "n", "output": "result"}},
                     }
-                )
+                ),
+                title=f"Nest {depth}",
+                description="For a test.",
             )
         )
         inner = f"nest-{depth}"
@@ -2688,8 +2729,11 @@ def test_a_constant_default_or_edge_on_a_subgraph_node_replaces_the_inner_defaul
     registry = registry_of(
         upper,
         hello,
-        subgraph("shout", title="Shout", description="For a test.")(
-            make_graph(upper, defaults={"upper.text": "inner"})
+        subgraph(
+            "shout",
+            make_graph(upper, defaults={"upper.text": "inner"}),
+            title="Shout",
+            description="For a test.",
         ),
     )
     shout = registry["shout"]
@@ -3009,8 +3053,8 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
     registry = registry_of(
         adds,
         columns,
-        subgraph("box_in", title="Box in", description="For a test.")(added),
-        subgraph("box_out", title="Box out", description="For a test.")(computed),
+        subgraph("box_in", added, title="Box in", description="For a test."),
+        subgraph("box_out", computed, title="Box out", description="For a test."),
     )
     assert list(Graph.compile(added, registry).inputs) == ["who"]
     graph = Graph.compile(

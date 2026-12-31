@@ -756,7 +756,7 @@ print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'h
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
 
-To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", title="Approve and pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
+To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", approve_and_pay, title="Approve and pay", description="...")`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
 
 ## When something fails
 

@@ -413,14 +413,17 @@ def test_a_node_outside_reuses_the_items_that_hold_and_is_not_called_for_the_res
 
 
 def test_a_subgraph_named_means_all_of_it_and_one_that_is_read_only_what_is_needed() -> None:
-    both = subgraph("both", title="Both", description="For a test.")(
+    both = subgraph(
+        "both",
         make_graph(
             fetch,
             mail,
             edges=[],
             inputs={"text": ["fetch.text", "mail.text"]},
             outputs={"fetched": "fetch.result", "mailed": "mail.result"},
-        )
+        ),
+        title="Both",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(both, answer, edges=[("both.fetched", "answer.text")]),

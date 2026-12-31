@@ -341,7 +341,7 @@ def test_an_argument_of_the_wrong_type_is_refused_where_a_node_or_a_subgraph_is_
 ):
     given = {"title": "X", "description": "For a test.", **arguments}
     assert _faults(lambda: node("x", **given)) == faults
-    assert _faults(lambda: subgraph("x", **given)) == faults
+    assert _faults(lambda: subgraph("x", GraphRecord(), **given)) == faults
 
 
 @pytest.mark.parametrize(
@@ -396,7 +396,11 @@ def test_a_params_pattern_may_be_compiled():
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "string_pattern_mismatch"
 
 
-@pytest.mark.parametrize("declare", [node, subgraph])
+def _subgraph_of_nothing(id: str, **given: Any) -> object:
+    return subgraph(id, GraphRecord(), **given)
+
+
+@pytest.mark.parametrize("declare", [node, _subgraph_of_nothing])
 def test_every_fault_in_a_declaration_is_found_in_one_pass(declare: Callable[..., object]):
     given: dict[str, Any] = {"title": " ", "description": "For a test.", "tags": "ab"}
     assert _faults(lambda: declare("a.b", **given), ()) == [
@@ -1820,7 +1824,7 @@ def test_a_subgraph_may_be_declared_at_a_version_of_its_own():
     def read(text: str) -> str:
         return text
 
-    inner = subgraph("inner", title="Inner", description="For a test.", version=3)(make_graph(read))
+    inner = subgraph("inner", make_graph(read), title="Inner", description="For a test.", version=3)
     assert inner.version == 3 and list(inner.versions) == [3]
     assert (
         next(n for n in registry_of(read, inner).describe().nodes if n.id == "inner").version == 3
@@ -3661,7 +3665,7 @@ def test_a_subgraph_takes_no_policy_or_hook_as_its_inner_nodes_have_their_own(
     given: dict[str, Any],
 ) -> None:
     with pytest.raises(TypeError, match="unexpected keyword argument"):
-        subgraph("x", title="X", description="d", **given)
+        subgraph("x", GraphRecord(), title="X", description="d", **given)
 
 
 def test_a_limit_pydantic_supports_on_a_type_is_kept_and_one_it_does_not_is_refused_in_a_model_too():

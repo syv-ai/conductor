@@ -362,8 +362,8 @@ def test_resume_never_tries_a_skipped_failure_again():
 
 def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_leaves_out_the_subgraphs_item():
     letters = Letters("b")
-    inner = subgraph("loud", title="Loud", description="For a test.")(
-        make_graph(letters.registry["work"])
+    inner = subgraph(
+        "loud", make_graph(letters.registry["work"]), title="Loud", description="For a test."
     )
     letters.registry.add(inner)
     graph = Graph.compile(
@@ -384,8 +384,8 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
         letters.calls.append(text)
         return text + sign
 
-    loud = subgraph("loud", title="Loud", description="For a test.")(
-        make_graph(letters.registry["work"], mark)
+    loud = subgraph(
+        "loud", make_graph(letters.registry["work"], mark), title="Loud", description="For a test."
     )
     letters.registry.add(loud)
     nodes = (letters.registry["split"], loud, letters.registry["join"])

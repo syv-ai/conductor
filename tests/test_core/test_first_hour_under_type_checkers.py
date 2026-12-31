@@ -76,7 +76,7 @@ def upper(text: str) -> str:
 
 base = NodeRegistry()
 base.add(trim, upper)
-clean = subgraph("clean", title="Clean", description="For a test.")(make_graph(trim, upper))
+clean = subgraph("clean", make_graph(trim, upper), title="Clean", description="For a test.")
 base.add(clean)
 outer = make_graph(clean, upper, edges=[("clean.result", "upper.text")], constants={"clean.text": "  hi  "})
 assert Graph.compile(outer, base).run().outputs == {"result": "HI"}
@@ -182,6 +182,10 @@ record = make_graph(
     ],
     defaults={"read.csv": "name,amount\\n"},
 )
+as_data: dict[str, object] = record.model_dump(mode="json")
+registry.subgraph("approved", as_data, title="Approved", description="Counts the invoices approved.")
+registry.upgrade(as_data, "read")
+Graph.compile(as_data, registry)
 make_graph(repeat, constants={"repeat.text": "ho", "repeat.times": 2})
 graph = Graph.compile(record.model_dump_json(), registry)
 assert isinstance(read_json(record.model_dump_json()), dict)
@@ -513,7 +517,7 @@ from conductor.widgets import Textarea
 
 times = Param(gee=1)
 text = Param(widget=Textarea)
-called = subgraph("inner", title="Inner", description="A subgraph.")(GraphRecord())("a")
+called = subgraph("inner", GraphRecord(), title="Inner", description="A subgraph.")("a")
 """
 
 

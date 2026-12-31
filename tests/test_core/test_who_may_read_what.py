@@ -172,7 +172,7 @@ def test_the_walk_finds_a_document_kept_as_plain_json_whatever_its_class(
 ) -> None:
     registry, given = _registry(document)
     graph = Graph.compile(_through(registry, node, value), registry)
-    inside = registry.subgraph("inside", title="Inside", description="For a test.")(graph.record)
+    inside = registry.subgraph("inside", graph.record, title="Inside", description="For a test.")
     page.__dict__["Document"] = document
 
     for compiled in (graph, Graph.compile(make_graph(inside), registry)):

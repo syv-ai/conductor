@@ -1505,7 +1505,7 @@ async def test_again_forgets_one_node_inside_a_subgraph_by_its_path() -> None:
         calls.append("read")
         return page
 
-    pages = subgraph("pages", title="Pages", description="For a test.")(make_graph(fetch, read))
+    pages = subgraph("pages", make_graph(fetch, read), title="Pages", description="For a test.")
     registry.add(pages)
     store = MemoryStore()
     async with _serving(_app(store=store, registry=lambda _: registry)) as client:

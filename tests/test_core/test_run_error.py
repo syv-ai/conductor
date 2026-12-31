@@ -446,8 +446,8 @@ def test_a_call_that_was_retried_gives_its_last_exception() -> None:
 def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_traceback() -> None:
     nodes = NodeRegistry()
     nodes.add_subregistry(registry)
-    inner = nodes.subgraph("inner", title="Inner", description="For a test.")(
-        make_graph(split, work)
+    inner = nodes.subgraph(
+        "inner", make_graph(split, work), title="Inner", description="For a test."
     )
     run = Graph.compile(make_graph(inner), nodes).run({"text": "a bad"})
 

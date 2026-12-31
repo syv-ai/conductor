@@ -1116,8 +1116,11 @@ The node's Ask is wrong: the choices for 'result' are wrong (Input should be a v
 def docs(text: str) -&gt; Series[str]:
     return text.split("\n---\n")
 
-check = subgraph("check", title="Check", description="Asks about each long line of a document.")(
-    make_graph(lines, approve, edges=[("lines.result", "approve.line")]))
+check = subgraph(
+    "check",
+    make_graph(lines, approve, edges=[("lines.result", "approve.line")]),
+    title="Check", description="Asks about each long line of a document.",
+)
 registry.add(check)
 checking = Graph.compile(make_graph(docs, check, edges=[("docs.result", "check.text")]), registry)
 print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>

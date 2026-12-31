@@ -185,7 +185,7 @@ def _registry(
             "two": {"node": "second", "output": "result"},
         },
     }
-    registry.add(subgraph("pair", title="Pair", description="For a test.")(inner))
+    registry.add(subgraph("pair", inner, title="Pair", description="For a test."))
     return registry
 
 

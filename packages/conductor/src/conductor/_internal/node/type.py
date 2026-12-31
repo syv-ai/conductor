@@ -219,7 +219,7 @@ class FunctionDefinition[**P, R](_Version):
 class SubgraphDefinition(_Version):
     """A version of a node that is a whole graph, used as one step in another graph.
 
-    ``subgraph(...)(record)`` makes one. When a graph that uses it is compiled, the subgraph's own record is
+    ``subgraph("loud", record)`` makes one. When a graph that uses it is compiled, the subgraph's own record is
     compiled on its own first. Its nodes then run in the outer graph where the subgraph node is.
 
     It has no function, so calling it is a type error. Its inputs and outputs are the graph's, and they are worked

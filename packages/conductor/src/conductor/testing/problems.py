@@ -200,7 +200,7 @@ def subgraph_broken(*place: str | int, reason: str, problem: str, loc: list[str 
         loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
 
     Example:
-        capitals = subgraph("capitals", title="Capitals", description="Puts a text in capitals.")(make_graph(upper))
+        capitals = subgraph("capitals", make_graph(upper), title="Capitals", description="Puts a text in capitals.")
         checked = NodeRegistry()
         checked.add(capitals)
         check_registry(checked)

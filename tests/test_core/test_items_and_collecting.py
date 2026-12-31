@@ -1240,14 +1240,17 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
                 ("letters.result", "both.b"),
             ],
         )
-        per_word = subgraph("per-word", title="Per word", description="For a test.")(
+        per_word = subgraph(
+            "per-word",
             make_graph(
                 upper,
                 _letters,
                 both_node,
                 edges=[("upper.result", "both.a"), ("letters.result", "both.b")],
                 inputs={"text": ["upper.text", "letters.text"]},
-            )
+            ),
+            title="Per word",
+            description="For a test.",
         )
         in_subgraph = make_graph(_words, per_word, edges=[("words.result", "per-word.text")])
         registry = registry_of(_words, upper, _letters, both_node, per_word)
@@ -1268,16 +1271,19 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
 
 
 def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refused_and_taking_the_series_runs():
-    rank_one = subgraph("rank-one", title="Rank one", description="For a test.")(
+    rank_one = subgraph(
+        "rank-one",
         make_graph(
             upper,
             _rank,
             edges=[("upper.result", "rank.everyone")],
             inputs={"word": ["upper.text", "rank.word"]},
-        )
+        ),
+        title="Rank one",
+        description="For a test.",
     )
-    rank_among = subgraph("rank-among", title="Rank among", description="For a test.")(
-        make_graph(_rank)
+    rank_among = subgraph(
+        "rank-among", make_graph(_rank), title="Rank among", description="For a test."
     )  # its graph inputs are rank's: word, and everyone as a Series
     registry = registry_of(_words, upper, _gather, _rank, rank_one, rank_among)
     per_word = make_graph(_words, rank_one, edges=[("words.result", "rank-one.word")])
@@ -1368,10 +1374,13 @@ def test_an_invalid_constant_upstream_does_not_hide_a_one_value_downstream():
 
 
 def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_per_word_while_flat_the_loop_is_collected():
-    shout_all = subgraph("shout-all", title="Shout all", description="For a test.")(
+    shout_all = subgraph(
+        "shout-all",
         make_graph(
             upper, join, edges=[("upper.result", "join.texts")], inputs={"text": "upper.text"}
-        )
+        ),
+        title="Shout all",
+        description="For a test.",
     )
     registry = registry_of(_words, upper, join, shout_all)
     own_record = make_graph(
@@ -1402,13 +1411,16 @@ def test_a_table_input_wired_to_any_made_once_per_call_takes_it_as_a_whole_table
     def count(word: str, names: Table[Name]) -> str:
         return f"{word}:{names.height}"
 
-    count_letters = subgraph("count-letters", title="Count letters", description="For a test.")(
+    count_letters = subgraph(
+        "count-letters",
         make_graph(
             as_any,
             count,
             edges=[("as-any.result", "count.names")],
             inputs={"word": ["as-any.text", "count.word"]},
-        )
+        ),
+        title="Count letters",
+        description="For a test.",
     )
     registry = registry_of(_words, as_any, count, count_letters)
     flat = make_graph(
@@ -3058,8 +3070,11 @@ def test_an_output_inside_two_loops_is_a_list_per_outer_item_and_none_where_no_i
     }
     assert through_json(flat).results == flat.results
 
-    per_line = subgraph("per-line", title="Per line", description="For a test.")(
-        make_graph(_lines, _shout, edges=[("lines.result", "shout.line")])
+    per_line = subgraph(
+        "per-line",
+        make_graph(_lines, _shout, edges=[("lines.result", "shout.line")]),
+        title="Per line",
+        description="For a test.",
     )
     outer_graph = Graph.compile(
         make_graph(_documents, per_line, edges=[("documents.result", "per-line.document")]),
@@ -3253,8 +3268,11 @@ def as_subgraph(
 ) -> Any:
     """Builds a subgraph definition with the id ``node_id`` from ``record_of(nodes, edges, inputs, outputs)``."""
     title = node_id.replace("-", " ").replace("_", " ").strip().capitalize()
-    return subgraph(node_id, title=title, description="For a test.")(
-        record_of(*nodes, edges=edges, registry=registry, **ports)
+    return subgraph(
+        node_id,
+        record_of(*nodes, edges=edges, registry=registry, **ports),
+        title=title,
+        description="For a test.",
     )
 
 
@@ -3653,7 +3671,7 @@ def test_a_subgraph_with_an_output_per_inner_item_and_one_per_call_runs_per_item
         outputs={"count": "count.result", "shout": "shout.result"},
     )
     registry = registry_of(split, names, case, greet, count, shout)
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     graph = Graph.compile(
         make_graph(
             split,

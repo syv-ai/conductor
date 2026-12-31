@@ -2121,7 +2121,7 @@ def test_relabelling_a_graphs_own_ports_keeps_its_fingerprint_so_a_saved_run_sti
 
     def outer(inner: GraphRecord) -> Graph[None]:
         registry = registry_of(
-            shout, subgraph("loud", title="Loud", description="For a test.")(inner)
+            shout, subgraph("loud", inner, title="Loud", description="For a test.")
         )
         return Graph.compile(make_graph(registry["loud"]), registry)
 
@@ -2214,7 +2214,7 @@ def test_a_saved_run_is_refused_by_a_graph_whose_subgraph_was_edited():
         return registry_of(
             shout,
             quiet,
-            subgraph("inner", title="Inner", description="For a test.")(make_graph(definition)),
+            subgraph("inner", make_graph(definition), title="Inner", description="For a test."),
         )
 
     outer = {

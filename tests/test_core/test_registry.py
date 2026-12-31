@@ -153,13 +153,13 @@ def test_two_nodes_built_from_graphs_under_one_id_are_told_apart_by_title():
         }
     )
     registry = NodeRegistry()
-    registry.add(subgraph("g", description="For a test.", title="First")(inner))
+    registry.add(subgraph("g", inner, description="For a test.", title="First"))
 
     with pytest.raises(
         NodeDeclarationError,
         match=r"the subgraph titled 'First' \(versions 1\) and the subgraph titled 'Second' \(versions 1\)",
     ):
-        registry.add(subgraph("g", description="For a test.", title="Second")(inner))
+        registry.add(subgraph("g", inner, description="For a test.", title="Second"))
 
 
 def test_a_second_node_under_one_id_is_refused_naming_where_both_were_written():
@@ -878,14 +878,17 @@ def test_a_subgraph_given_json_text_reads_it_as_a_graph_record_and_refuses_an_un
     from conductor import InvalidCallError, subgraph
 
     with pytest.raises(InvalidCallError) as refused:
-        subgraph("e", title="E", description="For a test.")(
-            json.dumps({"nodes": {"a": {"node": "x", "vaules": {}}}})
+        subgraph(
+            "e",
+            json.dumps({"nodes": {"a": {"node": "x", "vaules": {}}}}),
+            title="E",
+            description="For a test.",
         )
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("invalid_record", ("record", "nodes", "a", "vaules"))
     ]
-    assert subgraph("e", title="E", description="For a test.")(
-        '{"nodes": {"a": {"node": "x"}}}'
+    assert subgraph(
+        "e", '{"nodes": {"a": {"node": "x"}}}', title="E", description="For a test."
     ).graph == GraphRecord.model_validate({"nodes": {"a": {"node": "x"}}})
 
 
@@ -896,7 +899,7 @@ def test_a_subgraphs_inputs_and_outputs_are_listed_by_the_registry_not_by_its_de
     def upper(text: str) -> str:
         return text.upper()
 
-    shout = subgraph("shout", title="Shout", description="For a test.")(make_graph(upper))
+    shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
     registry = NodeRegistry()
     registry.add(upper, shout)
     listed = next(n for n in registry.describe().nodes if n.id == "shout")
@@ -935,7 +938,7 @@ def test_a_subgraph_is_described_as_its_own_graph_compiles_and_left_out_when_tha
     )
     registry = NodeRegistry()
     registry.add(
-        upper, approve, subgraph("check", title="Check", description="For a test.")(record)
+        upper, approve, subgraph("check", record, title="Check", description="For a test.")
     )
     alone = Graph.compile(record, registry)
     (listed,) = [n for n in registry.describe().nodes if n.id == "check"]
@@ -961,7 +964,7 @@ def test_a_subgraph_left_out_of_describe_is_logged_once_with_its_problems(
 
     registry = NodeRegistry()  # without upper, which the subgraph uses
     registry.add(
-        subgraph("capitals", title="Capitals", description="For a test.")(make_graph(upper))
+        subgraph("capitals", make_graph(upper), title="Capitals", description="For a test.")
     )
 
     with caplog.at_level(logging.WARNING, logger="conductor"):
@@ -992,7 +995,8 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
         return {"result": text.upper()}
 
     registry.add(
-        subgraph("loud", title="Loud", description="For a test.")(
+        subgraph(
+            "loud",
             GraphRecord.model_validate(
                 {
                     "inputs": {"words": {}},
@@ -1001,7 +1005,9 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
                     },
                     "outputs": {"result": {"node": "s", "output": "result"}},
                 }
-            )
+            ),
+            title="Loud",
+            description="For a test.",
         )
     )
 

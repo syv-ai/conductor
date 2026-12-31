@@ -67,7 +67,7 @@ A node is a function under `@node`. Its signature says its inputs and outputs, a
 
 - `@node(...)` wraps a plain function and returns a `FunctionDefinition`. The definition is frozen and can be called like the function. It registers nothing.
 - `@registry.node(...)` takes the same arguments, and also adds the node to that registry.
-- `subgraph("id", title=, description=, ...)(record)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error. Its `definition.graph` is the `GraphRecord` it was made from, not compiled: `Graph.compile(definition.graph, registry)` compiles it.
+- `subgraph("id", record, title=, description=, ...)` makes a `SubgraphDefinition`, a node made of a graph record. It has no function, so calling it is a type error. Its `definition.graph` is the `GraphRecord` it was made from, not compiled: `Graph.compile(definition.graph, registry)` compiles it.
 - `NodeDefinition` is the union of the two. Code that reads a definition tells them apart with `match`.
 
 The id, `title` and `description` are required. The title and description are what a person reads about the node. The docstring is for the developer and is never shown. So an empty `title` or `description`, or one of only whitespace, is refused (`blank_text`), as is an id that isn't a name, such as one with a `.` (`not_a_name`, as a node's id in a graph record).
@@ -225,7 +225,7 @@ The values are checked. `concurrency` is at least 1, or `None`. `retries` is at 
 - `Deprecation(header=, description=, alternative=, migration=)`, given as `deprecation=` on its `@node`, marks a version that is going away. Its `alternative` is a node id, for a person to read.
 - `graph.describe().nodes[id].deprecation` is the `Deprecation` of the version the graph's node names, or `None`, so an editor can say a saved graph uses a version going away. That version need not be the newest. A node whose definition was found has it even when it didn't compile, as a subgraph's old release whose graph no longer compiles; a node whose definition or version wasn't found has `None`. A subgraph node shows its own release's; a node inside it shows when its record is compiled and described.
 
-**A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", title="Enrich", description="...")(record)`.
+**A graph as a node.** A graph record can be a node too, called a subgraph: `subgraph("enrich", record, title="Enrich", description="...")`. The record is a `GraphRecord`, its JSON text or that JSON as a dict, as for `Graph.compile`.
 
 - It takes `replaces=` and `version=` like any node. It takes no `policy` and no hook, since its nodes run by their own.
 - It keeps its own copy of the record, so a change to the caller's `GraphRecord` afterwards changes neither the node nor any graph compiled with it.
