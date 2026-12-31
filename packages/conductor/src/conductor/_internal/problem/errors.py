@@ -224,8 +224,8 @@ def cell_became_text(column: str, given: str) -> PydanticCustomError:
 
 
 def bool_is_not_a_number() -> PydanticCustomError:
-    """The refusal of ``True`` or ``False`` where a number is due, as an ``int``, a ``float`` or a ``Literal`` of
-    numbers.
+    """The refusal of ``True`` or ``False`` where a number is due, as an ``int``, a ``float``, or a ``Literal``
+    or an enum that names a number.
 
     Pydantic takes ``True`` as the number 1 when it reads laxly, so the rules a type's check is built with raise
     this for a ``bool`` (``with_rules``). Read strictly, pydantic refuses a ``bool`` for an ``int`` or a ``float``
