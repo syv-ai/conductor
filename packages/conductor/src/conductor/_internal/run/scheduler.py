@@ -1424,7 +1424,7 @@ class Scheduler:
         if isinstance(error, Ask):
             try:
                 # a person is shown the call's arguments with the question (run.waiting)
-                jsonable(attempt.arguments)
+                jsonable(attempt.arguments, outcome_loc(node, item_indexes))
                 choices, defaults = node.compiled_node.ask_validator(error)
             # an Ask the validator refused, or arguments with no JSON form
             except (InvalidCallError, RunError) as refused:

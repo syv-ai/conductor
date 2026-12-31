@@ -715,26 +715,30 @@ def _writable(value: Any) -> Any:
 
 
 class RunError(ConductorError):
-    """A run can't give what was read of it: it isn't complete, or a value in it can't be written as JSON.
+    """A run can't give what was read of it: it isn't complete, or a node spoiled a value in it.
 
     ``run.outputs`` and ``run.outputs_to_json()`` raise it for a run that isn't complete, whatever its status. Say the
     node ``fetch`` raised a ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunError: fetch: The
     node raised KeyError. ...``, from the ``KeyError`` itself. ``run.to_json()``, ``run.outputs_to_json()`` and
-    ``run.results_to_json()`` raise it for a value JSON can't write, which a node has put there.
+    ``run.results_to_json()`` raise it for a value JSON can't write, which a node has put there. So do ``run.waiting`` and
+    ``run.asked`` for one in what a person is shown, and ``run.again()`` and ``run.with_inputs()`` for an input the run
+    has that its type no longer takes.
 
     It isn't pydantic's ``ValidationError``, as ``InvalidCallError`` is, since nothing the caller gave was refused. So a
     web host that answers a ``ValidationError`` with a 422 answers this one as any other error of the server.
 
     Its text begins with the problem's ``loc`` (``fetch.1`` is the call for the second item), and quotes no text of the
-    node's exception, as a problem never does. That exception is the ``__cause__``, with its traceback, when the run
-    failed in this process and the node's function raised. A run read back with ``Run.from_json`` has none.
+    node's exception, as a problem never does. That exception is the ``__cause__`` when the run failed in this process and
+    the node's function raised. It has no traceback, since a run that kept one would keep every variable of the call and
+    of what led to it. The ``conductor`` log has the traceback, but for a ``NodeError``, which isn't logged. A run read
+    back with ``Run.from_json`` has no exception.
 
     To read a run that may not be complete, look at ``run.status`` first. ``run.results`` has the outputs so far.
 
     Attributes:
         problems: One problem. For the outputs of a run that ended early or was ended, it is ``run.cause``. For one that
-            is ``ready``, ``waiting`` or ``running``, it is ``run_not_complete``. For a value JSON can't write, it is
-            ``run_unwritable``, ``run_unwritable_message`` or ``question_unwritable``.
+            is ``ready``, ``waiting`` or ``running``, it is ``run_not_complete``. For a value a node spoiled, it is
+            ``run_unwritable``, ``run_unwritable_message``, ``question_unwritable`` or ``run_input_refused``.
     """
 
     def __init__(self, problem: Problem) -> None:

@@ -428,6 +428,9 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
     Why the argument can't be written might quote it, so the exception's text and its traceback go to the
     ``conductor`` logger, and ``ctx.error`` only has the exception's class name.
 
+    A node may also put such a value into the argument once the call waits or is answered. Then the run goes on, and
+    ``run.waiting`` or ``run.asked`` raises this in a ``RunError``.
+
     To fix it, give the input a type that pydantic can write as JSON. Or ask in a node that takes such a type.
 
     Args:

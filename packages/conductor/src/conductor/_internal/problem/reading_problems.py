@@ -9,15 +9,20 @@ Code that reports one imports this module and calls the kind, like
 
 from __future__ import annotations
 
+from typing import Any
+
 from .type import ProblemCatalogue
 
 #: This module's section of the problems page, with its kinds.
 READING_PROBLEMS = ProblemCatalogue(
     "Reading a run",
-    "Reading a run raises these as `RunError` when the run can't give what is read. That is `run.outputs`, "
-    "`run.outputs_to_json`, `run.results_to_json` and `run.to_json`, and `error.problems` has the one problem. For the "
-    'outputs of a run that ended early, it is the run\'s own `cause`. `loc` starts with what was read (`"outputs"`, '
-    '`"results"` or `"saved_run"`), and goes on to the value.',
+    "A run raises these as `RunError` when it can't give what is asked of it, and `error.problems` has the one problem. "
+    "`run.outputs` and `run.outputs_to_json` do when the run isn't complete. For one that ended early, the problem is the "
+    "run's own `cause`, one of those above. `run.to_json`, `run.outputs_to_json`, `run.results_to_json`, `run.asked`, "
+    "`run.again` and `run.with_inputs` do when a node spoiled a value in the run. So does `run.waiting`, with "
+    '`question_unwritable`, which is among those above too. `loc` starts with what was asked for (`"outputs"`, '
+    '`"results"`, `"saved_run"`, `"asked"` or `"inputs"`), and may go on to the value. For a `cause` and for '
+    "`question_unwritable` it is the call's, or `()` for the run as a whole.",
 )
 
 
@@ -64,8 +69,8 @@ def run_unwritable(*loc: str | int, where: str) -> str:
     item of a ``Series``.
 
     Args:
-        loc: ``"saved_run"`` and the steps to the value, ``"outputs"`` and the graph output's name, or
-            ``"results"``, the node's id and the output's name.
+        loc: ``"saved_run"`` and the steps to the value, ``"outputs"`` and the graph output's name, ``"results"``, the
+            node's id and the output's name, or for ``run.asked``, ``"asked"``, the call and the output's name.
         where: The same steps as one text.
 
     Example:
@@ -108,4 +113,40 @@ def run_unwritable_message(*loc: str | int) -> str:
     return (
         "The run can't be written as JSON, though each of its inputs and outputs can. An Ask in it has a text JSON "
         "can't write, such as half of an emoji's pair. Fix the text the node gives it."
+    )
+
+
+@READING_PROBLEMS.problem
+def run_input_refused(
+    *loc: str | int, name: str, reason: str, errors: list[dict[str, Any]], column: str | None = None
+) -> str:
+    """``run.again`` or ``run.with_inputs`` keeps a graph input of the run, and the input's type no longer takes its value.
+
+    The type took the value when it was given. Most often a node changed it since: one that adds to a list it is given
+    changes the run's own list. In the example, ``collect`` adds a fourth number to a list that takes three. A type whose
+    own function doesn't take a table as the run holds it is refused here too, though nothing changed.
+
+    To fix it, give the input a value: ``run.again({name: value})``. And let no node change a value it is given: one that
+    needs another value makes a copy.
+
+    Args:
+        loc: ``"inputs"`` and the input's name.
+        name: The input's name.
+        reason: Why the value is refused, without quoting it.
+        errors: pydantic's list of what it refused, without the value.
+        column: For a table, the column of the first value refused.
+
+    Example:
+        @registry.node("collect", title="Collect", description="Adds a number to the list it is given.")
+        def collect(numbers: Annotated[list[int], Param(max_length=3)]) -> int:
+            numbers.append(4)
+            return len(numbers)
+
+
+        collected = Graph.compile(make_graph(collect), registry).run({"numbers": [1, 2, 3]})
+        unreadable(lambda: collected.again())
+    """
+    return (
+        f"The value this run has for '{name}' isn't one its type takes now: {reason.rstrip('.')}. Give the "
+        "input a value, and let no node change one it is given."
     )

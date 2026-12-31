@@ -31,6 +31,7 @@ from __future__ import annotations
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Collection, Mapping
 from threading import Event as ThreadEvent
+from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
 from pydantic import JsonValue, ValidationError
@@ -41,12 +42,14 @@ from conductor._internal.port import Port
 from conductor._internal.problem import (
     InvalidCallError,
     Problem,
+    RunError,
     call_problems,
     compile_problems,
+    reading_problems,
     shape_error,
 )
 from conductor._internal.table import own_copy, untyped_as_json
-from conductor._internal.types import UNTYPED, read_as_argument
+from conductor._internal.types import UNTYPED, Type, read_as_argument
 from conductor._internal.utils import comma_separated
 
 
@@ -90,20 +93,27 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         self._inputs, self._untyped = dict(inputs), dict.fromkeys(untyped)  # keeps their order
 
     def __call__(
-        self, given: Mapping[Any, Any], needs: Callable[[str], bool] = lambda _: True
+        self,
+        given: Mapping[Any, Any],
+        needs: Callable[[str], bool] = lambda _: True,
+        *,
+        kept: Mapping[str, Any] = MappingProxyType({}),
     ) -> dict[str, Any]:
         """Checks ``given`` and returns the value of every graph input that has one, by name, in the graph's order.
 
-        Each value is the caller's, read by the input's type, or else a copy of the input's default. Those of inputs
-        with no type come last.
+        Each value is the caller's, read by the input's type, or else the one kept, read the same way, or else a copy of
+        the input's default. Those of inputs with no type come last.
 
         Args:
             given: What the caller gave, each value under its input's name.
             needs: Whether the graph input of a name must have a value (``HowFar.needs``). It is asked about one that is
                 missing, and one that needs none is left out of what is returned. By default, every one must.
+            kept: The values an earlier run has, for the inputs the caller gives none for. A node may have changed one
+                since it was given.
 
         Raises:
             InvalidCallError: See the class.
+            RunError: ``run_input_refused``, if nothing the caller gave is refused, and a value kept is.
         """
         INPUTS_MAPPING(given)
         problems = [
@@ -111,6 +121,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
             for name in given
             if name not in self._inputs and name not in self._untyped
         ]
+        kept_problems: list[Problem] = []
         values: dict[str, Any] = {}
         for name, port in self._inputs.items():
             if name in given:
@@ -118,6 +129,11 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                     values[name] = read_as_argument(port.whole, given[name])
                 except ValidationError as error:
                     problems.append(_refused(port, given[name], error))
+            elif name in kept:
+                try:
+                    values[name] = read_as_argument(port.whole, kept[name])
+                except ValidationError as error:
+                    kept_problems.append(_kept_refused(name, port.whole, error))
             elif port.default is REQUIRED:
                 if needs(name):
                     problems.append(call_problems.missing_input("inputs", name, name=name))
@@ -135,9 +151,21 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                             "inputs", name, name=name, **UNTYPED.refusal(error)
                         )
                     )
+            elif name in kept:
+                try:
+                    values[name] = read_as_argument(UNTYPED, untyped_as_json(kept[name]))
+                except ValidationError as error:
+                    kept_problems.append(_kept_refused(name, UNTYPED, error))
         if problems:
             raise InvalidCallError(problems)
+        if kept_problems:
+            raise RunError(kept_problems[0])
         return values
+
+
+def _kept_refused(name: str, whole: Type, error: ValidationError) -> Problem:
+    """Returns the problem of a graph input whose value an earlier run has, and its type refuses now."""
+    return reading_problems.run_input_refused("inputs", name, name=name, **whole.refusal(error))
 
 
 def _refused(port: Port, value: Any, error: ValidationError) -> Problem:

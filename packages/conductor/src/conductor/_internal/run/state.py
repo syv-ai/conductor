@@ -20,9 +20,10 @@ resume, so once a call is answered, the status comes from the outcomes again.
 
 from __future__ import annotations
 
+import sys
 import time
 from asyncio import Event as AsyncioEvent
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
 from typing import ClassVar, Literal, Self, get_args
@@ -139,11 +140,12 @@ class EndedEarly(ConductorModel):
 
         Args:
             cause: The problem the call failed with.
-            raised: What the node's function raised. ``None`` when it raised nothing, as when what it returned was
-                refused or it ran past its ``attempt_timeout``.
+            raised: What the node's function raised, already logged. It is kept as ``_without_frames`` leaves it.
+                ``None`` when it raised nothing, as when what it returned was refused or it ran past its
+                ``attempt_timeout``.
         """
         ended = cls(status="failed", cause=cause)
-        ended._raised = raised
+        ended._raised = None if raised is None else _without_frames(raised)
         return ended
 
     @property
@@ -177,6 +179,50 @@ class EndedEarly(ConductorModel):
         else:
             return self
         raise saved_lists_disagree(wrong)
+
+
+def _without_frames(raised: BaseException) -> BaseException | None:
+    """Returns ``raised`` with no traceback, nor on any exception it leads to, for a run to keep.
+
+    A traceback holds the frames of the call and of every function that led to it, the host's own included, with all
+    their variables. A run that kept one would keep the run it was resumed from, and so every run before that.
+
+    An exception that is being handled where the run goes on is left alone. It is the host's, and Python makes it the
+    ``__context__`` of whatever a node raises meanwhile. Its traceback is for the host to log, so the link to it is
+    taken off in its place. It is ``None`` for a node that raised that very exception.
+    """
+    handled = _reached(sys.exception())
+    if id(raised) in handled:
+        return None
+    for error in _reached(raised, stop_at=handled).values():
+        # past a __setattr__ of the class's own, as of a frozen dataclass
+        BaseException.__setattr__(error, "__traceback__", None)
+        for link in ("__cause__", "__context__"):
+            if id(getattr(error, link)) in handled:
+                BaseException.__setattr__(error, link, None)
+    return raised
+
+
+def _reached(
+    error: BaseException | None, stop_at: Collection[int] = ()
+) -> dict[int, BaseException]:
+    """Returns ``error`` and every exception it leads to, by its ``id``: causes, contexts and members of a group.
+
+    Args:
+        error: The exception to start at. ``None`` reaches nothing.
+        stop_at: The ids of exceptions to go no further at. They are left out.
+    """
+    reached: dict[int, BaseException] = {}
+    left = [error]
+    while left:
+        found = left.pop()
+        if found is None or id(found) in reached or id(found) in stop_at:
+            continue
+        reached[id(found)] = found
+        left += [found.__cause__, found.__context__]
+        if isinstance(found, BaseExceptionGroup):
+            left += found.exceptions
+    return reached
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a

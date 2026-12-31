@@ -36,7 +36,7 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.context import C
-from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
+from conductor._internal.graph import Graph, InstanceValidator, LimitsValidator
 from conductor._internal.problem import (
     InvalidCallError,
     Problem,
@@ -326,6 +326,7 @@ class Run(Generic[C]):
             InvalidCallError: Whatever ``resume`` raises, ``invalid_limit`` if ``checkpoint_every`` isn't a
                 number of seconds of 0 or more, or ``hand_back`` isn't an ``asyncio.Event``
                 or a ``threading.Event``. All are raised at this call, before any event.
+            RunError: As ``run.waiting`` raises it. It is raised once the first event is asked for, and in its place.
         """
         limits = LimitsValidator()(
             {
@@ -772,9 +773,15 @@ class Run(Generic[C]):
 
         ``up_to=["answer"]`` asks only for what the node ``answer`` needs, as ``graph.with_inputs`` does. Say it again
         where the new run goes on.
+
+        Raises:
+            InvalidCallError: As ``graph.with_inputs`` raises it, for what is given here.
+            RunError: ``run_input_refused``, for an input not given here whose value in this run its type no longer
+                takes, as when a node changed it.
         """
-        return self.graph.with_inputs(
-            {**self._outcomes.graph_inputs, **INPUTS_MAPPING(inputs)},
+        return self.graph._with_inputs(
+            inputs,
+            self._outcomes.graph_inputs,
             max_items=self.max_items,
             previous=self,
             forget=forget,
@@ -819,8 +826,8 @@ class Run(Generic[C]):
         A call inside a subgraph is listed where its subgraph node is.
 
         Raises:
-            RunError: ``question_unwritable``, if a node put a value JSON can't write into one that a waiting call was
-                given.
+            RunError: ``question_unwritable`` at the call, if a node put a value JSON can't write into one that a waiting
+                call was given.
         """
         return [
             waiting_of(node, item_indexes, outcome, self._outcomes)
@@ -837,6 +844,10 @@ class Run(Generic[C]):
         nodes upstream of it, then in item order; not in the order the answers came. A declined one comes last, since
         it ended the run. A call the function returned for isn't listed, nor one still waiting (``run.waiting`` lists
         those). A record's ``question`` is a ``Question``, with no id: it is never an answer's target.
+
+        Raises:
+            RunError: ``question_unwritable`` or ``run_unwritable`` at the call, if a node put a value JSON can't write
+                into what the person was shown or answered.
         """
         return asked_of(self._outcomes, self._last_resume, self.graph._codec)
 
