@@ -97,6 +97,11 @@ def case_given_twice(*, case: str) -> str:
     return f"Two cases are named '{case}'. Give each case a name of its own."
 
 
+#: A character Python doesn't strip, since conductor takes a title that strips to nothing for blank. ``\S`` alone lets
+#: through the four separators that Python strips and a pattern doesn't count as space.
+_NOT_BLANK = r"[^\s\x1c-\x1f]"
+
+
 @with_config(ConfigDict(extra="forbid"))
 class Case(TypedDict):
     """One case of ``control-if`` or ``control-switch``, such as ``{"name": "large", "title": "More than 1.5 million"}``.
@@ -110,7 +115,7 @@ class Case(TypedDict):
     """
 
     name: str
-    title: NotRequired[Annotated[str, Param(pattern=r"\S")]]
+    title: NotRequired[Annotated[str, Param(pattern=_NOT_BLANK)]]
 
 
 #: The cases of a node, a constant written in the graph.

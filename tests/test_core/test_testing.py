@@ -370,10 +370,20 @@ class _CodedColumn(TypedDict):
     code: Annotated[str, Param(pattern=r"^\d{4}$")]
 
 
+class _NestedColumn(TypedDict):
+    name: str
+    parent: "_NestedColumn | None"
+    parts: "list[_NestedColumn]"
+
+
 @pytest.mark.parametrize(
     ("item", "expected"),
-    [(_Column, []), (_CodedColumn, [("needs_example", ("columns", 1))])],
-    ids=["only-the-keys-it-needs", "a-key-no-value-can-be-made-up-for"],
+    [
+        (_Column, []),
+        (_CodedColumn, [("needs_example", ("columns", 1))]),
+        (_NestedColumn, [("needs_example", ("columns", 1))]),
+    ],
+    ids=["only-the-keys-it-needs", "a-key-no-value-can-be-made-up-for", "one-that-needs-itself"],
 )
 def test_a_hook_reading_a_list_of_typed_dicts_is_checked_on_a_made_up_one(item, expected):
     def _columns(names) -> dict[str, Any]:

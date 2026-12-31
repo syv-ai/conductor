@@ -1512,7 +1512,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
   decide("hi");
 
   /* ======================= SWITCH ======================= */
-  const BR = ["invoice", "receipt", "other"];
+  const BR = ["invoice", "receipt", "else"];
   const portY = [62, 135, 208];
   const ports = $("#sw-ports");
   BR.forEach((b, i) => {
@@ -1530,7 +1530,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
     const rects = ports.querySelectorAll(".sw-port"), skips = ports.querySelectorAll(".sw-skip");
     if (!done) {
       const item = SWITCH_ITEMS[sw];
-      const chosen = BR.includes(item.label) ? item.label : "other";
+      const chosen = BR.includes(item.label) ? item.label : "else";
       const k = BR.indexOf(chosen);
       $("#sw-item").textContent = "item " + sw + ": {'label': '" + item.label + "', 'text': '" + item.text + "'}";
       $("#sw-case").textContent = "case '" + item.label + "'";
@@ -1546,7 +1546,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
       $("#sw-col-sub").textContent = "waits for all";
       $("#sw-cap").innerHTML = linked(item.label === chosen
         ? "The case is '" + item.label + "', one of the cases, so the text goes down " + chosen + ". The other two branches get SKIPPED for this item."
-        : "The case is '" + item.label + "', which no branch is named for, so the text goes down other.");
+        : "The case is '" + item.label + "', which no branch is named for, so the text goes down else.");
     } else {
       $("#sw-item").textContent = "all three items done";
       $("#sw-case").textContent = "one call per item";

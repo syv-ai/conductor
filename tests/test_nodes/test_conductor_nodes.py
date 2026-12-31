@@ -329,8 +329,16 @@ def test_a_case_no_way_can_be_named_after_is_a_problem_when_compiled(
         ([{"title": "A"}], "missing"),
         ([{"name": "a", "titel": "A"}], "extra_forbidden"),
         ([{"name": "a", "title": " "}], "string_pattern_mismatch"),
+        ([{"name": "a", "title": "\x1c"}], "string_pattern_mismatch"),
     ],
-    ids=["no-case", "a-plain-text", "no-name", "a-misspelt-key", "a-blank-title"],
+    ids=[
+        "no-case",
+        "a-plain-text",
+        "no-name",
+        "a-misspelt-key",
+        "a-blank-title",
+        "a-title-python-strips",
+    ],
 )
 def test_cases_of_another_shape_are_an_invalid_value_when_compiled(
     node_id: str, cases: list[object], fault: str
