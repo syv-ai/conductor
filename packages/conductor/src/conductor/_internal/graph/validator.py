@@ -1,10 +1,12 @@
 """The validators for what a graph is given.
 
-There are three:
+There are four:
 
 - ``InputsValidator`` checks the graph inputs a caller gives to start a run.
 - ``LimitsValidator`` checks a run's limits, and ``check_limits`` is how a host calls it with no run.
 - ``ConstantValidator`` checks a constant, or a graph input's default, written in the graph record.
+- ``InstanceValidator`` checks an argument that is one of conductor's own objects, such as the registry a graph is
+  compiled against.
 
 Inputs. Take ``make_graph(shout, defaults={"shout.mark": "!"})``, a graph of one node. It has the graph inputs
 ``line``, which is required, and ``mark``, which defaults to ``"!"``. ``graph.run({"line": "b"})`` gives the validator ``{"line": "b"}``, and it returns
@@ -32,7 +34,7 @@ from threading import Event as ThreadEvent
 from typing import Any, TypedDict, cast
 
 from pydantic import JsonValue, ValidationError
-from pydantic_core import SchemaValidator, core_schema
+from pydantic_core import PydanticKnownError, SchemaValidator, core_schema
 
 from conductor._internal.base import REQUIRED, Validator
 from conductor._internal.port import Port
@@ -41,6 +43,7 @@ from conductor._internal.problem import (
     Problem,
     call_problems,
     compile_problems,
+    shape_error,
 )
 from conductor._internal.table import own_copy, untyped_as_json
 from conductor._internal.types import UNTYPED, read_as_argument
@@ -145,6 +148,42 @@ def _refused(port: Port, value: Any, error: ValidationError) -> Problem:
     return call_problems.invalid_input(
         "inputs", port.name, name=port.name, **port.whole.refusal(error)
     )
+
+
+class InstanceValidator(Validator[Any, Any]):
+    """The validator for an argument that is one of conductor's own objects, such as a ``Graph``.
+
+    Raises (when called):
+        InvalidCallError: One ``invalid_argument``, with pydantic's ``is_instance_of`` in ``ctx.errors``.
+    """
+
+    def __init__(self, cls: type[Any], *, named: str, function: str, argument: str) -> None:
+        """Builds the validator for one argument.
+
+        Args:
+            cls: The class the argument is an instance of, or a protocol it follows.
+            named: The class as the refusal names it.
+            function: The function that takes the argument, such as ``Graph.compile``.
+            argument: The argument, as the function's signature names it.
+        """
+        self._cls, self._named, self._function, self._argument = cls, named, function, argument
+
+    def __call__(self, given: Any) -> Any:
+        """Returns ``given`` as it is.
+
+        Raises:
+            InvalidCallError: See the class.
+        """
+        if isinstance(given, self._cls):
+            return given
+        error = shape_error(PydanticKnownError("is_instance_of", {"class": self._named}))
+        raise InvalidCallError(
+            [
+                call_problems.invalid_argument(
+                    self._argument, function=self._function, reason=error["msg"], errors=[error]
+                )
+            ]
+        )
 
 
 class Limits(TypedDict, total=False):

@@ -4300,7 +4300,9 @@ async def test_a_run_that_completed_as_its_cancel_arrived_refuses_replies_as_the
         assert {(p.type, p.ctx["status"]) for p in refused.value.problems} == {
             ("not_waiting", "cancelled")
         }
-        assert all("The run is cancelled." in problem.msg for problem in refused.value.problems)
+        assert all(
+            "The run's status is cancelled." in problem.msg for problem in refused.value.problems
+        )
     assert calls == ["x"]
 
 

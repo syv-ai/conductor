@@ -26,6 +26,7 @@ from conductor import (
     NodeRegistry,
     Param,
     Problem,
+    Run,
     Series,
     Table,
     host_type,
@@ -33,6 +34,7 @@ from conductor import (
     node,
     subgraph,
 )
+from conductor.testing import check_registry, emitted
 from conductor.widgets import Dropdown, Textarea
 from pydantic import AfterValidator, BaseModel, ConfigDict, PrivateAttr, ValidationError, constr
 from pydantic_core import core_schema
@@ -1531,7 +1533,7 @@ def test_with_inputs_refuses_every_problem_at_once():
         ("unknown_graph_input", ("inputs", "typo")),
     ]
     assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
+        f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}'."
         for name in ("text", "typo")
     ]
 
@@ -3033,3 +3035,67 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
         "x": "hi",
         "y": "hi",
     }
+
+
+@pytest.mark.parametrize(
+    ("give", "function", "argument", "named"),
+    [
+        (
+            lambda graph: Graph.compile(graph.record, [upper]),
+            "Graph.compile",
+            "registry",
+            "NodeRegistry",
+        ),
+        (
+            lambda graph: Graph.compile(graph.record, NodeRegistry),
+            "Graph.compile",
+            "registry",
+            "NodeRegistry",
+        ),
+        (lambda graph: Run.from_json("{}", REGISTRY), "Run.from_json", "graph", "Graph"),
+        (
+            lambda graph: graph.run({"text": "a"}, previous=graph),
+            "graph.with_inputs",
+            "previous",
+            "Run",
+        ),
+        (lambda graph: check_registry([upper]), "check_registry", "registry", "NodeRegistry"),
+        (lambda graph: emitted([upper]).__enter__(), "emitted", "registry", "NodeRegistry"),
+    ],
+)
+def test_an_argument_that_is_another_object_than_the_one_it_takes_is_named(
+    give: Any, function: str, argument: str, named: str
+):
+    graph = Graph.compile(make_graph(upper), REGISTRY)
+
+    with pytest.raises(InvalidCallError) as refused:
+        give(graph)
+
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.loc) == ("invalid_argument", (argument,))
+    assert problem.ctx["function"] == function
+    assert [(e["type"], e["ctx"]) for e in problem.ctx["errors"]] == [
+        ("is_instance_of", {"class": named})
+    ]
+
+
+def test_a_hosts_own_model_with_a_graph_in_it_is_refused_with_nothing_of_conductors_own_in_the_ctx():
+    """As a FastAPI route with a graph in its body refuses it, with pydantic's errors as they are."""
+
+    class Body(BaseModel):
+        graph: GraphRecord
+        size: Annotated[int, Param(choices=[1, 2])]
+        rows: Table[_BodyRow]
+
+    record = {"nodes": {"a": {"node": "upper", "inputs": {"text": {"sources": []}}}}}
+    with pytest.raises(ValidationError) as refused:
+        Body.model_validate({"graph": record, "size": 3, "rows": [{}]})
+
+    given = {error["type"]: error.get("ctx") for error in refused.value.errors()}
+    assert given["no_sources"] == {}
+    assert given["not_a_choice"] == {}
+    assert "conductor" not in refused.value.json(include_input=False, include_url=False)
+
+
+class _BodyRow(TypedDict):
+    name: str

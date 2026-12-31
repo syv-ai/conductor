@@ -865,7 +865,9 @@ def invalid_argument(
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
-    ``False``. A type checker finds most of these faults too.
+    ``False``. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
+    ``Graph`` and ``graph.with_inputs`` its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
+    checker finds most of these faults too.
 
     To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
     with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
@@ -875,7 +877,8 @@ def invalid_argument(
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, a ``reason``, ``forget``, ``up_to`` or ``only_costs_nothing``.
+            waiting ids, a ``reason``, ``forget``, ``up_to``, ``only_costs_nothing``, ``registry``, ``graph`` or
+            ``previous``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
             ``run.with_cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
             ``graph.with_inputs``, also when they were given to ``run.with_inputs``, ``run.again`` or ``graph.run``.
@@ -929,7 +932,9 @@ def unknown_graph_input(*loc: str | int, name: str) -> str:
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
     """
-    return f"The graph has no input '{name}'. Use a name graph.inputs has, or remove '{name}' from the call."
+    return (
+        f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}'."
+    )
 
 
 @CALL_PROBLEMS.problem
@@ -983,7 +988,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
         waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
         refused(lambda: waiting.with_answers("upper", True))
     """
-    return f"The id '{waiting_id}' waits on nothing. The run is {status}. run.waiting lists the questions that are waiting."
+    return f"No question waits under the id '{waiting_id}'. The run's status is {status}. Use the id of a question that is waiting."
 
 
 @CALL_PROBLEMS.problem

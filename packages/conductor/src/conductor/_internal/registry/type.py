@@ -63,7 +63,7 @@ from conductor._internal.utils import comma_separated, plural, qualified_name
 
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
-from .validator import TitlesValidator
+from .validator import REGISTRY_ARGUMENTS, TitlesValidator
 
 
 def _takes_the_arguments_of[**P, R](
@@ -146,12 +146,18 @@ class NodeRegistry(Generic[C]):
                 stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
-                ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra``,
+                ``types`` or ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
                 ``type_not_supported`` if pydantic can't check ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
         """
-        read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra, "context_type": context_type}
+        read = DeclarationValidator("NodeRegistry", REGISTRY_ARGUMENTS)(
+            {
+                "category": category,
+                "tags": tags,
+                "extra": extra,
+                "types": types,
+                "context_type": context_type,
+            }
         )
         self._context_type = context_type
         #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is
@@ -175,7 +181,7 @@ class NodeRegistry(Generic[C]):
         #: Each subgraph's own graph, by id, compiled against this registry. Cleared whenever the nodes change.
         self._subgraph_graphs: dict[str, Graph[C]] = {}
         # adds no nodes, and checks that no two named types have one id
-        self._put({}, tuple(types))
+        self._put({}, tuple(read["types"]))
 
     def __repr__(self) -> str:
         """Shows how many nodes there are, then each node's own repr, one per line."""
@@ -249,7 +255,9 @@ class NodeRegistry(Generic[C]):
 
         Raises:
             NodeDeclarationError: ``duplicate_node_id`` if an id is already here. It names where both were declared.
+                ``invalid_declaration_argument`` if one isn't a node, such as a function with no ``@node``.
         """
+        DeclarationValidator("registry.add", REGISTRY_ARGUMENTS)({"definitions": definitions})
         self._put(self._added(definitions))
 
     def replace(self, definition: NodeDefinition) -> None:
@@ -257,7 +265,9 @@ class NodeRegistry(Generic[C]):
 
         Raises:
             KeyError: There is no node with that id.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``definition`` isn't a node.
         """
+        DeclarationValidator("registry.replace", REGISTRY_ARGUMENTS)({"definition": definition})
         if definition.id not in self._nodes:
             raise self._not_here(definition.id)
         nodes = {
@@ -298,8 +308,11 @@ class NodeRegistry(Generic[C]):
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
                 names none. Name it here too. ``event_type_differs`` if it names an ``event_type`` this registry
-                doesn't name.
+                doesn't name. ``invalid_declaration_argument`` if it isn't a ``NodeRegistry``.
         """
+        DeclarationValidator("registry.add_subregistry", REGISTRY_ARGUMENTS)(
+            {"subregistry": subregistry}
+        )
         if subregistry._context_type not in (None, self._context_type):
             if self._context_type is None:
                 raise NodeDeclarationError(

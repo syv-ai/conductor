@@ -29,7 +29,7 @@ import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Generic, Protocol
+from typing import TYPE_CHECKING, Any, Generic, Protocol, runtime_checkable
 
 from pydantic import MISSING, JsonValue
 from pydantic_core import PydanticSerializationError
@@ -66,7 +66,7 @@ from .node import (
 )
 from .schemas import GraphSchemas
 from .unfinished import Unfinished
-from .validator import InputsValidator, LimitsValidator
+from .validator import InputsValidator, InstanceValidator, LimitsValidator
 
 if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from conductor._internal.run import Run, RunBlueprint, RunCodec
 
 
+@runtime_checkable
 class Definitions[C](Protocol):
     """The node definitions a graph is compiled against.
 
@@ -161,12 +162,17 @@ class Graph(Generic[C]):
         ``event_type``.
 
         Raises:
-            InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``).
+            InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``), or ``registry``
+                isn't a ``NodeRegistry`` (``invalid_argument``).
         """
         # subgraphs.py imports this module when it loads, so this module imports it here, not at the top
         from .subgraphs import compile_record
 
-        return compile_record(RecordValidator()(record), registry)
+        read = RecordValidator()(record)
+        InstanceValidator(
+            Definitions, named="NodeRegistry", function="Graph.compile", argument="registry"
+        )(registry)
+        return compile_record(read, registry)
 
     def __repr__(self) -> str:
         state = "runnable" if self.is_runnable else plural(len(self.problems), "problem")

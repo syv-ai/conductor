@@ -70,9 +70,16 @@ LOGGER = logging.getLogger("conductor")
 #: problem's message quotes it as its reason.
 _VALIDATOR_PREFIX = "The value did not pass its type's own check"
 
-#: The ``ctx`` that marks a pydantic error whose message conductor wrote to quote no value. ``conductor_error`` adds it
-#: to an error conductor raises, and a schema's ``custom_error_context`` gives it to the error the schema reports.
-OWN_MESSAGE: Mapping[str, bool] = MappingProxyType({"conductor": True})
+
+class OwnText(str):
+    """A text conductor wrote into the ``ctx`` of a pydantic error it raised.
+
+    Pydantic hands an error on as its code, its message and its ``ctx``, and doesn't say who raised it. A host's own
+    check may raise any code, one of conductor's too, with a message that quotes the value. So conductor tells its own
+    errors by the class of the texts in their ``ctx``, which pydantic keeps. To anyone else it is plain text.
+    """
+
+    __slots__ = ()
 
 
 def conductor_error(
@@ -110,16 +117,34 @@ def in_conductors_words(
     It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
     faults are made by ``conductor_error``.
     """
-    return PydanticCustomError(code, message, {**ctx, **OWN_MESSAGE})
+    return PydanticCustomError(code, message, {key: _as_own(value) for key, value in ctx.items()})
+
+
+def _as_own(value: Any) -> Any:
+    """Returns a value of a ``ctx`` conductor wrote with each text, alone or in a list of names, as an ``OwnText``."""
+    if isinstance(value, str):
+        return OwnText(value)
+    return [_as_own(name) for name in value] if isinstance(value, list) else value
 
 
 def is_conductor_error(fault: ErrorDetails) -> bool:
-    """Says whether conductor raised one of pydantic's errors, with ``conductor_error`` or a schema's ``OWN_MESSAGE``.
+    """Says whether conductor raised one of pydantic's errors, with ``conductor_error`` or ``in_conductors_words``.
 
     Only such an error's message and ``ctx`` are conductor's own words, so only they are read as conductor wrote
     them: its message is kept, and a ``column`` in its ``ctx`` names a table's column.
+
+    The code alone doesn't say it, since a host's own check may raise ``not_a_choice`` too. An error of conductor's
+    has an ``OwnText`` in its ``ctx``. One with nothing to name has an empty ``ctx``, where an error raised with none
+    has no ``ctx`` at all, and its code is one of ``OWN_ERRORS``.
     """
-    return OWN_MESSAGE.items() <= fault.get("ctx", {}).items()
+    ctx = fault.get("ctx")
+    if not ctx:
+        return ctx is not None and fault["type"] in OWN_ERRORS
+    return any(
+        isinstance(text, OwnText)
+        for value in ctx.values()
+        for text in (value if isinstance(value, list) else [value])
+    )
 
 
 def raised_again(fault: ErrorDetails, loc: tuple[int | str, ...] | None = None) -> InitErrorDetails:
@@ -436,12 +461,10 @@ def _ctx_its_message_reads(fault: ErrorDetails) -> Mapping[str, Any]:
 def _written_error(
     error_type: str, loc: list[str | int], msg: str, ctx: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Returns one error of a problem's ``ctx.errors``, with ``ctx`` as plain JSON, without conductor's mark, and
-    left out when it is empty."""
-    kept = {key: value for key, value in ctx.items() if key not in OWN_MESSAGE}
+    """Returns one error of a problem's ``ctx.errors``, with ``ctx`` as plain JSON, and left out when it is empty."""
     written: dict[str, Any] = {"type": error_type, "loc": loc, "msg": msg}
-    if kept:
-        written["ctx"] = plain_json(kept)
+    if ctx:
+        written["ctx"] = plain_json(dict(ctx))
     return written
 
 
@@ -453,8 +476,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     ``PydanticCustomError("value_error", f"{value} is bad")``.
 
     A host that puts its value in the ``ctx`` of one of pydantic's own errors on purpose, as
-    ``PydanticKnownError("greater_than", {"gt": value})``, gets pydantic's own text back, value included. So does one
-    that puts conductor's mark, ``OWN_MESSAGE``, in its own error's ``ctx``.
+    ``PydanticKnownError("greater_than", {"gt": value})``, gets pydantic's own text back, value included.
     """
     if is_conductor_error(fault):
         return True

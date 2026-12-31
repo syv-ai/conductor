@@ -27,7 +27,6 @@ from .declaration_problems import DECLARATION_PROBLEMS
 from .error_codes import OWN_ERRORS, error_keys, known_error_codes
 from .errors import (
     LOGGER,
-    OWN_MESSAGE,
     CellFault,
     ExternalError,
     InvalidCallError,
@@ -63,7 +62,6 @@ __all__ = [
     "NodeDeclarationError",
     "NodeError",
     "OWN_ERRORS",
-    "OWN_MESSAGE",
     "PROBLEMS",
     "Problem",
     "ProblemCatalogue",

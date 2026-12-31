@@ -1,4 +1,7 @@
-"""Checking the titles a host gives a registry, for ``registry.with_titles``.
+"""Checking what a host gives a registry: the arguments of ``NodeRegistry`` and its methods, and its titles.
+
+``REGISTRY_ARGUMENTS`` checks each argument by its annotation, for ``DeclarationValidator``. So a function with no
+``@node`` above it is refused where ``registry.add`` is given it.
 
 ``TitlesValidator`` checks the titles of the nodes, the types and the categories in two steps. First their shape, as
 every argument of a declaration is checked (``DeclarationValidator``): a ``NodeTitles`` per node id, a title per type
@@ -9,18 +12,30 @@ and per category, no blank title, no key the shape doesn't name. Then each key a
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from typing import Any, NamedTuple
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Annotated, Any, NamedTuple, TypedDict
+
+from pydantic import (
+    ConfigDict,
+    PlainValidator,
+    StrictStr,
+    TypeAdapter,
+    with_config,
+)
+from pydantic_core import PydanticKnownError
 
 from conductor._internal.base import Validator, canonical_json
+from conductor._internal.graph import Definitions
 from conductor._internal.node import (
     DeclarationValidator,
+    Extra,
     FunctionDefinition,
     Hook,
     NodeDefinition,
     NodeTitles,
     SubgraphDefinition,
     input_ports,
+    node_definition,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -29,10 +44,54 @@ from conductor._internal.problem import (
     declaration_problems,
     shape_error,
 )
-from conductor._internal.types import choice_key
+from conductor._internal.types import NotBlank, choice_key
 
 #: How the method that takes the titles is named in a message.
 _DECLARED_WITH = "registry.with_titles"
+
+
+def _a_registry(given: Any) -> Any:
+    """Takes a ``NodeRegistry``, known by what a graph is compiled against (``Definitions``).
+
+    Raises:
+        PydanticKnownError: ``is_instance_of``, for anything else.
+    """
+    if isinstance(given, Definitions):
+        return given
+    raise PydanticKnownError("is_instance_of", {"class": "NodeRegistry"})
+
+
+@with_config(ConfigDict(strict=True))
+class RegistryArguments(TypedDict, total=False):
+    """The arguments of ``NodeRegistry`` and of the methods that add to it, by name.
+
+    Each caller gives only the arguments it has: ``registry.add`` its ``definitions``, ``registry.replace`` its
+    ``definition``, and ``registry.add_subregistry`` its ``subregistry``.
+    """
+
+    category: StrictStr
+    tags: Sequence[StrictStr]
+    extra: Extra
+    types: Iterable[Any]
+    context_type: type | None
+    definitions: Sequence[Annotated[NodeDefinition, PlainValidator(node_definition)]]
+    definition: Annotated[NodeDefinition, PlainValidator(node_definition)]
+    subregistry: Annotated[Any, PlainValidator(_a_registry)]
+
+
+REGISTRY_ARGUMENTS = TypeAdapter(RegistryArguments)
+
+
+@with_config(ConfigDict(strict=True))
+class TitlesArguments(TypedDict):
+    """The arguments of ``registry.with_titles``, by name, as its signature declares them. No title is blank."""
+
+    nodes: Mapping[StrictStr, NodeTitles]
+    types: Mapping[StrictStr, NotBlank]
+    categories: Mapping[StrictStr, NotBlank]
+
+
+_TITLES_ARGUMENTS = TypeAdapter(TitlesArguments)
 
 
 class GivenTitles(NamedTuple):
@@ -94,7 +153,7 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
         Raises:
             NodeDeclarationError: See the class.
         """
-        read = DeclarationValidator(_DECLARED_WITH)(arguments)
+        read = DeclarationValidator(_DECLARED_WITH, _TITLES_ARGUMENTS)(arguments)
         given = GivenTitles(
             nodes=dict(read["nodes"]),
             types=dict(read["types"]),

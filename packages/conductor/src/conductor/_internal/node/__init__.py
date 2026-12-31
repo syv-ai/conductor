@@ -22,8 +22,8 @@ The package has these parts:
 - ``running_calls.py`` has ``RunningCalls``, which counts how many calls of a node are running at once.
 - ``describe.py`` has ``NodeDescription``, a node as an editor's palette shows it, and ``NodeTitles``, a
   registry's own words for a node, which ``type.py``'s ``retitled`` gives it.
-- ``validator.py`` checks what a developer gives ``@node``, ``subgraph`` and ``NodeRegistry`` (``DeclarationValidator``),
-  and what a node's code returns: ``ReturnValidator`` for the function, ``HookValidator`` for
+- ``validator.py`` checks what a developer gives ``@node``, ``subgraph``, ``NodeRegistry`` and its methods
+  (``DeclarationValidator``), and what a node's code returns: ``ReturnValidator`` for the function, ``HookValidator`` for
   its hooks, and ``RewriteValidator`` for the rewrite of an ``Upgrade``.
 """
 
@@ -56,9 +56,11 @@ from .type import (
 from .validator import (
     DeclarationValidator,
     EventValidator,
+    Extra,
     HookValidator,
     ReturnValidator,
     RewriteValidator,
+    node_definition,
 )
 
 __all__ = [
@@ -66,6 +68,7 @@ __all__ = [
     "DeclarationValidator",
     "EventValidator",
     "Deprecation",
+    "Extra",
     "FunctionDefinition",
     "Hook",
     "HookValidator",
@@ -87,6 +90,7 @@ __all__ = [
     "input_names",
     "input_ports",
     "node",
+    "node_definition",
     "output_names",
     "required_constants",
     "required_inputs",

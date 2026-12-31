@@ -1058,7 +1058,7 @@ print(declined.cause.ctx)
 print(declined.waiting, declined.resume().status)
 print([w.id for w in declined.again().waiting])</pre>
       <pre class="out">declined answer_declined ('approve', 1)
-A person declined to answer, so the run ended here. The calls made before keep their results. Call run.again() to start a new run that asks again.
+A person declined to answer, so the run ended here. The calls made before keep their results. Start a new run from it to ask again.
 {'reason': 'Too long to judge'}
 [] declined
 ['approve@1~23c82614']</pre>
@@ -1157,7 +1157,7 @@ print([w.id for w in first.waiting], [w.id for w in same.waiting])</pre><pre cla
 print([w.id for w in moved.waiting])
 refused(lambda: moved.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@1~0451ee1e']
 not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is waiting. Use the id of a question that is waiting.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'waiting', 'moved_to': 'approve@1~0451ee1e'}</pre></template>
   <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again({"text": "another long line\nok"})
 print([w.id for w in changed.waiting])
@@ -1166,17 +1166,17 @@ answer_stale ('approve', 0)
   The call 'approve@0~0451ee1e' names now waits under 'approve@0~848a1d59', since its inputs or its node's code changed after that id was written. Use that id instead.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'current': 'approve@0~848a1d59'}</pre></template>
   <template id="id-case-3"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@00": True, "nope": True}))</pre><pre class="out" data-slot="out">not_waiting ('approve',)
-  The id 'approve@00' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@00'. The run's status is waiting. Use the id of a question that is waiting.
   ctx: {'waiting_id': 'approve@00', 'status': 'waiting'}
 not_waiting ('nope',)
-  The id 'nope' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  No question waits under the id 'nope'. The run's status is waiting. Use the id of a question that is waiting.
   ctx: {'waiting_id': 'nope', 'status': 'waiting'}</pre></template>
   <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('approve', 0)
   The call 'approve@0' names is answered twice in one run.with_answers. Give it one answer.
   ctx: {'waiting_id': 'approve@0'}</pre></template>
   <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume()
 refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is complete. run.waiting lists the questions that are waiting.
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is complete. Use the id of a question that is waiting.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'complete'}</pre></template>
 </section>
 

@@ -7,6 +7,7 @@ when a graph is compiled.
 
 import dataclasses
 import datetime
+import functools
 import json
 import logging
 import math
@@ -213,11 +214,52 @@ def test_a_node_id_must_have_something_in_it_and_no_character_a_source_or_waitin
     assert node("Beløb i kr", title="Amount", description="For a test.")(amount).id == "Beløb i kr"
 
 
-def test_node_given_a_record_in_place_of_a_function_raises_pythons_own_error_that_it_is_not_callable():
-    with pytest.raises(TypeError, match="is not a callable object"):
-        node("enrich", title="Enrich", description="For a test.")(
-            GraphRecord.model_validate({"nodes": {}})
-        )  # type: ignore[arg-type]
+def _whispered(text: str) -> str:
+    return text.lower()
+
+
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        (node("inner", title="Inner", description="For a test.")(_whispered), "FunctionDefinition"),
+        (GraphRecord.model_validate({"nodes": {}}), "GraphRecord"),
+        (functools.partial(_whispered), "partial"),
+        (3, "int"),
+    ],
+)
+def test_node_above_anything_but_a_function_says_what_it_was_given(given: Any, named: str):
+    """A node that is made already is refused too, though it can be called."""
+    for declared in (node, NodeRegistry().node):
+        with pytest.raises(NodeDeclarationError) as raised:
+            declared("x", title="X", description="For a test.")(given)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.loc) == ("invalid_declaration_argument", ("x",))
+        assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [
+            ("is_instance_of", ["function"])
+        ]
+        assert f"function: this {named} isn't a function or a method." in problem.msg
+
+
+def test_node_takes_a_method_and_a_wrapped_function():
+    class Texts:
+        def lower(self, text: str) -> str:
+            return text.lower()
+
+    for function in (Texts().lower, functools.cache(_whispered)):
+        assert node("x", title="X", description="For a test.")(function)("A") == "a"
+
+
+def test_a_param_given_as_the_default_is_shown_as_written_and_told_where_it_goes():
+    def repeat(times: int = Param(gt=0, title="Times")) -> int:  # type: ignore[assignment]
+        return times
+
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("x", title="X", description="For a test.")(repeat)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.loc) == ("default_invalid", ("x", "times"))
+    assert problem.ctx["default"] == "Param(title='Times', gt=0)"
+    assert "A Param goes in the hint, as in Annotated[int, Param(ge=0)]." in problem.msg
 
 
 class _Secret:

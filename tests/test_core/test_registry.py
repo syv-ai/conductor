@@ -1020,3 +1020,43 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
     registry.replace(shout_in_words)
     (loud,) = [n for n in registry.describe().nodes if n.id == "loud"]
     assert [port.name for port in loud.inputs] == ["words"] and len(hook_calls) == 2
+
+
+def _plain(text: str) -> str:
+    return text
+
+
+@pytest.mark.parametrize(
+    ("give", "takes", "fault"),
+    [
+        (lambda r: r.add(_plain), "registry.add", ("not_a_node", ["definitions", 0])),
+        (lambda r: r.add(echo, [upper_node]), "registry.add", ("not_a_node", ["definitions", 1])),
+        (lambda r: r.replace(_plain), "registry.replace", ("not_a_node", ["definition"])),
+        (
+            lambda r: r.add_subregistry([echo]),
+            "registry.add_subregistry",
+            ("is_instance_of", ["subregistry"]),
+        ),
+        (lambda r: NodeRegistry(types=Txt), "NodeRegistry", ("iterable_type", ["types"])),
+    ],
+)
+def test_a_registry_names_the_argument_it_cant_take(give: Any, takes: str, fault: Any):
+    registry = NodeRegistry()
+
+    with pytest.raises(NodeDeclarationError) as raised:
+        give(registry)
+
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.loc) == ("invalid_declaration_argument", ())
+    assert problem.ctx["declared_with"] == takes
+    assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [fault]
+    assert len(registry) == 0
+
+
+def test_a_second_node_with_an_id_is_told_how_a_newer_version_is_added():
+    with pytest.raises(NodeDeclarationError) as raised:
+        NodeRegistry().add(_node("echo"), _node("echo"))
+
+    assert "Add only the newest version of a node, with replaces= naming the one before it." in str(
+        raised.value
+    )

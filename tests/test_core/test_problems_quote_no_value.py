@@ -11,8 +11,10 @@ feeds that value into each place a value enters and can be refused.
 """
 
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from datetime import date
+from typing import Annotated, Any, Literal, TypedDict
 
+import polars as pl
 import pytest
 from conductor import (
     Ask,
@@ -20,11 +22,12 @@ from conductor import (
     InvalidCallError,
     Problem,
     Run,
+    Table,
     host_type,
     make_graph,
     node,
 )
-from pydantic import BaseModel, Discriminator, field_validator
+from pydantic import BaseModel, BeforeValidator, Discriminator, field_validator
 from pydantic_core import PydanticCustomError, to_json
 
 from tests.test_core.nodes import registry_of
@@ -128,6 +131,30 @@ class _QuotedAsAColumn(BaseModel, frozen=True):
         return value
 
 
+@host_type("QuotedUnderConductorsType", title="Quoted under conductor's type")
+class _QuotedUnderConductorsType(BaseModel, frozen=True):
+    code: str
+
+    @field_validator("code")
+    @classmethod
+    def refuse(cls, value: str) -> str:
+        if value != "ok":
+            raise PydanticCustomError("not_a_choice", f"{value} is no choice")
+        return value
+
+
+@host_type("QuotedUnderConductorsTypeWithCtx", title="Quoted under conductor's type, with a ctx")
+class _QuotedUnderConductorsTypeWithCtx(BaseModel, frozen=True):
+    code: str
+
+    @field_validator("code")
+    @classmethod
+    def refuse(cls, value: str) -> str:
+        if value != "ok":
+            raise PydanticCustomError("column_missing", f"no {value}", {"column": value})
+        return value
+
+
 @host_type("QuotedCounts", title="Counts")
 class _Counts(BaseModel, frozen=True):
     counts: dict[str, int]
@@ -150,6 +177,16 @@ TYPES = {
     ),
     "a-custom-error-under-a-limits-type": (
         _QuotedUnderALimitsType,
+        {"code": "ok"},
+        {"code": SECRET},
+    ),
+    "a-custom-error-under-conductors-type": (
+        _QuotedUnderConductorsType,
+        {"code": "ok"},
+        {"code": SECRET},
+    ),
+    "a-custom-error-under-conductors-type-with-ctx": (
+        _QuotedUnderConductorsTypeWithCtx,
         {"code": "ok"},
         {"code": SECRET},
     ),
@@ -349,3 +386,25 @@ def test_a_key_inside_a_value_of_a_record_is_in_no_problem(record: Any) -> None:
     [problem] = _refused(lambda: Graph.compile(record, registry_of(take)))
     assert problem.type == "invalid_record"
     assert SECRET not in problem.model_dump_json() and SECRET not in str(problem)
+
+
+def _refuse_day(value: Any) -> Any:
+    raise PydanticCustomError("no_day", f"{value} is no day")
+
+
+class _Dated(TypedDict):
+    day: Annotated[date, BeforeValidator(_refuse_day)]
+
+
+def test_a_check_of_a_frames_column_of_another_type_is_not_quoted():
+    """The problem says what type the column has, beside the check's error, whose text quotes the cell."""
+
+    @node("take", title="Take", description="For a test.")
+    def take(x: Table[_Dated]) -> str:
+        return "ok"
+
+    graph = Graph.compile(make_graph(take), registry_of(take))
+    (problem,) = _refused(lambda: graph.run({"x": pl.DataFrame({"day": [SECRET]})}))
+
+    assert SECRET not in problem.model_dump_json()
+    assert "the column is String" in problem.msg

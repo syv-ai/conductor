@@ -1261,7 +1261,7 @@ except NodeDeclarationError as error:
     print(error)</pre>
       <p class="label">raised at import</p>
       <pre class="out">default_invalid
-count (version 1).number: the default 'many' isn't a value of int that can be written as JSON: Input should be a valid integer. Give a default that is.</pre>
+count (version 1).number: the default 'many' isn't a value of int that can be written as JSON: Input should be a valid integer. Give a default that is. A Param goes in the hint, as in Annotated[int, Param(ge=0)].</pre>
     </div>
     <div class="fault-view" id="fault-view-4" hidden data-label="a limit the type can't take">
       <pre data-lang="py">try:
