@@ -140,7 +140,7 @@ def check_registry[C](
         else:
             place = key
         by_version.setdefault(place, []).extend(calls)
-    for definition in registry:
+    for definition in registry.values():
         found += _problems_of(definition, registry, by_version, context)
     return found
 

@@ -150,7 +150,7 @@ print([port.constant_only for port in cut.describe().inputs])  # [False, True]
 
 An editor then offers no edge for `keep`. A graph that wires an edge to it, or makes it a graph input, gets the problem `input_takes_only_a_constant` when it is compiled.
 
-`@node` makes a node without adding it to a registry, and `registry.add(cut)` adds it later. `cut.describe()` is the node as an editor's palette shows it, and `registry.describe()` is the whole palette. Both are pydantic models, so `model_dump(mode="json")` gives you their JSON.
+`@node` makes a node without adding it to a registry, and `registry.add(cut)` adds it later. `cut.describe()` is the node as an editor's palette shows it, and `registry.describe()` is the whole palette. Both are pydantic models, so `model_dump(mode="json")` gives you their JSON. A registry is a mapping from id to node, so `for id, node in registry.items()` goes through them.
 
 ### Widgets
 
@@ -1292,7 +1292,7 @@ def declared(version: NodeDefinition, registry: NodeRegistry[Any]) -> object:
 
 def snapshot(registry: NodeRegistry[Any]) -> dict[str, object]:
     """Returns what each version of each node declares, by ``id@version``."""
-    return {f"{node.id}@{version.version}": declared(version, registry) for node in registry for version in node.versions.values()}
+    return {f"{id}@{number}": declared(version, registry) for id, node in registry.items() for number, version in node.versions.items()}
 
 
 def changed_versions(registry: NodeRegistry[Any], released: dict[str, object]) -> list[str]:

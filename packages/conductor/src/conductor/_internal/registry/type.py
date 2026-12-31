@@ -77,12 +77,13 @@ def _takes_the_arguments_of[**P, R](
     return typed
 
 
-class NodeRegistry(Generic[C]):
+class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
     """The nodes a host offers, by id, and the types they use.
 
-    Look a node up with ``"upper" in registry`` or ``registry["upper"]``. Looping over a registry gives the nodes in
-    the order they were added. It isn't a ``Mapping``, so there is no ``get`` that would quietly answer a misspelled
-    id with ``None``.
+    A registry is a mapping from id to node, in the order the nodes were added: ``registry["upper"]``,
+    ``"upper" in registry``, ``for id, node in registry.items()``. As with any mapping, a loop over it gives the ids,
+    ``==`` compares the ids and their nodes and nothing else, an empty one is false, and it can't be hashed.
+    ``registry["uper"]`` raises a ``KeyError`` that lists the ids, and ``registry.get("uper")`` gives ``None``.
 
     Every node that comes in, by ``add``, ``replace``, ``@registry.node`` or a subregistry, gets the registry's
     defaults. The registry's tags come first, then the node's own. A node's own ``category`` and ``extra`` keys win.
@@ -190,9 +191,6 @@ class NodeRegistry(Generic[C]):
         lines = "".join(f"    {definition!r}\n" for definition in self._nodes.values())
         return f"<NodeRegistry of {plural(len(self._nodes), 'node')}:\n{lines}>"
 
-    def __contains__(self, node_id: object) -> bool:
-        return node_id in self._nodes
-
     def __getitem__(self, node_id: str) -> NodeDefinition:
         """Returns the node with the id ``node_id``.
 
@@ -206,9 +204,9 @@ class NodeRegistry(Generic[C]):
     def __len__(self) -> int:
         return len(self._nodes)
 
-    def __iter__(self) -> Iterator[NodeDefinition]:
-        """Loops over the nodes, in the order they were added."""
-        return iter(self._nodes.values())
+    def __iter__(self) -> Iterator[str]:
+        """Loops over the ids, in the order their nodes were added."""
+        return iter(self._nodes)
 
     # -- the nodes ---------------------------------------------------------------
 
@@ -328,7 +326,7 @@ class NodeRegistry(Generic[C]):
         # named here already is the same type
         held = self._named_types.values()
         named = tuple(dtype for dtype in subregistry._named_types.values() if dtype not in held)
-        self._put(self._added(subregistry), named)
+        self._put(self._added(subregistry.values()), named)
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 

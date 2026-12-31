@@ -157,7 +157,7 @@ class FunctionDefinition[**P, R](_Version):
     """A version of a node that is a Python function.
 
     ``@node`` on a ``def`` makes one. It is frozen, and it can be called with the function's own signature, so a
-    node is tested by calling it. A host gets it from ``registry[id]`` or by looping over a registry.
+    node is tested by calling it. A host gets it from ``registry[id]`` or ``registry.values()``.
 
     Attributes:
         function: The function each call runs.

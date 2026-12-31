@@ -335,7 +335,7 @@ def test_problems_of_every_kind_come_cycles_first_then_per_node_edges_one_value_
     def tri(a: str, b: str, s: Series[str], t: Series[str]) -> str: ...
 
     registry = NodeRegistry()
-    registry.add(*REGISTRY, tri)
+    registry.add(*REGISTRY.values(), tri)
     graph = compile_graph(
         {
             **{"d1": "documents", "d2": "documents", "t0": "upper", "u1": "upper", "u2": "upper"},

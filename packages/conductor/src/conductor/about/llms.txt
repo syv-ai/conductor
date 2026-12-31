@@ -1504,7 +1504,8 @@ There are five public modules: `conductor`, `conductor.widgets`, `conductor.even
 
 `NodeRegistry(*, category="", tags=(), extra={}, types=(), context_type=None, event_type=None)` holds a set of nodes.
 
-- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `with_titles(*, nodes={}, types={}, categories={})`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `in`, `[]`, `len`, iteration over the definitions, `types`, `context_type`, `event_type` and `describe`.
+- It has `@registry.node`, `add(*definitions)`, `replace(definition)`, `remove(node_id)`, `add_subregistry(registry)`, `filter(predicate)`, `with_titles(*, nodes={}, types={}, categories={})`, `subgraph(...)`, `upgrade(record, node_id, *, to=None)`, `types`, `context_type`, `event_type` and `describe`.
+- It is a mapping from id to node, a `collections.abc.Mapping`, in the order the nodes were added: `for id, node in registry.items()`, `keys()`, `values()`, `get`, `in`, `[]` and `len`. As with any mapping, a loop over it gives the ids, `==` compares the ids and their nodes and nothing else, an empty one is false, and it can't be hashed. `registry[id]` for an id it doesn't have raises a `KeyError` that lists the ids.
 - A node entering a registry takes the registry's defaults. Tags add up, outermost first. For `category` and each key of `extra`, the node's own wins, and of two registries the inner one's wins.
 - A second node under one id raises. A subregistry is copied in when it is added.
 

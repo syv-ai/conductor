@@ -239,7 +239,7 @@ def test_every_node_of_the_setup_runs(monkeypatch: MonkeyPatch) -> None:
         "pick": [{"names": "a,b"}],
         "contacts": [{"text": "Ida ida@example.com"}],
     }
-    assert set(examples) == {definition.id for definition in page.registry}
+    assert set(examples) == set(page.registry)
     assert (
         page.check_registry(
             page.registry, examples=examples, context=page.HostContext(page.Caller("Ida"))

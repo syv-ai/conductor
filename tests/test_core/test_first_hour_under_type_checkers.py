@@ -216,8 +216,8 @@ answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["appr
 
 for port in registry.describe().nodes[0].inputs:
     assert port.json_schema and port.widget is None
-for definition in registry:
-    assert registry[definition.id] is definition
+for node_id, definition in registry.items():
+    assert registry[node_id] is definition
 assert Param(ge=0).limits
 assert not check_registry(registry, examples={"read": [csv]})
 assert Choice(True, "Yes", colour="green").id is True

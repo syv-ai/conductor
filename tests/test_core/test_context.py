@@ -178,7 +178,7 @@ def test_a_subregistry_naming_the_same_class_or_none_is_added():
     registry.add_subregistry(app_registry(fetch))
     prebuilt = registry_of(upper)
     registry.add_subregistry(prebuilt)
-    assert registry.context_type is AppContext and [definition.id for definition in registry] == [
+    assert registry.context_type is AppContext and list(registry) == [
         "sign",
         "fetch",
         "upper",

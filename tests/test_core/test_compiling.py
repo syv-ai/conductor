@@ -1784,7 +1784,7 @@ def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_it_is_depreca
         REGISTRY,
     )
     assert list(graph.inputs) == ["text"] and graph.run({"text": "a"}).outputs == {"result": "A"}
-    assert REGISTRY.describe().nodes[[n.id for n in REGISTRY].index("wrapped")].deprecated == "Gone"
+    assert REGISTRY.describe().nodes[list(REGISTRY).index("wrapped")].deprecated == "Gone"
 
 
 @node("pair", title="Pair", description="For a test.")

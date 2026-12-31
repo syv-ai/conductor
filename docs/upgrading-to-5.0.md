@@ -106,3 +106,5 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `deprecation=Deprecation(header="Use version 2")` is `deprecated="Use version 2"`, and `Deprecation` is gone. | Write the parts you used as one text. An editor that reads `deprecation.header` of a description reads `deprecated`. |
 | `NodeError(..., code="unreadable")` and `ExternalError(..., code=...)` take `type=`. | Rename it. The old name is a `TypeError` as the node raises, so its call fails with `execution_failed`: search for `code=`, or run a type checker. |
 | `PROBLEMS.codes` and `kind.code` are `PROBLEMS.types` and `kind.type`. | Rename them. The JSON of a problem is the same. |
+| A loop over a registry gives ids: `for node in registry` is `for node in registry.values()`, or `for id, node in registry.items()`. | Change each loop. A forgotten one fails on `.id` of a text. |
+| Two registries of the same nodes are equal, and a registry can't be hashed. | Compare with `is` where you meant the same object. Don't use a registry as a key, or as an argument of a function under `functools.cache`. |

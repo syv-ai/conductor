@@ -173,7 +173,7 @@ def _palette() -> list[dict[str, Any]]:
         if isinstance(getattr(conductor_nodes, name), ModuleType)
         for attribute, value in vars(getattr(conductor_nodes, name)).items()
         if not attribute.startswith("_")
-        and getattr(value, "id", None) in {d.id for d in getattr(conductor_nodes, name).registry}
+        and getattr(value, "id", None) in getattr(conductor_nodes, name).registry
     }
     palette = []
     for node in json.loads(conductor_nodes.registry.describe().model_dump_json())["nodes"]:

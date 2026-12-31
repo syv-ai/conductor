@@ -79,6 +79,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `PROBLEMS.codes` is `PROBLEMS.types`, on every `ProblemCatalogue`, and `kind.code` is `kind.type`.
   - The section "Problem and error codes" of the reference is "Problem and error types": `python -m conductor.about problem-and-error-types`.
   - The JSON of a problem is the same, so nothing saved changes.
+- **A `NodeRegistry` is a `collections.abc.Mapping` from id to node (breaking).** It has `keys()`, `values()`, `items()` and `get()`, beside `in`, `[]` and `len`, so `for id, node in registry.items()` works.
+  - A loop over a registry gives the ids, where it gave the nodes.
+  - `==` compares the ids and their nodes, where a registry was equal only to itself. So a registry can't be hashed.
+  - `other.add(*registry)` is refused. It added the nodes, but lost the types and the titles the registry names. `add_subregistry` is for that.
 
 ## [4.7.0]
 

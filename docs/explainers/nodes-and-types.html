@@ -1401,7 +1401,7 @@ except NodeDeclarationError as error:
   <div class="section-head s3-head">
     <p class="eyebrow">The registry</p>
     <h2 id="reg-h">A registry holds the nodes a host offers <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in.</p>
+    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in. A registry is a mapping from id to node.</p>
     <p class="muted">A node that comes in gets the registry's defaults, and the registry holds a copy, so <code>lower</code> keeps its own empty tags. <code>add</code> raises on an id that is already there, and a misspelt id raises too. Every method is in the reference: <code>python -m conductor.about conductor</code>.</p>
   </div>
     <div class="s3-code">
@@ -1417,8 +1417,8 @@ def lower(value: str) -&gt; str: ...
 host = NodeRegistry(tags=["core"])
 host.add_subregistry(text)
 host.add(lower)
-for d in host:
-    print(d.id, repr(d.category), d.tags, dict(d.extra))
+for id, d in host.items():
+    print(id, repr(d.category), d.tags, dict(d.extra))
 print(lower.tags, upper.tags)
 
 def shout(value: str) -&gt; str: ...
@@ -1433,7 +1433,7 @@ except KeyError as error:
     print("KeyError", error)
 
 free = host.filter(lambda d: d.extra.get("tier") == "free")
-print([d.id for d in free], len(host))</pre>
+print(list(free), len(host))</pre>
     </div>
     <div class="s3-out">
       <pre class="out">upper 'Text' ('core', 'acme', 'case') {'tier': 'free', 'icon': 'A'}

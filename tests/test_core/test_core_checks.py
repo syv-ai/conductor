@@ -136,7 +136,7 @@ def test_registry():
         and registry["approve"].category == "invoices"
         and registry["approve"].tags == ("finance",)
     )
-    assert [d.id for d in registry.filter(lambda d: d.category == "text")][:2] == ["upper", "lower"]
+    assert list(registry.filter(lambda d: d.category == "text"))[:2] == ["upper", "lower"]
     with pytest.raises(NodeDeclarationError):
         registry.add(upper)
     small = registry.filter(lambda d: d.id != "upper")
