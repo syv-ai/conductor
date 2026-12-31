@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
 
-from conductor._internal.base import union_of, with_arguments, with_keys, without_aliases
+from conductor._internal.base import union_of, with_arguments, with_keys
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.types import Type, takes_null
 
@@ -77,7 +77,7 @@ def _object_schema(ports: Mapping[str, PortDescription], hints: Iterable[Any]) -
     # The hints become the items of one tuple, so pydantic writes them all in one document: a class that several of
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
-    together = without_aliases(Type(with_arguments(tuple, tuple(hints))).json_schema)
+    together = Type(with_arguments(tuple, tuple(hints))).json_schema
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
         texts = {"title": port.title, "description": port.description}

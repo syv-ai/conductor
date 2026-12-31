@@ -7,7 +7,7 @@ does, by a JSON Schema validator, and held against what ``graph.with_inputs`` ta
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
@@ -339,3 +339,50 @@ def test_a_definition_a_host_wrote_that_leads_back_to_itself_stays():
     schema = _graph_of(halve).schemas.inputs_schema()
     assert schema["properties"] == {"number": {"$ref": "#/$defs/Loop"}}
     assert schema["$defs"] == own["$defs"]
+
+
+def test_a_definition_a_host_wrote_that_only_names_another_stays():
+    own = {
+        "$ref": "#/$defs/Even",
+        "$defs": {"Even": {"$ref": "#/$defs/Whole"}, "Whole": {"type": "integer"}},
+    }
+
+    def halve(number: Annotated[int, WithJsonSchema(own)]) -> int:
+        return number // 2
+
+    schema = _graph_of(halve).schemas.inputs_schema()
+    assert schema["$defs"] == own["$defs"]
+
+
+type _Boss = _Person
+
+
+class _Team(TypedDict):
+    lead: _Person
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        list[_Person],
+        dict[str, _Person],
+        tuple[_Person, _Person],
+        _Person | None,
+        _Person | int,
+        list[_Boss],
+        _Team,
+        Table[_Team],
+    ],
+    ids=str,
+)
+def test_a_class_that_refers_to_itself_is_described_by_its_own_name_alone(hint):
+    """Pydantic keeps the last type alias on such a class, so a port's schema would name one it doesn't use."""
+
+    def visit(owner: _Person, given: Any) -> str:
+        return owner.name
+
+    visit.__annotations__["given"] = hint
+    graph = _graph_of(visit)
+    for schema in (graph.inputs["given"].json_schema, graph.schemas.inputs_schema()):
+        assert {"_City", "_Person"} <= schema["$defs"].keys() <= {"_City", "_Person", "_Team"}
+        assert set(_refs(schema)) == {f"#/$defs/{name}" for name in schema["$defs"]}
