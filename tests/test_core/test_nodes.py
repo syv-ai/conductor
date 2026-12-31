@@ -700,17 +700,6 @@ def test_a_node_id_in_a_record_with_a_tilde_is_refused_by_the_record_validator()
     ]
 
 
-def test_an_async_function_is_refused():
-    async def fetch(url: str) -> str:
-        return url
-
-    with pytest.raises(
-        NodeDeclarationError, match=r"^x \(version 1\): a node is a plain def"
-    ) as raised:
-        declared(fetch)
-    assert (raised.value.problems[0].type, raised.value.problems[0].loc) == ("async_run", ("x",))
-
-
 def test_a_default_its_type_cannot_read_fails_where_it_is_written():
     def f(x: int = "abc") -> int:
         return x

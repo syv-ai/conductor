@@ -10,7 +10,7 @@ If a coding agent writes nodes with you, `uvx library-skills` (with `--claude` f
 
 ## Your first node
 
-A node is a plain Python function with `@node` on top. Its type hints are its interface. This one takes a text and returns a text:
+A node is a Python function with `@node` on top. Its type hints are its interface. This one takes a text and returns a text:
 
 ```python
 from conductor import Graph, NodeRegistry, make_graph
@@ -50,9 +50,9 @@ run = graph.run_sync({"text": "hello"})
 print(run.outputs)  # {'result': 'HELLO!'}
 ```
 
-`make_graph` writes a graph from Python. Usually a person draws it in an editor and it reaches the host as JSON. `Graph.compile` checks the graph against your registry, and `graph.run` runs it.
+`make_graph` writes a graph from Python. Usually a person draws it in an editor and it reaches the host as JSON. `Graph.compile` checks the graph against your registry, and `graph.run_sync` runs it. In code that runs on an event loop, such as an `async def` route, write `await graph.run(...)` instead. It takes the same arguments.
 
-Nothing in the graph gives `text` a value, so `text` becomes an input of the graph, and you pass it to `run`. The function's one return value is an output called `result`. No other node reads it, so it is what the graph returns.
+Nothing in the graph gives `text` a value, so `text` becomes an input of the graph, and you pass it to `run_sync`. The function's one return value is an output called `result`. No other node reads it, so it is what the graph returns.
 
 ## Wiring nodes together
 
@@ -906,7 +906,7 @@ The call failed twice and worked the third time. If the service says how long to
 `Policy` has a few more settings:
 
 - `retry_on` lists exception classes of your client to retry as well, as if they were an `ExternalError`.
-- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. The attempt isn't stopped, though: it keeps running on its thread, perhaps beside the next one. So give a slow client a timeout of its own too. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
+- `attempt_timeout` gives up on an attempt that takes too long, and the call is tried again if it has `retries` left. An `async def` node is cancelled. A `def` isn't stopped, though: it keeps running on its thread, perhaps beside the next attempt. So give a slow client a timeout of its own too. What an attempt emits after the next has begun is dropped, so don't count what a call costs by its events alone.
 - `concurrency` is how many calls of the node may run at once. The next section is about it.
 
 A `Policy` is fixed where the node is declared. To set one per deployment, read the setting there: `Policy(retries=int(os.environ.get("FETCH_RETRIES", "2")))`. A run made from an earlier one doesn't call a node again because its `retries` or its `concurrency` changed. The rules are in `python -m conductor.about versions-and-policies` and `python -m conductor.about retries-and-timeouts`.
@@ -1221,7 +1221,7 @@ A value counts only while the call is going, in a stream. Each comes as a `NodeE
 
 ## Calling an async client
 
-A node is a plain function, and `@node` refuses an `async def`. If your client is async, give the node the client and the event loop it lives on, in the run's context. The node hands its coroutine to that loop, and waits for the result:
+If your client is async, write the node as an `async def` and await the client. Give the node the client in the run's context:
 
 ```python
 class Translator:
@@ -1231,47 +1231,48 @@ class Translator:
 
 @dataclass(frozen=True)
 class Services:
-    loop: asyncio.AbstractEventLoop
     translator: Translator
 
 
-translating = NodeRegistry(context_type=Services, event_type=PageRead)
+translating = NodeRegistry(context_type=Services)
 
 
-@translating.node("translate_pages")
-def translate_pages(ctx: Context[Services], document: str) -> str:
-    """Translates a document, a page at a time."""
-    async def translated() -> str:
-        pages = document.split("|")
-        done = []
-        for number, page in enumerate(pages, 1):
-            done.append(await ctx.translator.translate(page))
-            emit(PageRead(page=number, of=len(pages)))
-        return "|".join(done)
-
-    return asyncio.run_coroutine_threadsafe(translated(), ctx.loop).result()
+@translating.node("translate-page")
+async def translate_page(ctx: Context[Services], page: str) -> str:
+    """Translates a page."""
+    return await ctx.translator.translate(page)
 
 
-async def translate_document() -> list[object]:
-    seen: list[object] = []
-    services = Services(asyncio.get_running_loop(), Translator())
-    run = Graph.compile(make_graph(translate_pages), translating).with_inputs({"document": "a|b"})
-    async for event in run.stream(context=services):
-        if isinstance(event, NodeEmitted):
-            seen.append(event.event)
-        if isinstance(event, RunEnd):
-            seen.append(event.run.outputs)
-    return seen
+one_page = Graph.compile(make_graph(translate_page), translating)
 
 
-print(asyncio.run(translate_document()))  # [PageRead(page=1, of=2), PageRead(page=2, of=2), {'result': 'A|B'}]
+async def app() -> None:
+    services = Services(Translator())
+    run = await one_page.run({"page": "hello"}, context=services)
+    print(run.outputs)  # {'result': 'HELLO'}
+    print(await translate_page(services, "hello"))  # HELLO
+
+
+asyncio.run(app())
 ```
 
-`emit` works inside the coroutine, since `run_coroutine_threadsafe` takes the call's context along.
+The last line is the node's unit test. In all else it is a node like any other: it has the same `Policy`, and may `emit`, return `SKIPPED` and `raise Ask(...)`. `def` and `async def` nodes go together in one graph.
 
-**Don't call `graph.run()` or `run.resume()` on the loop's own thread.** They call the nodes on the thread you are on, so the node would wait for ever for a loop that waits for the node. `run.stream()` calls them on threads of its own. For `resume`, write `await asyncio.to_thread(run.resume, context=services)`.
+**Where it runs.** `await graph.run(...)`, `await run.resume(...)` and `async for event in run.stream(...)` call an `async def` node on the event loop you are on, and a `def` node on a thread. So a node may use a client your app made when it started, and none of your `def` nodes blocks the loop.
 
-An `attempt_timeout` gives up on the call, not on the coroutine, which goes on. So give the client a timeout too, such as `asyncio.timeout(30)` inside the coroutine. In a served run, [save the loop when your app starts](serving-runs.md#the-event-loop).
+**In a script, a test or a notebook**, `run_sync` works too:
+
+```python
+print(one_page.run_sync({"page": "hello"}, context=Services(Translator())).outputs)  # {'result': 'HELLO'}
+```
+
+It calls the `async def` nodes on an event loop conductor makes for that one call. So what the context holds can't be tied to another loop, as an `httpx.AsyncClient` is once it has made a call. To use one client in several runs, await them on one loop.
+
+**One call at a time, unless you say more.** A loop over 100 pages translates one page after another, as for a `def` node. `Policy(concurrency=8)` makes it eight at once ([several calls at once](#several-calls-at-once)).
+
+**Await what waits.** A call that blocks, such as `time.sleep` or `requests.get`, holds up the whole loop in an `async def`, and with it every request your server is answering. Write a node that has to block as a plain `def`.
+
+**It can be stopped.** When the run is cancelled, the call is past its `attempt_timeout`, or you leave the stream, `asyncio.CancelledError` is raised in the node, where it awaits. Clean up in a `finally`, or with `async with`. The run waits for that, for 5 seconds at most.
 
 ## A second version
 

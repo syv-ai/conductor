@@ -55,7 +55,7 @@ from conductor._internal.record import (
     RecordValidator,
 )
 from conductor._internal.table import own_copy
-from conductor._internal.utils import plural
+from conductor._internal.utils import awaited, plural
 
 from .describe import (
     GraphDescription,
@@ -776,7 +776,8 @@ class Graph(Generic[C]):
         given = self._inputs_validator(inputs, needs=how_far.needs)
         return make_run(self, given, limits["max_items"], previous, forgotten)
 
-    def run_sync(
+    @awaited(plain="graph.run_sync")
+    async def run(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
@@ -790,7 +791,41 @@ class Graph(Generic[C]):
     ) -> Run[C]:
         """Runs the graph with these inputs until it's done, waits for a person, fails or stops.
 
-        It is ``graph.with_inputs(...)`` and then ``run.resume(...)``, and takes every argument of both.
+        It is awaited: ``run = await graph.run(inputs, context=...)``. In plain code, such as a script or a test,
+        ``graph.run_sync(...)`` does the same.
+
+        It is ``graph.with_inputs(...)`` and then ``await run.resume(...)``, and takes every argument of both.
+        """
+        from conductor._internal.run import HowFar
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
+        run = self.with_inputs(
+            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
+        )
+        return await run.resume(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+        )
+
+    def run_sync(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        max_items: int | None = None,
+        previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
+        context: C | None = None,
+        timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+    ) -> Run[C]:
+        """Does what ``run`` does, called plainly: ``run = graph.run_sync(inputs, context=...)``.
+
+        It is for a script, a test or a notebook: ``graph.with_inputs(...)`` and then ``run.resume_sync(...)``, which says
+        which event loop an ``async def`` node is called on then.
         """
         from conductor._internal.run import HowFar
 

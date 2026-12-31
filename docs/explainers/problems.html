@@ -709,15 +709,16 @@ def dumps(value, indent=0):
         return "[\n" + ",\n".join(inner + dumps(v, indent + 1) for v in value) + "\n" + pad + "]"
     return json.dumps(value)
 </script><div class="panel" data-i="0" hidden><pre data-lang="py">try:
-    @node("fetch_async", title="Fetch", description="Fetches a page.")
-    async def fetch_async(url: str) -&gt; str:
-        return url
+    @node("words", title="Words", description="Splits a text into its words.")
+    async def words(text: str) -&gt; Series[str]:
+        for word in text.split():
+            yield word
 except NodeDeclarationError as error:
     print(isinstance(error, TypeError))
     print(error)
     print(repr(error.problems[0]))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True
-fetch_async (version 1): a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.
-Problem(type='async_run', loc=('fetch_async',), msg='a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.')</pre></div></div><div class="panel" data-i="1" hidden><pre data-lang="py"># count returns an int, and its result is wired into upper's text, a str
+words (version 1): a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.
+Problem(type='async_generator', loc=('words',), msg='a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.')</pre></div></div><div class="panel" data-i="1" hidden><pre data-lang="py"># count returns an int, and its result is wired into upper's text, a str
 record = {"inputs": {"n": {}}, "nodes": {
     "c": {"node": "count", "inputs": {"n": {"graph_input": "n"}}},
     "u": {"node": "upper", "inputs": {"text": {"sources": [{"node": "c", "output": "result"}]}}},

@@ -107,11 +107,13 @@ class Hook:
             adds_inputs: Whether the node has a ``compute_added_inputs`` hook, so there are added inputs to read.
 
         Raises:
-            NodeDeclarationError: A parameter can't be passed by name, asks for an arriving type in
+            NodeDeclarationError: The hook is an ``async def``. A parameter can't be passed by name, asks for an arriving type in
                 ``compute_added_inputs``, or asks for a value or an arriving type and names no declared input. Or
                 it is ``**kwargs`` anywhere except as ``**added: type`` on the ``compute_outputs`` of a node that adds
                 inputs.
         """
+        if inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function):
+            raise NodeDeclarationError(declaration_problems.hook_async(hook=name))
         value_inputs: set[str] = set()
         types_of: set[str] = set()
         types_of_added = False

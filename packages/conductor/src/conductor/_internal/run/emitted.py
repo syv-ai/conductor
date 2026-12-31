@@ -16,12 +16,12 @@ inside its own call sets its own scope, and the outer stream never gets the inne
 
 One rule decides whether a value counts: its call is open, in a stream. The scope opens when the scheduler starts
 the call. It closes when the function returns or raises, or when the scheduler gives up on the call because its
-``attempt_timeout`` ran out. A value emitted anywhere else is dropped: in ``run.resume()``, in a direct call of
+``attempt_timeout`` ran out. A value emitted anywhere else is dropped: in ``run.resume_sync()``, in a direct call of
 the node, after its call is over, or with a registry that names no ``event_type``. The last may be meant,
 as by a host that uses a package's nodes and doesn't want their events, or forgotten, so ``DroppedEvents`` logs it at
 ``INFO``.
 
-A context variable is seen only by the call's own thread, and by a thread that runs in a copy of its context:
+A context variable is seen only by the call's own thread or task, by the tasks it starts, and by a thread that runs in a copy of its context:
 ``contextvars.copy_context().run`` or ``asyncio.to_thread``. A plain ``threading.Thread`` or a
 ``ThreadPoolExecutor`` starts in an empty context on Python 3.12, so a value emitted there is dropped too.
 """
@@ -127,12 +127,12 @@ def emit(event: object) -> None:
     must be of the registry's ``event_type``: ``NodeRegistry(event_type=PageRead)``. Emit for milestones, such as a
     page read, not for each token: every value is one event in the stream, and in a served run one stored row.
 
-    Call it from the call's own thread, or from a thread that runs in a copy of the call's context, as
+    Call it from the call's own thread or task, from a task it starts, or from a thread that runs in a copy of the call's context, as
     ``contextvars.copy_context().run`` and ``asyncio.to_thread`` do. A plain ``threading.Thread`` or a
     ``ThreadPoolExecutor`` doesn't copy it, so ``emit`` there finds no call.
 
     Outside a call in a stream, ``emit`` drops the value and does nothing else. That is the case in
-    ``run.resume()``, in a direct call of the node, after the call is over, on a thread that doesn't copy the call's
+    ``run.resume_sync()``, in a direct call of the node, after the call is over, on a thread that doesn't copy the call's
     context, and when the registry names no ``event_type``. A stream logs that last one, once per run, on the
     ``conductor`` logger. A test collects what a node emits with
     ``conductor.testing.emitted``.

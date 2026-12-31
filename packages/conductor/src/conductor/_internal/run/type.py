@@ -16,6 +16,8 @@ comes from the nodes inside. A call at any depth is named by one path of node id
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses
 import functools
 from asyncio import Event as AsyncioEvent
@@ -36,7 +38,13 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.context import C
-from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
+from conductor._internal.graph import (
+    INPUTS_MAPPING,
+    Graph,
+    InstanceValidator,
+    Limits,
+    LimitsValidator,
+)
 from conductor._internal.problem import (
     InvalidCallError,
     NodeTracebackError,
@@ -46,9 +54,11 @@ from conductor._internal.problem import (
     reading_problems,
     run_problems,
 )
+from conductor._internal.utils import awaited
 
 from .asked import Asked, asked_of
 from .blueprint import BlueprintFunctionNode, outcome_loc
+from .event_loop import LoopCalls, own_loop
 from .events import (
     Event,
     EventBase,
@@ -111,8 +121,9 @@ class Run(Generic[C]):
     A run you hold never changes. Each ``with_...`` method (``with_answers``, ``with_decline``, ``with_cancel``,
     ``with_inputs``, ``with_max_items``) returns a new ``Run`` with that change and calls no node. Such a method says
     what the run is and what it may reuse. ``resume`` and ``stream`` say how far to go now, and ``again`` does both
-    halves. ``resume`` and ``again`` return a new ``Run`` after their calls. Each leaves this one as it was, so keep
-    what they return: ``run = run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs``
+    halves. ``resume`` and ``again`` return a new ``Run`` after their calls. They are awaited, and
+    ``resume_sync`` and ``again_sync`` are the same two called plainly. Each leaves this one as it was, so keep
+    what they return: ``run = await run.with_answers(waiting, True).resume()``. Its attributes can't be set, and ``inputs``
     can't be changed. ``to_json`` saves all of it.
 
     A run is made by ``graph.with_inputs(...)``, ``graph.run(...)`` or ``Run.from_json(saved, graph)``. Each checks
@@ -198,7 +209,7 @@ class Run(Generic[C]):
         """Returns a copy of this run with a new item limit. No node is called.
 
         A run stops as ``stopped`` when a series that a node is called per item of has more items than the limit. Say
-        a run started with ``max_items=30`` met 40 items. ``run.with_max_items(100).resume()`` goes on from there.
+        a run started with ``max_items=30`` met 40 items. ``run.with_max_items(100).resume_sync()`` goes on from there.
         ``None`` removes the limit. The limit is saved with the run, and ``with_inputs`` and ``again``
         keep it.
 
@@ -209,7 +220,8 @@ class Run(Generic[C]):
             self, max_items=LimitsValidator()({"max_items": max_items})["max_items"]
         )
 
-    def resume_sync(
+    @awaited(plain="run.resume_sync")
+    async def resume(
         self,
         *,
         context: C | None = None,
@@ -219,6 +231,9 @@ class Run(Generic[C]):
     ) -> Run[C]:
         """Calls every node that is ready, and returns a new run once it has to stop.
 
+        It is awaited: ``run = await run.resume(context=...)``. In plain code, such as a script or a test, ``resume_sync``
+        does the same.
+
         It stops when the run is complete, waits for a person, fails, reaches its item limit or its ``timeout``, or
         once ``cancel`` is set. A ``cancelled`` or ``declined`` run has ended for good: it calls no node, and stays as it
         is.
@@ -227,6 +242,10 @@ class Run(Generic[C]):
         starts. The calls already running on threads are waited for, up to their ``attempt_timeout``, and their
         outcomes are kept. So ``resume`` may return later than ``timeout``, but a call that returned is never made
         again.
+
+        It is ``stream``, read to its end. An ``async def`` node is called on the event loop that awaits ``resume``, so the
+        context may hold a client that was made there. Any other node is called on a thread, so none of them blocks the loop.
+        When the task that awaits ``resume`` is cancelled, so are the calls of ``async def`` nodes, and no new call starts.
 
         ``up_to=["answer"]`` goes no further than the node ``answer``: it calls that node and every node it needs, and
         no other. A call that has an outcome, or may reuse one, isn't made again. An editor uses it to run one node.
@@ -241,8 +260,8 @@ class Run(Generic[C]):
         Args:
             context: The run's context, given to every node that takes ``Context[...]``.
             timeout: The seconds after which no new call starts. ``None`` means no limit.
-            cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, and the run
-                ends ``cancelled``, for good. To stop a run and go on with it later, use
+            cancel: An ``asyncio.Event`` or a ``threading.Event``. Once it is set, no new call starts, the calls of
+                ``async def`` nodes are cancelled, and the run ends ``cancelled``, for good. To stop a run and go on with it later, use
                 ``stream(hand_back=)``.
             up_to: The ids of the nodes to go up to, as a list, a tuple or a set. A subgraph node's id means every node
                 inside it, and a node inside it can't be named alone. ``None`` goes on as far as the run can, and an
@@ -259,15 +278,35 @@ class Run(Generic[C]):
                 ``context_type``, and ``context_missing`` if it is ``None`` while a node takes it. The graph's
                 problems, or with ``up_to``, those of the nodes named and of the ones they read. ``missing_input`` for
                 a graph input that those nodes take and the run has no value for.
+            RunError: As ``run.waiting`` raises it.
+        """
+        limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
+        not_called = self._not_called("run.resume", up_to)
+        context = self.graph._context_validator(context)
+        return await self._resume(not_called, context, limits)
+
+    def resume_sync(
+        self,
+        *,
+        context: C | None = None,
+        timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+    ) -> Run[C]:
+        """Does what ``resume`` does, called plainly: ``run = run.resume_sync(context=...)``.
+
+        It is for a script, a test or a notebook. It takes what ``resume`` takes and raises what it raises. A node called
+        one item at a time is called on the thread that called ``resume_sync``, any other ``def`` node on threads.
+
+        An ``async def`` node is called on an event loop conductor makes for this one call. So what the context holds can't
+        be tied to another loop, as a client is that was made on a loop of your own, or used in an earlier ``resume_sync``.
+        Code that runs on a loop awaits ``resume`` instead: ``resume_sync`` works there too, but holds up the loop until it
+        returns.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
         not_called = self._not_called("run.resume_sync", up_to)
-        return self._run_scheduler(
-            not_called,
-            self.graph._context_validator(context),
-            None,
-            stop_check(limits["timeout"], limits["cancel"]),
-        )
+        context = self.graph._context_validator(context)
+        return self._resume_sync(not_called, context, limits)
 
     def stream(
         self,
@@ -282,9 +321,9 @@ class Run(Generic[C]):
         """Does what ``resume`` does, and yields an event for each thing that happens.
 
         Use it as ``async for event in run.stream(context=...): ...``. It takes ``context``, ``timeout``,
-        ``cancel`` and ``up_to`` as ``resume`` does. The nodes are called on threads of the
-        stream's own, so a slow node never blocks the event loop, and events and checkpoints come while it runs. The last
-        event is a ``RunEnd``, whose ``run`` is the run as it ends.
+        ``cancel`` and ``up_to`` as ``resume`` does. An ``async def`` node is called on the
+        event loop that iterates the stream. Any other is called on a thread of the stream's own, so a slow one never blocks
+        the loop, and events and checkpoints come while it runs. The last event is a ``RunEnd``, whose ``run`` is the run as it ends.
 
         A value a node hands to ``emit`` comes as a ``NodeEmitted``, whose ``event`` is that value, of the registry's
         ``event_type``. The stream is typed ``Event``, so a type checker sees ``event`` as an ``object``: narrow it with
@@ -292,21 +331,22 @@ class Run(Generic[C]):
 
         It can also stop in three ways a host controls:
 
-        - Set ``cancel`` to end the run before the next call, for good. The calls already made finish, and the
-          ``RunEnd`` carries them, so read on to it. Leaving the loop early stops the calls too, once the generator is
+        - Set ``cancel`` to end the run before the next call, for good. The calls of ``async def`` nodes are cancelled.
+          Those on threads finish, and the ``RunEnd`` carries them, so read on to it. Leaving the loop early stops the calls too, once the generator is
           closed. Python only closes an async generator when it is garbage collected, so close it yourself:
           ``async with contextlib.aclosing(run.stream()) as events:``, then loop over ``events``. But a closed stream
           hands back no run, so a call that finishes after the close is lost, and resuming the last run you have makes
           it again. A ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
-          process. A host that shuts down does this. The calls on threads are waited for and kept. The last event is
+          process. A host that shuts down does this. The calls going on are waited for and kept. The last event is
           then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
-          wins. The run doesn't save ``up_to``, so whoever goes on with it says it again.
+          wins. Set after the stream has seen ``hand_back``, it only cancels the calls of ``async def`` nodes, so the run
+          comes back at once. The run doesn't save ``up_to``, so whoever goes on with it says it again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. They count from when
           you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
           the seconds of finished calls you can afford to make again. One more comes when the
-          stream stops with calls still on pool threads. If the process dies, a host that saves each checkpoint loses
+          stream stops with calls still going on. If the process dies, a host that saves each checkpoint loses
           the calls in flight, and the outcomes recorded since the last checkpoint. ``0`` gives a checkpoint after every
           outcome recorded, reused ones included. Each is a copy of the whole run, so ``0`` suits a few calls that cost
           money. For many quick calls, pass a number above 0. While the run goes on, no checkpoint
@@ -321,27 +361,25 @@ class Run(Generic[C]):
         limits = LimitsValidator()(
             {
                 "timeout": timeout,
-                "checkpoint_every": checkpoint_every,
                 "cancel": cancel,
                 "hand_back": hand_back,
+                "checkpoint_every": checkpoint_every,
             }
         )
-        run_scheduler = functools.partial(
-            self._run_scheduler,
-            self._not_called("run.stream", up_to),
-            self.graph._context_validator(context),
-            checkpoint_every=limits["checkpoint_every"],
-        )
-        return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
+        not_called = self._not_called("run.stream", up_to)
+        return self._stream(not_called, self.graph._context_validator(context), limits)
 
-    def estimate_sync(
+    @awaited(plain="run.estimate_sync")
+    async def estimate(
         self, *, timeout: float | None = None, up_to: Collection[str] | None = None
     ) -> RunProgress:
         """Says how many calls each node will have, by calling only the nodes that cost nothing.
 
+        It is awaited: ``progress = await run.estimate()``. In plain code, ``estimate_sync`` does the same.
+
         Those are the nodes whose ``Policy`` says ``costs_nothing``. Say only ``files`` costs nothing in
-        ``files -> summarize``. Then ``graph.with_inputs({"names": ["a.pdf", "b.pdf"]}).estimate()`` calls only
-        ``files``, and ``nodes["summarize"].total`` is 2.
+        ``files -> summarize``. Then ``await graph.with_inputs({"names": ["a.pdf", "b.pdf"]}).estimate()``
+        calls only ``files``, and ``nodes["summarize"].total`` is 2.
 
         What it gives is ``run.progress`` as it is after those calls. A call this run has an outcome for, or may reuse one
         for, counts as finished, so the calls left are ``total - finished - waiting``. A node behind one that costs
@@ -360,18 +398,76 @@ class Run(Generic[C]):
         Raises:
             InvalidCallError: As ``resume`` raises it, but for the context.
         """
+        not_called, limits = self._estimated("run.estimate", timeout, up_to)
+        run = await self._resume(not_called, None, limits)
+        # counting takes a while in a run with many calls, and isn't work for the event loop
+        return await asyncio.to_thread(lambda: run.progress)
+
+    def estimate_sync(
+        self, *, timeout: float | None = None, up_to: Collection[str] | None = None
+    ) -> RunProgress:
+        """Does what ``estimate`` does, called plainly: ``run.estimate_sync().nodes["summarize"].total``."""
+        not_called, limits = self._estimated("run.estimate_sync", timeout, up_to)
+        return self._resume_sync(not_called, None, limits).progress
+
+    def _estimated(
+        self, function: str, timeout: float | None, up_to: Collection[str] | None
+    ) -> tuple[frozenset[BlueprintFunctionNode], Limits]:
+        """Returns the nodes an estimate never calls, and its checked limits.
+
+        Args:
+            function: As ``_not_called`` takes it.
+            timeout: As ``estimate`` takes it.
+            up_to: As ``resume`` takes it.
+
+        Raises:
+            InvalidCallError: See ``estimate``.
+        """
         limits = LimitsValidator()({"timeout": timeout})
         costly = {
             node
             for node in self.graph._blueprint.function_nodes.values()
             if not node.policy.costs_nothing
         }
-        return self._run_scheduler(
-            self._not_called("run.estimate_sync", up_to) | costly,
-            None,
-            None,
-            stop_check(limits["timeout"], None),
-        ).progress
+        return self._not_called(function, up_to) | costly, limits
+
+    async def _resume(
+        self, not_called: frozenset[BlueprintFunctionNode], context: C | None, limits: Limits
+    ) -> Run[C]:
+        """Reads ``_stream`` to its end, and returns the run it ends with."""
+        async with contextlib.aclosing(self._stream(not_called, context, limits)) as events:
+            async for event in events:
+                if isinstance(event, RunEnd):
+                    return event.run
+        raise RuntimeError("a stream that isn't handed back ends with a RunEnd")
+
+    def _resume_sync(
+        self,
+        not_called: frozenset[BlueprintFunctionNode],
+        context: C | None,
+        limits: Limits,
+    ) -> Run[C]:
+        """Runs the scheduler on this thread, and the calls of ``async def`` nodes on a loop of their own."""
+        stop = stop_check(limits["timeout"], limits["cancel"])
+        if self.graph._blueprint.async_nodes <= not_called:
+            return self._run_scheduler(not_called, context, None, stop, None)
+        with own_loop() as loop_calls:
+            return self._run_scheduler(not_called, context, None, stop, loop_calls)
+
+    def _stream(
+        self,
+        not_called: frozenset[BlueprintFunctionNode],
+        context: C | None,
+        limits: Limits,
+    ) -> AsyncGenerator[Event]:
+        """Returns the stream of a run whose arguments are checked: every awaited or iterated call is one."""
+        run_scheduler = functools.partial(
+            self._run_scheduler,
+            not_called,
+            context,
+            checkpoint_every=limits["checkpoint_every"],
+        )
+        return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
 
     @property
     def _ended_for_good(self) -> bool:
@@ -406,6 +502,7 @@ class Run(Generic[C]):
         context: C | None,
         emit: Callable[[EventBase], None] | None,
         stop: Callable[[], LastResume] | None,
+        loop_calls: LoopCalls | None,
         checkpoint_taken_at: Callable[[], float | None] | None = None,
         checkpoint_every: float | None = None,
     ) -> Run[C]:
@@ -420,6 +517,7 @@ class Run(Generic[C]):
             context: The run's context, given to each node that takes it.
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
+            loop_calls: Makes the calls of ``async def`` nodes. ``None`` when the run has none to make.
             checkpoint_taken_at: Says when the host took the last checkpoint, for ``stream`` (``Checkpoints``).
             checkpoint_every: The fewest seconds from when the host took one checkpoint to the next; ``0`` for one after
                 every outcome recorded. ``None`` means no checkpoints.
@@ -473,6 +571,7 @@ class Run(Generic[C]):
                 stop=stop,
                 context=context,
                 checkpoints=checkpoints,
+                loop_calls=loop_calls,
             ).run()
         complete = frozenset(
             path
@@ -801,7 +900,8 @@ class Run(Generic[C]):
             up_to=up_to,
         )
 
-    def again_sync(
+    @awaited(plain="run.again_sync")
+    async def again(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
@@ -813,9 +913,30 @@ class Run(Generic[C]):
     ) -> Run[C]:
         """Runs again with some inputs changed and the rest as before, and returns the new run.
 
-        It is ``run.with_inputs(...)`` and then ``resume(...)``, and takes every argument of both. A call that
-        gets the same arguments as before isn't made again: its outcome is reused, whatever the context is.
+        It is ``run.with_inputs(...)`` and then ``await resume(...)``, and takes every argument of both. A call that
+        gets the same arguments as before isn't made again: its outcome is reused, whatever the context is. In plain code,
+        ``again_sync`` does the same.
         """
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self.graph, up_to, function="graph.with_inputs").up_to
+        return await self.with_inputs(inputs, forget=forget, up_to=up_to).resume(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+        )
+
+    def again_sync(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        forget: Collection[str] = (),
+        context: C | None = None,
+        timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+    ) -> Run[C]:
+        """Does what ``again`` does, called plainly: ``run.with_inputs(...)`` and then ``resume_sync(...)``."""
         # both calls below take the ids, and an iterator can be read only once
         up_to = HowFar(self.graph, up_to, function="graph.with_inputs").up_to
         return self.with_inputs(inputs, forget=forget, up_to=up_to).resume_sync(

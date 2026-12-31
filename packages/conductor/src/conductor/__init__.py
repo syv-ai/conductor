@@ -1,6 +1,6 @@
 """Conductor runs graphs of typed Python functions.
 
-A node is a plain Python function under ``@node``. Its type hints say what it takes and what it returns. A graph is
+A node is a Python function under ``@node``. Its type hints say what it takes and what it returns. A graph is
 data: a ``GraphRecord`` lists the nodes it uses and which outputs feed which inputs. A run is data too, so it can be
 saved as JSON and picked up again later.
 

@@ -390,7 +390,7 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
     with pytest.raises(NodeDeclarationError) as declared:
 
         @node("pickled", title="Pickled", description="For a test.")
-        async def pickled(text: str) -> str:
+        def pickled(text) -> str:  # type: ignore[no-untyped-def]
             return text
 
     errors: list[InvalidCallError | NodeDeclarationError | NodeError] = [

@@ -4,7 +4,7 @@ This page explains how a graph runs, so you can look at a drawn graph and tell w
 
 ## A node's signature is its interface
 
-You write a node as a plain function with type hints. When `@node` decorates it, conductor reads the signature once. Each parameter becomes an input, and the return type becomes the outputs.
+You write a node as a function with type hints, a `def` or an `async def`. When `@node` decorates it, conductor reads the signature once. Each parameter becomes an input, and the return type becomes the outputs.
 
 Three things use what was read:
 
@@ -14,7 +14,7 @@ Three things use what was read:
 
 So nothing is declared twice.
 
-`@node` also checks the signature. An `async def`, a parameter without a type, or a limit that doesn't fit its type fails right away, at import, with a `NodeDeclarationError`.
+`@node` also checks the signature. A parameter without a type, or a limit that doesn't fit its type fails right away, at import, with a `NodeDeclarationError`.
 
 ## Compile, then run
 
@@ -28,7 +28,7 @@ So nothing is declared twice.
 
 Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([every problem](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
-`graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
+`graph.run_sync(inputs)` starts a run, and so does `await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
 | `status` | What it means |
 |---|---|
@@ -42,7 +42,7 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 | `ready` | There's a call left to make, as before the first call or once the last question is answered. |
 | `running` | Only in a checkpoint taken while nodes were still being called, or in a run handed on to another process. |
 
-`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. Each event says when it happened, as `event.at`, and a `node_complete` how long the node's calls took, as `event.seconds`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
+`run.resume_sync()` and `await run.resume()` carry on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. Each event says when it happened, as `event.at`, and a `node_complete` how long the node's calls took, as `event.seconds`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
 
 A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds from when you have saved one copy of the run to when you are handed the next. A copy comes once a call has finished since the last one and those seconds have passed since you asked for the event after it. Choose them as the seconds of finished calls you can afford to make again after a crash. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
@@ -156,7 +156,7 @@ A node whose result depends on the outside world rather than its arguments opts 
 
 `run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream`, `graph.run`, `graph.stream` and `with_inputs` take `up_to=` too.
 
-The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).resume(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
+The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).resume_sync(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
 
 `graph.inputs_up_to(["answer"])` gives the inputs such a run takes, described as in `graph.inputs`. An editor shows these fields for the node a person is about to run, and gives no other:
 
@@ -209,7 +209,7 @@ pressed = drawn.run_sync({"url": "example.com"}, up_to=["answer"])
 print(pressed.results["answer"])  # {'result': 'What is it about? See the page at example.com.'}
 ```
 
-This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
+This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume_sync()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
 ### Whether an edit changed what a graph does
 
@@ -250,7 +250,7 @@ Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A hos
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed. It is also pydantic's `ValidationError`, so a web host that answers those with a 422 answers it so too.
 - What a run can't give is a `RunError`. Reading `run.outputs` of a run that isn't complete raises it, with the run's `cause` as its problem, and so does writing a run as JSON when a node left a value in it that JSON can't write. A run that failed in the same process raises it from the node's own traceback, so you see where the node failed. It isn't a `ValidationError`: a bug in a node is a 500, not a caller's fault.
 
-Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.
+Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running finish and are kept, so resuming doesn't make them again.
 
 ## In your own words
 

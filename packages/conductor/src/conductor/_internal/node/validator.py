@@ -33,6 +33,7 @@ JSON.
 from __future__ import annotations
 
 import functools
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
@@ -171,7 +172,8 @@ def _first_fault(
 ) -> InvalidCallError:
     """Turns the first fault in what a node returned into an ``invalid_output`` error.
 
-    A fault in the return's shape comes first: not the dataclass, not a mapping, an output that isn't a branch is
+    A plain ``def`` that returned a coroutine comes first, whatever the output's type says of one. Then comes a fault in
+    the return's shape: not the dataclass, not a mapping, an output that isn't a branch is
     ``SKIPPED``, then an output missing from a returned mapping, a key that isn't an output, and two branches with a
     value. A fault in an output's value comes after them. An output missing is pydantic's own ``missing``, at the
     output's name, as an answer to the node gives it, while the reason says it of a return. A key that isn't an
@@ -191,6 +193,14 @@ def _first_fault(
             return f"'{name}' is missing from the outputs the node returned"
         return None
 
+    if inspect.iscoroutine(returned):
+        return _refused_shape(
+            conductor_error(
+                "not_awaited",
+                "the node is a plain def that returned a coroutine, so nothing awaited it. Only an async def is awaited",
+                {},
+            )
+        )
     faults = error.errors()
     skipped = next((fault for fault in faults if fault["type"] == "skipped_not_a_branch"), None)
     if skipped is not None:

@@ -82,6 +82,61 @@ outer = make_graph(clean, upper, edges=[("clean.result", "upper.text")], constan
 assert Graph.compile(outer, base).run_sync().outputs == {"result": "HI"}
 """
 
+_AN_ASYNC_NODE = """
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from threading import Event
+
+from conductor import Context, Graph, NodeRegistry, Policy, Run, make_graph
+from conductor.events import RunEnd
+from conductor_providers import SqliteRunStore, Worker
+
+
+class Services:
+    def __init__(self, user: str) -> None:
+        self.user = user
+
+    async def translate(self, page: str) -> str:
+        return page.upper()
+
+
+registry = NodeRegistry(context_type=Services)
+
+
+@registry.node("translate", title="Translate", description="For a test.", policy=Policy(concurrency=8))
+async def translate(ctx: Context[Services], page: str) -> str:
+    return await ctx.translate(page)
+
+
+graph = Graph.compile(make_graph(translate), registry)
+services = Services("ida")
+
+
+async def app() -> Run[Services]:
+    text: str = await translate(services, "a")
+    assert text == "A"
+    run = await graph.run({"page": "a"}, context=services)
+    run = await run.resume(context=services)
+    async for event in graph.with_inputs({"page": "b"}).stream(context=services):
+        if isinstance(event, RunEnd):
+            assert event.run.outputs == {"result": "B"}
+    return await run.again({"page": "c"}, context=services)
+
+
+assert asyncio.run(app()).outputs == {"result": "C"}
+assert graph.run_sync({"page": "a"}, context=services).outputs == {"result": "A"}
+
+
+@asynccontextmanager
+async def context(run_id: str, metadata: dict[str, str], stop: Event) -> AsyncGenerator[Services]:
+    yield Services(metadata["user"])
+
+
+def worker() -> Worker[dict[str, str], Services]:
+    return Worker(SqliteRunStore("runs.db"), nodes_for=lambda metadata: registry, context=context)
+"""
+
 
 #: A host's file that calls every public signature whose values depend on the graph: what it gives in, and what it
 #: reads back, which it narrows with ``isinstance`` before using a value as its type.
@@ -375,6 +430,7 @@ def _programs() -> dict[str, str]:
         "readme.py": "".join(re.findall(r"```python\n(.*?)```", _README.read_text(), re.S)),
         "a_frame_in_and_out.py": _A_FRAME_IN_AND_OUT,
         "a_subgraph.py": _A_SUBGRAPH,
+        "an_async_node.py": _AN_ASYNC_NODE,
         "a_table_keeps_its_row_type.py": _A_TABLE_KEEPS_ITS_ROW_TYPE,
         "a_column_is_text.py": _A_COLUMN_IS_TEXT,
         "a_host.py": _A_HOST,
@@ -543,3 +599,19 @@ def test_a_checker_refuses_an_unknown_limit_a_widget_class_passed_bare_and_a_gra
         for line in done.stdout.splitlines()
         if ": error: " in line
     ] == ["5", "6", "7"], done.stdout
+
+
+def test_a_checker_finds_a_forgotten_await(tmp_path: Path) -> None:
+    """Both say it where the run is used, and that a coroutine was given."""
+    program = tmp_path / "forgotten.py"
+    program.write_text(
+        "from conductor import Graph\n\n\ndef outputs(graph: Graph) -> object:\n    return graph.run({}).outputs\n"
+    )
+    mypy = subprocess.run(
+        [sys.executable, "-m", "mypy", "--strict", "--no-incremental", str(program)],
+        capture_output=True,
+        text=True,
+    )
+    assert 'has no attribute "outputs"' in mypy.stdout and 'forgot to use "await"' in mypy.stdout
+    errors = [d["message"] for d in _pyright_strict([program])["generalDiagnostics"]]
+    assert any('Cannot access attribute "outputs"' in message for message in errors), errors

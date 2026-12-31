@@ -506,7 +506,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">A node's <b>Policy</b> says where it runs.</p>
-      <p class="muted">In <code>run.resume()</code>, a node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
+      <p class="muted">In <code>run.resume_sync()</code>, a <code>def</code> node is called on the thread that called it, unless its <a href="nodes-and-types.html#policy"><code>Policy</code></a> sets <code>concurrency</code> above 1 or an <code>attempt_timeout</code>. An <code>async def</code> node is called on an event loop. Only an <a href="problems.html#failures"><code>ExternalError</code></a>, or a class in <code>retry_on</code>, is retried, and so is an attempt past its <code>attempt_timeout</code>.</p>
     </div>
     <div>
       <p class="term">A run you hold <b>stays put</b>.</p>
@@ -528,7 +528,7 @@ body { margin: 0; }
     <div class="section-head">
     <p class="eyebrow">Starting a run</p>
     <h2 id="start-h">A run is made from a graph</h2>
-    <p class="muted"><code>graph.with_inputs(...)</code> checks the inputs and returns a run that hasn't started. Its status is <code>ready</code>. <code>run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>graph.run(...)</code> is the two in one call.</p>
+    <p class="muted"><code>graph.with_inputs(...)</code> checks the inputs and returns a run that hasn't started. Its status is <code>ready</code>. <code>await run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>await graph.run(...)</code> is the two in one call. In plain code, such as a script or a test, <code>resume_sync</code> and <code>run_sync</code> do the same.</p>
   </div>
 
       <figcaption>The run you call <code>resume()</code> on keeps its outcomes. The scheduler writes into a copy, and the copy comes back. The <code class="int" title="Internal">RunBlueprint</code> is the graph flattened for running. It holds every function node of the graph and of its <a href="subgraphs.html#open">subgraphs</a>, in the order a run tries them, with what each call reads.</figcaption>
@@ -822,7 +822,7 @@ declined []</pre>
     <div class="section-head">
     <p class="eyebrow">Where and how often a call is made</p>
     <h2 id="policy-h">A node's <code>Policy</code> decides its thread, its limit and its retries</h2>
-    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume()</code>, and on one helper thread in <code>stream()</code>, so events and checkpoints come while a call runs. Any other node is called on a pool of threads.</p>
+    <p class="muted">A node with <code>concurrency</code> 1 or <code>None</code> and no <code>attempt_timeout</code> is called one call at a time: on the caller's own thread in <code>resume_sync()</code>, and on one helper thread in <code>resume()</code> and <code>stream()</code>, so events and checkpoints come while a call runs. Any other node is called on a pool of threads. A call of an <code>async def</code> node is a task on an event loop instead: the one that awaits <code>resume()</code> or iterates <code>stream()</code>, or one <code>resume_sync()</code> makes. How many go at once is the same for both kinds.</p>
   </div>
 
     <figcaption>"Threaded" means <code>concurrency</code> above 1, or an <code>attempt_timeout</code> (<code class="int" title="Internal">BlueprintFunctionNode.threaded</code>). A place is free when fewer calls of the node are running than its <code>concurrency</code>. With <code>concurrency=None</code> the limit is 1.</figcaption>
@@ -988,7 +988,7 @@ print(failed.results["parse"]["result"])
 
 refused = make_and_run(lines, check, {"text": "long\nno"})
 print(refused.status, refused.cause.model_dump(mode="json"))</pre>
-      <p class="small"><code>make_and_run</code> stands for <code>Graph.compile(make_graph(...), registry).run(...)</code>.</p>
+      <p class="small"><code>make_and_run</code> stands for <code>Graph.compile(make_graph(...), registry).run_sync(...)</code>.</p>
       <p class="muted">A <a href="problems.html#failures"><code>NodeError</code></a> is the node's own failure, written by its author. Its type and message are the problem, as <code>too_short</code> shows.</p>
     </div>
     <div class="stack">
@@ -1012,11 +1012,11 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
     <div class="section-head">
     <p class="eyebrow">run.stream()</p>
     <h2 id="stream-h"><code>run.stream()</code> adds a listener to the same scheduler</h2>
-    <p class="muted"><code>run.stream()</code> is an async generator. It starts the scheduler on a thread of its own, so a slow node never blocks the host's event loop.</p>
+    <p class="muted"><code>run.stream()</code> is an async generator. It starts the scheduler on a thread of its own, so a slow <code>def</code> node never blocks the host's event loop. An <code>async def</code> node is called on that loop.</p>
     <p class="muted"><span class="lvl int">Internal</span> The listener, <code class="int" title="Internal">NodeEvents</code>, turns what the scheduler reports about calls into events about nodes. An asyncio queue carries each event to the generator.</p>
   </div>
 
-    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for threads, it asks that check every 50 milliseconds. Leaving the <code>async for</code> early stops the calls once the generator is closed, so hold it with <code>contextlib.aclosing</code>.</figcaption>
+    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for calls, it asks that check every 50 milliseconds. Leaving the <code>async for</code> early stops the calls once the generator is closed, and cancels those of <code>async def</code> nodes, so hold it with <code>contextlib.aclosing</code>.</figcaption>
     <p class="small">Solid boxes are public. They are the loop you write and the events you set. The dashed boxes are internal.</p>
   <p class="muted">The events are the classes of <code>conductor.events</code>, in the order a run reports them. What each one carries, and when it comes, is in the reference: <code>python -m conductor.about events</code>. <code>run_end</code> and <code>run_checkpoint</code> also hand the host the run itself as <code>event.run</code>, which isn't part of the event's JSON.</p>
     </div>
@@ -1114,7 +1114,7 @@ asyncio.run(follow())</pre>
   <div class="section-head prose">
     <p class="eyebrow">Limits and checkpoints</p>
     <h2 id="limits-h">A run can stop early and go on later <span class="lvl pub">Public</span></h2>
-    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, or <code>timeout</code> passes. A host's <code>cancel</code> ends it for good. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls on threads are waited for, each up to its <code>attempt_timeout</code>, and kept. A later <code>resume()</code> goes on from a run that ended early, though one stopped at the item limit needs a higher one first. After a cancel, <code>run.again()</code> starts a new run that reuses those calls. To stop a run and go on with it later, set <code>hand_back</code> instead.</p>
+    <p class="muted">Besides finishing, a run ends early when a call fails, a series goes over <a href="series-and-tables.html#limit"><code>max_items</code></a>, or <code>timeout</code> passes. A host's <code>cancel</code> ends it for good. Each is a status with a <code>cause</code>. In each case no new call starts, and the calls going on are waited for, each up to its <code>attempt_timeout</code>, and kept. Only a cancel ends those of <code>async def</code> nodes. A later <code>resume()</code> goes on from a run that ended early, though one stopped at the item limit needs a higher one first. After a cancel, <code>run.again()</code> starts a new run that reuses those calls. To stop a run and go on with it later, set <code>hand_back</code> instead.</p>
   </div>
 
   <div class="two">
@@ -1205,7 +1205,7 @@ complete</pre>
     </article>
     <article class="choice">
       <h3>An attempt past its timeout fails the call without a retry.<span class="lvl pub">Public</span></h3>
-      <p>Python can't stop a thread, so the old attempt may still be doing its work, and a retry could do the work twice. A later <code>resume()</code> still makes the call again, and with <code>concurrency</code> unset it can run beside the old thread.</p>
+      <p>A call of an <code>async def</code> node is cancelled. Python can't stop a thread, so the old attempt of a <code>def</code> node may still be doing its work, and a retry could do the work twice. A later <code>resume()</code> still makes the call again, and with <code>concurrency</code> unset it can run beside the old thread.</p>
       <p class="cost"><b>Cost:</b> the call keeps its place under <code>concurrency</code> until its function returns.</p>
     </article>
     <article class="choice">

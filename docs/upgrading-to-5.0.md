@@ -2,7 +2,7 @@
 
 This page is for a host that runs conductor 4.7: a registry with nodes of its own, stored graph records and saved runs. On 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first. The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has the reason for each change and every detail.
 
-5.0 changes four of the ready-made nodes. A host that doesn't use `control-decide`, `control-choose`, `control-switch` or `text-join` has [the rest](#the-rest) alone to read.
+5.0 changes four of the ready-made nodes. A host that doesn't use `control-decide`, `control-choose`, `control-switch` or `text-join` has [the calls that run a graph](#the-calls-that-run-a-graph) and [the rest](#the-rest) alone to read.
 
 ## Stored graphs
 
@@ -80,6 +80,31 @@ Then compile each graph and look at its `problems`. Four things need a person:
 
 A run belongs to the graph it was made from. One saved from a graph you rewrote, or from a graph that uses it as a subgraph at any depth, is `saved_run_of_another_graph`, as after any edit. So finish or cancel the runs that wait before you deploy. A run whose `separator` is a text off the list can't be read either, whether the graph or the caller gave it. The runs of every other graph carry on: fingerprints and the saved form are the same.
 
+## The calls that run a graph
+
+`graph.run`, `run.resume` and `run.again` are awaited now. The plain calls have `_sync` in their names:
+
+| 4.7 | 5.0 |
+|---|---|
+| `graph.run(inputs)` | `graph.run_sync(inputs)`, or `await graph.run(inputs)` in an `async def` |
+| `run.resume()` | `run.resume_sync()`, or `await run.resume()` |
+| `run.again(changed)` | `run.again_sync(changed)`, or `await run.again(changed)` |
+| `await asyncio.to_thread(run.resume, context=ctx)` | `await run.resume(context=ctx)` |
+
+`run.stream()` and the worker's own methods are as they were. A type checker finds each call you miss, and so does the first test that runs it: `graph.run(inputs).outputs` raises an `AttributeError` that names `graph.run_sync`. A call whose result you don't use only warns that it was never awaited.
+
+**The worker's `context` is an async context manager.** The shortest change wraps what your function returns:
+
+```python
+from contextlib import nullcontext
+
+
+def context(run_id, metadata, stop):
+    return nullcontext({"user": metadata["user"]})  # your context, where you returned it alone
+```
+
+It is called on your event loop, where it was called on a thread. If it reads a database with a client that blocks, or if it has something to close, write it as [an `async def` that yields](serving-runs.md#what-a-node-gets) and read with `await asyncio.to_thread(...)`. If the context held your event loop, so that a node could call an async client, write that node as an [`async def`](writing-nodes.md#calling-an-async-client) and take the loop out.
+
 ## The rest
 
 | What changes | What to do |
@@ -113,7 +138,7 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `PROBLEMS.codes` and `kind.code` are `PROBLEMS.types` and `kind.type`. | Rename them. The JSON of a problem is the same. |
 | A loop over a registry gives ids: `for node in registry` is `for node in registry.values()`, or `for id, node in registry.items()`. | Change each loop. A forgotten one fails on `.id` of a text. |
 | Two registries of the same nodes are equal, and a registry can't be hashed. | Compare with `is` where you meant the same object. Don't use a registry as a key, or as an argument of a function under `functools.cache`. |
-| `only_costs_nothing=True` of `graph.run`, `run.resume`, `run.stream` and `run.again` is `run.estimate()`. | `graph.with_inputs(inputs).estimate()` is what `graph.run(inputs, only_costs_nothing=True).progress` was. `run.again(changed, only_costs_nothing=True)` is `run.with_inputs(changed).estimate()`. Give it no context. To go on, `resume()` the run you estimated: it makes the free calls again. The old call gave a run, with its `status` and `cause`. To see why an estimate stopped, call `run.resume(up_to=[...])` with the ids of the free nodes, and read them there. |
+| `only_costs_nothing=True` of `graph.run`, `run.resume`, `run.stream` and `run.again` is `run.estimate()`. | `graph.with_inputs(inputs).estimate_sync()` is what `graph.run(inputs, only_costs_nothing=True).progress` was, and `run.with_inputs(changed).estimate_sync()` what `run.again(changed, only_costs_nothing=True)` gave. On an event loop, `await` the same call without `_sync`. Give it no context. To go on, `resume()` the run you estimated: it makes the free calls again. The old call gave a run, with its `status` and `cause`. To see why an estimate stopped, call `run.resume(up_to=[...])` with the ids of the free nodes, and read them there. |
 | An estimate of a worker doesn't call your `context`. | Take out what your `context` does only for an estimate. |
 | `registry.upgrade(record)` moves the whole graph. | Nothing. A loop over the record's nodes, with one call for each, can go. |
 | `asked.question.prompt` is `asked.prompt`, and so for `loc`, `node`, `version`, `questions` and `inputs`. `Question` is gone. | Take `.question` out, in Python and in what reads the JSON. |

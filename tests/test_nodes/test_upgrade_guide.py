@@ -15,7 +15,8 @@ GUIDE = Path(__file__).parents[2] / "docs" / "upgrading-to-5.0.md"
 @pytest.fixture(scope="module")
 def for_5_0() -> Callable[[dict[str, Any]], dict[str, Any]]:
     """The function, as a reader pastes it."""
-    (block,) = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.S)
+    blocks = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.S)
+    (block,) = [block for block in blocks if "def for_5_0(" in block]
     page: dict[str, Any] = {}
     exec(compile(block, str(GUIDE), "exec"), page)
     rewrite: Callable[[dict[str, Any]], dict[str, Any]] = page["for_5_0"]

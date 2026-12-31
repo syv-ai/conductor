@@ -71,6 +71,7 @@ from conductor._internal.node import (
     FunctionDefinition,
     NodeDefinition,
     Policy,
+    is_async,
     shared_running_calls,
 )
 from conductor._internal.port import Port
@@ -209,7 +210,8 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
         most_at_once: How many calls may run at once: the policy's ``concurrency``, or 1 when it is ``None``. With
             ``None``, the 1 counts within one run and one place in a graph, not across the process.
         threaded: Whether calls are made on pool threads: when several may run at once, or each attempt has a time
-            limit.
+            limit. The calls of an ``async def`` node are tasks on an event loop then.
+        is_async: Whether the node's function is an ``async def``.
     """
 
     compiled_node: CompiledFunctionNode
@@ -229,11 +231,13 @@ class BlueprintFunctionNode(_BlueprintNodeBase):
     all_upstream: frozenset[BlueprintFunctionNode] | None = None
     most_at_once: int = dataclasses.field(init=False)
     threaded: bool = dataclasses.field(init=False)
+    is_async: bool = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
         """Works out from the policy how the node is called."""
         self.most_at_once = 1 if self.policy.concurrency is None else self.policy.concurrency
         self.threaded = self.most_at_once > 1 or self.policy.attempt_timeout is not None
+        self.is_async = is_async(self.compiled_node.definition)
 
     @property
     def policy(self) -> Policy:
@@ -489,16 +493,21 @@ class RunBlueprint:
         return None
 
     @functools.cached_property
+    def async_nodes(self) -> frozenset[BlueprintFunctionNode]:
+        """The function nodes whose function is an ``async def``, so a ``resume()`` that may call one needs a loop."""
+        return frozenset(node for node in self.function_nodes.values() if node.is_async)
+
+    @functools.cached_property
     def threads(self) -> int:
         """How many calls may run on threads at once during one ``resume()``.
 
-        It is the sum of ``most_at_once`` over the nodes called on a thread. A node definition that sets
+        It is the sum of ``most_at_once`` over the ``def`` nodes called on a pool thread. A node definition that sets
         ``concurrency`` is counted once, however many places use it, since its limit is shared.
         """
         counted = {
             shared_running_calls(node.compiled_node.definition) or node: node.most_at_once
             for node in self.function_nodes.values()
-            if node.threaded
+            if node.threaded and not node.is_async
         }
         return sum(counted.values())
 

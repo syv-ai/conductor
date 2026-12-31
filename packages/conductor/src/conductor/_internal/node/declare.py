@@ -1,6 +1,6 @@
 """``@node`` and ``subgraph()``, the two ways to make a node.
 
-``@node`` turns a plain function into a node. Its typed signature is the node's interface::
+``@node`` turns a function, a ``def`` or an ``async def``, into a node. Its typed signature is the node's interface::
 
     @node("upper", description="Makes every letter a capital letter.")
     def upper(text: str) -> str:
@@ -159,8 +159,8 @@ def node(
     def make[**P, R](target: NodeFunction[P, R], /) -> FunctionDefinition[P, R]:
         try:
             DeclarationValidator("@node", DECLARATION_ARGUMENTS)({"function": target})
-            if inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target):
-                raise NodeDeclarationError(declaration_problems.async_run())
+            if inspect.isasyncgenfunction(target):
+                raise NodeDeclarationError(declaration_problems.async_generator())
             inputs, context, outputs, return_shape = _read_signature(
                 target, compute_outputs is not None
             )

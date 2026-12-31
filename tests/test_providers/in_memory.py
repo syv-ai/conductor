@@ -13,6 +13,7 @@ import json
 import time
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
+from contextlib import nullcontext
 from threading import Event as ThreadEvent
 from threading import Lock
 from typing import Any
@@ -383,10 +384,10 @@ class StopEventGraph:
     seen: list[bool]
 
 
-def stoppable(run_id: str, metadata: object, stop: ThreadEvent) -> Stoppable:
+def stoppable(run_id: str, metadata: object, stop: ThreadEvent) -> nullcontext[Stoppable]:
     """A ``context`` function for a worker. It ignores the run's id and metadata and wraps the resume call's stop
     event."""
-    return Stoppable(stop)
+    return nullcontext(Stoppable(stop))
 
 
 def stopping() -> StopEventGraph:
