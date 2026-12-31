@@ -10,8 +10,8 @@ The result is a frozen ``FunctionDefinition``. It registers nothing, and it can 
 is a unit test. A host offers the node by adding it to a ``NodeRegistry``.
 
 The parameters are the node's inputs. The return type gives its outputs. ``-> str`` is one output, ``result``. A
-dataclass gives one output per field, unless it is declared with ``@host_type``: then it is a type like
-``str``, and one output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
+dataclass gives one output per field, unless it is declared with ``@host_type``: then it is one value, and one
+output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
 
 ``@node`` checks the declaration when the module is imported. A parameter with no type, a default its type
 refuses, or a ``raise Ask(...)`` in its body without ``asks=True`` raises ``NodeDeclarationError`` right there.
@@ -428,7 +428,7 @@ def _read_signature(
         isinstance(returned_class, type)
         and dataclasses.is_dataclass(returned_class)
         and not is_declared(returned_class)
-    ):  # a dataclass declared with @host_type is a type, so it is one value
+    ):  # a dataclass as the return type lists the outputs, and @host_type on it says it is one value
         # each field with what the signature fills in for the class's type variables, as in Pair[int]
         own = field_hints(returns)
         outputs = {

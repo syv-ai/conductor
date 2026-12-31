@@ -222,17 +222,13 @@ Its fields are sent as JSON. One pydantic can't write, such as a client object, 
 
 An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. A date is given as its ISO text, `"2026-01-02"`, and never as a number: `"20260102"` is refused. JSON has no bytes, so a caller sends a file's contents as base64 text, standard or URL-safe, and a saved run keeps them URL-safe: read those with `base64.urlsafe_b64decode`, since `b64decode` silently drops `-` and `_`. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`.
 
-A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
+A pydantic model is the usual way to pass a value with fields of your own. Make it frozen, and it is a type:
 
 ```python
-from pydantic import BaseModel, ConfigDict
-
-from conductor import host_type
+from pydantic import BaseModel
 
 
-@host_type("address", title="Address")
-class Address(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class Address(BaseModel, frozen=True):
     street: str
     city: str
 
@@ -244,12 +240,34 @@ def city(address: Address) -> str:
 
 
 print(city(Address(street="Nørregade 1", city="Aarhus")))  # Aarhus
-print(city.describe().inputs[0].type)                       # address
+print(city.describe().inputs[0].type)                       # Address
 ```
 
-Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails with `type_not_named`, and the message gives the line to paste. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, or it is refused (`type_not_frozen`), since a node never changes a value it is given. It makes a new one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
+The same goes for a frozen dataclass and an enum. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A model or dataclass that isn't frozen is refused (`type_not_frozen`), since a node never changes a value it is given. It makes a new one with `dataclasses.replace` or `model_copy(update=...)`.
 
-Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. A library's class, such as one from pydantic-extra-types, needs a declaration. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
+`@host_type` gives a class another id and title. Use it when a person should read other words, when two of your classes have one name, or when stored graphs name the type and the class may be renamed later:
+
+```python
+from conductor import host_type
+
+
+@host_type("invoice", title="Invoice from a supplier")
+class SupplierInvoice(BaseModel, frozen=True):
+    amount: int
+
+
+@registry.node("amount-of")
+def amount_of(invoice: SupplierInvoice) -> int:
+    """Reads the amount of an invoice."""
+    return invoice.amount
+
+
+print(amount_of.describe().inputs[0].type)  # invoice
+```
+
+Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+
+Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 
 A host may show nodes, types and categories [in its own words](OVERVIEW.md#in-your-own-words), as in another language.
 
@@ -274,7 +292,6 @@ from dataclasses import dataclass
 storage: dict[str, bytes] = {}  # stands in for your storage
 
 
-@host_type("photo", title="Photo")
 @dataclass(frozen=True)
 class Photo:
     key: str
@@ -300,7 +317,7 @@ The key is made from the photo's content, so a photo that changes gets a new key
 
 ### A table
 
-A `TypedDict` names a table's columns, and needs no `@host_type`. To your function, the table is a `polars.DataFrame`:
+A `TypedDict` names a table's columns. To your function, the table is a `polars.DataFrame`:
 
 ```python
 import io
@@ -340,7 +357,7 @@ A node that passes on columns it doesn't know declares a bare `Table`. A node ma
 
 ### A text or a number of your own
 
-A subclass of `str`, `int` or another builtin needs only `@host_type`:
+A subclass of `str`, `int` or another builtin needs an `@host_type`, which also says that it is checked as the builtin:
 
 ```python
 @host_type("email", title="Email")
@@ -368,9 +385,7 @@ An edge joins an output to an input of the same class, or of a parent class. A `
 from pydantic import ConfigDict
 
 
-@host_type("celsius", title="Celsius")
-class Celsius(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class Celsius(BaseModel, frozen=True):
     degrees: float
 
 
@@ -523,7 +538,7 @@ Since a call never gives two branches of one node a value, both may be wired int
 
 `SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like a phone number an extractor didn't find, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` for one output that isn't a branch. A person's answer is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. Two independent ways to go are two nodes, since a node has one set of branches.
 
-Only a dataclass with no `@host_type` lists a node's outputs. A dataclass you declare with `@host_type` is a type, like `Address` above, so a node that returns one has one output, `result`, and passes the whole value on. An edge can still read one field of it:
+A dataclass lists a node's outputs only as the return type itself. Anywhere else, on an input or as in `-> list[Coordinate]`, a frozen dataclass is a type, one value like `Address` above. To return one as one value too, declare it with `@host_type`, or make it a pydantic model. The node then has one output, `result`, and passes the whole value on. An edge can still read one field of it:
 
 ```python
 @host_type("coordinate", title="Coordinate")
@@ -550,7 +565,7 @@ graph = Graph.compile(make_graph(locate, hemisphere, edges=[("locate.result.lat"
 print(graph.run({"city": "Aarhus"}).outputs)  # {'result': 'north'}
 ```
 
-A declared class is one value, so its fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
+Such a value's fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
 
 ## A node for any type
 
@@ -684,7 +699,7 @@ Whether a port needs a hook or a type variable is in `python -m conductor.about 
 
 Some nodes need a person to decide. `raise Ask(prompt)` stops that call of the node and asks. `asks=True` on the `@node` says the node may ask, so a host knows before any run which graphs can pause for a person. Without it, `@node` refuses a function whose own body raises `Ask`, and an `Ask` raised from a function the node calls fails the call, both with [`ask_not_declared`](problems.md#ask_not_declared).
 
-Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members (an enum declared with `@host_type`, as any class of your own), and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
+Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members, and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
 
 ```python
 from conductor import Ask

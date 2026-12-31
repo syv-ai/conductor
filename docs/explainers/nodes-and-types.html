@@ -776,7 +776,7 @@ print(route(5))</pre>
 [('large', 'int', False), ('small', 'int', False)]
 Routed(large=SKIPPED, small=5)</pre>
     </div>
-    <div><dl class="facts"><div><dt>each call returns</dt><dd>An instance of the dataclass, one output per field. A dataclass with @host_type is one value instead, not a dataclass of outputs. A field whose default is SKIPPED is a branch. A call gives a value to at most one branch, and the others stay SKIPPED, so route(5) gives small 5 and skips large. Two branches with a value fail the call as invalid_output. Returning SKIPPED itself skips every output.</dd></div></dl></div>
+    <div><dl class="facts"><div><dt>each call returns</dt><dd>An instance of the dataclass, one output per field. That is so only for the return type itself. A dataclass with @host_type is one value there too. A field whose default is SKIPPED is a branch. A call gives a value to at most one branch, and the others stay SKIPPED, so route(5) gives small 5 and skips large. Two branches with a value fail the call as invalid_output. Returning SKIPPED itself skips every output.</dd></div></dl></div>
   </div>
   <div class="shape" id="shape-2" role="tabpanel" aria-labelledby="shape-tab-2" hidden data-tab="hook's mapping">
     <div>
@@ -819,13 +819,11 @@ print([(f.name, f.type, f.required) for f in log.describe().outputs])</pre>
   <div class="types-row">
   <div class="section-head">
     <p class="eyebrow">How a type is named</p>
-    <h2 id="types-h">A class's id and title come from a table or a declaration <span class="lvl pub">Public</span></h2>
-    <p class="muted">Conductor names its own types from one fixed table. A class of the host's own is named with <code>@host_type</code>. Nothing falls back to a class's name.</p>
+    <h2 id="types-h">A class's id and title come from a table, its name or a declaration <span class="lvl pub">Public</span></h2>
+    <p class="muted">Conductor names its own types from one fixed table. A frozen model, a frozen dataclass or an enum of the host's own goes by its class's name, here <code>Celsius</code>. <code>@host_type</code> gives a class another id and title, and says what it <code>accepts</code>.</p>
   </div>
     <div class="types-code">
-      <pre data-lang="py">@host_type("celsius", title="Celsius")
-class Celsius(BaseModel):
-    model_config = ConfigDict(frozen=True)
+      <pre data-lang="py">class Celsius(BaseModel, frozen=True):
     degrees: float
 
 
@@ -850,14 +848,14 @@ int          Whole number   accepted_as=['int', 'float']
 float        Number         accepted_as=['float']
 str          Text           accepted_as=['str']
 bool         Yes or no      accepted_as=['bool']
-celsius      Celsius        accepted_as=['temperature', 'celsius']</pre>
+Celsius      Celsius        accepted_as=['temperature', 'Celsius']</pre>
     </div>
     <div class="types-matrix">
       <p class="label">Where a value of each type may go</p>
       <p class="muted" style="font-size:.9375rem">Each row is a type an output has. A tick is an input type it may be wired into, from its <code>accepted_as</code>, which the code prints. Tap a row.</p>
       <div class="matrix-wrap"><table class="matrix" id="matrix" aria-label="Which input types accept a value of each type"></table></div>
       <p class="muted" style="font-size:.9375rem"><code>Celsius</code> goes into <code>Temperature</code> only because <code>Temperature</code> lists it in <code>accepts</code>. The model still reads the value itself, here through <code>from_attributes</code>. The list is worked out from subclassing and <code>accepts</code>, so nobody keeps it by hand.</p>
-      <p class="muted" style="font-size:.9375rem">The titles of conductor's own types come from one fixed English table. A registry made with <code>registry.with_titles(types={"int": "Heltal"})</code> shows its own title for each id it names, and a type it leaves out keeps conductor's title, or its <code>@host_type</code> title.</p>
+      <p class="muted" style="font-size:.9375rem">The titles of conductor's own types come from one fixed English table. A registry made with <code>registry.with_titles(types={"int": "Heltal"})</code> shows its own title for each id it names, and a type it leaves out keeps its own.</p>
     </div>
   </div>
 
@@ -868,17 +866,16 @@ celsius      Celsius        accepted_as=['temperature', 'celsius']</pre>
 <section id="unnamed" aria-labelledby="unnamed-h">
   <div class="section-head prose">
     <p class="eyebrow">How a type is named</p>
-    <h2 id="unnamed-h">A class with no declaration is refused</h2>
+    <h2 id="unnamed-h">A class that is no type as it is, is refused</h2>
   </div>
   <div class="pair">
     <div>
-      <p class="label">A class with no declaration</p>
-      <pre data-lang="py">@dataclass
-class Unnamed:
-    kroner: int
+      <p class="label">A subclass of <code>str</code> with no <code>@host_type</code></p>
+      <pre data-lang="py">class InvoiceNumber(str):
+    pass
 
 
-def total(values: list[Unnamed]) -&gt; int: ...
+def total(values: list[InvoiceNumber]) -&gt; int: ...
 
 
 try:
@@ -888,12 +885,12 @@ except NodeDeclarationError as error:
     print(problem.type, problem.loc)
     print(problem.ctx["suggested_id"], problem.ctx["suggested_title"])</pre>
       <pre class="out">type_not_named ('total', 'values')
-unnamed Unnamed</pre>
-      <p class="muted">The message names the class and suggests a declaration from its name, kept in <code>ctx.suggested_id</code> and <code>ctx.suggested_title</code>.</p>
+InvoiceNumber Invoice number</pre>
+      <p class="muted">Conductor sees what a model, a dataclass or an enum holds, and of no other class. The message names the class and suggests a declaration from its name, kept in <code>ctx.suggested_id</code> and <code>ctx.suggested_title</code>.</p>
     </div>
     <div>
       <p class="label">What <code>@host_type</code> checks</p>
-      <p class="muted">It checks its arguments when the class statement ends, and a class it can't take raises a <code>NodeDeclarationError</code>. A dataclass or a pydantic model is declared frozen, as the two above are. Why, what else it checks, and which classes <code>registry.types</code> holds, is in the reference: <code>python -m conductor.about types</code>.</p>
+      <p class="muted">It checks its arguments when the class statement ends, and a class it can't take raises a <code>NodeDeclarationError</code>. A dataclass or a pydantic model is frozen, with an <code>@host_type</code> or without. Why, what else it checks, and which classes <code>registry.types</code> holds, is in the reference: <code>python -m conductor.about types</code>.</p>
     </div>
   </div>
 </section>
@@ -1364,16 +1361,18 @@ except NodeDeclarationError as error:
 make (version 1).result: the type variable T is on no input, so no edge can say what it is. Put it on an input, or use compute_outputs.</pre>
     </div>
     <div class="fault-view" id="fault-view-13" hidden data-label="a model that isn't frozen">
-      <pre data-lang="py">try:
-    @host_type("reading", title="Reading")
-    class Reading(BaseModel):
-        value: float
+      <pre data-lang="py">class Reading(BaseModel):
+    value: float
+
+try:
+    @node("read", title="Read", description="Reads a meter.")
+    def read(reading: Reading) -&gt; float: ...
 except NodeDeclarationError as error:
-    print(error.problems[0].ctx["errors"][0]["type"])
+    print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
       <pre class="out">type_not_frozen
-@host_type can't take its arguments: cls: Reading isn't frozen; declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...). Fix each argument as its fault says.</pre>
+read (version 1).reading: Reading isn't frozen. Declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...).</pre>
     </div>
     <div class="fault-view" id="fault-view-14" hidden data-label="a dot in the id">
       <pre data-lang="py">try:
@@ -1635,7 +1634,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
     });
   }
   matrix.querySelectorAll("tbody tr").forEach((tr) => tr.querySelector("button").addEventListener("click", () => pickRow(tr.dataset.src)));
-  pickRow("celsius");
+  pickRow("Celsius");
 
   /* ======================= UPGRADE STEPPER ======================= */
   /* each step is a pane in the page, with its sample and printed output */

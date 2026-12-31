@@ -670,9 +670,12 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def duplicate_type_id(*, id: str, first: str, second: str) -> str:
-    """Two classes given to one registry are declared with the same type id.
+    """Two classes given to one registry have the same type id.
 
-    To fix it, give one of the classes another id in its ``@host_type``.
+    A class has the id its ``@host_type`` gives, or else its own name. So two frozen models called ``Person``, in two
+    modules, have one id.
+
+    To fix it, give one of the classes another id with ``@host_type``.
 
     Args:
         id: The type id.
@@ -680,13 +683,12 @@ def duplicate_type_id(*, id: str, first: str, second: str) -> str:
         second: The other class.
 
     Example:
-        @host_type("money", title="Amount")
         @dataclass(frozen=True)
         class Amount:
             kroner: int
 
 
-        @host_type("money", title="Price")
+        @host_type("Amount", title="Price")
         @dataclass(frozen=True)
         class Price:
             kroner: float
@@ -694,9 +696,7 @@ def duplicate_type_id(*, id: str, first: str, second: str) -> str:
 
         declaration_refused(lambda: NodeRegistry(types=[Amount, Price]))
     """
-    return (
-        f"the type id '{id}' is declared by both {first} and {second}. Give one of them another id."
-    )
+    return f"the type id '{id}' is that of both {first} and {second}. Give one of them another id with @host_type."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -826,8 +826,7 @@ def invalid_declaration_argument(
     *, declared_with: str, reason: str, errors: list[dict[str, Any]]
 ) -> str:
     """``@node``, ``subgraph``, ``NodeRegistry`` or a method of it, ``@host_type`` or ``Param`` is given an argument it
-    can't take, such as ``tags="text"``, ``version=True``, an id with a ``.``, a blank title or a dataclass that
-    isn't frozen.
+    can't take, such as ``tags="text"``, ``version=True``, an id with a ``.`` or a blank title.
 
     ``registry.add`` and ``registry.replace`` take nodes, and ``registry.add_subregistry`` a ``NodeRegistry``.
     ``@node(...)`` goes above a function or a method, never above a node that is made already.
@@ -849,9 +848,7 @@ def invalid_declaration_argument(
     of a node. A title or description is what a person reads in a palette, so it isn't empty or only whitespace
     (``blank_text``), and so is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too
     (``conductors_own_type``, at ``loc`` ``["cls"]``, the class): declare a subclass of it to give it an id of your
-    own. So is ``@host_type`` put above a dataclass that isn't ``frozen=True``, or a pydantic model whose config
-    isn't (``type_not_frozen``, at ``loc`` ``["cls"]``); why
-    is in ``python -m conductor.about types``.
+    own.
 
     ``ctx.errors`` has every fault of the arguments, and ``ctx.reason``, which the message quotes, names each after
     its argument, so one run finds them all. Each fault has pydantic's code, one of the codes above, or ``not_a_node``
@@ -870,12 +867,11 @@ def invalid_declaration_argument(
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
     Example:
-        @dataclass
-        class Parcel:
-            weight: float
+        def counted_lines(text: str) -> int:
+            return len(text.splitlines())
 
 
-        declaration_refused(lambda: host_type("parcel", title="Parcel")(Parcel))
+        declaration_refused(lambda: node("counted.lines")(counted_lines))
     """
     return f"{declared_with} can't take its arguments: {reason.rstrip('.')}. Fix each argument as its fault says."
 
@@ -1603,35 +1599,110 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
-    """An input's or output's type is a class of the host's that has no ``@host_type`` of its own.
+    """An input's or output's type is a class of the host's that needs an ``@host_type`` and has none.
 
-    The id that ``@host_type`` gives is what an editor and a saved graph call the type. A subclass doesn't inherit its
-    parent's declaration, so it needs one of its own.
+    A frozen pydantic model, a frozen dataclass and an enum are types as they are, since each says itself what its
+    values are. Conductor can't see that of any other class, such as a subclass of ``str``, a ``NamedTuple`` or a class
+    with a ``__get_pydantic_core_schema__`` of its own. A subclass doesn't inherit its parent's ``@host_type``.
 
     To fix it, write ``@host_type`` above the class. The message suggests an id and a title made from the class's
-    name, such as ``@host_type("invoice-line", title="Invoice line")`` for ``InvoiceLine``.
+    name, such as ``@host_type("InvoiceNumber", title="Invoice number")``. Any other id and title are as good.
 
     Args:
         cls: The class, by its module and name.
-        suggested_id: An id made from the class's name, such as ``"invoice-line"``.
-        suggested_title: A title made from the class's name, such as ``"Invoice line"``.
+        suggested_id: An id made from the class's name, such as ``"InvoiceNumber"``.
+        suggested_title: A title made from the class's name, such as ``"Invoice number"``.
 
     Example:
-        @dataclass
-        class Unnamed:
-            kroner: int
+        class Unnamed(str):
+            pass
 
 
         def unnamed_type(values: list[Unnamed]) -> str:
             return ""
 
 
-        declaration_refused(lambda: node("unnamed-type", title="Unnamed type", description="Hands back an empty text.")(unnamed_type))
+        declaration_refused(lambda: node("unnamed-type")(unnamed_type))
     """
     return (
         f"{cls} is the type of a port, and it has no @host_type of its own. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
         "has one, since a subclass doesn't inherit it."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_name_not_an_id(
+    *,
+    cls: str,
+    reason: str,
+    errors: list[dict[str, Any]],
+    suggested_id: str,
+    suggested_title: str,
+) -> str:
+    """An input's or output's type is a class with no ``@host_type``, whose name can't be a type's id.
+
+    A frozen pydantic model, a frozen dataclass or an enum has its class's name as its id. The name can't be one when it
+    is the id of one of conductor's own types, such as ``Table`` or ``Path``, or when it isn't one word, as a class made
+    at run time may be named.
+
+    To fix it, give the class an id with ``@host_type``. The message suggests one. Or give the class another name.
+
+    Args:
+        cls: The class, by its module and name.
+        reason: Why its name can't be the id.
+        errors: pydantic's list of what it refused, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``:
+            ``conductors_own_type_id`` or ``type_id_not_one_word``.
+        suggested_id: An id made from the class's name, such as ``"Path-type"``.
+        suggested_title: A title made from the class's name, such as ``"Path"``.
+
+    Example:
+        @dataclass(frozen=True)
+        class Path:
+            steps: list[str]
+
+
+        def walked(path: Path) -> int:
+            return len(path.steps)
+
+
+        declaration_refused(lambda: node("walked")(walked))
+    """
+    return (
+        f"{cls} is the type of a port, and its name can't be its id: {reason.rstrip('.')}. "
+        f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.'
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_not_frozen(*, cls: str) -> str:
+    """A dataclass or a pydantic model that isn't frozen is an input's or output's type, or has an ``@host_type``.
+
+    Every node that reads a value gets the same object, so a node that changed it would change it for the others and for
+    the run's result. A dataclass written as the return type itself, with no ``@host_type``, lists the node's outputs. It
+    is no type, so it needn't be frozen.
+
+    To fix it, declare the class with ``@dataclass(frozen=True)``, or with ``model_config = ConfigDict(frozen=True)`` on
+    a pydantic model. A node makes a changed value with ``dataclasses.replace`` or ``model_copy(update=...)``.
+
+    Args:
+        cls: The class.
+
+    Example:
+        @dataclass
+        class Basket:
+            fruit: str
+
+
+        def emptied(basket: Basket) -> str:
+            return basket.fruit
+
+
+        declaration_refused(lambda: node("emptied")(emptied))
+    """
+    return (
+        f"{cls} isn't frozen. Declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) "
+        "on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...)."
     )
 
 

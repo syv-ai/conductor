@@ -406,7 +406,8 @@ class Type:
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
                 (``type_not_supported_decoding``), a ``Table`` whose row names no columns
                 (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
-                class with no ``@host_type`` (``type_not_named``), named values that don't read back
+                class that needs an ``@host_type`` (``type_not_named``), a model or a dataclass that isn't frozen
+                (``type_not_frozen``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
                 ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
                 (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
@@ -421,7 +422,7 @@ class Type:
             if get_origin(part) in _KINDS:
                 Type(part)._check_own_arguments()
         # each of these raises for a fault in what it builds: the schema, a Series of rows stored as a table, a
-        # part of the schema a node may not declare, the id of a class with no @host_type, named values that don't
+        # part of the schema a node may not declare, the id of a class that is no type as it is, named values that don't
         # read back, and choices that can't be read
         self.returned_schema  # noqa: B018
         _check_built(self.schema)
@@ -551,7 +552,7 @@ class Type:
 
         For example:
 
-        - a host's class has the id its ``@host_type`` declares, like ``money``.
+        - a host's class has the id its ``@host_type`` declares, like ``money``, or else its name, like ``Person``.
         - a union joins its members' ids: ``money | int``.
         - a generic has its class and arguments: ``list[int]``, or a bare ``list`` for ``list[Any]``.
         - a ``Literal`` has the types of its values, and a ``TypedDict`` is ``row``.
@@ -576,7 +577,7 @@ class Type:
 
     @functools.cached_property
     def title(self) -> str:
-        """What a person sees for the type, made from the titles its classes declare."""
+        """What a person sees for the type, made from the titles of its classes."""
         return self._named[1]
 
     @functools.cached_property
@@ -1812,13 +1813,13 @@ def _row_name(row: Any, enclosing: tuple[Any, ...]) -> str:
 
 
 def _host_name(cls: type) -> tuple[str, str]:
-    """Returns the id and title a host's class declared with ``@host_type``.
+    """Returns the id and title of a host's class (``declaration_of``).
 
-    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``box[int]``, and its
+    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``Box[int]``, and its
     title is ``Box``'s.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` if the class has no declaration.
+        NodeDeclarationError: The class is no type as it is, for a reason ``declaration_of`` lists.
     """
     generic = vars(cls).get("__pydantic_generic_metadata__")
     if generic is not None and generic["origin"] is not None:

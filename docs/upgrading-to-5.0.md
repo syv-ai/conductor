@@ -86,6 +86,8 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 |---|---|
 | `title` and `description` are optional on `@node` and `subgraph`. The title is the id written out, and the description is the docstring. | Nothing: those you give win. A node you take `description=` off shows its docstring to a person, so read it first. |
 | Pydantic's `Field(gt=0)` in a node's hint is read as `Param(gt=0)`. `pydantic_field_in_hint` and `pydantic_discriminator_in_hint` are gone. | Nothing, unless your words for problems name the two. `field_argument_not_supported` and `default_not_a_value` are new. |
+| A frozen model, a frozen dataclass and an enum need no `@host_type`. Without one, the id is the class's name. | Nothing: keep the `@host_type`s you have. Taking one off changes the type's id, which a host's titles in `with_titles(types=...)` and a graph input's `type` name. |
+| A model or dataclass that isn't frozen is `type_not_frozen`, from `@host_type` and from a node that takes it. | Look for it in `type`, not in the `ctx.errors` of `invalid_declaration_argument`. |
 | In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. |
 | `make_graph` works out the ports a node's hooks give, and makes graph inputs and outputs of them. | Take out what you named in `inputs=` and `outputs=` only for that. A record written with some of a hook's outputs in `outputs=` has the others too. |
 | Titles you give `control-decide` in `registry.with_titles`. | Give them to `control-if`, by the names above. The old id is refused where the registry is built, but an old name of a port, such as `when`, isn't: it titles nothing. |
