@@ -2440,6 +2440,89 @@ def test_an_enum_of_numbers_is_a_type_and_refuses_true_alone_and_in_a_list():
         assert _refused_reasons(hint, value) == ["bool_is_not_a_number"], hint
 
 
+class Mixed(Enum):
+    """An enum of a number and a text, which has no number class of its own."""
+
+    ONE = 1
+    AUTO = "auto"
+
+
+class Sized(TypedDict):
+    size: Literal[1, "auto"]
+
+
+@pytest.mark.parametrize(
+    ("hint", "yes", "taken"),
+    [
+        (Literal[1, "auto", None], True, [1, "auto"]),
+        (Literal[1, False], True, [1, False]),
+        (Literal[0, True], False, [0, True]),
+        (Mixed, True, [Mixed.ONE, Mixed.AUTO]),
+        (Literal[1, "auto"] | None, True, [1]),
+        (list[Literal[1, "auto"]], [True], [[1]]),
+        (dict[str, Mixed], {"a": True}, [{"a": Mixed.ONE}]),
+        (Sized, {"size": True}, [{"size": 1}]),
+        (Series[Literal[1, "auto"]], [True], [[1]]),
+    ],
+    ids=str,
+)
+def test_a_yes_or_no_is_no_number_of_a_type_that_names_other_values_too(hint, yes, taken):
+    """``True`` is refused for a type that names 1 beside a text, ``None`` or ``False``, whoever gives it.
+
+    A yes or no the type names itself is taken, and stays one.
+    """
+    host_type("mixed", title="Mixed")(Mixed)
+
+    def give() -> Any:
+        return yes
+
+    def ask() -> Any:
+        raise Ask("Which?")
+
+    give.__annotations__["return"] = ask.__annotations__["return"] = hint
+    gives = node("give", title="Give", description="For a test.")(give)
+    asks = node("ask", title="Ask", description="For a test.", asks=True)(ask)
+    returned = Graph.compile(make_graph(gives), registry_of(gives)).run()
+    waiting = Graph.compile(make_graph(asks), registry_of(asks)).run()
+    with pytest.raises(InvalidCallError) as answered:
+        waiting.with_answers(waiting.waiting[0].id, yes)
+
+    assert _refused_reasons(hint, yes) == ["bool_is_not_a_number"]
+    assert returned.cause is not None
+    for problem in (returned.cause, answered.value.problems[0]):
+        assert [error["type"] for error in problem.ctx["errors"]] == ["bool_is_not_a_number"]
+    for value in taken:
+        given = _taken(hint, value)
+        # by their repr, since 1 == True
+        assert repr(list(given) if isinstance(value, list) else given) == repr(value)
+
+
+@pytest.mark.parametrize("hint", [dict[int, str], dict[Literal[1, "auto"], str]], ids=str)
+def test_a_yes_or_no_is_no_number_key_of_a_dict_on_an_edge(hint):
+    """An edge from ``Any`` is read laxly, and pydantic then takes the key ``True`` as the number 1."""
+    sent: dict[Any, str] = {}
+
+    def give() -> Any:
+        return dict(sent)
+
+    def take(value: Any) -> str:
+        return repr(value)
+
+    take.__annotations__["value"] = hint
+    gives = node("give", title="Give", description="For a test.")(give)
+    takes = node("take", title="Take", description="For a test.")(take)
+    record = make_graph(gives, takes, edges=[("give.result", "take.value")])
+    graph = Graph.compile(record, registry_of(gives, takes))
+
+    sent[1] = "a"
+    assert graph.run().outputs == {"result": "{1: 'a'}"}
+    sent.clear()
+    sent[True] = "a"
+    cause = graph.run().cause
+    assert cause is not None and cause.type == "invalid_edge_value"
+    assert [error["type"] for error in cause.ctx["errors"]] == ["bool_is_not_a_number"]
+
+
 # -- a number written as text is never taken as a date -----------------------------------------------------------
 
 

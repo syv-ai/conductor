@@ -4,6 +4,14 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.6.1]
+
+- **`True` is refused for a type that names a number beside other values (fix).** An input typed `Literal[1, "a", None]` took `True` and made it `1`, as `Literal[1, 2]` never did. So did an enum with a number among its values that isn't an `IntEnum` or a `float` enum, and the number keys of a `dict` on an edge from `Any`. Now each refuses it with `bool_is_not_a_number`, from a caller, in a record, as a default, in an answer, in a return and on an edge. A yes or no the type names itself, as `Literal[1, False]` does `False`, is taken as before.
+  - **What may stop working:** a record with `true` as the constant of such an input has the problem `invalid_value`, so its graph doesn't run, and a run saved of it can't be read until the constant is `1`. A node whose default is `True` there is refused by `@node`, and one that returns it fails with `invalid_output`. A run that was given `True` as an input or got it as an answer was saved with `1`, and reads back as before.
+  - `False`, which such a type refused already as `literal_error` or `enum`, is `bool_is_not_a_number` now, as for any number.
+  - An enum with a number no longer takes a yes or no through its own `_missing_`, nor `True` by a second name for its `1`, as in `ONE = 1; YES = True`, which Python makes one member with the value `1`.
+- **The reference says when `concurrency` deadlocks on nesting (docs).** One level of nesting is enough, when as many outer calls run at once as `concurrency` allows. It said that the nesting had to be as deep as `concurrency`.
+
 ## [4.6.0]
 
 - **`graph.schemas` gives one JSON schema of a graph's inputs, and one of its outputs (additive, provisional).** `graph.schemas.inputs_schema()` is the schema of the object `graph.with_inputs` takes, and `graph.schemas.outputs_schema()` that of the object `run.outputs_to_json()` writes. A host gives them as they are, to a model as a tool's parameters or in an HTTP API. Each has its `$defs` at the root, a list for a `Series`, and `null` for an output a run may leave out. No port's own `json_schema` changes.
@@ -1242,7 +1250,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.6.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.6.1...HEAD
+[4.6.1]: https://github.com/syv-ai/conductor/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/syv-ai/conductor/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/syv-ai/conductor/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/syv-ai/conductor/compare/v4.3.0...v4.4.0
