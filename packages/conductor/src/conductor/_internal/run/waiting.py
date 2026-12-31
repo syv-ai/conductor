@@ -96,9 +96,9 @@ def question_of(
         record: Keep the choices and defaults exactly as asked, for ``run.asked``, though the output's type refuses
             some of them now. Without it, the question is a form to answer, with only what the type takes.
     """
-    definition = node.compiled_node.definition
+    definition, loc = node.compiled_node.definition, outcome_loc(node, item_indexes)
     return Question(
-        loc=outcome_loc(node, item_indexes),
+        loc=loc,
         node=definition.id,
         version=definition.version,
         prompt=asked.prompt,
@@ -107,7 +107,7 @@ def question_of(
                 node.compiled_node.outputs, asked.choices, asked.defaults, record=record
             ).values()
         ),
-        inputs=jsonable(_arguments(node, item_indexes, outcomes)),
+        inputs=jsonable(_arguments(node, item_indexes, outcomes), loc),
     )
 
 

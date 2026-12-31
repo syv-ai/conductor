@@ -58,6 +58,15 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `several_edges_into_one_input` says which edges may share an input, and that `= SKIPPED` makes an output a branch.
   - `not_a_node` says what was given.
   - `not_waiting`, `unknown_graph_input`, `run_cancelled` and `answer_declined` name no Python, since a client meets them over HTTP too.
+- **What a run can't give is a `RunError`, not an `InvalidCallError` (breaking).** `InvalidCallError` is pydantic's `ValidationError`, so a bug in a node was a 422 in a FastAPI route that answers those, and on `RefusalRoute`. `RunError` is no `ValidationError` and no `ValueError`, so there it is a 500. A value a caller gives that is refused is an `InvalidCallError` as before.
+  - `run.outputs` and `run.outputs_to_json()` raise it for a run that isn't complete. Its problem is the run's `cause`. A run that is `ready`, `waiting` or `running` has none, and then it is `run_not_complete`, as before. The code `run_not_complete_ended` is gone.
+  - `run.to_json()`, `run.outputs_to_json()` and `run.results_to_json()` raise it for a value JSON can't write, with `run_unwritable` or `run_unwritable_message` as before. So do `run.waiting` and `run.asked`, with `question_unwritable` or `run_unwritable` at the call, where a node put such a value into what a person was shown or answered. `run.asked` raised pydantic's `PydanticSerializationError` for an answer.
+  - For a run that failed in the same process, it is raised from the traceback of what the node raised, as text, a `NodeError`'s too. The run keeps that text and not the exception. No problem, event or saved run has it.
+  - Its text begins with the call that failed: `fetch.1: The node raised KeyError. ...`. It quotes no text of the exception.
+  - `run_not_complete`, `run_unwritable` and `run_unwritable_message` have a section of their own on the problems page, "Reading a run", which is their `kind.section`.
+  - **What a host changes:** an `except InvalidCallError`, `ValidationError` or `ValueError` around one of these has to catch `RunError`. So does a `Policy(retry_on=)` of a node that reads the outputs of a run inside it.
+- **What a worker's `nodes_for` or `context` raises is always `raised_outside_a_node` (fix).** One of conductor's own errors there gave the run its problem as the cause. Where the function read another run, a client was shown that run's failure.
+- **`execution_failed` says what failed and where the details are before what is retried (fix).** Its code, `loc` and `ctx` are the same. A problem saved with the old sentence is shown with it, not in a host's own words.
 - **The PyPI page of `syv-conductor` opens with an example (docs).**
 
 ## [4.7.0]

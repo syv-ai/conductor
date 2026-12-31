@@ -8,16 +8,21 @@ pydantic's ``ValidationError``. Here is who meets what, and when:
     a node's developer        NodeDeclarationError (raised)               the module that declares the node is imported
     a graph's author          a Problem in graph.problems (not raised)    the graph is compiled
     a caller                  InvalidCallError (raised)                   graph.run, run.resume, ... is given a wrong value
-    whoever reads a run       a Problem as run.cause                      a run ended early
+    whoever reads a run       a Problem as run.cause (not raised)         a run ended early
+                              RunError (raised)                           the run can't give what is read of it
 
-Only two of these are raised. A graph with problems is data, so an editor can show the problems while the graph is
-being drawn. A run that ends early doesn't raise either: ``run.resume()`` returns the run, and ``run.cause`` says
-why it stopped.
+A graph with problems is data, so an editor can show the problems while the graph is being drawn. A run that ends
+early doesn't raise either: ``run.resume()`` returns the run, and ``run.cause`` says why it stopped. Only its outputs
+can't be read.
+
+The two exceptions a caller meets are told apart by whose fault it is. What the caller gave is refused with an
+``InvalidCallError``. What the run can't give is a ``RunError``.
 
     ConductorError
     ├── NodeDeclarationError    a node was declared wrong; also a TypeError
     ├── InvalidCallError        a call on a graph or a run was given a value it can't use; also pydantic's
     │                           ValidationError, and so a ValueError
+    ├── RunError                a run can't give what was read of it: it isn't complete, or a node spoiled a value in it
     └── NodeError               a node failed, with a message for people; not retried
         └── ExternalError         the outside world failed; retried
 
@@ -620,7 +625,7 @@ class InvalidCallError(ValidationError, ConductorError):
     backslash and five characters after the ``a``.
 
     Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``run.outputs``, ``Run.from_json``, ``Graph.compile``
+    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``Run.from_json``, ``Graph.compile``
     (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not
@@ -683,11 +688,16 @@ class InvalidCallError(ValidationError, ConductorError):
             [
                 f"{len(problems)} problem(s):",
                 *(
-                    f"  {'.'.join(str(place) for place in problem.loc)} — {problem.type}: {problem.msg}"
+                    f"  {_loc_text(problem)} — {problem.type}: {problem.msg}"
                     for problem in problems
                 ),
             ]
         )
+
+
+def _loc_text(problem: Problem) -> str:
+    """Returns a problem's ``loc`` as an error's text writes it, such as ``"inputs.n"`` or ``"fetch.1"``."""
+    return ".".join(map(str, problem.loc))
 
 
 def _writable(value: Any) -> Any:
@@ -702,6 +712,50 @@ def _writable(value: Any) -> Any:
     if isinstance(value, list):
         return [_writable(part) for part in value]
     return value
+
+
+class RunError(ConductorError):
+    """A run can't give what was read of it: it isn't complete, or a node spoiled a value in it.
+
+    ``run.outputs`` and ``run.outputs_to_json()`` raise it for a run that isn't complete, whatever its status. Say the
+    node ``fetch`` raised a ``KeyError``. The run is ``failed``, and reading its outputs raises ``RunError: fetch: The
+    node raised KeyError. ...``. ``run.to_json()``, ``run.outputs_to_json()`` and
+    ``run.results_to_json()`` raise it for a value JSON can't write, which a node has put there. So do ``run.waiting`` and
+    ``run.asked`` for one in what a person is shown.
+
+    It isn't pydantic's ``ValidationError``, as ``InvalidCallError`` is, since nothing the caller gave was refused. So a
+    web host that answers a ``ValidationError`` with a 422 answers this one as any other error of the server.
+
+    Its text begins with the problem's ``loc`` (``fetch.1`` is the call for the second item), and quotes no text of the
+    node's exception, as a problem never does. When the node's function raised in this process, the error is raised from
+    the node's traceback, as text, so whoever reads this error's traceback sees both. A run read back with
+    ``Run.from_json`` has none.
+
+    To read a run that may not be complete, look at ``run.status`` first. ``run.results`` has the outputs so far.
+
+    Attributes:
+        problems: One problem. For the outputs of a run that ended early or was ended, it is ``run.cause``. For one that
+            is ``ready``, ``waiting`` or ``running``, it is ``run_not_complete``. For a value a node spoiled, it is
+            ``run_unwritable``, ``run_unwritable_message`` or ``question_unwritable``.
+    """
+
+    def __init__(self, problem: Problem) -> None:
+        """Makes the error from why the run can't give what was read."""
+        text = f"{_loc_text(problem)}: {problem.msg}" if problem.loc else problem.msg
+        super().__init__([problem], text)
+
+
+class NodeTracebackError(Exception):
+    """The traceback of what a node raised, as text. A ``RunError`` is raised from it, so Python shows it above.
+
+    A run keeps the text and not the exception, whose frames hold every variable of the call and of the code that ran the
+    graph. ``concurrent.futures`` shows the traceback of another process the same way.
+    """
+
+    def __str__(self) -> str:
+        """The traceback, on lines of its own."""
+        (text,) = self.args
+        return f"\n{text}"
 
 
 class NodeError(ConductorError):
