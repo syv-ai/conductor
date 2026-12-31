@@ -339,7 +339,7 @@ class Rich(Money):
         (Rich, "Rich", "Rich"),
     ],
 )
-def test_a_frozen_model_a_frozen_dataclass_and_an_enum_are_types_by_their_class_names(
+def test_a_model_a_dataclass_and_an_enum_are_types_by_their_class_names(
     hint: Any, type_id: str, title: str
 ) -> None:
     @node("pass")
@@ -624,83 +624,99 @@ def test_host_type_on_a_class_conductor_names_is_refused_and_says_to_declare_a_s
     assert "the type the signature says" not in str(refused)
 
 
-class _OpenModel(BaseModel):
-    x: int
-
-
-class _ThawedModel(BaseModel, frozen=False):
-    x: int
+class _Meter(BaseModel):
+    readings: list[int]
 
 
 @dataclasses.dataclass
-class _OpenDataclass:
-    x: int
+class _Counter:
+    readings: list[int]
 
 
 @pydantic_dataclass
-class _OpenPydanticDataclass:
-    x: int
+class _Gauge:
+    readings: list[int]
 
 
-@pytest.mark.parametrize(
-    "open_class", [_OpenModel, _ThawedModel, _OpenDataclass, _OpenPydanticDataclass]
-)
-def test_a_dataclass_or_model_that_isnt_frozen_is_refused_and_says_how_to_freeze_it(
-    open_class: type,
-) -> None:
-    """Every node that reads a value gets the same object, so a node never changes a value it is given. A class
-    that lets a node set its fields is refused as a type as it is, and by ``@host_type``, in the same words."""
-
-    def f(value: open_class) -> str:  # type: ignore[valid-type]
-        return ""
-
-    (on_a_port,) = _refused(lambda: declared(f)).problems
-    (by_host_type,) = _refused(lambda: host_type("open", title="Open")(open_class)).problems
-
-    assert (on_a_port.type, on_a_port.loc) == ("type_not_frozen", ("x", "value"))
-    assert (by_host_type.type, by_host_type.loc) == ("type_not_frozen", ())
-    assert on_a_port.msg == by_host_type.msg
-    assert on_a_port.msg.startswith(f"{open_class.__qualname__} isn't frozen")
-    for way in ("@dataclass(frozen=True)", "ConfigDict(frozen=True)", "model_copy(update=...)"):
-        assert way in on_a_port.msg
+class _FrozenMeter(BaseModel, frozen=True):
+    readings: list[int]
 
 
-class _FrozenModel(BaseModel, frozen=True):
-    x: int
-
-
-class _FrozenModelsChild(_FrozenModel):
-    y: int
-
-
-@dataclasses.dataclass(frozen=True)
-class _FrozenDataclass:
-    x: int
-
-
-class _FrozenDataclassesChild(_FrozenDataclass):
+class _FrozenMetersChild(_FrozenMeter):
     pass
 
 
-@pydantic_dataclass(frozen=True)
-class _FrozenPydanticDataclass:
-    x: int
+_CLASSES_WITH_FIELDS = [_Meter, _Counter, _Gauge, _FrozenMeter, _FrozenMetersChild]
 
 
-@pytest.mark.parametrize(
-    "frozen_class",
-    [
-        _FrozenModel,
-        _FrozenModelsChild,
-        _FrozenDataclass,
-        _FrozenDataclassesChild,
-        _FrozenPydanticDataclass,
-    ],
-)
-def test_host_type_takes_a_frozen_dataclass_or_model_and_a_subclass_that_inherits_it(
-    frozen_class: type,
-) -> None:
-    assert host_type("frozen", title="Frozen")(frozen_class) is frozen_class
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_model_or_a_dataclass_is_a_type_frozen_or_not(cls: type) -> None:
+    def read(meter: cls) -> list[cls]:  # type: ignore[valid-type]
+        return [meter]
+
+    described = declared(read).describe()
+
+    assert described.inputs[0].type == cls.__name__
+    assert described.outputs[0].type == f"list[{cls.__name__}]"
+
+
+def test_host_type_takes_a_class_that_isnt_frozen() -> None:
+    @host_type("meter", title="Meter")
+    class Meter(BaseModel):
+        readings: list[int]
+
+    assert declared(_an_input(Meter)).describe().inputs[0].type == "meter"
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_node_that_changes_a_constant_or_a_default_changes_no_later_run(cls: Any) -> None:
+    """As with a list, each run has its own copy of what its graph holds."""
+
+    def read(
+        constant: cls,  # type: ignore[valid-type]
+        given: cls,  # type: ignore[valid-type]
+        default: cls = cls(readings=[1]),  # type: ignore[valid-type]  # noqa: B008
+    ) -> str:
+        for meter in (constant, given, default):
+            meter.readings.append(2)
+        return f"{constant.readings} {given.readings} {default.readings}"
+
+    graph = Graph.compile(
+        {
+            "inputs": {"given": {"default": {"readings": [1]}}},
+            "nodes": {
+                "a": {
+                    "node": "x",
+                    "inputs": {
+                        "constant": {"constant": {"readings": [1]}},
+                        "given": {"graph_input": "given"},
+                    },
+                }
+            },
+            "outputs": {"text": {"node": "a", "output": "result"}},
+        },
+        registry_of(declared(read)),
+    )
+
+    for _ in range(2):
+        assert graph.run().outputs == {"text": "[1, 2] [1, 2] [1, 2]"}
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_run_with_a_value_of_a_class_that_isnt_frozen_is_saved_and_reused(cls: Any) -> None:
+    calls = []
+
+    def make() -> list[cls]:  # type: ignore[valid-type]
+        calls.append(1)
+        return [cls(readings=[1])]
+
+    graph = Graph.compile(make_graph(declared(make)), registry_of(declared(make)))
+
+    run = graph.run()
+    again = Run.from_json(run.to_json(), graph).again()
+
+    assert again.outputs == {"result": [cls(readings=[1])]}
+    assert calls == [1]
 
 
 def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:

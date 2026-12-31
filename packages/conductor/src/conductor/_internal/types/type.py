@@ -410,8 +410,7 @@ class Type:
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
                 (``type_not_supported_decoding``), a ``Table`` whose row names no columns
                 (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
-                class that needs an ``@host_type`` (``type_not_named``), a model or a dataclass that isn't frozen
-                (``type_not_frozen``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
+                class that needs an ``@host_type`` (``type_not_named``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
                 ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
                 (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than

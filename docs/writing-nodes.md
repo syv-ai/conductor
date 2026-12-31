@@ -222,13 +222,13 @@ Its fields are sent as JSON. One pydantic can't write, such as a client object, 
 
 An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. A date is given as its ISO text, `"2026-01-02"`, and never as a number: `"20260102"` is refused. JSON has no bytes, so a caller sends a file's contents as base64 text, standard or URL-safe, and a saved run keeps them URL-safe: read those with `base64.urlsafe_b64decode`, since `b64decode` silently drops `-` and `_`. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`.
 
-A pydantic model is the usual way to pass a value with fields of your own. Make it frozen, and it is a type:
+A pydantic model is the usual way to pass a value with fields of your own. Write the class, and it is a type:
 
 ```python
 from pydantic import BaseModel
 
 
-class Address(BaseModel, frozen=True):
+class Address(BaseModel):
     street: str
     city: str
 
@@ -243,7 +243,7 @@ print(city(Address(street="Nørregade 1", city="Aarhus")))  # Aarhus
 print(city.describe().inputs[0].type)                       # Address
 ```
 
-The same goes for a frozen dataclass and an enum. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A model or dataclass that isn't frozen is refused (`type_not_frozen`), since a node never changes a value it is given. It makes a new one with `dataclasses.replace` or `model_copy(update=...)`.
+The same goes for a dataclass and an enum, and for a class from a library. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A node never changes a value it is given, of any type, since every node that reads it gets the same object. It makes a new one with `model_copy(update=...)` or `dataclasses.replace`.
 
 `@host_type` gives a class another id and title. Use it when a person should read other words, when two of your classes have one name, or when stored graphs name the type and the class may be renamed later:
 
@@ -252,7 +252,7 @@ from conductor import host_type
 
 
 @host_type("invoice", title="Invoice from a supplier")
-class SupplierInvoice(BaseModel, frozen=True):
+class SupplierInvoice(BaseModel):
     amount: int
 
 
@@ -292,7 +292,7 @@ from dataclasses import dataclass
 storage: dict[str, bytes] = {}  # stands in for your storage
 
 
-@dataclass(frozen=True)
+@dataclass
 class Photo:
     key: str
 
@@ -385,13 +385,13 @@ An edge joins an output to an input of the same class, or of a parent class. A `
 from pydantic import ConfigDict
 
 
-class Celsius(BaseModel, frozen=True):
+class Celsius(BaseModel):
     degrees: float
 
 
 @host_type("temperature", title="Temperature", accepts=[Celsius])
 class Temperature(BaseModel):
-    model_config = ConfigDict(frozen=True, from_attributes=True)  # from_attributes reads a Celsius by its attributes
+    model_config = ConfigDict(from_attributes=True)  # from_attributes reads a Celsius by its attributes
     degrees: float
 
 
@@ -422,7 +422,7 @@ from dataclasses import dataclass
 from conductor import Series
 
 
-@dataclass(frozen=True)
+@dataclass
 class Letter:
     sender: str
     lines: Series[str]
@@ -453,7 +453,7 @@ print(run.results["tag"]["result"])  # ['Ida: hello', 'Ida: see you']
 print(run.outputs)                   # {'result': 2}
 ```
 
-`open` returns a frozen dataclass, which gives it two outputs, `sender` and `lines`. [Several outputs](#several-outputs-and-branches) says more about that. Here is what happened:
+`open` returns a dataclass, which gives it two outputs, `sender` and `lines`. [Several outputs](#several-outputs-and-branches) says more about that. Here is what happened:
 
 - `open.lines` is a `Series`, and `tag` takes one line, so `tag` ran once per line, one line at a time. To call it for several at once, give it a [`concurrency`](#several-calls-at-once). Every node after `tag` would run once per line too.
 - `count` takes a `Series`, so it collects the lines. It ran once, with all the tagged lines as a list, in order.
@@ -505,7 +505,7 @@ Return a dataclass to give a node several outputs, one per field. An output whos
 from conductor import SKIPPED
 
 
-@dataclass(frozen=True)
+@dataclass
 class Routed:
     large: int = SKIPPED
     small: int = SKIPPED
@@ -538,11 +538,11 @@ Since a call never gives two branches of one node a value, both may be wired int
 
 `SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like a phone number an extractor didn't find, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` for one output that isn't a branch. A person's answer is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. Two independent ways to go are two nodes, since a node has one set of branches.
 
-A dataclass lists a node's outputs only as the return type itself. Anywhere else, on an input or as in `-> list[Coordinate]`, a frozen dataclass is a type, one value like `Address` above. To return one as one value too, declare it with `@host_type`, or make it a pydantic model. The node then has one output, `result`, and passes the whole value on. An edge can still read one field of it:
+A dataclass lists a node's outputs only as the return type itself. Anywhere else, on an input or as in `-> list[Coordinate]`, a dataclass is a type, one value like `Address` above. To return one as one value too, declare it with `@host_type`, or make it a pydantic model. The node then has one output, `result`, and passes the whole value on. An edge can still read one field of it:
 
 ```python
 @host_type("coordinate", title="Coordinate")
-@dataclass(frozen=True)
+@dataclass
 class Coordinate:
     lat: float
     lon: float
@@ -606,7 +606,7 @@ A `Table[Contact]` arrived, so `T` is `Contact`. That is why the edge may name o
 A dataclass of outputs can take a type variable too:
 
 ```python
-@dataclass(frozen=True)
+@dataclass
 class Checked[T]:
     passed: T = SKIPPED
     failed: T = SKIPPED
@@ -735,7 +735,7 @@ A form works the same way, with `Param(choices=)` on a field. Since a form has s
 from conductor import Choice, Run
 
 
-@dataclass(frozen=True)
+@dataclass
 class Review:
     approved: bool
     owner: Annotated[str, Param(choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.")])]
@@ -1182,7 +1182,7 @@ from conductor.events import NodeEmitted, RunEnd
 from conductor.testing import emitted
 
 
-@dataclass(frozen=True)
+@dataclass
 class PageRead:
     page: int
     of: int

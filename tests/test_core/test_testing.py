@@ -706,9 +706,20 @@ def edits_folder(folder: Folder) -> int:
     return folder.lines.height
 
 
+class Order(BaseModel):
+    total: int
+
+
+@node("raises_total", title="Raises total", description="For a test.")
+def raises_total(order: Order) -> int:
+    order.total += 1
+    return order.total
+
+
 @pytest.mark.parametrize(
     ("changes", "example"),
     [
+        (raises_total, {"order": {"total": 1}}),
         (appends, {"items": [1, 2]}),
         (tags, {"items": ["old"]}),
         (sets_key, {"counts": {"old": 1}}),
@@ -722,7 +733,8 @@ def edits_folder(folder: Folder) -> int:
 def test_a_body_that_changes_a_value_it_was_given_is_changed_its_inputs(
     changes: Any, example: dict[str, Any]
 ):
-    """A list, a dict, a frame, and a list or a frame in a field of a frozen model or dataclass, each changed in place."""
+    """A list, a dict, a frame, a model's field, and a list or a frame in a field of a frozen model or dataclass, each
+    changed in place."""
     [problem] = check_registry(registry_of(changes), examples={changes.id: [example]})
     [name] = example
     assert (problem.type, problem.loc, problem.ctx["input"]) == (

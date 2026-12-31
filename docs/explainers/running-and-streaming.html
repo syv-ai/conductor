@@ -738,7 +738,7 @@ registry.add(lines)
 def tidy(line: str) -> str | None:        # None for a blank line
     return line.strip() or None
 
-@dataclass(frozen=True)
+@dataclass
 class Gated:
     keep: str = SKIPPED                    # a branch
     drop: str = SKIPPED                    # a branch

@@ -4,16 +4,16 @@ Every type on an input or output needs an id, which an editor and a graph record
 person sees. Conductor names Python's common types, the standard library's classes pydantic checks and pydantic's own
 classes itself (``NAMES``): an ``int`` is ``"int"``, titled "Whole number", and a ``pathlib.Path`` is ``"Path"``.
 
-A host's own class is a type as it is when it says itself what its values are, and they can't be changed: a frozen
-pydantic model, a frozen dataclass or an enum. Its id is its name, and its title the name written out::
+A host's own pydantic model, dataclass or enum is a type by its name, since it says itself what its values are. Its id
+is the name, and its title the name written out::
 
-    class DeliveryAddress(BaseModel, frozen=True):   # "DeliveryAddress", titled "Delivery address"
+    class DeliveryAddress(BaseModel):   # "DeliveryAddress", titled "Delivery address"
         city: str
 
 ``@host_type`` gives a class another id or title, and declares any other class, such as a subclass of ``str``::
 
     @host_type("address", title="Address")
-    class DeliveryAddress(BaseModel, frozen=True):
+    class DeliveryAddress(BaseModel):
         city: str
 
 The decorator checks the declaration right away and stores it on the class. ``declaration_of`` gives the id and title
@@ -22,7 +22,6 @@ of a class either way.
 
 from __future__ import annotations
 
-import dataclasses
 import datetime
 import re
 from collections import deque
@@ -51,7 +50,6 @@ from pydantic import (
     AnyHttpUrl,
     AnyUrl,
     AnyWebsocketUrl,
-    BaseModel,
     ByteSize,
     ClickHouseDsn,
     CockroachDsn,
@@ -246,7 +244,7 @@ def host_type[C: type](
 ) -> Callable[[C], C]:  # noqa: A002  "id" is what describe() calls it
     """Gives a class of your own the id and title conductor shows it by.
 
-    A frozen pydantic model, a frozen dataclass and an enum need none: each is a type by its class's name. Declare one
+    A pydantic model, a dataclass and an enum need none: each is a type by its class's name. Declare one
     to give it another id or title, to say what else it ``accepts``, or to return a dataclass as one value. Any other
     class, such as a subclass of ``str``, is always declared.
 
@@ -261,8 +259,6 @@ def host_type[C: type](
     A class conductor names itself, such as ``HttpUrl`` or ``EmailStr``, can't be declared, since the declaration is
     stored on the class and would rename it for every registry. Declare a subclass of it instead, which is a type of
     your own.
-
-    A dataclass or a pydantic model is declared frozen; why is in ``python -m conductor.about types``.
 
     A subclass of ``str``, ``int`` or another class conductor names needs nothing more. A value is checked as the
     parent class, then made into the subclass. A subclass doesn't inherit its parent's declaration, so declare it
@@ -284,7 +280,7 @@ def host_type[C: type](
             fault in ``ctx.errors``, if the id isn't one word (``type_id_not_one_word``) or is one of conductor's own
             (``conductors_own_type_id``), the title is blank (``blank_text``), either isn't text, or ``accepts`` has something that isn't a
             class. Then, once the class is given, ``invalid_declaration_argument`` if it is one conductor names
-            itself (``conductors_own_type``), ``type_not_frozen`` if it is a dataclass or a pydantic model that isn't,
+            itself (``conductors_own_type``),
             ``type_declared_too_late`` if a node or a type was built with it under another declaration, or none,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
@@ -324,7 +320,6 @@ def host_type[C: type](
                     declared_with="@host_type", reason=arguments_reason([refused]), errors=[refused]
                 )
             )
-        _check_frozen(cls)
         if _TAKEN.get(cls, stored) != stored:
             raise NodeDeclarationError(
                 declaration_problems.type_declared_too_late(id=id, cls=cls.__qualname__)
@@ -364,23 +359,6 @@ def host_type[C: type](
     return declare
 
 
-def _check_frozen(cls: type) -> None:
-    """Refuses a dataclass or a pydantic model that isn't frozen, since a node never changes a value it is given.
-
-    Raises:
-        NodeDeclarationError: ``type_not_frozen``.
-    """
-    if dataclasses.is_dataclass(cls):
-        # every dataclass has it, and a subclass that isn't a dataclass inherits its parent's
-        frozen: bool = cls.__dataclass_params__.frozen  # type: ignore[attr-defined]
-    elif issubclass(cls, BaseModel):
-        frozen = cls.model_config.get("frozen") is True
-    else:
-        return
-    if not frozen:
-        raise NodeDeclarationError(declaration_problems.type_not_frozen(cls=cls.__qualname__))
-
-
 def declaration_of(cls: type) -> TypeDeclaration:
     """Returns the id and title of a host's class: those ``@host_type`` gave it, or else those of its name.
 
@@ -389,8 +367,7 @@ def declaration_of(cls: type) -> TypeDeclaration:
     ``@host_type``. A declaration counts for the class it is written on, not for a subclass of it.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, ``type_not_frozen`` for a
-            dataclass or a model that isn't, and ``type_name_not_an_id`` if the class's name can't be an id.
+        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, and ``type_name_not_an_id`` if the class's name can't be an id.
     """
     declared = _own_declaration(cls) or _by_its_name(cls)
     _TAKEN.setdefault(cls, declared)
@@ -408,7 +385,6 @@ def _by_its_name(cls: type) -> TypeDeclaration:
                 suggested_title=suggested_title,
             )
         )
-    _check_frozen(cls)
     try:
         return TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
     except ValidationError as error:

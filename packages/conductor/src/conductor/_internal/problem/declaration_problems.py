@@ -513,7 +513,7 @@ def event_type_differs() -> str:
     To fix it, name the same type on both, or none on the registry being added.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class StepDone:
             step: str
 
@@ -674,7 +674,7 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
 def duplicate_type_id(*, id: str, first: str, second: str) -> str:
     """Two classes given to one registry have the same type id.
 
-    A class has the id its ``@host_type`` gives, or else its own name. So two frozen models called ``Person``, in two
+    A class has the id its ``@host_type`` gives, or else its own name. So two models called ``Person``, in two
     modules, have one id.
 
     To fix it, give one of the classes another id with ``@host_type``.
@@ -685,13 +685,13 @@ def duplicate_type_id(*, id: str, first: str, second: str) -> str:
         second: The other class.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Amount:
             kroner: int
 
 
         @host_type("Amount", title="Price")
-        @dataclass(frozen=True)
+        @dataclass
         class Price:
             kroner: float
 
@@ -1200,7 +1200,7 @@ def table_row_not_a_typed_dict(*, row: str) -> str:
 
     Example:
         @host_type("spot", title="Spot")
-        @dataclass(frozen=True)
+        @dataclass
         class Spot:
             x: float
             y: float
@@ -1366,7 +1366,7 @@ def type_not_supported_name_not_defined(*, type: str, name: str) -> str:
 
 
         @host_type("letter", title="Letter")
-        class Letter(BaseModel, frozen=True):
+        class Letter(BaseModel):
             to: "Adress"  # type: ignore[name-defined]
 
 
@@ -1403,7 +1403,7 @@ def type_not_supported_set(*, type: str) -> str:
 
 
         @host_type("label-set", title="Label set")
-        class LabelSet(BaseModel, frozen=True):
+        class LabelSet(BaseModel):
             labels: set[str]
 
 
@@ -1457,12 +1457,12 @@ def union_members_alike(*, type: str, member: str, alike: str) -> str:
 
 
         @host_type("heron", title="Heron")
-        class Heron(BaseModel, frozen=True):
+        class Heron(BaseModel):
             name: str
 
 
         @host_type("egret", title="Egret")
-        class Egret(BaseModel, frozen=True):
+        class Egret(BaseModel):
             name: str
 
 
@@ -1585,7 +1585,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 
 
         @host_type("attachment", title="Attachment")
-        class Attachment(BaseModel, frozen=True):
+        class Attachment(BaseModel):
             name: str
             data: bytes
 
@@ -1606,8 +1606,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 def host_type_not_supported(*, id: str, cls: str) -> str:
     """``@host_type`` is put above a class that pydantic can't validate or write as JSON.
 
-    To fix it, make the class a frozen pydantic model or a frozen dataclass, with ``@host_type`` above
-    ``@dataclass(frozen=True)``. Or give the class its own ``__get_pydantic_core_schema__``.
+    To fix it, make the class a pydantic model or a dataclass, with ``@host_type`` above ``@dataclass``. Or give the class its own ``__get_pydantic_core_schema__``.
 
     Args:
         id: The id given.
@@ -1622,8 +1621,8 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
         declaration_refused(lambda: host_type("plain", title="Plain")(Plain))
     """
     return (
-        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a frozen pydantic model or a "
-        "frozen dataclass, with @host_type above @dataclass(frozen=True), or give it its own __get_pydantic_core_schema__."
+        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a pydantic model or a "
+        "dataclass, with @host_type above @dataclass, or give it its own __get_pydantic_core_schema__."
     )
 
 
@@ -1631,7 +1630,7 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
 def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
     """An input's or output's type is a class of the host's that needs an ``@host_type`` and has none.
 
-    A frozen pydantic model, a frozen dataclass and an enum are types as they are, since each says itself what its
+    A pydantic model, a dataclass and an enum are types by their names, since each says itself what its
     values are. Conductor can't see that of any other class, such as a subclass of ``str``, a ``NamedTuple`` or a class
     with a ``__get_pydantic_core_schema__`` of its own. A subclass doesn't inherit its parent's ``@host_type``.
 
@@ -1672,7 +1671,7 @@ def type_name_not_an_id(
 ) -> str:
     """An input's or output's type is a class with no ``@host_type``, whose name can't be a type's id.
 
-    A frozen pydantic model, a frozen dataclass or an enum has its class's name as its id. The name can't be one when it
+    A pydantic model, a dataclass or an enum has its class's name as its id. The name can't be one when it
     is the id of one of conductor's own types, such as ``Table`` or ``Path``, or when it isn't one word, as a class made
     at run time may be named.
 
@@ -1687,7 +1686,7 @@ def type_name_not_an_id(
         suggested_title: A title made from the class's name, such as ``"Path"``.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Path:
             steps: list[str]
 
@@ -1722,7 +1721,7 @@ def type_declared_too_late(*, id: str, cls: str) -> str:
         cls: The class.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Shoe:
             size: int
 
@@ -1738,38 +1737,6 @@ def type_declared_too_late(*, id: str, cls: str) -> str:
         f"@host_type('{id}') comes too late for {cls}: a node or a type was already built with the class, and it says "
         "something else about it. Declare the class once, before the first node or type that uses it. In a notebook, "
         "run the cell with the class again first."
-    )
-
-
-@DECLARATION_PROBLEMS.problem
-def type_not_frozen(*, cls: str) -> str:
-    """A dataclass or a pydantic model that isn't frozen is an input's or output's type, or has an ``@host_type``.
-
-    Every node that reads a value gets the same object, so a node that changed it would change it for the others and for
-    the run's result. A dataclass written as the return type itself, with no ``@host_type``, lists the node's outputs. It
-    is no type, so it needn't be frozen.
-
-    To fix it, declare the class with ``@dataclass(frozen=True)``, or with ``model_config = ConfigDict(frozen=True)`` on
-    a pydantic model. A node makes a changed value with ``dataclasses.replace`` or ``model_copy(update=...)``.
-
-    Args:
-        cls: The class.
-
-    Example:
-        @dataclass
-        class Basket:
-            fruit: str
-
-
-        def emptied(basket: Basket) -> str:
-            return basket.fruit
-
-
-        declaration_refused(lambda: node("emptied")(emptied))
-    """
-    return (
-        f"{cls} isn't frozen. Declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) "
-        "on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...)."
     )
 
 

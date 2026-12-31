@@ -87,7 +87,7 @@ from conductor import Graph, NodeRegistry, node
 from pydantic import BaseModel
 
 
-class Page(BaseModel, frozen=True):
+class Page(BaseModel):
     text: str
 
 
@@ -338,7 +338,7 @@ class Reader:
     may_read: frozenset[str]
 
 
-@dataclass(frozen=True)
+@dataclass
 class Document:
     id: str
 

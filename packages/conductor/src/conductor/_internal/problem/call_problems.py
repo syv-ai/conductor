@@ -344,7 +344,7 @@ def invalid_answer_to_question(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Plan:
             hours: int
             note: str
@@ -601,7 +601,7 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
         question: The question left out: the output's name.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Report:
             hours: int
             note: str
@@ -954,7 +954,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
         question: The name that isn't a question.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Booking:
             room: str
             seats: int

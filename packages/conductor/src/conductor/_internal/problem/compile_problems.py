@@ -548,7 +548,7 @@ def output_default_bound_invalid(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Halves[T]:
             first: T
             second: T = 0  # type: ignore[assignment]

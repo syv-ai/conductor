@@ -872,7 +872,7 @@ refused(lambda: noting.with_answers("note", {}))</pre><pre class="out" data-slot
 invalid_answer ('note',)
   That isn't a valid answer: Input should be a valid string.
   ctx: {'waiting_id': 'note', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}</pre></template>
-  <template id="q-5"><pre data-lang="py" data-slot="code">@dataclass(frozen=True)
+  <template id="q-5"><pre data-lang="py" data-slot="code">@dataclass
 class Closing:
     reason: str
     hours: float = 1.0
@@ -905,7 +905,7 @@ def close(ticket: str) -&gt; Closing:
     "choices": [{"id": "ida", "title": "ida"}, {"id": "bo", "title": "bo"}]
   }
 ]</pre></template>
-  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass(frozen=True)
+  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass
 class Route:
     keep: str = SKIPPED
     drop: str = SKIPPED
@@ -991,7 +991,7 @@ def ack(text: str) -&gt; None:
   </div>
     <div class="dense">
       <p class="eyebrow">Try an answer</p>
-      <pre data-lang="py">@dataclass(frozen=True)
+      <pre data-lang="py">@dataclass
 class Closing:
     reason: str
     hours: float = 1.0

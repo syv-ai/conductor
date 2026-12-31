@@ -11,7 +11,7 @@ from conductor import SKIPPED, Ask, Choice, Context, Deprecation, ExternalError,
 from conductor.widgets import Textarea
 
 
-@dataclass(frozen=True)
+@dataclass
 class Branches:                       # one output per field; the default SKIPPED makes each a branch, and a call gives a value to at most one
     yes: Annotated[str, Param(title="If yes")] = SKIPPED
     no: Annotated[str, Param(title="If no")] = SKIPPED
@@ -41,7 +41,7 @@ def approve(ctx: Context[HostContext], proposal: Annotated[str, Param(title="Pro
     raise Ask(f"{ctx.caller_name}, approve?", default=proposal)
 
 
-@dataclass(frozen=True)
+@dataclass
 class Review:                         # a form: one question per field; a field's default is proposed
     approved: bool
     urgency: Annotated[str, Param(choices=[Choice("low", "Can wait"), Choice("high", "Today")])]   # fixed choices are the type, each value once
@@ -78,7 +78,7 @@ def columns(names: Annotated[str, Param(title="Column names")]) -> Mapping[str, 
     return {name: name.upper() for name in names.split(",")}
 
 
-@dataclass(frozen=True)
+@dataclass
 class Checked[T]:                     # generic outputs: each takes the type that arrives
     passed: T = SKIPPED
     failed: T = SKIPPED

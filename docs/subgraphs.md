@@ -202,7 +202,7 @@ from dataclasses import dataclass
 from conductor import SKIPPED
 
 
-@dataclass(frozen=True)
+@dataclass
 class Verdict:
     good: str = SKIPPED
     poor: str = SKIPPED

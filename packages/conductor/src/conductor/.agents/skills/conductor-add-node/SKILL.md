@@ -61,7 +61,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 | The node needs | Write (examples in REFERENCE.md) |
 |---|---|
-| Several outputs | a dataclass as the return type itself, one output per field. Put `Annotated[str, Param(title=...)]` on a field to say more. To return it as one value, the output `result`, put `@host_type` on it, or make it a frozen pydantic model |
+| Several outputs | a dataclass as the return type itself, one output per field. Put `Annotated[str, Param(title=...)]` on a field to say more. To return it as one value, the output `result`, put `@host_type` on it, or make it a pydantic model |
 | To run once per item | return `Series[X]`. A node that takes one `X` from it runs once per item, and so does everything after it |
 | Every item in one call | a `Series[X]` input. It collects the items, in order |
 | A whole table in or out | `Table[Contact]` (a `TypedDict` names the columns, and the table has exactly those) or a bare `Table`. It's a `polars.DataFrame` and counts as one value. The node may return it as a list of rows. A cell has at most 20 lists and objects inside one another. A `Table` input wired to records collects them |
@@ -77,7 +77,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A type that follows what arrives | a type variable: `def keep[T](value: T) -> T`, `def split[T](value: Table[T] \| list[T]) -> Series[T]`, or a generic dataclass of outputs. `T` becomes the type that arrives, on an edge or as a graph input, when the graph is compiled |
 | Inputs or outputs named by a constant | `compute_added_inputs=` / `compute_outputs=`: plain functions whose parameters name the inputs they read, and that return `{name: type hint}`. Added inputs arrive in `**values`. A parameter annotated `type` gets the arriving type; `type_fields(t)` gives its fields. A class of your own that only a hook names isn't in `registry.types`: name it with `NodeRegistry(types=[...])` |
 | An email, a web address, a path, an IP address | pydantic's own types and the standard library's need no declaration: `EmailStr`, `HttpUrl`, `AwareDatetime`, `pathlib.Path`, `ipaddress.IPv4Address` |
-| A model, dataclass or enum of your own | nothing but the class: `class Address(BaseModel, frozen=True)` or `@dataclass(frozen=True)`. Its id is the class's name. One that isn't frozen is refused (`type_not_frozen`): a node never changes a value it is given, and makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
+| A model, dataclass or enum of your own | nothing but the class: `class Address(BaseModel)` or `@dataclass`, a library's too. Its id is the class's name. A node never changes a value it is given, and makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
 | Another id or title for a class, or classes it accepts on an edge | `@host_type("address", title="Address", accepts=[...])` above the class, before the first node that uses it. A subclass doesn't inherit it |
 | A text or number class of your own | always `@host_type("invoice-number", title="Invoice number")` above `class InvoiceNumber(str)` |
 

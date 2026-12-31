@@ -58,7 +58,7 @@ def join(texts: Series[str]) -> str:
     return "+".join(texts)
 
 
-@dataclass(frozen=True)
+@dataclass
 class Route:
     short: str = SKIPPED
     long: str = SKIPPED
