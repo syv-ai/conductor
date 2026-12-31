@@ -76,11 +76,11 @@ TWO = Graph.compile(make_graph(slow, last), registry)
 def _cancelled() -> Run[Any]:
     cancel = ThreadEvent()
     cancel.set()
-    return TWO.run({"text": "a"}, cancel=cancel)
+    return TWO.run_sync({"text": "a"}, cancel=cancel)
 
 
 def _declined() -> Run[Any]:
-    waiting = ASKING.run({"text": "a"})
+    waiting = ASKING.run_sync({"text": "a"})
     return waiting.with_decline(waiting.waiting[0], reason="No")
 
 
@@ -93,15 +93,15 @@ async def _handed_back() -> Run[Any]:
 
 
 _ENDED: dict[str, Callable[[], Run[Any]]] = {
-    "failed": lambda: WORDS.run({"text": "a bad"}),
-    "stopped": lambda: WORDS.run({"text": "a b"}, max_items=1),
-    "timed_out": lambda: TWO.run({"text": "a"}, timeout=0.001),
+    "failed": lambda: WORDS.run_sync({"text": "a bad"}),
+    "stopped": lambda: WORDS.run_sync({"text": "a b"}, max_items=1),
+    "timed_out": lambda: TWO.run_sync({"text": "a"}, timeout=0.001),
     "cancelled": _cancelled,
     "declined": _declined,
 }
 _GOING_ON: dict[str, Callable[[], Run[Any]]] = {
     "ready": lambda: TWO.with_inputs({"text": "a"}),
-    "waiting": lambda: ASKING.run({"text": "a"}),
+    "waiting": lambda: ASKING.run_sync({"text": "a"}),
     "running": lambda: run_async(_handed_back()),
 }
 _READS: dict[str, Callable[[Run[Any]], object]] = {
@@ -158,12 +158,12 @@ def test_it_is_no_validation_error_and_a_wrong_input_still_is() -> None:
     assert not issubclass(RunError, ValueError)
     assert not issubclass(RunError, InvalidCallError)
     with pytest.raises(ValidationError) as refused:
-        WORDS.run({"text": 1})
+        WORDS.run_sync({"text": 1})
     assert type(refused.value) is InvalidCallError
 
 
 def test_the_text_begins_with_the_call_that_failed_and_quotes_nothing_private() -> None:
-    refused = _refused(WORDS.run({"text": "a bad"}))
+    refused = _refused(WORDS.run_sync({"text": "a bad"}))
 
     assert str(refused).startswith("work.1: The node raised ValueError. ")
     assert "private" not in str(refused) + repr(refused) + str(refused.problems)
@@ -188,7 +188,7 @@ def test_it_is_raised_from_the_nodes_traceback_which_the_log_has_too(
         except ValueError as error:
             raise LookupError("private") from error
 
-    refused = _refused(Graph.compile(make_graph(read), nodes).run({"text": "a"}))
+    refused = _refused(Graph.compile(make_graph(read), nodes).run_sync({"text": "a"}))
 
     shown = "".join(format_exception(refused))
     for seen in (str(refused.__cause__), shown, caplog.text):
@@ -246,7 +246,7 @@ def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_fro
 
     def tried(run: Run[_Held]) -> Run[_Held]:
         context, of_the_caller = _Held(), _Held()
-        after = run.resume(context=context)
+        after = run.resume_sync(context=context)
         freed.extend([ref(run), ref(context), ref(of_the_caller)])
         return after
 
@@ -271,7 +271,7 @@ def test_an_exception_is_left_as_the_node_raised_it() -> None:
     try:
         raise LookupError("the host's")
     except LookupError as handled:
-        Graph.compile(make_graph(fail), nodes).run({"text": "a"})
+        Graph.compile(make_graph(fail), nodes).run_sync({"text": "a"})
         assert handled.__traceback__ is not None and down.__context__ is handled
 
     assert down.__traceback__ is not None and down.__cause__ is below
@@ -323,7 +323,7 @@ def test_an_exception_that_is_hard_to_show_still_fails_the_run_as_any_does(
         fail()
         return text
 
-    run = Graph.compile(make_graph(fail_), nodes).run({"text": "a"})
+    run = Graph.compile(make_graph(fail_), nodes).run_sync({"text": "a"})
 
     assert run.cause is not None and run.cause.type == "execution_failed"
     text = str(_refused(run).__cause__)
@@ -347,14 +347,14 @@ def test_a_run_tried_again_while_its_error_is_handled_shows_the_new_failure_alon
         except KeyError as error:
             raise ExceptionGroup("two", [error]) if grouped else ValueError("outer") from error
 
-    run = Graph.compile(make_graph(fail), nodes).run({"text": "a"})
+    run = Graph.compile(make_graph(fail), nodes).run_sync({"text": "a"})
     first, logged = str(_refused(run).__cause__), []
     for _ in range(4):
         caplog.clear()
         try:
             run.outputs
         except RunError:
-            run = run.resume()
+            run = run.resume_sync()
         logged.append(len(caplog.text))
 
     assert "inner" in first and str(_refused(run).__cause__).count("inner") == first.count("inner")
@@ -386,9 +386,9 @@ def test_only_the_failure_that_ends_the_run_is_formatted() -> None:
     def fetch(url: str) -> str:
         raise Counted("down")
 
-    run = Graph.compile(make_graph(skipped), nodes).run({"text": "a"})
+    run = Graph.compile(make_graph(skipped), nodes).run_sync({"text": "a"})
     assert run.status == "complete" and read == []
-    Graph.compile(make_graph(fetch), nodes).run({"url": "a"})
+    Graph.compile(make_graph(fetch), nodes).run_sync({"url": "a"})
     assert len(set(map(id, read))) == 1
 
 
@@ -399,7 +399,7 @@ def test_a_node_error_which_isnt_logged_shows_its_traceback_too() -> None:
     def print_(text: str) -> str:
         raise NodeError("No paper.", type="no_paper")
 
-    refused = _refused(Graph.compile(make_graph(print_), nodes).run({"text": "a"}))
+    refused = _refused(Graph.compile(make_graph(print_), nodes).run_sync({"text": "a"}))
 
     assert 'raise NodeError("No paper."' in str(refused.__cause__)
     assert str(refused) == "print: No paper." and refused.problems[0].type == "no_paper"
@@ -420,7 +420,7 @@ def test_when_several_calls_fail_the_cause_is_of_the_call_the_problem_names() ->
         together.wait(timeout=10)
         raise ValueError(word)
 
-    run = Graph.compile(make_graph(split, fail), nodes).run({"text": "0 1 2"})
+    run = Graph.compile(make_graph(split, fail), nodes).run_sync({"text": "0 1 2"})
 
     refused = _refused(run)
     assert refused.problems[0].loc == (
@@ -438,7 +438,7 @@ def test_a_call_that_was_retried_gives_its_last_exception() -> None:
     def fetch(url: str) -> str:
         raise ExternalError(f"Attempt {next(attempts)}")
 
-    run = Graph.compile(make_graph(fetch), nodes).run({"url": "a"})
+    run = Graph.compile(make_graph(fetch), nodes).run_sync({"url": "a"})
 
     assert _raised_in(_refused(run)).endswith("ExternalError: Attempt 2")
 
@@ -449,7 +449,7 @@ def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_tracebac
     inner = nodes.subgraph(
         "inner", make_graph(split, work), title="Inner", description="For a test."
     )
-    run = Graph.compile(make_graph(inner), nodes).run({"text": "a bad"})
+    run = Graph.compile(make_graph(inner), nodes).run_sync({"text": "a bad"})
 
     refused = _refused(run)
     assert str(refused).startswith("inner.work.1: ")
@@ -467,7 +467,7 @@ def test_a_call_past_its_attempt_timeout_raised_nothing_so_there_is_no_cause() -
         return text
 
     try:
-        run = Graph.compile(make_graph(hang), nodes).run({"text": "a"})
+        run = Graph.compile(make_graph(hang), nodes).run_sync({"text": "a"})
     finally:
         release.set()
 
@@ -477,7 +477,7 @@ def test_a_call_past_its_attempt_timeout_raised_nothing_so_there_is_no_cause() -
 
 def test_a_run_read_back_has_the_problem_and_no_traceback() -> None:
     """Only the process the node failed in has the traceback. A saved run has nothing of it."""
-    run = WORDS.run({"text": "a bad"})
+    run = WORDS.run_sync({"text": "a bad"})
     saved = run.to_json()
     read_back = Run.from_json(saved, WORDS)
 
@@ -487,11 +487,11 @@ def test_a_run_read_back_has_the_problem_and_no_traceback() -> None:
 
 
 def test_each_run_made_from_a_failed_one_has_its_own_failure() -> None:
-    failed = WORDS.run({"text": "a bad"})
+    failed = WORDS.run_sync({"text": "a bad"})
 
-    assert _raised_in(_refused(failed.again({"text": "bad2"}))) == "ValueError: private bad2"
+    assert _raised_in(_refused(failed.again_sync({"text": "bad2"}))) == "ValueError: private bad2"
     assert _refused(failed.with_inputs({"text": "a"})).__cause__ is None
-    assert failed.again({"text": "a b"}).outputs == {"result": ["a", "b"]}
+    assert failed.again_sync({"text": "a b"}).outputs == {"result": ["a", "b"]}
     assert _refused(failed.with_cancel()).__cause__ is None
     assert _raised_in(_refused(failed)) == "ValueError: private bad"  # the first run is as it was
 
@@ -503,7 +503,7 @@ def test_a_failed_run_keeps_its_traceback_through_an_answer() -> None:
             approve, work, edges=[], outputs={"sent": "approve.result", "word": "work.result"}
         ),
         registry,
-    ).run({"text": "a", "word": "bad"})
+    ).run_sync({"text": "a", "word": "bad"})
     answered = run.with_answers(run.waiting[0], True)
 
     assert answered.status == "failed"
@@ -524,7 +524,7 @@ def test_the_run_a_stream_ends_with_has_the_traceback_and_its_event_has_nothing_
 
 def test_a_copy_of_the_run_and_a_pickled_error_keep_the_problem() -> None:
     """A pickled exception has no ``__cause__``, as Python pickles any, so nothing private leaves the process."""
-    run = WORDS.run({"text": "a bad"})
+    run = WORDS.run_sync({"text": "a bad"})
     refused = _refused(run)
     pickled = pickle.dumps(refused)
 
@@ -540,9 +540,9 @@ def test_a_node_that_reads_the_outputs_of_a_failed_inner_run_fails_with_the_whol
 
     @nodes.node("outer", title="Outer", description="For a test.")
     def outer(text: str) -> str:
-        return str(WORDS.run({"text": text}).outputs)
+        return str(WORDS.run_sync({"text": text}).outputs)
 
-    run = Graph.compile(make_graph(outer), nodes).run({"text": "bad"})
+    run = Graph.compile(make_graph(outer), nodes).run_sync({"text": "bad"})
 
     assert run.cause is not None and run.cause.ctx == {"error": "RunError"}
     chain = str(_refused(run).__cause__)
@@ -566,13 +566,13 @@ def test_a_value_a_node_returned_that_json_cant_write_is_the_runs_fault(
 
     graph = Graph.compile(make_graph(opaque), nodes)
     with pytest.raises(RunError) as refused:
-        write(graph.run({"text": "a"}))
+        write(graph.run_sync({"text": "a"}))
 
     (problem,) = refused.value.problems
     assert problem.type == "run_unwritable"
     assert str(refused.value) == f"{'.'.join(map(str, problem.loc))}: {problem.msg}"
     with pytest.raises(InvalidCallError):
-        graph.run({"text": object()})
+        graph.run_sync({"text": object()})
 
 
 def test_a_waiting_call_whose_input_a_node_spoiled_cant_be_shown() -> None:
@@ -602,7 +602,7 @@ def test_a_waiting_call_whose_input_a_node_spoiled_cant_be_shown() -> None:
         ),
         nodes,
     )
-    run = graph.run({"text": "a"}, up_to=["ask"]).resume()
+    run = graph.run_sync({"text": "a"}, up_to=["ask"]).resume_sync()
     seen: list[str] = []
 
     async def stream() -> None:
@@ -630,8 +630,8 @@ def test_an_answer_a_node_spoiled_cant_be_shown_and_the_error_names_its_call() -
         items.append(object())
         return len(items)
 
-    run = Graph.compile(make_graph(split, pick, spoil), nodes).run({"text": "a"})
-    spoiled = run.with_answers(run.waiting[0], ["x"]).resume()
+    run = Graph.compile(make_graph(split, pick, spoil), nodes).run_sync({"text": "a"})
+    spoiled = run.with_answers(run.waiting[0], ["x"]).resume_sync()
 
     with pytest.raises(RunError) as refused:
         spoiled.asked
@@ -652,11 +652,11 @@ def test_an_input_the_run_keeps_is_the_callers_to_give_again() -> None:
         items.append("no number")  # type: ignore[arg-type]
         return 1
 
-    run = Graph.compile(make_graph(spoil), nodes).run({"items": [1]})
+    run = Graph.compile(make_graph(spoil), nodes).run_sync({"items": [1]})
 
     with pytest.raises(InvalidCallError) as refused:
-        run.again()
+        run.again_sync()
     assert [(problem.type, problem.loc) for problem in refused.value.problems] == [
         ("invalid_input", ("inputs", "items"))
     ]
-    assert run.again({"items": [2]}).status == "complete"
+    assert run.again_sync({"items": [2]}).status == "complete"

@@ -306,7 +306,7 @@ def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_reg
 def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
     registry, lines, read = _reading()
 
-    resumed = Graph.compile(make_graph(lines, read), registry).run({"text": "ab"})
+    resumed = Graph.compile(make_graph(lines, read), registry).run_sync({"text": "ab"})
 
     assert resumed.status == "complete"
     assert read("abc") == "abc"
@@ -320,7 +320,7 @@ def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs
     caplog.set_level(logging.INFO, "conductor")
     registry, lines, read = _reading(policy, event_type=None)
     run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab cd ef"})
-    assert run.resume().status == "complete" and caplog.records == []
+    assert run.resume_sync().status == "complete" and caplog.records == []
 
     for streams in (1, 2):
         events, ended = _streamed(run)
@@ -338,7 +338,7 @@ def test_a_graph_a_node_runs_inside_its_call_keeps_its_nodes_values_out_of_the_o
     @registry.node("outer", title="Outer", description="For a test.")
     def outer(text: str) -> str:
         emit(Note(text="outer"))
-        done = inner.run({"text": text})
+        done = inner.run_sync({"text": text})
         emit(Note(text="outer again"))
         return str(done.outputs["result"])
 

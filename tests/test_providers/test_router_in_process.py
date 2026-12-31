@@ -862,7 +862,7 @@ async def test_what_a_run_cant_give_in_a_hosts_own_route_is_a_500_and_a_wrong_in
 
     @routes.post("/double")
     async def run_double(inputs: dict[str, Any]) -> Any:
-        return json.loads(graph.run(inputs).outputs_to_json())
+        return json.loads(graph.run_sync(inputs).outputs_to_json())
 
     app = FastAPI()
     app.include_router(routes)

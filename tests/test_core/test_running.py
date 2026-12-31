@@ -241,7 +241,7 @@ def _growing() -> Graph[Any]:
 def test_a_node_that_changes_its_constants_and_a_default_changes_them_only_in_its_own_run():
     graph = _growing()
 
-    runs = [graph.run() for _ in range(3)]
+    runs = [graph.run_sync() for _ in range(3)]
 
     assert [run.outputs for run in runs] == [{"result": "2 2 2"}] * 3
 
@@ -258,9 +258,9 @@ def test_a_run_with_its_own_constants_still_reuses_a_call_of_an_earlier_run_of_t
         make_graph(size, constants={"size.xs": ["a"], "size.counts": [{"n": 1}, {"n": 2}]}),
         registry_of(size),
     )
-    first = graph.run()
+    first = graph.run_sync()
 
-    again = graph.run(previous=first)
+    again = graph.run_sync(previous=first)
 
     assert calls == ["size"]
     assert again.outputs == first.outputs == {"result": 3}
@@ -305,11 +305,11 @@ def test_outputs_leave_out_a_skipped_output_and_a_failed_run_keeps_what_it_made(
         make_graph(("o", only_short)),
         registry_of(only_short),
     )
-    assert skipping.run({"text": "long"}).outputs == {"result": None}
-    assert skipping.run({"text": "ab"}).outputs == {"result": "ab"}
+    assert skipping.run_sync({"text": "long"}).outputs == {"result": None}
+    assert skipping.run_sync({"text": "ab"}).outputs == {"result": "ab"}
 
     failing = Graph.compile(make_graph(split, fails_on_c), registry_of(split, fails_on_c))
-    failed = failing.run({"text": "a,b,c"})
+    failed = failing.run_sync({"text": "a,b,c"})
     assert failed.status == "failed" and failed.results["fails-on-c"]["result"] == ["a", "b", None]
 
 
@@ -438,9 +438,9 @@ def test_the_policy_of_the_version_the_graph_is_pinned_at_is_the_one_a_run_obeys
         registry,
     )
 
-    assert pinned.run({"text": "x"}).outputs == {"result": "one"} and calls == [1, 1, 1]
+    assert pinned.run_sync({"text": "x"}).outputs == {"result": "one"} and calls == [1, 1, 1]
     calls.clear()
-    assert newest.run({"text": "x"}).status == "failed" and calls == [2]
+    assert newest.run_sync({"text": "x"}).status == "failed" and calls == [2]
 
 
 def test_nodes_at_concurrency_one_are_all_called_on_the_callers_thread():
@@ -457,7 +457,7 @@ def test_nodes_at_concurrency_one_are_all_called_on_the_callers_thread():
     registry = registry_of(split, step)
     graph = Graph.compile(_record(registry, nodes, edges, {"s.text": _numbers(20)}), registry)
 
-    assert graph.run().status == "complete"
+    assert graph.run_sync().status == "complete"
     assert seen == {threading.get_ident()}
 
 
@@ -489,7 +489,7 @@ def test_a_call_sees_the_context_variables_of_the_code_that_resumes_or_streams_i
 
     def resumed() -> None:
         _SET_BY_HOST.set("resumed")
-        graph.run({"text": "x"})
+        graph.run_sync({"text": "x"})
 
     async def streamed() -> None:
         _SET_BY_HOST.set("streamed")
@@ -506,7 +506,7 @@ def _streamed(run: Run[Any], **settings: Any) -> Run[Any]:
     return _events(run, **settings)[-1].run
 
 
-@pytest.mark.parametrize("go", [Run.resume, _streamed], ids=["resume", "stream"])
+@pytest.mark.parametrize("go", [Run.resume_sync, _streamed], ids=["resume", "stream"])
 def test_a_call_made_in_order_sees_the_context_variables_the_calls_before_it_set(
     go: Callable[[Run[Any]], Run[Any]],
 ) -> None:
@@ -604,7 +604,7 @@ def test_a_stream_makes_the_calls_of_nodes_without_threads_in_order_on_one_threa
     )
     run = graph.with_inputs({"text": _numbers(20)})
 
-    run.resume()
+    run.resume_sync()
     resumed = calls.copy()
     calls.clear()
     threads.clear()
@@ -657,7 +657,7 @@ def test_a_call_that_fails_after_the_timeout_passed_fails_a_stream_as_it_fails_r
 
     prepared = Graph.compile(make_graph(late), registry_of(late)).with_inputs({"text": "x"})
 
-    assert prepared.resume(timeout=0.01).status == "failed"
+    assert prepared.resume_sync(timeout=0.01).status == "failed"
     assert _streamed(prepared, timeout=0.01).status == "failed"
 
 
@@ -749,7 +749,7 @@ def test_an_instant_node_beside_forty_slow_items_does_not_time_out():
         registry_of(split, sleeper, instant),
     )
 
-    run = graph.run()
+    run = graph.run_sync()
 
     assert run.status == "complete" and run.outputs["result"] == "now" and len(calls) == 40
 
@@ -864,7 +864,7 @@ def test_a_node_made_ready_by_each_of_its_two_upstream_nodes_is_called_once(item
         registry,
     )
 
-    run = graph.run()
+    run = graph.run_sync()
 
     assert run.status == "complete"
     assert sorted(calls) == (
@@ -913,13 +913,13 @@ def test_one_resume_calls_every_node_its_own_calls_make_ready_and_another_resume
     registry = registry_of(split, first, then, last)
     graph = Graph.compile(_record(registry, nodes, edges, constants), registry)
 
-    run = graph.run()
+    run = graph.run_sync()
 
     assert run.status == "complete" and run.outputs == outputs and len(calls) == expected
     assert all(value is not None for values in run.results.values() for value in values.values())
     assert (
-        run.resume().outputs == outputs
-        and Run.from_json(run.to_json(), graph).resume().outputs == outputs
+        run.resume_sync().outputs == outputs
+        and Run.from_json(run.to_json(), graph).resume_sync().outputs == outputs
         and len(calls) == expected
     )
 
@@ -935,7 +935,7 @@ def test_a_run_has_no_deadline_by_default_and_a_slow_node_runs_to_the_end():
         registry_of(slow_second),
     )
 
-    assert graph.run({"text": "x"}).outputs == {"result": "done"}
+    assert graph.run_sync({"text": "x"}).outputs == {"result": "done"}
 
 
 class _AtOnce:
@@ -1034,7 +1034,7 @@ def test_concurrency_caps_the_calls_of_a_node_in_two_places_of_two_runs_at_once(
     graph = _in_two_places(capped, 3)
 
     def run() -> str:
-        return graph.with_inputs().resume(timeout=BOUND).status
+        return graph.with_inputs().resume_sync(timeout=BOUND).status
 
     assert run() == "complete" and at_once.most == concurrency  # two places in one run
     at_once.most = 0
@@ -1057,7 +1057,7 @@ def test_a_node_that_sets_no_concurrency_is_called_one_item_at_a_time_in_each_ru
     graph = _in_two_places(free, 3)
 
     def run() -> str:
-        return graph.with_inputs().resume(timeout=BOUND).status
+        return graph.with_inputs().resume_sync(timeout=BOUND).status
 
     assert (
         run() == "complete" and at_once.most == 1
@@ -1092,11 +1092,13 @@ def test_a_run_waiting_for_calls_another_run_makes_starts_once_that_run_ends_ear
         return [event async for event in first.stream(cancel=stop)][-1].run
 
     def run_first() -> Any:
-        return asyncio.run(stream_first()) if ends == "cancelled" else first.resume(timeout=0.05)
+        return (
+            asyncio.run(stream_first()) if ends == "cancelled" else first.resume_sync(timeout=0.05)
+        )
 
     def run_second() -> Any:
         at_once.wait_until_running(2)  # once first holds both calls
-        return second.resume(timeout=BOUND)
+        return second.resume_sync(timeout=BOUND)
 
     def end_first() -> None:
         try:
@@ -1160,11 +1162,11 @@ def test_a_run_waiting_for_a_node_another_run_calls_calls_its_other_nodes_and_ca
     holder, waiter = graph_for("holder").with_inputs(), graph_for("waiter").with_inputs()
 
     def hold() -> Any:
-        return holder.resume()
+        return holder.resume_sync()
 
     def wait() -> Any:
         assert holding.wait(BOUND)
-        returned = waiter.resume(timeout=0.1)
+        returned = waiter.resume_sync(timeout=0.1)
         release.set()
         return returned
 
@@ -1176,7 +1178,7 @@ def test_a_run_waiting_for_a_node_another_run_calls_calls_its_other_nodes_and_ca
         and waited.results["gate"]["result"] is None
     )
     assert held.status == "complete" and gate_calls == ["holder"]
-    assert waited.resume().status == "complete" and gate_calls == ["holder", "waiter"]
+    assert waited.resume_sync().status == "complete" and gate_calls == ["holder", "waiter"]
 
 
 def _one_node_per_item(definition: Any) -> Graph:
@@ -1209,8 +1211,8 @@ def test_a_run_that_raises_out_of_resume_leaves_no_call_of_a_capped_node_counted
     graph = _one_node_per_item(exits)
     for _ in range(10):
         with pytest.raises(SystemExit):
-            graph.with_inputs({"text": _numbers(40)}).resume(timeout=BOUND)
-    assert graph.with_inputs({"text": "a,b,c"}).resume(timeout=2).status == "complete"
+            graph.with_inputs({"text": _numbers(40)}).resume_sync(timeout=BOUND)
+    assert graph.with_inputs({"text": "a,b,c"}).resume_sync(timeout=2).status == "complete"
 
 
 def test_a_run_woken_by_another_runs_call_stops_at_its_timeout_while_it_works_through_its_waiting_calls():
@@ -1239,9 +1241,9 @@ def test_a_run_woken_by_another_runs_call_stops_at_its_timeout_while_it_works_th
 
     def second() -> Any:
         assert holding.wait(BOUND)
-        return graph.with_inputs({"text": _numbers(100)}).resume(timeout=0.6)
+        return graph.with_inputs({"text": _numbers(100)}).resume_sync(timeout=0.6)
 
-    _, second_run = _in_threads(lambda: graph.with_inputs({"text": "hold"}).resume(), second)
+    _, second_run = _in_threads(lambda: graph.with_inputs({"text": "hold"}).resume_sync(), second)
 
     assert second_run.status == "timed_out" and 0 < len(made) < 50, len(made)
 
@@ -1267,10 +1269,10 @@ def test_a_run_that_calls_a_capped_node_on_its_own_thread_lets_a_run_waiting_for
 
     def late() -> Any:
         assert busy_started.wait(BOUND)
-        return graph.with_inputs({"text": "late"}).resume(timeout=BOUND)
+        return graph.with_inputs({"text": "late"}).resume_sync(timeout=BOUND)
 
     busy, late_run = _in_threads(
-        lambda: graph.with_inputs({"text": _numbers(200)}).resume(timeout=BOUND), late
+        lambda: graph.with_inputs({"text": _numbers(200)}).resume_sync(timeout=BOUND), late
     )
 
     assert busy.status == late_run.status == "complete"
@@ -1326,7 +1328,7 @@ def test_a_run_cancelled_while_it_waits_for_another_runs_call_says_no_node_start
         finally:
             release.set()
 
-    _, events = _in_threads(holder.resume, wait)
+    _, events = _in_threads(holder.resume_sync, wait)
 
     assert events[-1].run.status == "cancelled"
     assert [event.loc for event in events if event.type == "node_start"] == [("after",)]
@@ -1382,12 +1384,12 @@ def test_a_run_woken_while_its_thread_is_busy_elsewhere_delays_no_run_that_asked
 
     def run_first() -> Any:
         assert holding.wait(BOUND)
-        return _x_then(x, y).with_inputs().resume(timeout=BOUND)
+        return _x_then(x, y).with_inputs().resume_sync(timeout=BOUND)
 
     def run_last() -> Any:
         assert first_in_y.wait(BOUND)
         try:
-            return only_x.with_inputs({"text": "last"}).resume(timeout=BOUND)
+            return only_x.with_inputs({"text": "last"}).resume_sync(timeout=BOUND)
         finally:
             last_done.set()
 
@@ -1397,7 +1399,7 @@ def test_a_run_woken_while_its_thread_is_busy_elsewhere_delays_no_run_that_asked
         release.set()
 
     _, first, last, _ = _in_threads(
-        lambda: only_x.with_inputs({"text": "hold"}).resume(timeout=BOUND),
+        lambda: only_x.with_inputs({"text": "hold"}).resume_sync(timeout=BOUND),
         run_first,
         run_last,
         let_go,
@@ -1419,11 +1421,11 @@ def test_a_node_whose_function_runs_a_graph_using_a_capped_node_is_not_kept_from
     @node("y", title="Y", description="For a test.")
     def y(text: str) -> str:
         inner_starts.set()
-        return only_x.with_inputs({"text": "inner"}).resume(timeout=3).status
+        return only_x.with_inputs({"text": "inner"}).resume_sync(timeout=3).status
 
     def run_first() -> Any:
         assert holding.wait(BOUND)
-        return _x_then(x, y).with_inputs().resume(timeout=BOUND)
+        return _x_then(x, y).with_inputs().resume_sync(timeout=BOUND)
 
     def let_go() -> None:
         assert inner_starts.wait(BOUND)
@@ -1431,7 +1433,7 @@ def test_a_node_whose_function_runs_a_graph_using_a_capped_node_is_not_kept_from
         release.set()
 
     _, first, _ = _in_threads(
-        lambda: only_x.with_inputs({"text": "hold"}).resume(timeout=BOUND), run_first, let_go
+        lambda: only_x.with_inputs({"text": "hold"}).resume_sync(timeout=BOUND), run_first, let_go
     )
 
     assert first.status == "complete" and first.outputs == {"x": "first", "y": "complete"}
@@ -1468,13 +1470,13 @@ def test_an_interrupt_inside_the_pools_submit_counts_the_call_out_once(monkeypat
     graph = _one_node_per_item(counted_once)
     monkeypatch.setattr(ThreadPoolExecutor, "submit", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        graph.with_inputs({"text": "a"}).resume()
+        graph.with_inputs({"text": "a"}).resume_sync()
     monkeypatch.setattr(ThreadPoolExecutor, "submit", submit)
     assert returned.wait(BOUND)  # the interrupted call, on its thread
     at_once.most = 0
 
     def run() -> str:
-        return graph.with_inputs({"text": "b"}).resume(timeout=BOUND).status
+        return graph.with_inputs({"text": "b"}).resume_sync(timeout=BOUND).status
 
     assert (
         _in_threads(run, run) == ["complete", "complete"] and at_once.most == 1
@@ -1507,7 +1509,9 @@ def test_a_run_kept_waiting_for_a_capped_node_while_its_thread_is_busy_elsewhere
 
     def timed_hog() -> float:
         started = time.monotonic()
-        assert hog.with_inputs({"text": _numbers(200)}).resume(timeout=BOUND).status == "complete"
+        assert (
+            hog.with_inputs({"text": _numbers(200)}).resume_sync(timeout=BOUND).status == "complete"
+        )
         return time.monotonic() - started
 
     alone = timed_hog()
@@ -1521,7 +1525,7 @@ def test_a_run_kept_waiting_for_a_capped_node_while_its_thread_is_busy_elsewhere
 
     def run_busy() -> Any:
         assert hog_started.wait(BOUND)
-        return busy.with_inputs().resume(timeout=BOUND)
+        return busy.with_inputs().resume_sync(timeout=BOUND)
 
     with_busy, busy_run = _in_threads(run_hog, run_busy)
 
@@ -1547,7 +1551,7 @@ def test_anything_a_node_raises_fails_its_call_and_ends_the_run(raised):
         registry_of(raises),
     )
 
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     streamed = _events(graph.with_inputs({"text": "x"}))[-1].run
 
     for ended in (run, streamed):
@@ -1659,7 +1663,7 @@ def _beside_a_call_on_the_scheduler_thread(
     graph = make_graph(
         a_threaded, b_own, edges=[], outputs={"a": "a_threaded.result", "b": "b_own.result"}
     )
-    return Graph.compile(graph, registry_of(a_threaded, b_own)).run({"n": 1, "m": 2})
+    return Graph.compile(graph, registry_of(a_threaded, b_own)).run_sync({"n": 1, "m": 2})
 
 
 def test_a_call_that_runs_past_its_attempt_timeout_times_out_while_the_scheduler_runs_another_call():
@@ -1733,7 +1737,7 @@ def test_a_retry_that_falls_due_while_the_scheduler_makes_its_own_calls_is_made_
         edges=[("b_items.result", "c_own.i")],
         outputs={"seen": "c_own.result"},
     )
-    run = Graph.compile(graph, registry_of(a_flaky, b_items, c_own)).run({"n": 1, "count": 20})
+    run = Graph.compile(graph, registry_of(a_flaky, b_items, c_own)).run_sync({"n": 1, "count": 20})
 
     assert run.status == "complete" and any(run.outputs["seen"])
 
@@ -1779,7 +1783,7 @@ def test_the_arguments_of_a_call_that_returned_arent_kept_until_its_attempt_time
         make_graph(lines, shout, count, after), registry_of(lines, shout, count, after)
     )
 
-    assert graph.run({"text": ",".join(given)}).outputs == {"result": 0}
+    assert graph.run_sync({"text": ",".join(given)}).outputs == {"result": 0}
 
 
 @pytest.mark.parametrize("fails", ["by raising", "past its attempt_timeout"])
@@ -1814,7 +1818,7 @@ def test_a_call_on_a_thread_that_fails_after_a_hand_back_is_made_again_and_fails
         seen = _bounded(handed_back())
         assert [event.type for event in seen][-2:] == ["node_failed", "run_checkpoint"]
         assert (seen[-2].cause.type, seen[-1].run.status, calls) == (code, "running", [1])
-        failed = seen[-1].run.resume()
+        failed = seen[-1].run.resume_sync()
     finally:
         release.set()
     assert (failed.status, failed.cause.type, calls) == ("failed", code, [1, 1])
@@ -1859,7 +1863,7 @@ def test_a_call_that_times_out_after_a_cancel_ends_the_run_cancelled_and_nothing
     last_checkpoint = [event for event in seen if event.type == "run_checkpoint"][-1]
     assert last_checkpoint.run.status == "cancelled"
     assert (ended.status, ended.cause.type, ended.run.waiting) == ("cancelled", "run_cancelled", [])
-    assert (ended.run.resume().status, calls) == ("cancelled", [1])
+    assert (ended.run.resume_sync().status, calls) == ("cancelled", [1])
 
 
 def test_a_cancel_set_before_the_runs_own_timeout_passes_ends_the_run_cancelled():
@@ -1879,8 +1883,8 @@ def test_a_cancel_set_before_the_runs_own_timeout_passes_ends_the_run_cancelled(
     graph = Graph.compile(
         make_graph(slow, after, edges=[("slow.result", "after.text")]), registry_of(slow, after)
     )
-    ended = graph.run({"text": "x"}, cancel=cancel, timeout=0.01)
-    assert (ended.status, ended.resume().status) == ("cancelled", "cancelled")
+    ended = graph.run_sync({"text": "x"}, cancel=cancel, timeout=0.01)
+    assert (ended.status, ended.resume_sync().status) == ("cancelled", "cancelled")
 
 
 def _during_a_burst(
@@ -1922,10 +1926,10 @@ def _during_a_burst(
         registry,
     )
     holder = Graph.compile(make_graph(one_at_a_time), registry)
-    holding = Thread(target=holder.run, args=({"x": -1},))
+    holding = Thread(target=holder.run_sync, args=({"x": -1},))
     holding.start()
     assert held.wait(BOUND)
-    run = graph.run({"n": list(range(8))}, up_to=up_to)
+    run = graph.run_sync({"n": list(range(8))}, up_to=up_to)
     holding.join()
     assert run.status == ("complete" if up_to is None else "ready"), run.cause
     return run
@@ -2083,7 +2087,7 @@ def test_retries_due_at_the_same_time_take_turns_with_the_calls_that_are_ready()
         return x
 
     graph = Graph.compile(make_graph(numbers, flaky, after), registry_of(numbers, flaky, after))
-    assert graph.run({"n": list(range(8))}).status == "complete"
+    assert graph.run_sync({"n": list(range(8))}).status == "complete"
 
     assert made.index(("after", 0)) < made.index(("flaky", 7), 8), made
 
@@ -2116,7 +2120,7 @@ def test_a_retry_that_is_due_is_made_before_the_last_ready_call_of_another_node(
         ),
         registry_of(numbers, flaky, plain),
     )
-    assert graph.run({"n": list(range(20))}).status == "complete"
+    assert graph.run_sync({"n": list(range(20))}).status == "complete"
 
     assert made.count("flaky") == 2 and made[-1] == "plain", made
 
@@ -2176,7 +2180,7 @@ def test_calls_that_keep_coming_back_from_threads_dont_hold_back_a_ready_call():
     waits, logger = WaitsForTheNext(), logging.getLogger("conductor")
     logger.addHandler(waits)
     try:
-        assert graph.run({"n": list(range(20))}).status == "complete"
+        assert graph.run_sync({"n": list(range(20))}).status == "complete"
     finally:
         logger.removeHandler(waits)
 
@@ -2227,13 +2231,13 @@ def test_calls_that_end_in_another_run_dont_start_a_burst_of_waiting_calls():
     )
 
     def run_the_other() -> None:
-        other.run({"n": [-1] * 8})
+        other.run_sync({"n": [-1] * 8})
         other_done.set()
 
     running = Thread(target=run_the_other)
     running.start()
     assert held.wait(BOUND)
-    assert graph.run({"n": list(range(8))}).status == "complete"
+    assert graph.run_sync({"n": list(range(8))}).status == "complete"
     running.join()
 
     assert made.count("gate") == 8 and made.index("after") <= 1, made
@@ -2283,12 +2287,12 @@ def test_a_run_ends_whenever_it_is_stopped(how: str):
 
         def run() -> None:
             if how == "cancelled":
-                statuses.append(prepared.resume(cancel=_SetAtTheNthAsk(nth)).status)
+                statuses.append(prepared.resume_sync(cancel=_SetAtTheNthAsk(nth)).status)
             elif how == "running":
                 statuses.append(_events(prepared, hand_back=_SetAtTheNthAsk(nth))[-1].run.status)
             else:
                 cancel = _SetAtTheNthAsk(nth, passing=0.11)
-                statuses.append(prepared.resume(cancel=cancel, timeout=0.1).status)
+                statuses.append(prepared.resume_sync(cancel=cancel, timeout=0.1).status)
 
         running = Thread(target=run, daemon=True)  # so one that hangs doesn't hold the tests
         running.start()
@@ -2324,7 +2328,7 @@ def _failed_beside_a_call_that_hangs() -> tuple[Run, float, bool]:
 
     started = time.monotonic()
     try:
-        run = _per_item(hangs_or_fails, 2).run()
+        run = _per_item(hangs_or_fails, 2).run_sync()
         took, waited_for_the_call = time.monotonic() - started, returned.is_set()
     finally:
         release.set()
@@ -2491,10 +2495,10 @@ def test_a_cancel_given_to_resume_ends_the_run_cancelled_before_the_next_call_an
         cancel.set()
         return text
 
-    stopped = _per_item(cancels, 3).with_inputs().resume(cancel=cancel)
+    stopped = _per_item(cancels, 3).with_inputs().resume_sync(cancel=cancel)
     assert (stopped.status, stopped.cause.type, len(calls)) == ("cancelled", "run_cancelled", 1)
 
-    resumed = stopped.resume()
+    resumed = stopped.resume_sync()
     assert (resumed.status, resumed.cause, len(calls)) == ("cancelled", stopped.cause, 1)
     assert resumed.results["slow"]["result"] == ["0", None, None]
 
@@ -2530,7 +2534,7 @@ def test_a_cancel_set_while_outcomes_of_the_previous_run_are_reused_ends_the_run
     graph = Graph.compile(
         make_graph(source, echo, defaults={"source.tag": 0}), registry_of(source, echo)
     )
-    prepared = graph.run({"tag": 0}).with_inputs({"tag": 1})
+    prepared = graph.run_sync({"tag": 0}).with_inputs({"tag": 1})
 
     async def go() -> Any:
         loop, cancel, cancel_is_set = asyncio.get_running_loop(), AsyncioEvent(), ThreadEvent()
@@ -2651,7 +2655,7 @@ def _stopped_in_the_call(stop: str, then: Callable[[], Any]) -> Any:
     if stop in ("cancel", "hand_back"):
         return _bounded(stream_with_an_event())
     stop_now.append(lambda: time.sleep(0.05))
-    return prepared.resume(timeout=0.01)
+    return prepared.resume_sync(timeout=0.01)
 
 
 @pytest.mark.parametrize(
@@ -2683,11 +2687,11 @@ def test_a_resume_of_a_run_stopped_at_the_item_limit_whose_cancel_is_set_ends_it
         return line.upper()
 
     graph = Graph.compile(make_graph(lines, shout), registry_of(lines, shout))
-    stopped = graph.run({"text": "a,b,c"}, max_items=2)
+    stopped = graph.run_sync({"text": "a,b,c"}, max_items=2)
     cancel = ThreadEvent()
     cancel.set()
 
-    assert (stopped.status, stopped.resume(cancel=cancel).status) == ("stopped", "cancelled")
+    assert (stopped.status, stopped.resume_sync(cancel=cancel).status) == ("stopped", "cancelled")
 
 
 def test_a_call_past_its_deadline_as_the_scheduler_returns_from_the_call_that_cancelled_ends_the_run_cancelled():
@@ -2714,7 +2718,7 @@ def test_a_call_past_its_deadline_as_the_scheduler_returns_from_the_call_that_ca
     )
     # a_held is given up on 0.05 s after it starts, and b_cancels goes on for longer, however slow the machine is
     try:
-        ended = graph.run({"x": 1, "y": 1}, cancel=cancel)
+        ended = graph.run_sync({"x": 1, "y": 1}, cancel=cancel)
     finally:
         release.set()
 
@@ -2754,7 +2758,7 @@ def test_a_series_reused_over_the_item_limit_starts_its_node_before_it_completes
         return line.upper()
 
     graph = Graph.compile(make_graph(lines, shout), registry_of(lines, shout))
-    again = graph.run({"text": "a\nb\nc"}).with_max_items(2).with_inputs()
+    again = graph.run_sync({"text": "a\nb\nc"}).with_max_items(2).with_inputs()
 
     async def events() -> list[Any]:
         return [event async for event in again.stream()]
@@ -2801,7 +2805,7 @@ def test_a_call_that_fails_after_the_host_stopped_the_run_leaves_it_as_the_host_
     ended = _stopped_in_the_call(stop, fail_the_first_time)
 
     assert (ended.status, ended.cause.type if ended.cause else None) == (ends, cause)
-    resumed = ended.resume()
+    resumed = ended.resume_sync()
     if stop == "cancel":
         assert (resumed.status, calls) == ("cancelled", ["lines"])
         return
@@ -2822,8 +2826,8 @@ def test_a_call_longer_than_the_timeout_that_fails_ends_the_run_failed_on_every_
         time.sleep(0.05)
         raise NodeError("refused", type="refused")
 
-    ended = Graph.compile(make_graph(slow), registry_of(slow)).run({"text": "x"}, timeout=0.01)
-    again = ended.resume(timeout=0.01)
+    ended = Graph.compile(make_graph(slow), registry_of(slow)).run_sync({"text": "x"}, timeout=0.01)
+    again = ended.resume_sync(timeout=0.01)
 
     assert [(run.status, run.cause.type) for run in (ended, again)] == [("failed", "refused")] * 2
     assert calls == ["x", "x"]
@@ -2837,9 +2841,11 @@ def test_running_a_graph_under_a_running_event_loop_ends_as_it_does_outside_one(
     graph = Graph.compile(make_graph(split, echo, join), registry_of(split, echo, join))
 
     async def inside() -> Any:
-        return graph.run({"text": "a,b"})
+        return graph.run_sync({"text": "a,b"})
 
-    assert _bounded(inside()).outputs == graph.run({"text": "a,b"}).outputs == {"result": "a+b"}
+    assert (
+        _bounded(inside()).outputs == graph.run_sync({"text": "a,b"}).outputs == {"result": "a+b"}
+    )
 
 
 # -- what a saved run keeps --------------------------------------------------------------------
@@ -2877,7 +2883,7 @@ def test_a_table_with_a_null_cell_reads_back_from_a_saved_run():
         ),
         registry_of(contacts, records, send),
     )
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     read_back = Run.from_json(run.to_json(), graph)
 
@@ -2905,8 +2911,8 @@ def test_node_start_comes_first_for_a_node_whose_items_are_reused_from_the_previ
         raise Ask(f"Approve {name}?")
 
     graph = Graph.compile(make_graph(read, approve), registry_of(read, approve))
-    paused = graph.run({"text": "ida,bo"})
-    answered = paused.with_answers(paused.waiting[0], True).resume()
+    paused = graph.run_sync({"text": "ida,bo"})
+    answered = paused.with_answers(paused.waiting[0], True).resume_sync()
 
     events = _events(answered.with_inputs({"text": "ida,bo,eva"}))
     about_approve = [e.type for e in events if getattr(e, "loc", None) == ("approve",)]
@@ -2934,7 +2940,7 @@ def test_a_series_over_the_item_limit_returned_after_a_failure_leaves_the_failur
         ),
         registry_of(boom, many),
     )
-    run = graph.run({"b_text": "x", "m_text": "y"}, max_items=2)
+    run = graph.run_sync({"b_text": "x", "m_text": "y"}, max_items=2)
 
     assert (run.status, run.cause.type) == ("failed", "execution_failed")
 
@@ -2968,14 +2974,14 @@ def test_a_call_past_its_timeout_that_returns_before_the_run_ends_is_kept_and_ne
         ),
         registry_of(late, long),
     )
-    run = graph.run({"l_text": "mail", "o_text": "x"})
+    run = graph.run_sync({"l_text": "mail", "o_text": "x"})
     assert (run.status, run.cause, run.outputs) == (
         "complete",
         None,
         {"l_result": "mail", "o_result": "x"},
     ) and effects == ["mail"]
 
-    resumed = run.resume()
+    resumed = run.resume_sync()
 
     assert resumed.status == "complete" and effects == ["mail"]
 
@@ -3016,7 +3022,7 @@ def test_a_stream_offers_checkpoints_and_resuming_the_last_one_repeats_only_the_
     time.sleep(0.1)  # the calls on the abandoned stream's threads return
     calls.clear()
     kept = sum(r is not None for r in Run.from_json(saved, graph).results["llm"]["result"])
-    resumed = Run.from_json(saved, graph).resume()
+    resumed = Run.from_json(saved, graph).resume_sync()
 
     assert 0 < kept <= before < 400
     assert resumed.status == "complete" and resumed.results["llm"]["result"] == [
@@ -3469,7 +3475,7 @@ def test_a_run_whose_every_call_returned_is_complete_though_the_timeout_passed_w
     calls: list[int] = []
     llm = _counting_llm(calls, 0.1)
     graph = Graph.compile(make_graph(numbers, llm), registry_of(numbers, llm))
-    run = graph.with_inputs({"n": [1]}).resume(timeout=0.02)
+    run = graph.with_inputs({"n": [1]}).resume_sync(timeout=0.02)
     assert (run.status, run.cause, run.outputs) == (
         "complete",
         None,
@@ -3527,7 +3533,7 @@ def test_a_stream_handed_back_keeps_the_calls_in_flight_and_ends_with_a_checkpoi
     calls.clear()
     resumed = Run.from_json(
         left.to_json(), graph
-    ).resume()  # another process resumes it, repeating no call
+    ).resume_sync()  # another process resumes it, repeating no call
     assert resumed.status == "complete" and resumed.results["llm"]["result"] == [2, 4, 6, 8, 10, 12]
     assert len(calls) == 6 - sum(v is not None for v in left.results["llm"]["result"])
 
@@ -3615,7 +3621,10 @@ def test_a_timeout_of_resume_or_stream_that_is_not_a_number_of_seconds_above_zer
     timeout: Any,
 ) -> None:
     graph = Graph.compile(make_graph(split), registry_of(split))
-    for call in (lambda run: run.resume(timeout=timeout), lambda run: run.stream(timeout=timeout)):
+    for call in (
+        lambda run: run.resume_sync(timeout=timeout),
+        lambda run: run.stream(timeout=timeout),
+    ):
         with pytest.raises(InvalidCallError) as refused:
             call(graph.with_inputs({"text": "a"}))
         assert [(p.type, p.loc, p.ctx["limit"]) for p in refused.value.problems] == [
@@ -3628,8 +3637,8 @@ def test_a_timeout_of_resume_or_stream_that_is_not_a_number_of_seconds_above_zer
 def test_a_cancel_or_hand_back_that_is_not_an_event_is_refused_at_the_call(event: Any) -> None:
     graph = Graph.compile(make_graph(split), registry_of(split))
     calls: list[tuple[str, Callable[[], Any]]] = [
-        ("cancel", lambda: graph.run({"text": "a"}, cancel=event)),
-        ("cancel", lambda: graph.with_inputs({"text": "a"}).resume(cancel=event)),
+        ("cancel", lambda: graph.run_sync({"text": "a"}, cancel=event)),
+        ("cancel", lambda: graph.with_inputs({"text": "a"}).resume_sync(cancel=event)),
         ("cancel", lambda: graph.with_inputs({"text": "a"}).stream(cancel=event)),
         ("hand_back", lambda: graph.with_inputs({"text": "a"}).stream(hand_back=event)),
     ]
@@ -3681,7 +3690,7 @@ def test_every_limit_refused_at_one_call_is_an_invalid_limit_of_its_own_in_the_o
 
 def test_seconds_given_as_a_decimal_are_read_as_a_float_and_the_run_keeps_that_float():
     graph = Graph.compile(make_graph(split), registry_of(split))
-    assert graph.with_inputs({"text": "a"}).resume(timeout=Decimal("1.5")).status == "complete"
+    assert graph.with_inputs({"text": "a"}).resume_sync(timeout=Decimal("1.5")).status == "complete"
 
     async def streamed() -> list[Any]:
         async with contextlib.aclosing(
@@ -3702,7 +3711,7 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
     calls: list[int] = []
     llm = _counting_llm(calls, 0.0005)
     graph = Graph.compile(make_graph(numbers, llm), registry_of(numbers, llm))
-    first = graph.run({"n": list(range(300))})
+    first = graph.run_sync({"n": list(range(300))})
     calls.clear()
 
     async def checkpoints() -> list[tuple[Any, str]]:
@@ -3719,7 +3728,7 @@ def test_each_checkpoint_of_a_run_reusing_the_previous_runs_outcomes_resumes_wit
     assert kept[0] == 0 and calls == []
     for snapshot, saved_straight_away in taken:
         for saved in (snapshot.to_json(), saved_straight_away):
-            assert Run.from_json(saved, graph).resume().results == first.results
+            assert Run.from_json(saved, graph).resume_sync().results == first.results
     assert calls == []
 
 
@@ -3813,8 +3822,8 @@ def test_each_status_is_in_one_of_three_groups_going_on_ended_early_and_ended_fo
     echoes = Graph.compile(make_graph(echo), registry_of(echo))
     failing = Graph.compile(make_graph(fails), registry_of(fails))
     assert echoes.with_inputs({"text": "a"}).status in RUN_GOING_ON
-    assert failing.run({"text": "a"}).status in RUN_ENDED_EARLY
-    assert echoes.run({"text": "a"}).status in RUN_ENDED_FOR_GOOD
+    assert failing.run_sync({"text": "a"}).status in RUN_ENDED_EARLY
+    assert echoes.run_sync({"text": "a"}).status in RUN_ENDED_FOR_GOOD
 
 
 # --- graph.stream -----------------------------------------------------------

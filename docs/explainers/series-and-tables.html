@@ -564,7 +564,7 @@ graph = Graph.compile(
     registry,
 )
 print(graph.with_inputs({"text": "a\nb\nc"}).progress.nodes["shout"])
-run = graph.run({"text": "a\nb\nc"})
+run = graph.run_sync({"text": "a\nb\nc"})
 print(run.results["shout"])
 print(run.outputs)
 print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
@@ -645,10 +645,10 @@ def count(answers: Series[bool]) -> int:
     registry,
 )
 print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
-run = graph.run({"text": "a,b|c"})
+run = graph.run_sync({"text": "a,b|c"})
 print([w.id.split("~")[0] for w in run.waiting])
 print([w.prompt for w in run.waiting])
-run = run.with_answers({w.id: True for w in run.waiting}).resume()
+run = run.with_answers({w.id: True for w in run.waiting}).resume_sync()
 print(run.results["approve"]["result"])
 print(run.results["count"]["result"])</pre>
       <pre class="out">{'docs': None, 'lines': 'docs.result', 'approve': 'lines.result', 'count': 'docs.result'}
@@ -698,7 +698,7 @@ def join(texts: Series[str]) -&gt; str:
 for node_id, described in graph.describe().nodes.items():
     for one in described.inputs:
         print(f"{node_id}.{one.port.name:8} {one.source.mode:12} {one.source.series}")
-print(graph.run({"text": "a\nb"}).outputs)</pre>
+print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <pre class="out">lines.text     graph_input  None
 title.text     constant     None
 shout.line     item         lines.result
@@ -777,7 +777,7 @@ graph = Graph.compile(make_graph(shout, join, edges=[("shout.result", "join.text
 (problem,) = graph.problems                       # one value into a Series input
 print(problem.type, problem.loc, {k: problem.ctx[k] for k in ("input", "source", "item")})
 try:
-    Graph.compile(make_graph(shout), registry).run({"word": ["a", "b"]})   # a list given to an input of one value
+    Graph.compile(make_graph(shout), registry).run_sync({"word": ["a", "b"]})   # a list given to an input of one value
 except InvalidCallError as e:
     print([(p.type, p.loc) for p in e.problems])</pre>
       <pre class="out">type_mismatch_series_given_one_value ('join', 'texts') {'input': 'texts', 'source': 'shout.result', 'item': 'str'}
@@ -812,7 +812,7 @@ def joinall(texts: Series[str]) -&gt; str:
 (problem,) = Graph.compile(make_graph(words, joinlist), registry).problems   # a list[str] input after a Series[str]
 print(problem.type, problem.loc, problem.ctx)
 print(problem.msg)
-print(Graph.compile(make_graph(words, joinall), registry).run({"text": "a b c"}).outputs)   # the fix: Series[str]</pre>
+print(Graph.compile(make_graph(words, joinall), registry).run_sync({"text": "a b c"}).outputs)   # the fix: Series[str]</pre>
       <pre class="out">type_mismatch_series_into_list ('joinlist', 'texts') {'node_id': 'joinlist', 'input': 'texts', 'source': 'words.result', 'got': 'Series[str]', 'expected': 'list[str]', 'item': 'str'}
 'words.result' gives Series[str], but 'joinlist.texts' takes list[str]. To take every item as one list, declare the input Series[str] in place of list[str].
 {'result': 'a+b+c'}</pre>
@@ -906,7 +906,7 @@ def keep(emails: Series[str | None]) -> list[str | None]:
     registry,
 )
 print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
-print(graph.run({"text": "Ida,Bo,Al"}).outputs)</pre>
+print(graph.run_sync({"text": "Ida,Bo,Al"}).outputs)</pre>
       <pre class="out">{'names': None, 'email': 'names.result', 'keep': None, 'pair': None}
 {'keep': ['ida@a.dk', None, 'al@a.dk'], 'pair': ['Ida &lt;ida@a.dk&gt;', 'Al &lt;al@a.dk&gt;']}</pre>
       <script type="text/x-python" data-name="collect-widget">
@@ -957,7 +957,7 @@ def give(kind: str) -> Series[str | int]:
 
 graph = Graph.compile(make_graph(give), registry)
 for kind in RETURNS:
-    run = graph.run({"kind": kind})
+    run = graph.run_sync({"kind": kind})
     if run.status == "complete":
         print(f"{kind:14} -> {run.outputs['result']}")
     else:
@@ -1078,7 +1078,7 @@ for source in (as_frame, as_list):
     graph = Graph.compile(
         make_graph(source, greet, edges=[(f"{source.id}.result.name", "greet.name")]), registry
     )
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     stored = run._outcomes.of((source.id,))[()].outputs["result"]   # internal: how the run keeps it
     print(source.id, type(stored).__name__, run.results["greet"]["result"])
     saved[source.id] = json.loads(run.to_json())["outcomes"][source.id]["outputs"]["result"]</pre>
@@ -1202,7 +1202,7 @@ given = {
     "no rows": [],
 }
 for name, value in given.items():
-    print(f"{name:17} -> {graph.run({'invoices': value}).outputs['result']}")</pre>
+    print(f"{name:17} -> {graph.run_sync({'invoices': value}).outputs['result']}")</pre>
       <pre class="out">Table[customer: str, amount: int]
 rows              -> 2 rows, columns ['customer', 'amount'], amount Int64, sum 5100
 frame (Int32)     -> 1 rows, columns ['customer', 'amount'], amount Int64, sum 100
@@ -1215,7 +1215,7 @@ no rows           -> 0 rows, columns ['customer', 'amount'], amount Int64, sum 0
     "blank amount": pl.DataFrame({"customer": ["Ida"], "amount": [None]}, schema={"customer": pl.String, "amount": pl.Int64}),
 }.items():
     try:
-        graph.run({'invoices': value})
+        graph.run_sync({'invoices': value})
     except InvalidCallError as e:
         p = e.problems[0]
         print(f"{name:17} -> {p.type}: {p.ctx.get('reason') or p.ctx['errors'][0]['msg']}")</pre>
@@ -1272,7 +1272,7 @@ def shout(line: str) -&gt; str:
 
 graph = Graph.compile(make_graph(docs, lines, shout, edges=[("docs.result", "lines.doc"), ("lines.result", "shout.line")]), registry)
 for max_items in (2, 3, 4):
-    run = graph.run({"text": "a,b|c,d,e,f|g"}, max_items=max_items)
+    run = graph.run_sync({"text": "a,b|c,d,e,f|g"}, max_items=max_items)
     print(max_items, run.status, run.cause and (run.cause.loc, run.cause.ctx), run.progress.nodes["shout"].finished)</pre>
       <pre class="out">2 stopped (('docs',), {'series': 'docs.result', 'items': 3, 'max_items': 2}) 0
 3 stopped (('lines', 1), {'series': 'lines.result', 'items': 4, 'max_items': 3}) 0
@@ -1306,11 +1306,11 @@ def shout(word: str) -> str:
     return word.upper()
 
 graph = Graph.compile(make_graph(words, shout, edges=[("words.result", "shout.word")]), registry)
-run = graph.run({"text": "a b c"}, max_items=2)
+run = graph.run_sync({"text": "a b c"}, max_items=2)
 print(run.status, run.cause.type, run.cause.loc, run.cause.ctx)
 print(run.cause.msg)
 print("calls of shout:", CALLS)
-run = run.with_max_items(3).resume()
+run = run.with_max_items(3).resume_sync()
 print(run.status, run.outputs, "calls of shout:", CALLS)</pre>
       <pre class="out">stopped item_limit ('words',) {'series': 'words.result', 'items': 3, 'max_items': 2}
 words.result has 3 items, more than this run's max_items of 2. Raise max_items and resume the run.
@@ -1320,7 +1320,7 @@ complete {'result': ['A', 'B', 'C']} calls of shout: ['a', 'b', 'c']</pre>
     <div class="sample">
       <pre data-lang="py">for bad in (0, 2.5, True):
     try:
-        graph.run({"text": "a"}, max_items=bad)
+        graph.run_sync({"text": "a"}, max_items=bad)
     except InvalidCallError as error:
         print(bad, [(problem.type, problem.loc) for problem in error.problems])</pre>
       <pre class="out">0 [('invalid_limit', ('max_items',))]

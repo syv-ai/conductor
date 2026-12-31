@@ -52,7 +52,7 @@ def ask_not_declared(*loc: str | int) -> str:
             return ask_if_sure()
 
 
-        why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run_sync({"text": "a"}))
     """
     return "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
 
@@ -72,7 +72,7 @@ def answer_declined(*loc: str | int, reason: str | None = None) -> str:
             doesn't quote it.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         why_it_stopped(waiting.with_decline(waiting.waiting[0], reason="Over budget"))
     """
     return (
@@ -103,7 +103,7 @@ def execution_failed(*loc: str | int, error: str) -> str:
             return 1 / n
 
 
-        why_it_stopped(Graph.compile(make_graph(divide), registry).run({"n": 0}))
+        why_it_stopped(Graph.compile(make_graph(divide), registry).run_sync({"n": 0}))
     """
     return (
         f"The node raised {error}. Its developer can find the details in the conductor log. It isn't retried: only an"
@@ -130,7 +130,7 @@ def external_failed(*loc: str | int, error: str | None = None) -> str:
             raise ConnectionError(url)
 
 
-        why_it_stopped(Graph.compile(make_graph(fetch), registry).run({"url": "https://example.com"}))
+        why_it_stopped(Graph.compile(make_graph(fetch), registry).run_sync({"url": "https://example.com"}))
     """
     return "A call to an outside service failed."
 
@@ -154,7 +154,7 @@ def node_error(*loc: str | int) -> str:
             raise NodeError("The document could not be read.")
 
 
-        why_it_stopped(Graph.compile(make_graph(read_pdf), registry).run({"path": "a.pdf"}))
+        why_it_stopped(Graph.compile(make_graph(read_pdf), registry).run_sync({"path": "a.pdf"}))
     """
     return "The node reported a failure."
 
@@ -184,7 +184,7 @@ def invalid_ask(*loc: str | int, reason: str, errors: list[dict[str, Any]]) -> s
             raise Ask("Sure?", default="maybe")
 
 
-        why_it_stopped(Graph.compile(make_graph(confirm), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(confirm), registry).run_sync({"text": "a"}))
     """
     return f"The node's Ask is wrong: {reason.rstrip('.')}. Fix the Ask."
 
@@ -234,7 +234,7 @@ def invalid_edge_value(
             return n
 
 
-        why_it_stopped(Graph.compile(make_graph(letters, small), registry).run({"text": "many letters"}))
+        why_it_stopped(Graph.compile(make_graph(letters, small), registry).run_sync({"text": "many letters"}))
     """
     return (
         f"'{input}' doesn't take the value it was given: {reason.rstrip('.')}. "
@@ -265,7 +265,7 @@ def invalid_edge_value_no_such_field(*loc: str | int, input: str, field: str) ->
 
         why_it_stopped(Graph.compile(
             make_graph(read_card, upper, edges=[("read-card.result.email", "upper.text")]), registry
-        ).run({"text": "Ida"}))
+        ).run_sync({"text": "Ida"}))
     """
     return (
         f"The edge into '{input}' reads a field of a value, and the value has no field '{field}'. Read a field it "
@@ -296,7 +296,7 @@ def invalid_edge_value_field_skipped(*loc: str | int, input: str, field: str) ->
 
         why_it_stopped(Graph.compile(
             make_graph(read_note, upper, edges=[("read-note.result.note", "upper.text")]), registry
-        ).run({"text": ""}))
+        ).run_sync({"text": ""}))
     """
     return (
         f"The edge into '{input}' reads the field '{field}' of a value, and that field is SKIPPED, which only a whole "
@@ -349,7 +349,7 @@ def invalid_output(
             return text  # type: ignore[return-value]
 
 
-        why_it_stopped(Graph.compile(make_graph(guess), registry).run({"text": "12"}))
+        why_it_stopped(Graph.compile(make_graph(guess), registry).run_sync({"text": "12"}))
     """
     return f"The node's return doesn't fit its outputs: {reason.rstrip('.')}. Fix what the node returns."
 
@@ -415,7 +415,7 @@ def item_limit(*loc: str | int, series: str, items: int, max_items: int) -> str:
         max_items: The run's item limit.
 
     Example:
-        why_it_stopped(Graph.compile(make_graph(words, upper), registry).run({"text": "a b c"}, max_items=2))
+        why_it_stopped(Graph.compile(make_graph(words, upper), registry).run_sync({"text": "a b c"}, max_items=2))
     """
     return f"{series} has {items} items, more than this run's max_items of {max_items}. Raise max_items and resume the run."
 
@@ -449,7 +449,7 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
             raise Ask("Send this text?")
 
 
-        why_it_stopped(Graph.compile(make_graph(half_emoji, approve_text), registry).run({"name": "a"}))
+        why_it_stopped(Graph.compile(make_graph(half_emoji, approve_text), registry).run_sync({"name": "a"}))
     """
     return (
         f"The node asked a person, but its input '{input}' can't be written as JSON to show them: writing it raised {error}. "
@@ -507,7 +507,7 @@ def run_timed_out(*, timeout: float) -> str:
             return text
 
 
-        why_it_stopped(Graph.compile(make_graph(slow, upper), registry).run({"text": "a"}, timeout=0.05))  # upper is never called
+        why_it_stopped(Graph.compile(make_graph(slow, upper), registry).run_sync({"text": "a"}, timeout=0.05))  # upper is never called
     """
     return f"The run took longer than its timeout of {timeout} seconds, so it stopped. Resume it to go on from where it stopped."
 
@@ -534,7 +534,7 @@ def timeout(*loc: str | int, seconds: float) -> str:
             return text
 
 
-        why_it_stopped(Graph.compile(make_graph(stuck), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(stuck), registry).run_sync({"text": "a"}))
     """
     return (
         f"The node didn't return within {seconds} seconds, or this call couldn't begin in that time, since calls that "

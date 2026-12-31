@@ -42,7 +42,7 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
         waiting_id: The second waiting id that names the call.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         refused(lambda: waiting.with_answers({waiting.waiting[0].id: True, "approve": False}))
     """
     return f"The call '{waiting_id}' names is answered twice in one run.with_answers. Give it one answer."
@@ -69,8 +69,8 @@ def answer_stale(
             when a change of inputs gave its item another index.
 
     Example:
-        asked = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
-        asked_again = asked.again({"amount": 5500})
+        asked = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
+        asked_again = asked.again_sync({"amount": 5500})
         refused(lambda: asked_again.with_answers(asked.waiting[0].id, True))
     """
     return (
@@ -276,7 +276,7 @@ def context_missing(*loc: str | int, parameter: str, needs: str) -> str:
         needs: The name of the class inside ``Context[...]``.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(who), registry).run())
+        refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
     """
     return f"The node takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
 
@@ -309,7 +309,7 @@ def invalid_answer(
         column: For a table, the column of the first value refused.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         refused(lambda: waiting.with_answers(waiting.waiting[0].id, "yes"))
     """
     return f"That isn't a valid answer: {reason.rstrip('.')}."
@@ -355,7 +355,7 @@ def invalid_answer_to_question(
             raise Ask(f"How long does {task} take?")
 
 
-        planning = Graph.compile(make_graph(plan), registry).run({"task": "painting"})
+        planning = Graph.compile(make_graph(plan), registry).run_sync({"task": "painting"})
         refused(lambda: planning.with_answers("plan", {"hours": "two", "note": "Ida paints"}))
     """
     return f"That isn't a valid answer to '{question}': {reason.rstrip('.')}."
@@ -373,7 +373,7 @@ def invalid_context(*loc: str | int, expected: str, got: str) -> str:
         got: The name of the class of the object given.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(who), registry).run(context=Caller("Ida")))  # type: ignore[arg-type]
+        refused(lambda: Graph.compile(make_graph(who), registry).run_sync(context=Caller("Ida")))  # type: ignore[arg-type]
     """
     return f"The context given is of class {got}, but the registry's context class is {expected}. Pass an instance of {expected}."
 
@@ -391,7 +391,7 @@ def invalid_context_no_context_type(*loc: str | int, got: str) -> str:
     Example:
         plain = NodeRegistry()
         plain.add(upper)
-        refused(lambda: Graph.compile(make_graph(upper), plain).run({"text": "a"}, context=Caller("Ida")))  # type: ignore[arg-type]
+        refused(lambda: Graph.compile(make_graph(upper), plain).run_sync({"text": "a"}, context=Caller("Ida")))  # type: ignore[arg-type]
     """
     return f"The context given is of class {got}, but this graph's registry takes no context. Pass no context, or name its class with NodeRegistry(context_type=...)."
 
@@ -421,7 +421,7 @@ def invalid_input(
         column: For a table, the column of the first value refused.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(count), registry).run({"n": "many"}))
+        refused(lambda: Graph.compile(make_graph(count), registry).run_sync({"n": "many"}))
     """
     return f"The value given for '{name}' isn't valid: {reason.rstrip('.')}. Give a value of the input's type."
 
@@ -444,7 +444,7 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
         length: How many items the list has.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": ["a", "b"]}))
+        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": ["a", "b"]}))
     """
     return (
         f"'{name}' takes one {expected}, but it was given a list of {length}. A graph only loops over a "
@@ -473,8 +473,8 @@ def invalid_limit(limit: str, /, *, expected: str, errors: list[dict[str, Any]])
             value.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, max_items=0))
-        refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a"}, timeout=0))
+        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": "a"}, max_items=0))
+        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": "a"}, timeout=0))
     """
     return f"{limit} takes {expected}. Give it such a value, or leave it out if the run needs none."
 
@@ -612,7 +612,7 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
             raise Ask(f"How did {task} go?")
 
 
-        reporting = Graph.compile(make_graph(report), registry).run({"task": "painting"})
+        reporting = Graph.compile(make_graph(report), registry).run_sync({"task": "painting"})
         refused(lambda: reporting.with_answers("report", {"hours": 2}))
     """
     return f"The question '{question}' isn't answered. Give it an answer."
@@ -629,7 +629,7 @@ def missing_input(*loc: str | int, name: str) -> str:
         name: The input's name.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).run())
+        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync())
     """
     return f"The graph input '{name}' is required. Give it in the call."
 
@@ -649,7 +649,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
         node_id: The id given.
 
     Example:
-        done = Graph.compile(make_graph(upper), registry).run({"text": "a"})
+        done = Graph.compile(make_graph(upper), registry).run_sync({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
     return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph. Only forget= takes a path, such as 'loud/shout', for a node inside a subgraph."
@@ -891,7 +891,7 @@ def invalid_argument(
         waiting_id: For the ``reason`` of a decline, the id the decline was given for.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
         refused(lambda: make_graph(upper, inputs={"text": {"upper.text"}}))  # type: ignore[dict-item]
     """
@@ -933,7 +933,7 @@ def unknown_graph_input(*loc: str | int, name: str) -> str:
         name: The name the value was given under.
 
     Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": "a", "txt": "a"}))
+        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": "a", "txt": "a"}))
     """
     return (
         f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}'."
@@ -964,7 +964,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
             raise Ask(f"Which room for {meeting}?")
 
 
-        booking = Graph.compile(make_graph(book), registry).run({"meeting": "standup"})
+        booking = Graph.compile(make_graph(book), registry).run_sync({"meeting": "standup"})
         refused(lambda: booking.with_answers("book", {"room": "A", "seats": 4, "colour": "red"}))
     """
     return (
@@ -988,7 +988,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
             when a change of inputs gave its item another index.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         refused(lambda: waiting.with_answers("upper", True))
     """
     return f"No question waits under the id '{waiting_id}'. The run's status is {status}. Only a question the run is waiting on can be answered."
@@ -1011,7 +1011,7 @@ def saved_run_of_another_format(*loc: str | int, format: int, saved: int) -> str
 
     Example:
         uppercase_graph = Graph.compile(make_graph(upper), registry)
-        from_a_later_conductor = json.loads(uppercase_graph.run({"text": "a"}).to_json())
+        from_a_later_conductor = json.loads(uppercase_graph.run_sync({"text": "a"}).to_json())
         from_a_later_conductor["format"] = 2
         refused(lambda: Run.from_json(json.dumps(from_a_later_conductor), uppercase_graph))
     """
@@ -1037,7 +1037,7 @@ def saved_run_of_another_graph(*loc: str | int, graph: str, saved: str | None = 
             one.
 
     Example:
-        saved = Graph.compile(make_graph(upper), registry).run({"text": "a"}).to_json()
+        saved = Graph.compile(make_graph(upper), registry).run_sync({"text": "a"}).to_json()
         refused(lambda: Run.from_json(saved, Graph.compile(make_graph(count), registry)))
     """
     return f"This saved run is of another graph, not this one ({graph}). Load it into the graph it was saved from."
@@ -1067,7 +1067,7 @@ def saved_run_unreadable(
 
     Example:
         uppering = Graph.compile(make_graph(upper), registry)
-        changed = json.loads(uppering.run({"text": "a"}).to_json())
+        changed = json.loads(uppering.run_sync({"text": "a"}).to_json())
         changed["outcomes"] = {"upper": "not outcomes"}
         refused(lambda: Run.from_json(json.dumps(changed), uppering))
     """

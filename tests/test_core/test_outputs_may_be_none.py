@@ -453,7 +453,7 @@ def test_an_output_is_described_as_a_run_may_give_it(
     assert said(described) == expected
     assert graph.describe().outputs == graph.outputs
     inputs = {"x": x, "n": 3} if "n" in graph.inputs else {"x": x}
-    assert graph.run(inputs).outputs == {name: value}
+    assert graph.run_sync(inputs).outputs == {name: value}
 
 
 def test_an_output_that_may_be_none_is_described_as_one_of_its_type_or_none():
@@ -523,7 +523,7 @@ def test_joining_every_branch_is_required_though_a_call_may_take_none():
         {"r: no-way": {"n": "x"}, "m: double": {"n": ["r.even", "r.odd"]}}, "m.result"
     )
     assert said(graph.outputs["m_result"]) == NEVER
-    assert graph.run({"x": 1}).outputs == {"m_result": None}
+    assert graph.run_sync({"x": 1}).outputs == {"m_result": None}
 
 
 def test_an_output_with_choices_that_may_be_none_may_be_missing_too():
@@ -533,7 +533,7 @@ def test_an_output_with_choices_that_may_be_none_may_be_missing_too():
     described = graph.outputs["l_result"]
     assert said(described) == MAY_BE_NONE
     assert [choice.id for choice in described.choices or ()] == ["a", "b"]
-    assert graph.run({"x": 0}).outputs == {"l_result": None}
+    assert graph.run_sync({"x": 0}).outputs == {"l_result": None}
 
 
 def _add_subgraph(node_id: str, graph: Graph[None]) -> None:
@@ -575,7 +575,7 @@ def test_a_none_goes_into_a_subgraph_and_out_of_it(
     """A subgraph node's output may be ``None`` for a ``None`` made inside, or for one its input gets from outside."""
     graph = compile_wired({"f: find": {"n": "x"}, f"s: {node}": {"n": source}}, f"s.{output}")
     assert said(graph.outputs[f"s_{output}"]) == expected
-    assert graph.run({"x": 0}).outputs == {f"s_{output}": value}
+    assert graph.run_sync({"x": 0}).outputs == {f"s_{output}": value}
 
 
 def test_only_what_reads_the_input_inside_may_be_none():
@@ -588,7 +588,7 @@ def test_only_what_reads_the_input_inside_may_be_none():
     )
     assert said(graph.outputs["s_e_result"]) == MAY_BE_SKIPPED
     assert said(graph.outputs["s_o_result"]) == NEVER
-    assert graph.run({"x": 0}).outputs == {"s_e_result": None, "s_o_result": 0}
+    assert graph.run_sync({"x": 0}).outputs == {"s_e_result": None, "s_o_result": 0}
 
 
 def test_an_output_of_a_subgraph_is_skipped_only_with_an_input_it_reads():
@@ -598,7 +598,7 @@ def test_an_output_of_a_subgraph_is_skipped_only_with_an_input_it_reads():
     )
     assert said(graph.outputs["s_e_result"]) == MAY_BE_SKIPPED
     assert said(graph.outputs["s_o_result"]) == NEVER
-    assert graph.run({"x": 1}).outputs == {"s_e_result": None, "s_o_result": 2}
+    assert graph.run_sync({"x": 1}).outputs == {"s_e_result": None, "s_o_result": 2}
 
 
 def test_two_of_three_branches_joined_inside_a_subgraph_may_be_skipped():
@@ -608,7 +608,7 @@ def test_two_of_three_branches_joined_inside_a_subgraph_may_be_skipped():
     )
     (port,) = graph.describe().nodes["s"].outputs
     assert (said(port), said(graph.outputs["d_result"])) == (MAY_BE_SKIPPED, MAY_BE_SKIPPED)
-    assert graph.run({"x": 2}).outputs == {"d_result": None}
+    assert graph.run_sync({"x": 2}).outputs == {"d_result": None}
 
 
 def test_a_loop_inside_a_subgraph_says_whether_the_list_or_its_items_may_be_none():
@@ -622,8 +622,8 @@ def test_a_loop_inside_a_subgraph_says_whether_the_list_or_its_items_may_be_none
     outputs = graph.outputs
     assert said(outputs["s_a_result"]) == MAY_BE_NONE
     assert (said(outputs["t_result"]), said(outputs["p_result"])) == (MAY_BE_NONE, NEVER)
-    assert graph.run({"x": 0, "n": 2}).outputs["s_a_result"] == [None, None]
-    assert graph.run({"x": 1, "n": 0}).outputs["s_a_result"] is None
+    assert graph.run_sync({"x": 0, "n": 2}).outputs["s_a_result"] == [None, None]
+    assert graph.run_sync({"x": 1, "n": 0}).outputs["s_a_result"] is None
 
 
 def test_a_subgraph_in_a_loop_leaves_out_per_item():
@@ -634,7 +634,7 @@ def test_a_subgraph_in_a_loop_leaves_out_per_item():
     )  # fmt: skip
     per_item, collected = graph.outputs.values()
     assert (said(per_item), said(collected)) == (ITEMS_MAY_BE_NONE, NEVER)
-    assert graph.run({"x": 2}).outputs == {"s_d_result": [None, 2], "t_result": 2}
+    assert graph.run_sync({"x": 2}).outputs == {"s_d_result": [None, 2], "t_result": 2}
 
 
 def test_a_nodes_own_ports_say_what_a_call_of_it_gives():
@@ -659,7 +659,7 @@ def test_a_question_asks_for_the_type_itself():
     """A question is about the answer, which is an ``int``. That the node may be left out changes only what the graph
     gives."""
     graph = compile_wired({"f: find": {"n": "x"}, "q: ask-number": {"n": "f.result"}}, "q.result")
-    (waiting,) = graph.run({"x": 1}).waiting
+    (waiting,) = graph.run_sync({"x": 1}).waiting
     assert said(waiting.questions["result"]) == NEVER
     assert said(graph.outputs["q_result"]) == MAY_BE_NONE
 
@@ -735,7 +735,7 @@ def test_a_run_gives_only_what_the_outputs_say(seed: int):
     ]
     graph = _random_graph(chance, nodes)
     for x in range(5):
-        for name, value in graph.run({"x": x}).outputs.items():
+        for name, value in graph.run_sync({"x": x}).outputs.items():
             port = graph.outputs[name]
             levels = len(port.loops) or int(port.is_series)
             found = set(_nones(value, levels))

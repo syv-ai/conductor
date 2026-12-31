@@ -18,7 +18,7 @@ registry = NodeRegistry()
 registry.add_subregistry(conductor_nodes.text.registry)
 
 graph = Graph.compile(make_graph(conductor_nodes.text.split, conductor_nodes.text.uppercase), registry)
-print(graph.run({"text": "a\nb"}).outputs)  # {'result': ['A', 'B']}
+print(graph.run_sync({"text": "a\nb"}).outputs)  # {'result': ['A', 'B']}
 ```
 
 Each module is one category, so filtering by category gives the same nodes: `conductor_nodes.registry.filter(lambda d: d.category == "math")`.
@@ -139,7 +139,7 @@ contacts = Graph.compile(
     ),
     registry,
 )
-greeted = contacts.run({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
+greeted = contacts.run_sync({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
 assert isinstance(greeted, pl.DataFrame)
 print(greeted.to_dicts())  # [{'name': 'Ida', 'greeting': 'Hello Ida'}, {'name': 'Bo', 'greeting': 'Hello Bo'}]
 ```
@@ -239,9 +239,9 @@ sized = Graph.compile(
     ),
     conductor_nodes.registry,
 )
-print(sized.run({"value": 250}).outputs)  # {'large': 250.0, 'medium': None, 'small': None}
-print(sized.run({"value": 50}).outputs)  # {'large': None, 'medium': 50.0, 'small': None}
-print(sized.run({"value": 5}).outputs)  # {'large': None, 'medium': None, 'small': 5.0}
+print(sized.run_sync({"value": 250}).outputs)  # {'large': 250.0, 'medium': None, 'small': None}
+print(sized.run_sync({"value": 50}).outputs)  # {'large': None, 'medium': 50.0, 'small': None}
+print(sized.run_sync({"value": 5}).outputs)  # {'large': None, 'medium': None, 'small': 5.0}
 ```
 
 `control-if` takes the first case that is yes, so `medium` would do with `from-10` alone.
@@ -280,8 +280,8 @@ labelled = Graph.compile(
     ),
     conductor_nodes.registry,
 )
-print(labelled.run({"text": "Hello", "value": "Hello"}).outputs)  # {'result': 'HELLO: long'}
-print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
+print(labelled.run_sync({"text": "Hello", "value": "Hello"}).outputs)  # {'result': 'HELLO: long'}
+print(labelled.run_sync({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
 ```
 
 The outputs take the type of whatever is wired to `value`:
@@ -316,7 +316,7 @@ from conductor import PROBLEMS, ProblemCatalogue
 danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
     {"division_by_zero": "Man kan ikke dele med 0."}
 )
-failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run({"a": 1.0, "b": 0.0})
+failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run_sync({"a": 1.0, "b": 0.0})
 if failed.cause is not None:
     print(danish.words(failed.cause))  # Man kan ikke dele med 0.
 ```

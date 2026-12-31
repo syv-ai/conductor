@@ -163,7 +163,7 @@ def test_split_gives_a_tables_rows_typed_as_its_row_type_declares_them():
         "name": {"title": "Name", "type": "string"},
         "email": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Email"},
     }
-    assert graph.run().results["series-split"]["result"] == [
+    assert graph.run_sync().results["series-split"]["result"] == [
         {"name": "Ann", "email": "ann@x.dk"},
         {"name": "Bo", "email": None},
         {"name": "Cy", "email": "cy@x.dk"},
@@ -178,7 +178,7 @@ def test_split_gives_rows_of_unknown_columns_for_a_table_of_any_and_a_field_of_o
         edges=[("csv.result", "series-split.value"), ("series-split.result.name", "shout.text")],
     )
     assert graph.problems == [] and output(graph, "series-split").type == "Any"
-    assert graph.run().results["shout"]["result"] == ["ANN", "BO"]
+    assert graph.run_sync().results["shout"]["result"] == ["ANN", "BO"]
 
 
 def test_split_gives_a_lists_items_of_the_lists_own_type():
@@ -194,7 +194,7 @@ def test_split_gives_a_lists_items_of_the_lists_own_type():
     ) == (True, "str")
     assert graph.describe().nodes[
         "shout"
-    ].per_item_of == "series-split.result" and graph.run().results["shout"]["result"] == [
+    ].per_item_of == "series-split.result" and graph.run_sync().results["shout"]["result"] == [
         "RED",
         "BLUE",
     ]
@@ -202,7 +202,7 @@ def test_split_gives_a_lists_items_of_the_lists_own_type():
 
 def test_a_list_constant_on_split_gives_items_of_any_type():
     graph = compile_graph(series.split, edges=[], constants={"series-split.value": ["a", 1]})
-    assert output(graph, "series-split").type == "Any" and graph.run().results["series-split"][
+    assert output(graph, "series-split").type == "Any" and graph.run_sync().results["series-split"][
         "result"
     ] == ["a", 1]
 
@@ -235,7 +235,7 @@ def _split_members():
 
 
 def test_split_returns_the_table_it_was_given_and_the_run_keeps_it_as_a_table():
-    run = _split_members().run()
+    run = _split_members().run_sync()
 
     assert run.outputs == {"result": ["hi ida", "hi bo"]}
     saved = json.loads(run.to_json())["outcomes"]["series-split"]["outputs"]["result"]
@@ -255,7 +255,7 @@ def test_split_returns_the_table_it_was_given_and_the_run_keeps_it_as_a_table():
 
 def test_a_table_split_into_rows_is_written_under_both_outputs_and_reads_back_equal():
     graph = _split_members()
-    run = graph.run()
+    run = graph.run_sync()
     saved = json.loads(run.to_json())
 
     assert (
@@ -267,7 +267,7 @@ def test_a_table_split_into_rows_is_written_under_both_outputs_and_reads_back_eq
     assert again.equals(table) and again.schema == table.schema
     assert read_back.results["series-split"]["result"] == run.results["series-split"]["result"]
     assert read_back.to_json() == run.to_json() and read_back.outputs == run.outputs
-    assert read_back.with_inputs(forget=["greet"]).resume().outputs == {
+    assert read_back.with_inputs(forget=["greet"]).resume_sync().outputs == {
         "result": ["hi ida", "hi bo"]
     }
 
@@ -290,8 +290,8 @@ def test_stack_puts_the_tables_returned_per_item_into_one_table_of_their_row_typ
         and output(graph, "series-stack").type.startswith("Table")
         and set(columns_of(output(graph, "series-stack"))) == {"name", "email"}
     )
-    stacked = graph.run().results["series-stack"]["result"]
-    assert stacked.to_dicts() == graph.run().results["contacts"]["result"].to_dicts()
+    stacked = graph.run_sync().results["series-stack"]["result"]
+    assert stacked.to_dicts() == graph.run_sync().results["contacts"]["result"].to_dicts()
 
 
 def test_collect_gives_the_values_returned_per_item_as_one_list():
@@ -305,7 +305,10 @@ def test_collect_gives_the_values_returned_per_item_as_one_list():
         ],
         constants={"series-split.value": ["a", "b"]},
     )
-    assert graph.problems == [] and graph.run().results["series-collect"]["result"] == ["A", "B"]
+    assert graph.problems == [] and graph.run_sync().results["series-collect"]["result"] == [
+        "A",
+        "B",
+    ]
 
 
 def test_collect_takes_the_type_of_the_values_it_collects():
@@ -348,7 +351,7 @@ def test_collect_types_its_table_by_the_rows_and_what_arrives_on_each_new_column
         "collected",
         "one_value",
     )
-    assert graph.run().results["table-collect"]["result"]["team"].to_list() == ["one two"] * 3
+    assert graph.run_sync().results["table-collect"]["result"]["team"].to_list() == ["one two"] * 3
 
 
 def test_collect_takes_the_rows_as_a_table_and_keeps_its_columns_as_they_are():
@@ -375,7 +378,7 @@ def test_collect_takes_the_rows_as_a_table_and_keeps_its_columns_as_they_are():
         ),
         registry,
     )
-    made = graph.run().results["table-collect"]["result"]
+    made = graph.run_sync().results["table-collect"]["result"]
 
     assert [
         i.port.type for i in graph.describe().nodes["table-collect"].inputs if i.port.name == "rows"
@@ -402,7 +405,7 @@ def test_collect_given_a_whole_table_types_its_result_by_that_tables_columns():
         "email",
         "team",
     ]
-    assert graph.run().results["table-collect"]["result"]["team"].to_list() == ["one two"] * 3
+    assert graph.run_sync().results["table-collect"]["result"]["team"].to_list() == ["one two"] * 3
 
 
 @pytest.mark.parametrize("split", [False, True], ids=["whole", "split"])
@@ -447,7 +450,7 @@ def test_collect_types_its_table_by_a_generic_rows_filled_in_columns_with_their_
         "count": {"minimum": 0, "type": "integer"},
         "team": {"type": "string"},
     }
-    assert graph.run().results["table-collect"]["result"].to_dicts() == [
+    assert graph.run_sync().results["table-collect"]["result"].to_dicts() == [
         {"value": 7, "count": 1, "team": "one two"}
     ]
 
@@ -504,7 +507,7 @@ def test_collect_refuses_a_new_column_that_a_table_of_any_columns_already_has_wh
     """
     graph = compile_graph(*nodes, tables.collect, edges=edges, constants=constants)
     assert graph.problems == []
-    cause = graph.run().cause
+    cause = graph.run_sync().cause
     assert (cause.type, cause.loc, cause.ctx) == (
         "column_taken",
         ("table-collect",),
@@ -568,7 +571,7 @@ def test_collect_refuses_a_column_wired_from_another_series_than_its_rows_naming
         held,
     )
     assert graph.problems == []
-    cause = graph.run().cause
+    cause = graph.run_sync().cause
     assert (cause.type, cause.loc, cause.ctx) == (
         "columns_not_aligned",
         ("table-collect",),
@@ -620,7 +623,9 @@ def test_collect_refuses_a_column_wired_from_a_value_returned_once_and_takes_it_
         "of Any. To give it every item of a loop, collect them first in a node outside the loop that takes a "
         "Series. Else make it an input that takes one Any."
     )
-    assert team_column("constant_columns").run().results["table-collect"]["result"].to_dicts() == [
+    assert team_column("constant_columns").run_sync().results["table-collect"][
+        "result"
+    ].to_dicts() == [
         {"name": "Ida", "email": None, "team": "one two"},
         {"name": "Bo", "email": None, "team": "one two"},
     ]
@@ -639,7 +644,7 @@ def test_collect_of_no_rows_is_a_table_with_every_column_and_no_lines():
         ],
         constants={"table-collect.constant_columns": ["team"]},
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert run.status == "complete", run.cause
     assert run.results["table-collect"]["result"].height == 0 and run.results["header"][
         "result"
@@ -666,7 +671,7 @@ def test_collect_of_rows_of_unknown_columns_is_a_table_of_any_columns():
         and collected.type == "Table"
         and "prefixItems" not in collected.json_schema["properties"]["columns"]
     )
-    assert graph.run().results["table-collect"]["result"].to_dicts() == [
+    assert graph.run_sync().results["table-collect"]["result"].to_dicts() == [
         {"name": "Ann", "age": 31, "loud": "ANN"},
         {"name": "Bo", "age": 47, "loud": "BO"},
     ]
@@ -705,7 +710,7 @@ def run_with(*nodes: Any, **wired: Any) -> Run:
     held.add(*(definition for definition in nodes if definition.id not in held))
     graph = Graph.compile(make_graph(*nodes, **wired), held)
     assert graph.problems == []
-    return graph.run()
+    return graph.run_sync()
 
 
 def collected(
@@ -996,9 +1001,9 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         edges=[("text-list.result", "shout.text")],
         constants={"text-list.items": ["a", "b"]},
     )
-    assert alone.describe().nodes["text-list"].per_item_of is None and alone.run().results["shout"][
-        "result"
-    ] == ["A", "B"]
+    assert alone.describe().nodes["text-list"].per_item_of is None and alone.run_sync().results[
+        "shout"
+    ]["result"] == ["A", "B"]
     inside = compile_graph(
         words,
         text.text_list,
@@ -1006,7 +1011,7 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         constants={"text-list.items": ["x", "y", "z"]},
     )
     assert inside.describe().nodes["text-list"].per_item_of == "words.result"
-    assert inside.run().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
+    assert inside.run_sync().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
 
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():

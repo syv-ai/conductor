@@ -624,7 +624,7 @@ def run_alone(definition, **inputs):
     """Runs a graph of one node, in a registry of its own."""
     own = NodeRegistry()
     own.add(definition)
-    return Graph.compile(make_graph(definition), own).run(inputs)
+    return Graph.compile(make_graph(definition), own).run_sync(inputs)
 
 
 def questions(definition, *, leave_out=(), **inputs):
@@ -658,7 +658,7 @@ def count(approved: Series[bool]) -&gt; str:
 
 graph = Graph.compile(make_graph(lines, approve, count, edges=[
     ("lines.result", "approve.line"), ("approve.result", "count.approved")]), registry)</pre></template>
-  <template id="walk-1"><pre data-lang="py">run = graph.run({"text": "ok\nthis is long\nfine"})</pre></template>
+  <template id="walk-1"><pre data-lang="py">run = graph.run_sync({"text": "ok\nthis is long\nfine"})</pre></template>
   <template id="walk-2"><pre data-lang="py">print(run.status)
 print(run.results)</pre><pre class="out">waiting
 {'lines': {'result': ['ok', 'this is long', 'fine']}, 'approve': {'result': [True, None, True]}, 'count': {'result': None}}</pre></template>
@@ -695,11 +695,11 @@ print(run.results)</pre><pre class="out">waiting
 print(answered.status, answered.waiting)
 print(run.status)</pre><pre class="out">ready []
 waiting</pre></template>
-  <template id="walk-5"><pre data-lang="py">done = answered.resume()
+  <template id="walk-5"><pre data-lang="py">done = answered.resume_sync()
 print(done.status, done.outputs)</pre><pre class="out">complete {'result': '3 of 3 approved'}</pre></template>
   <template id="walk-6"><pre data-lang="py">loaded = Run.from_json(run.to_json(), graph)
-print(loaded.with_answers(loaded.waiting[0].id, False).resume().outputs)
-print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out">{'result': '2 of 3 approved'}
+print(loaded.with_answers(loaded.waiting[0].id, False).resume_sync().outputs)
+print(run.with_answers("approve@1", True).resume_sync().outputs)</pre><pre class="out">{'result': '2 of 3 approved'}
 {'result': '3 of 3 approved'}</pre></template>
 </section>
 
@@ -851,7 +851,7 @@ def people(ticket: str) -&gt; Series[str]:
     }
   ]
 }</pre><pre data-lang="py" data-slot="code">picking = run_alone(people, ticket="T1")
-print(picking.with_answers("people", ["eva", "ida"]).resume().outputs)
+print(picking.with_answers("people", ["eva", "ida"]).resume_sync().outputs)
 refused(lambda: picking.with_answers("people", ["ida", "ida"]))</pre><pre class="out" data-slot="code">{'result': ['eva', 'ida']}
 invalid_answer ('people',)
   That isn't a valid answer: a choice is picked twice.
@@ -869,7 +869,7 @@ def note(ticket: str) -&gt; str | None:
   "default": null,
   "choices": null
 }</pre><pre data-lang="py" data-slot="code">noting = run_alone(note, ticket="T1")
-print(noting.with_answers("note", None).resume().outputs)
+print(noting.with_answers("note", None).resume_sync().outputs)
 refused(lambda: noting.with_answers("note", {}))</pre><pre class="out" data-slot="code">{'result': None}
 invalid_answer ('note',)
   That isn't a valid answer: Input should be a valid string.
@@ -936,8 +936,8 @@ def route(ticket: str) -&gt; Route:
     "choices": null
   }
 ]</pre><pre data-lang="py" data-slot="code">routing = run_alone(route, ticket="T1")
-print(routing.with_answers("route", {"keep": "yes"}).resume().outputs)
-print(routing.with_answers("route", {}).resume().outputs)
+print(routing.with_answers("route", {"keep": "yes"}).resume_sync().outputs)
+print(routing.with_answers("route", {}).resume_sync().outputs)
 refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</pre><pre class="out" data-slot="code">{'keep': 'yes', 'drop': None}
 {'keep': None, 'drop': None}
 invalid_answer ('route',)
@@ -945,7 +945,7 @@ invalid_answer ('route',)
   ctx: {'waiting_id': 'route', 'reason': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'errors': [{'type': 'several_branches_given', 'loc': [], 'msg': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'ctx': {'given': ['keep', 'drop']}}]}</pre></template>
   <template id="q-7"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
 def ack(text: str) -&gt; None:
-    raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").with_answers("ack", None).resume().status)</pre><pre class="out" data-slot="code">complete</pre></template>
+    raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").with_answers("ack", None).resume_sync().status)</pre><pre class="out" data-slot="code">complete</pre></template>
 </section>
 
 <div class="staff" aria-hidden="true"></div>
@@ -1013,8 +1013,8 @@ closing = run_alone(close, ticket="T-7")</pre>
     </div>
   </div>
   <!-- each answer the checker offers, and what it prints; the checker's script shows one at a time -->
-  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 1.0, 'comment': None, 'escalate_to': None}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
-  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
+  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume_sync().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 1.0, 'comment': None, 'escalate_to': None}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
+  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume_sync().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
   <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('close',)
   That isn't a valid answer to 'escalate_to': the value is not "ida" or "bo".
   ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"', 'ctx': {'expected': '"ida" or "bo"'}}]}</pre></template>
@@ -1057,8 +1057,8 @@ unknown_question ('close',)
 print(declined.status, declined.cause.type, declined.cause.loc)
 print(declined.cause.msg)
 print(declined.cause.ctx)
-print(declined.waiting, declined.resume().status)
-print([w.id for w in declined.again().waiting])</pre>
+print(declined.waiting, declined.resume_sync().status)
+print([w.id for w in declined.again_sync().waiting])</pre>
       <pre class="out">declined answer_declined ('approve', 1)
 A person declined to answer, so the run ended here. The calls made before keep their results. Start a new run from it to ask again.
 {'reason': 'Too long to judge'}
@@ -1126,7 +1126,7 @@ check = subgraph(
 )
 registry.add(check)
 checking = Graph.compile(make_graph(docs, check, edges=[("docs.result", "check.text")]), registry)
-print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>
+print([w.id for w in checking.run_sync({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>
   <pre class="out">['check@1/approve@1~a8e00c69']</pre>
   </div>
   </div>
@@ -1156,16 +1156,16 @@ print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).
     </div>
   </div>
   <!-- each tab's code and what it prints; the explorer's script shows one tab at a time -->
-  <template id="id-case-0"><pre data-lang="py" data-slot="code">first = graph.run({"text": "a long line\nok"})
-same = graph.run({"text": "a long line\nok"})
+  <template id="id-case-0"><pre data-lang="py" data-slot="code">first = graph.run_sync({"text": "a long line\nok"})
+same = graph.run_sync({"text": "a long line\nok"})
 print([w.id for w in first.waiting], [w.id for w in same.waiting])</pre><pre class="out" data-slot="out">['approve@0~0451ee1e'] ['approve@0~0451ee1e']</pre></template>
-  <template id="id-case-1"><pre data-lang="py" data-slot="code">moved = first.again({"text": "ok\na long line"})
+  <template id="id-case-1"><pre data-lang="py" data-slot="code">moved = first.again_sync({"text": "ok\na long line"})
 print([w.id for w in moved.waiting])
 refused(lambda: moved.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@1~0451ee1e']
 not_waiting ('approve', 0)
   No question waits under the id 'approve@0~0451ee1e'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'waiting', 'moved_to': 'approve@1~0451ee1e'}</pre></template>
-  <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again({"text": "another long line\nok"})
+  <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again_sync({"text": "another long line\nok"})
 print([w.id for w in changed.waiting])
 refused(lambda: changed.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@0~848a1d59']
 answer_stale ('approve', 0)
@@ -1180,7 +1180,7 @@ not_waiting ('nope',)
   <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('approve', 0)
   The call 'approve@0' names is answered twice in one run.with_answers. Give it one answer.
   ctx: {'waiting_id': 'approve@0'}</pre></template>
-  <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume()
+  <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume_sync()
 refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('approve', 0)
   No question waits under the id 'approve@0~0451ee1e'. The run's status is complete. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'complete'}</pre></template>
@@ -1199,9 +1199,9 @@ refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre cla
     </div>
       <h3>Running again keeps the answers</h3>
       <p class="muted">A node that may ask <a href="saved-runs-and-reuse.html#asks">reuses its earlier outcomes</a> in item order. Answer <code>False</code> about <code>"a long line"</code>, then run again with a line put in front. Nothing is asked.</p>
-      <pre data-lang="py">before = graph.run({"text": "a long line\nok"})
-before = before.with_answers(before.waiting[0], False).resume()
-after = before.again({"text": "new\na long line\nok"})
+      <pre data-lang="py">before = graph.run_sync({"text": "a long line\nok"})
+before = before.with_answers(before.waiting[0], False).resume_sync()
+after = before.again_sync({"text": "new\na long line\nok"})
 print(after.status, after.results["approve"], after.waiting)</pre>
       <pre class="out">complete {'result': [True, False, True]} []</pre>
     </div>
@@ -1232,7 +1232,7 @@ print(after.status, after.results["approve"], after.waiting)</pre>
       <pre data-lang="py">loaded = Run.from_json(run.to_json(), graph)
 print([w.id for w in loaded.waiting])
 answered = loaded.with_answers(loaded.waiting[0].id, False)
-print(answered.resume().outputs)
+print(answered.resume_sync().outputs)
 print([(a.prompt, a.answer) for a in answered.asked])</pre>
       <pre class="out">['approve@1~23c82614']
 {'result': '2 of 3 approved'}

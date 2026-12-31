@@ -53,7 +53,7 @@ if not graph.is_runnable:
     raise ValueError([(p.type, p.loc, p.msg) for p in graph.problems])
 assert list(graph.inputs) == ["text"]                  # the graph inputs the record declares
 
-run = graph.run({"text": "red,green"})
+run = graph.run_sync({"text": "red,green"})
 assert run.outputs == {"result": "RED + GREEN"}       # the graph outputs, by name
 results = run.results                                  # {node_id: {output: value}}; a node run per item gives a list, and one inside a subgraph is "round/notes"
 assert results["loud"]["result"] == ["RED", "GREEN"]   # ran once per word

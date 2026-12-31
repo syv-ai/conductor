@@ -417,7 +417,7 @@ def _run_problems(
     if graph.problems:
         return _not_compiled(version, graph.problems)
     try:
-        run = graph.run(context=context)
+        run = graph.run_sync(context=context)
     except InvalidCallError as refused:
         return [
             problems.example_refused(

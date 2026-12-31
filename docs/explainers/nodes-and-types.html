@@ -985,7 +985,7 @@ print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
     defaults={"sum.value_0": 0.0, "sum.value_1": 0.0, "sum.value_2": 0.0}), registry)
 print([i.port.name for i in graph.describe().nodes["sum"].inputs])
-print(graph.run({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
+print(graph.run_sync({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
       <p class="label">printed &middot; the <code class="int" title="Internal">value_inputs</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
@@ -1131,7 +1131,7 @@ def greet(first: str, last: str) -> str:
 print(list(greet.versions), greet.versions[1] is greet_v1, "greet" in registry, len(registry))
 saved = make_graph(greet_v1, constants={"greet.name": "Ida Berg"})
 graph = Graph.compile(saved, registry)
-print(graph.run().outputs)
+print(graph.run_sync().outputs)
 print(graph.describe().nodes["greet"].deprecated)</pre>
     </div>
     <div class="s3-out">
@@ -1171,7 +1171,7 @@ print(step.model_dump(mode="json")["nodes"]["greet"])</pre>
           <p class="muted">The rewrite gets the node's constants as one dict and returns them for the newer version. It pops person, since every key it returns is written.</p>
           <pre data-lang="py">moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])
-print(Graph.compile(moved, registry).run().outputs)</pre>
+print(Graph.compile(moved, registry).run_sync().outputs)</pre>
 <pre class="out">{'node': 'greet', 'version': 3, 'inputs': {'first': {'constant': 'Ida'}, 'last': {'constant': 'Berg'}}}
 {'result': 'Hello Ida Berg'}</pre>
         </div>

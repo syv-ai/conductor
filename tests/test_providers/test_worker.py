@@ -868,7 +868,7 @@ async def test_a_cancel_reaches_the_resume_call_that_an_answer_queued_during_the
     inputs = {"csv": "a,b", "text": "x", "question": "y"}
     for gate in ("first", "second"):
         gates[gate].set()
-    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync(inputs).waiting
     gates["first"].clear()
     gates["second"].clear()
     calls.clear()
@@ -893,7 +893,7 @@ async def test_a_cancel_sent_while_a_dead_worker_held_the_run_is_kept_when_anoth
     registry, graph, gates, calls = gated()
     for gate in gates.values():
         gate.set()
-    run = Graph.compile(graph, registry).run({"csv": "a,b", "text": "x", "question": "y"})
+    run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
     answered = run.with_answers({run.waiting[0].id: True})
     calls.clear()
     store = MemoryStore()
@@ -916,7 +916,7 @@ async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_
     registry, graph, gates, calls = gated()
     for gate in gates.values():
         gate.set()
-    run = Graph.compile(graph, registry).run({"csv": "a,b", "text": "x", "question": "y"})
+    run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
     answered = run.with_answers({run.waiting[0].id: True})
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -1437,7 +1437,7 @@ async def test_an_attempt_that_timed_out_keeps_seeing_the_stop_event_of_its_resu
     inputs = {"question": "y", "text": "x"}
     release.set()
     (waiting,) = (
-        Graph.compile(graph, registry).run(inputs, context=Stoppable(ThreadEvent())).waiting
+        Graph.compile(graph, registry).run_sync(inputs, context=Stoppable(ThreadEvent())).waiting
     )
     release.clear()
     events.clear()
@@ -1748,7 +1748,7 @@ def _two_questions() -> tuple[NodeRegistry, GraphRecord, dict[str, Any], dict[st
     inputs = {"text": "x", "question": "y"}
     ids = {
         str(waiting.loc[0]): waiting.id
-        for waiting in Graph.compile(graph, registry).run(inputs).waiting
+        for waiting in Graph.compile(graph, registry).run_sync(inputs).waiting
     }
     return registry, graph, inputs, ids
 
@@ -1801,7 +1801,7 @@ async def test_a_decline_queued_during_a_resume_call_that_raised_ends_the_run_th
     run. A later answer to ``c_second`` is ``not_waiting`` and a resume gives the run as it is: no node is called
     after the person said stop."""
     registry, graph, inputs, ids = _two_questions()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     assert sorted(waiting.loc[0] for waiting in checkpoint.waiting) == ["a_first", "c_second"]
     store, calls = MemoryStore(), []
 
@@ -2065,7 +2065,7 @@ async def test_a_decline_queued_before_its_question_is_asked_stops_the_call_at_t
     )
     gate.set()
     listed.set()
-    (waiting,) = Graph.compile(graph, registry).run({"text": "x"}).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync({"text": "x"}).waiting
     gate.clear()
     listed.clear()
     calls.clear()
@@ -2100,7 +2100,7 @@ async def test_a_decline_that_stopped_a_resume_call_and_is_refused_lets_the_run_
     stopped call stores no ``run_end``, as a hand-back stores none: nobody cancelled the run."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     (waiting,) = checkpoint.waiting
     stale = waiting.model_copy(update={"id": waiting_id.partition("~")[0] + "~00000000"})
     store = MemoryStore()
@@ -2153,7 +2153,7 @@ async def test_a_cancel_of_a_run_handed_back_with_an_answer_queued_ends_it_cance
     ``cancelled`` with no node called, and a new run made from it asks nothing."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     store = MemoryStore()
     worker = _worker(store, registry)
     row = left_running("run", graph, checkpoint, owner=None)
@@ -2321,7 +2321,7 @@ async def test_an_answer_pydantic_cant_write_itself_is_queued_as_its_json_and_ta
     )
     inputs = {"text": "x", "question": "y"}
     gate.set()
-    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync(inputs).waiting
     gate.clear()
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -2506,7 +2506,7 @@ async def test_a_running_run_taken_over_with_a_queued_decline_ends_declined_when
     would have: the run ends ``declined``, and its last ``run_end`` says so."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     store = MemoryStore()
     worker = _worker(store, registry)
     declined = partial(worker.writes.decline, waiting_id=waiting_id)
@@ -2904,7 +2904,7 @@ async def test_a_queued_answer_whose_check_raises_is_refused_and_starts_no_secon
     graph = make_graph(ask, busy, edges=[], outputs={"ask": "ask.result", "busy": "busy.result"})
     inputs = {"question": "y", "text": "x"}
     gate.set()
-    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync(inputs).waiting
     gate.clear()
     worker = _worker(store, registry, lease=0.15)
 
@@ -3021,7 +3021,7 @@ def _asked_beside_a_chain() -> tuple[
     inputs = {"question": "y", "text": "x"}
     for gate in gates.values():
         gate.set()
-    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync(inputs).waiting
     for gate in gates.values():
         gate.clear()
     calls.clear()
@@ -3107,7 +3107,7 @@ def _two_questions_beside_a_gate() -> tuple[
     )
     inputs = {"text": "x", "question": "y", "prompt": "z"}
     gate.set()
-    ids = sorted(waiting.id for waiting in Graph.compile(graph, registry).run(inputs).waiting)
+    ids = sorted(waiting.id for waiting in Graph.compile(graph, registry).run_sync(inputs).waiting)
     gate.clear()
     return registry, graph, inputs, gate, ids
 
@@ -3127,7 +3127,7 @@ async def test_answers_queued_around_a_pending_cancel_are_kept_and_the_run_ends_
     run_id = "run"
     if held_by == "no worker, with a queue":
         gate.set()
-        checkpoint = Graph.compile(graph, registry).run(inputs)
+        checkpoint = Graph.compile(graph, registry).run_sync(inputs)
         row = left_running(run_id, graph, checkpoint, owner=None)
         await store.create(handed_back(row, partial(worker.writes.answer, answers={one: True})))
         await store.commit(run_id, worker.writes.cancel)
@@ -3178,7 +3178,7 @@ async def test_a_reply_to_a_run_handed_back_with_a_reply_queued_joins_the_queue_
     a run a worker holds."""
     registry, graph, inputs, gate, (one, two) = _two_questions_beside_a_gate()
     gate.set()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     store = MemoryStore()
     worker = _worker(store, registry)
     row = left_running("run", graph, checkpoint, owner=None)
@@ -3206,7 +3206,7 @@ async def test_a_row_an_earlier_release_wrote_with_a_cancel_and_answers_queued_r
     ends ``cancelled``."""
     registry, graph, inputs, gate, (one, two) = _two_questions_beside_a_gate()
     gate.set()
-    checkpoint = Graph.compile(graph, registry).run(inputs)
+    checkpoint = Graph.compile(graph, registry).run_sync(inputs)
     row = left_running("run", graph, checkpoint, owner="a-dead-worker")
     queued = [
         {"kind": "answer", "waiting_id": one, "answer": True},
@@ -3521,12 +3521,12 @@ async def test_a_failure_of_another_run_that_the_hosts_function_read_is_never_th
 
     def nodes_for(metadata: Any) -> NodeRegistry[Any]:
         if function == "nodes_for" and created:
-            looked_up.run().outputs
+            looked_up.run_sync().outputs
         return registry
 
     def context(run_id: str, metadata: object, stop: ThreadEvent) -> None:
         if function == "context":
-            looked_up.run().outputs
+            looked_up.run_sync().outputs
 
     store = MemoryStore()
     worker: Worker[Any, Any] = Worker(store, nodes_for=nodes_for, context=context)
@@ -3714,7 +3714,10 @@ async def test_a_saved_run_that_cant_be_read_fails_the_run_and_lists_nothing_as_
     await store.create(
         dataclasses.replace(
             left_running(
-                "left", graph, Graph.compile(graph, registry).run(inputs), owner="a-dead-worker"
+                "left",
+                graph,
+                Graph.compile(graph, registry).run_sync(inputs),
+                owner="a-dead-worker",
             ),
             run="{",
         )
@@ -3756,7 +3759,7 @@ async def test_a_queued_answer_that_completes_a_run_whose_resume_call_failed_sho
         raise Ask("Sign?")
 
     graph = make_graph(sign, outputs={"signed": "sign.result"})
-    checkpoint = Graph.compile(graph, registry).run({"document": "x"})
+    checkpoint = Graph.compile(graph, registry).run_sync({"document": "x"})
     (waiting,) = checkpoint.waiting
     contexts: list[object] = []
 
@@ -4283,7 +4286,7 @@ async def test_a_cancel_ends_a_run_that_cant_be_loaded_and_refuses_the_reply_que
     wasn't taken, and how far the run came."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    asked = Graph.compile(graph, registry).run(inputs)
+    asked = Graph.compile(graph, registry).run_sync(inputs)
     outcome = RunOutcome(waiting=asked.waiting, outputs=None)
     row = dataclasses.replace(
         left_running("run", graph, asked, owner="a-dead-worker"), outcome=outcome.model_dump_json()
@@ -4706,7 +4709,7 @@ async def test_a_run_whose_worker_died_is_taken_by_one_of_two_workers_and_finish
     registry, graph, gates, calls = gated()
     for gate in gates.values():
         gate.set()
-    run = Graph.compile(graph, registry).run({"csv": "a,b", "text": "x", "question": "y"})
+    run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
     checkpoint = run.with_answers({run.waiting[0].id: True})
     calls.clear()
     store = MemoryStore()
@@ -5403,7 +5406,7 @@ async def test_a_cancel_written_as_a_resume_call_ends_and_the_run_goes_on_stops_
     gate.set()
     first = next(
         waiting.id
-        for waiting in Graph.compile(graph, registry).run(inputs).waiting
+        for waiting in Graph.compile(graph, registry).run_sync(inputs).waiting
         if waiting.loc[0] == "a_one"
     )
     gate.clear()
@@ -5508,7 +5511,7 @@ async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_
         edges=[("b_work.result", "c_work.text"), ("c_work.result", "d_after.text")],
         outputs={"ok": "a_ask.result", "text": "d_after.result"},
     )
-    begun = Graph.compile(graph, registry).run({"question": "q", "text": "x"})
+    begun = Graph.compile(graph, registry).run_sync({"question": "q", "text": "x"})
     stale = begun.waiting[0].model_copy(update={"id": "a_ask~00000000"})
     outcome = RunOutcome(waiting=[stale], outputs=None)
     store = _OneStaleRead()
@@ -5669,7 +5672,7 @@ async def test_an_answer_queued_before_its_question_is_asked_is_kept_across_a_sh
 
     graph = make_graph(draft, approve, edges=[("draft.result", "approve.text")])
     gate.set()
-    (waiting,) = Graph.compile(graph, registry).run({"text": "x"}).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync({"text": "x"}).waiting
     gate.clear()
     started.clear()
     store = MemoryStore()

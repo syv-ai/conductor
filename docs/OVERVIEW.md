@@ -110,8 +110,8 @@ def texts_of(type_: str) -> Graph:
     return Graph.compile(record, registry)
 
 
-print(texts_of("Page").run({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
-print(texts_of("Series[Page]").run({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
+print(texts_of("Page").run_sync({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
+print(texts_of("Series[Page]").run_sync({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
 print(texts_of("Series[Pgae]").problems[0].type)  # unknown_type
 ```
 
@@ -205,7 +205,7 @@ for name, field in drawn.inputs_up_to(["answer"]).items():
     print(name, field.type, "required" if field.required else field.default)
 # url str required
 # question str What is it about?
-pressed = drawn.run({"url": "example.com"}, up_to=["answer"])
+pressed = drawn.run_sync({"url": "example.com"}, up_to=["answer"])
 print(pressed.results["answer"])  # {'result': 'What is it about? See the page at example.com.'}
 ```
 
@@ -291,7 +291,7 @@ def start(inputs: dict[str, object], language: str) -> list[str]:
     graph = Graph.compile(record, REGISTRIES[language])
     titles: dict[tuple[str | int, ...], str | None] = {("inputs", name): port.title for name, port in graph.inputs.items()}
     try:
-        graph.run(inputs)
+        graph.run_sync(inputs)
     except InvalidCallError as refused:
         return [WORDS[language].words(problem, name=titles.get(problem.loc)) for problem in refused.problems]
     return []
@@ -358,9 +358,9 @@ def open_document(ctx: Context[Reader], document: Document) -> str:
 
 opening = Graph.compile(make_graph(open_document, constants={"open.document": {"id": "pay"}}), reading)
 ida, bo = Reader(frozenset({"pay"})), Reader(frozenset())
-run = opening.run(context=ida)
+run = opening.run_sync(context=ida)
 print(run.outputs)  # {'result': 'What everyone is paid'}
-refused = run.again(context=bo)
+refused = run.again_sync(context=bo)
 print(refused.status, refused.cause)  # failed type='may_not_read' loc=('open',) msg='You may not read this document.'
 ```
 

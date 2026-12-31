@@ -289,7 +289,7 @@ def asking(
     )
     inputs: dict[str, Any] = {"text": "x", "question": "y", **({"n": 3} if items else {})}
     gate.set()
-    (waiting,) = Graph.compile(graph, registry).run(inputs).waiting
+    (waiting,) = Graph.compile(graph, registry).run_sync(inputs).waiting
     gate.clear()
     return registry, graph, gate, inputs, waiting.id
 
@@ -430,7 +430,7 @@ def stopping() -> StopEventGraph:
         edges=[("stream.result", "after.text"), ("ask.result", "after.ok")],
         outputs={"after": "after.result"},
     )
-    run = Graph.compile(graph, registry).run(
+    run = Graph.compile(graph, registry).run_sync(
         {"question": "y", "text": "x", "seconds": 0.0}, context=Stoppable(ThreadEvent())
     )
     (waiting,) = run.waiting

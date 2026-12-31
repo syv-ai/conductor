@@ -289,7 +289,7 @@ def test_a_wrong_constant_names_the_input_and_the_type_but_never_the_value():
 
 def test_a_refused_run_lists_each_problem_with_its_place_and_code():
     with pytest.raises(InvalidCallError) as raised:
-        _misspelt().run()
+        _misspelt().run_sync()
 
     assert (
         str(raised.value)
@@ -313,7 +313,7 @@ def test_the_outputs_of_a_failed_run_are_refused_and_its_results_say_what_it_did
     run = Graph.compile(
         make_graph(("n", numbers), ("e", each)),
         registry,
-    ).run({"upto": 3})
+    ).run_sync({"upto": 3})
 
     assert run.status == "failed" and run.cause is not None and run.cause.loc == ("e", 1)
     with pytest.raises(RunError) as raised:
@@ -412,10 +412,10 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
         lambda run, text: run.with_answers(text, True),
         lambda run, text: run.with_answers({text: True}),
         lambda run, text: run.graph.answers_as_json({text: text}),
-        lambda run, text: run.graph.run({text: 1}),
-        lambda run, text: run.again({text: 1}),
-        lambda run, text: run.again(forget=[text]),
-        lambda run, text: run.resume(up_to=[text]),
+        lambda run, text: run.graph.run_sync({text: 1}),
+        lambda run, text: run.again_sync({text: 1}),
+        lambda run, text: run.again_sync(forget=[text]),
+        lambda run, text: run.resume_sync(up_to=[text]),
         lambda run, text: make_graph(raised, outputs={"out": text}),
         lambda run, text: make_graph(raised, edges=[(text, "raised.text")]),
     ],
@@ -435,7 +435,7 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
 def test_a_refusal_that_names_half_an_emoji_can_be_read_and_written_as_json(refuse):
     """JSON can't write a lone surrogate, half of an emoji's pair. A name with one is refused as any wrong name is,
     and the problem names it by its escape."""
-    run = Graph.compile(make_graph(raised), registry_of(raised)).run({"text": "a"})
+    run = Graph.compile(make_graph(raised), registry_of(raised)).run_sync({"text": "a"})
 
     with pytest.raises(InvalidCallError) as refused:
         refuse(run, "ida\ud83d")

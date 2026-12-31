@@ -478,7 +478,7 @@ def test_a_constant_is_validated_once_when_the_graph_compiles_and_not_again_per_
         registry_of(fan, use),
     )
     assert graph.problems == [] and reads == ["x"]
-    assert graph.run().outputs == {"result": ["1x", "2x", "3x"]}
+    assert graph.run_sync().outputs == {"result": ["1x", "2x", "3x"]}
     assert reads == ["x"]
 
 
@@ -496,7 +496,7 @@ def test_a_none_constant_is_refused_unless_the_input_takes_none():
         },
         REGISTRY,
     )
-    assert graph.problems == [] and graph.run().outputs == {"result": "none"}
+    assert graph.problems == [] and graph.run_sync().outputs == {"result": "none"}
 
 
 def test_a_constant_its_types_own_validator_refuses_is_a_problem_on_its_input():
@@ -615,7 +615,7 @@ def _in_every_order() -> Graph[None]:
 def test_graph_outputs_come_in_the_order_of_the_nodes_and_of_each_nodes_own_outputs():
     """Two that read the same output go by name, since nothing else tells them apart."""
     graph = _in_every_order()
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     order = ["vat", "again", "net", "after"]
     assert list(graph.outputs) == order
@@ -653,7 +653,7 @@ def test_the_graph_outputs_are_the_outputs_the_record_declares_and_no_other():
         },
         REGISTRY,
     )
-    assert list(graph.outputs) == ["result"] and graph.run({"text": "a"}).outputs == {
+    assert list(graph.outputs) == ["result"] and graph.run_sync({"text": "a"}).outputs == {
         "result": "ZED A"
     }
 
@@ -680,7 +680,7 @@ def test_an_output_a_hook_computed_is_a_graph_output_with_its_title():
     )
     assert graph.problems == [] and list(graph.outputs) == ["net", "vat"]
     assert [o.title for o in graph.describe().nodes["c"].outputs] == ["Net", "Vat"]
-    assert graph.run({"text": "9"}).outputs == {"net": "9", "vat": "9"}
+    assert graph.run_sync({"text": "9"}).outputs == {"net": "9", "vat": "9"}
 
 
 def test_a_graph_s_inputs_and_outputs_are_read_only_so_a_host_changes_neither_for_describe():
@@ -710,7 +710,9 @@ def test_a_graph_input_and_a_graph_output_are_each_named_by_the_record():
         },
         REGISTRY,
     )
-    assert list(graph.inputs) == ["text"] and graph.run({"text": "hi"}).outputs == {"result": "hi"}
+    assert list(graph.inputs) == ["text"] and graph.run_sync({"text": "hi"}).outputs == {
+        "result": "hi"
+    }
     record = {
         "inputs": {"text": {}},
         "nodes": {
@@ -725,7 +727,7 @@ def test_a_graph_input_and_a_graph_output_are_each_named_by_the_record():
             "alpha": {"node": "t", "output": "alpha"},
         },
     }
-    assert Graph.compile(record, REGISTRY).run({"text": "a"}).outputs == {
+    assert Graph.compile(record, REGISTRY).run_sync({"text": "a"}).outputs == {
         "zed": "zed A",
         "alpha": "alpha A",
     }
@@ -781,7 +783,7 @@ def test_nodes_reading_each_other_are_a_cycle_on_each_and_the_graph_does_not_run
 
 def _refused_run(graph: Any) -> list[Problem]:
     with pytest.raises(InvalidCallError) as refused:
-        graph.run()
+        graph.run_sync()
     return refused.value.problems
 
 
@@ -965,7 +967,7 @@ def test_a_none_that_is_the_whole_value_fits_an_input_that_takes_no_none_and_the
 ) -> None:
     graph = _wiring(gives, int, field, returned)
     assert graph.problems == []
-    run = graph.run()
+    run = graph.run_sync()
     assert (run.status, run.results["take"]) == ("complete", {"result": None})
 
 
@@ -980,7 +982,7 @@ def test_an_edge_between_two_identical_checked_types_is_not_checked_again_on_its
     counted = Annotated[int, AfterValidator(count), Param(ge=0)]
     graph = _wiring(counted, counted, returned=3)
     assert graph.problems == []
-    assert graph.run().status == "complete" and checked == [3]
+    assert graph.run_sync().status == "complete" and checked == [3]
 
 
 @pytest.mark.parametrize(
@@ -1020,7 +1022,7 @@ def test_a_series_of_any_an_output_hook_declares_compiles_into_a_str_input_and_a
         },
         REGISTRY,
     )
-    assert into_text.problems == [] and into_text.run().outputs == {"result": ["X", "X"]}
+    assert into_text.problems == [] and into_text.run_sync().outputs == {"result": ["X", "X"]}
     assert (
         _problems(
             {
@@ -1216,7 +1218,7 @@ def test_with_inputs_takes_the_inputs_as_one_mapping_and_refuses_a_name_it_does_
     )
     assert graph.with_inputs(
         inputs={"a_text": "x", "b_text": "y", "mode": "b"}
-    ).resume().outputs == {
+    ).resume_sync().outputs == {
         "a_result": "X",
         "b_result": "y.",
         "s_result": "b",
@@ -1231,8 +1233,8 @@ def test_inputs_that_are_not_a_mapping_are_the_same_refusal_on_every_call_that_t
     given: Any,
 ):
     graph = Graph.compile(make_graph(upper), REGISTRY)
-    done = graph.run({"text": "a"})
-    calls = [graph.run, graph.with_inputs, done.with_inputs, done.again]
+    done = graph.run_sync({"text": "a"})
+    calls = [graph.run_sync, graph.with_inputs, done.with_inputs, done.again_sync]
     calls.append(lambda inputs: list(graph.values_of(str, inputs=inputs)))
     for call in calls[: 4 if given is None else 5]:  # values_of takes None as no inputs
         with pytest.raises(InvalidCallError) as refused:
@@ -1258,10 +1260,10 @@ def test_a_graph_input_named_max_items_is_given_to_its_node_while_the_keyword_ma
     graph = Graph.compile(
         make_graph(words, shout, inputs={"max_items": "words.max_items"}), registry
     )
-    assert graph.run({"text": "a b", "max_items": "m"}, max_items=5).outputs == {
+    assert graph.run_sync({"text": "a b", "max_items": "m"}, max_items=5).outputs == {
         "result": ["A/M", "B/M"]
     }
-    stopped = graph.run({"text": "a b c", "max_items": "m"}, max_items=2)
+    stopped = graph.run_sync({"text": "a b c", "max_items": "m"}, max_items=2)
     assert (stopped.status, stopped.cause and stopped.cause.type) == ("stopped", "item_limit")
     assert stopped.inputs["max_items"] == "m"
 
@@ -1275,12 +1277,12 @@ def test_a_graph_input_named_like_a_setting_of_the_call_is_given_to_its_node(nam
         return f"{text}:{value}"
 
     graph = Graph.compile(make_graph(echo, inputs={name: "echo.value"}), registry)
-    first = graph.run({"text": "t", name: "given"})
+    first = graph.run_sync({"text": "t", name: "given"})
     assert first.outputs == {"result": "t:given"}
-    assert first.again({name: "again"}).outputs == {"result": "t:again"}
-    assert graph.with_inputs({"text": "t", name: "given"}, previous=first).resume().outputs == {
-        "result": "t:given"
-    }
+    assert first.again_sync({name: "again"}).outputs == {"result": "t:again"}
+    assert graph.with_inputs(
+        {"text": "t", name: "given"}, previous=first
+    ).resume_sync().outputs == {"result": "t:given"}
 
 
 def test_two_inputs_naming_one_graph_input_with_different_types_is_graph_input_used_two_ways():
@@ -1344,7 +1346,7 @@ def test_two_inputs_of_one_graph_input_written_differently_but_meaning_the_same_
         == _one_graph_input_feeding(a_hint, a_hint).inputs
         == _one_graph_input_feeding(b_hint, b_hint).inputs
     )
-    assert graph.run({"x": 3}).outputs == {"a": 3, "b": 3}
+    assert graph.run_sync({"x": 3}).outputs == {"a": 3, "b": 3}
 
 
 def test_two_inputs_of_one_graph_input_with_one_length_written_by_constr_and_by_param_agree():
@@ -1358,7 +1360,7 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
     graph = _one_graph_input_feeding(int, Annotated[int, Param()], defaults={given_on: 5})
     assert graph.problems == []
     assert graph.inputs["x"].default == 5
-    assert graph.run().outputs == {"a": 5, "b": 5}
+    assert graph.run_sync().outputs == {"a": 5, "b": 5}
 
 
 @pytest.mark.parametrize(
@@ -1439,7 +1441,7 @@ def test_a_type_that_comes_last_can_be_the_one_that_two_others_agree_on():
     )
     graph = Graph.compile(record, registry_of(*nodes))
     assert graph.problems == []
-    assert graph.run({"x": 3}).outputs == {"a": 3, "b": 3, "c": 3}
+    assert graph.run_sync({"x": 3}).outputs == {"a": 3, "b": 3, "c": 3}
 
 
 def test_each_input_that_does_not_fit_is_told_in_its_place_among_the_problems_of_its_node():
@@ -1564,7 +1566,7 @@ def test_a_table_graph_input_given_one_record_or_a_wrong_key_inside_is_refused_a
 
     def refused(value: Any) -> list[tuple[str, tuple[str | int, ...], str]]:
         with pytest.raises(InvalidCallError) as error:
-            graph.run({"names": value})
+            graph.run_sync({"names": value})
         return [(p.type, p.loc, p.ctx["reason"]) for p in error.value.problems]
 
     assert refused({"name": "Ida"}) == [
@@ -1577,7 +1579,7 @@ def test_a_table_graph_input_given_one_record_or_a_wrong_key_inside_is_refused_a
     assert [problem[:2] for problem in refused({"columns": [], "rows": 1})] == [
         ("invalid_input", ("inputs", "names"))
     ]
-    assert graph.run({"names": [{"name": "Ida"}]}).outputs == {"result": 1}
+    assert graph.run_sync({"names": [{"name": "Ida"}]}).outputs == {"result": 1}
 
 
 # -- subgraphs -------------------------------------------------------------------------------
@@ -1598,7 +1600,7 @@ def test_a_subgraph_node_offers_its_inner_graph_input_and_output_as_its_own():
         and list(graph.inputs) == ["text"]
         and graph.inputs["text"].title is None
     )
-    run = graph.run({"text": "hi"})
+    run = graph.run_sync({"text": "hi"})
     assert (
         list(graph.outputs) == ["result"]
         and run.outputs == {"result": "HI."}
@@ -1619,7 +1621,7 @@ def test_a_subgraph_node_given_nothing_keeps_its_inner_defaults_and_runs_once():
         and graph.inputs == {}
         and {k: v.per_item_of for k, v in graph.describe().nodes.items()} == {"d": None}
     )
-    assert graph.run().outputs == {"result": "inside"}
+    assert graph.run_sync().outputs == {"result": "inside"}
 
 
 def test_a_graph_input_on_a_subgraph_node_is_required_unless_the_record_gives_it_a_default():
@@ -1681,7 +1683,7 @@ def test_a_subgraph_inside_a_subgraph_is_one_node_from_outside():
             "outputs": {"result": {"node": "t", "output": "result"}},
         },
         REGISTRY,
-    ).run({"text": "hi"})
+    ).run_sync({"text": "hi"})
     assert run.outputs == run.results["t"] == {"result": "HI"}
     assert list(run.graph.describe().nodes) == ["t"]
 
@@ -1718,7 +1720,7 @@ def test_renaming_an_inner_node_keeps_the_subgraphs_input_and_output_names():
     }
     for definition in (enrich, renamed):
         graph = Graph.compile(record, registry_of(greet, upper, tail, definition))
-        assert graph.problems == [] and graph.run({"text": "hi"}).outputs == {"result": "HI."}
+        assert graph.problems == [] and graph.run_sync({"text": "hi"}).outputs == {"result": "HI."}
 
 
 def test_a_constant_for_an_input_the_subgraph_does_not_offer_is_unknown_input():
@@ -1769,7 +1771,7 @@ def test_a_table_returned_inside_a_subgraph_is_offered_whole_as_one_value():
         REGISTRY,
     )
     assert graph.problems == []
-    assert graph.run({"text": "name,email\nIda,ida@a.dk\nBo,bo@b.dk\n"}).outputs == {
+    assert graph.run_sync({"text": "name,email\nIda,ida@a.dk\nBo,bo@b.dk\n"}).outputs == {
         "result": ["IDA@A.DK", "BO@B.DK"]
     }
 
@@ -1783,7 +1785,9 @@ def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_it_is_depreca
         },
         REGISTRY,
     )
-    assert list(graph.inputs) == ["text"] and graph.run({"text": "a"}).outputs == {"result": "A"}
+    assert list(graph.inputs) == ["text"] and graph.run_sync({"text": "a"}).outputs == {
+        "result": "A"
+    }
     assert REGISTRY.describe().nodes[list(REGISTRY).index("wrapped")].deprecated == "Gone"
 
 
@@ -1882,9 +1886,9 @@ def test_an_input_a_hook_reads_is_a_constant_of_the_graph_never_a_graph_input():
         {"nodes": {"m": {"node": "by-mode"}}, "outputs": {"a": {"node": "m", "output": "a"}}},
         registry,
     )
-    assert graph.problems == [] and graph.inputs == {} and graph.run().outputs == {"a": 1}
+    assert graph.problems == [] and graph.inputs == {} and graph.run_sync().outputs == {"a": 1}
     with pytest.raises(InvalidCallError):
-        graph.run({"mode": "b"})
+        graph.run_sync({"mode": "b"})
 
     [problem] = Graph.compile(
         {
@@ -1912,7 +1916,7 @@ def test_an_invalid_constant_inside_a_subgraph_makes_the_outer_graph_not_runnabl
     )
     assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("i",))]
     with pytest.raises(InvalidCallError):
-        graph.run()
+        graph.run_sync()
 
 
 def test_a_subgraph_whose_inner_node_has_a_required_input_with_no_entry_is_input_has_no_value():
@@ -2097,7 +2101,7 @@ def test_described_nodes_come_in_the_order_a_run_counts_them():
 
     described = graph.describe()
     assert list(described.nodes) == ["z-first", "m-loud", "a-last"]
-    assert list(described.nodes) == list(graph.run().progress.nodes)
+    assert list(described.nodes) == list(graph.run_sync().progress.nodes)
     assert list(json.loads(described.model_dump_json())["nodes"]) == list(described.nodes)
 
 
@@ -2209,7 +2213,7 @@ def test_a_node_with_a_refused_edge_is_described_with_its_inputs_and_so_is_each_
     )
     assert graph.describe().nodes["f"].found and not graph.is_runnable
     with pytest.raises(InvalidCallError) as refused:
-        graph.run()
+        graph.run_sync()
     assert [p.type for p in refused.value.problems] == [
         "type_mismatch",
         "type_mismatch_series_given_one_value",
@@ -2375,7 +2379,7 @@ def test_an_inner_nodes_error_is_reported_at_its_node_path_with_the_ctx_its_auth
         raise NodeError("The document could not be read.", type="unreadable", ctx=ctx)
 
     sub = subgraph("e", make_graph(unreadable), title="E", description="For a test.")
-    run = Graph.compile(make_graph(sub), registry_of(unreadable, sub)).run({"text": "hi"})
+    run = Graph.compile(make_graph(sub), registry_of(unreadable, sub)).run_sync({"text": "hi"})
 
     assert (run.status, run.cause.msg) == ("failed", "The document could not be read.")
     assert (run.cause.type, run.cause.loc, run.cause.ctx) == (
@@ -2469,7 +2473,7 @@ def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_
         OUTSIDE,
     )
     assert list(graph.inputs) == ["e_text", "u_text"]
-    assert graph.run({"e_text": "hi", "u_text": "yo"}).outputs == {
+    assert graph.run_sync({"e_text": "hi", "u_text": "yo"}).outputs == {
         "e_result": "HI.",
         "u_result": "YO",
     }
@@ -2499,7 +2503,7 @@ def test_a_subgraphs_inputs_are_the_graph_inputs_its_record_names():
     assert (
         graph.problems == []
         and list(graph.inputs) == ["text"]
-        and graph.run({"text": "a"}).outputs == {"result": "AB"}
+        and graph.run_sync({"text": "a"}).outputs == {"result": "AB"}
     )
 
 
@@ -2539,7 +2543,7 @@ def test_a_subgraph_whose_two_inner_inputs_name_one_graph_input_takes_one_value_
     assert (
         graph.problems == []
         and list(graph.inputs) == ["text"]
-        and graph.run({"text": "a"}).outputs == {"result": "AA."}
+        and graph.run_sync({"text": "a"}).outputs == {"result": "AA."}
     )
 
 
@@ -2553,9 +2557,9 @@ def test_a_set_given_for_a_series_input_is_refused_as_it_has_no_order():
     registry = registry_of(send)
     graph = Graph.compile(make_graph(send), registry)
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"contacts": {"b", "a"}})
+        graph.run_sync({"contacts": {"b", "a"}})
     assert "a set has no order" in refused.value.problems[0].msg
-    assert graph.run({"contacts": ["b", "a"]}).outputs == {"result": "b,a"}
+    assert graph.run_sync({"contacts": ["b", "a"]}).outputs == {"result": "b,a"}
 
 
 def _nested_forty_deep() -> tuple[Any, str]:
@@ -2600,7 +2604,7 @@ def test_subgraphs_nested_forty_deep_run_as_the_one_function_node_inside_them():
         "nodes": {"top": {"node": outermost, "inputs": {"text": {"graph_input": "text"}}}},
         "outputs": {"result": {"node": "top", "output": "result"}},
     }
-    assert Graph.compile(record, registry).run({"text": "z"}).outputs == {"result": "Z"}
+    assert Graph.compile(record, registry).run_sync({"text": "z"}).outputs == {"result": "Z"}
 
 
 def test_describe_lists_each_nodes_problems_on_it():
@@ -2699,7 +2703,7 @@ def test_a_series_wired_into_a_list_input_says_to_declare_the_input_a_series_and
         "declare the input Series[str] in place of list[str]."
     )
     fixed = Graph.compile(make_graph(words, glue_series), registry_of(words, glue_series))
-    assert fixed.run({"text": "a b"}).outputs == {"result": "a b"}
+    assert fixed.run_sync({"text": "a b"}).outputs == {"result": "a b"}
     assert [
         p.type for p in Graph.compile(make_graph(words, total), registry_of(words, total)).problems
     ] == ["type_mismatch"]
@@ -2727,13 +2731,13 @@ def test_a_constant_default_or_edge_on_a_subgraph_node_replaces_the_inner_defaul
         ),
     )
     shout = registry["shout"]
-    assert Graph.compile(make_graph(shout), registry).run().outputs == {"result": "INNER"}
+    assert Graph.compile(make_graph(shout), registry).run_sync().outputs == {"result": "INNER"}
     with_constant = Graph.compile(make_graph(shout, constants={"shout.text": "outer"}), registry)
-    assert with_constant.problems == [] and with_constant.run().outputs == {"result": "OUTER"}
+    assert with_constant.problems == [] and with_constant.run_sync().outputs == {"result": "OUTER"}
     defaulted = Graph.compile(make_graph(shout, defaults={"shout.text": "outer"}), registry)
-    assert defaulted.problems == [] and defaulted.run().outputs == {"result": "OUTER"}
+    assert defaulted.problems == [] and defaulted.run_sync().outputs == {"result": "OUTER"}
     fed = Graph.compile(make_graph(hello, shout, edges=[("hello.result", "shout.text")]), registry)
-    assert fed.problems == [] and fed.run().outputs == {"result": "HI"}
+    assert fed.problems == [] and fed.run_sync().outputs == {"result": "HI"}
 
 
 def test_a_bool_output_into_a_float_input_is_a_type_mismatch_and_a_union_is_named_by_its_members():
@@ -2820,7 +2824,7 @@ def test_a_bool_as_a_constant_or_a_graph_input_is_refused_for_a_float_input():
                 "outputs": {"result": {"node": "d", "output": "result"}},
             },
             registry,
-        ).run({"x": True})
+        ).run_sync({"x": True})
     assert refused.value.problems[0].type == "invalid_input"
     assert Graph.compile(
         {
@@ -2829,7 +2833,7 @@ def test_a_bool_as_a_constant_or_a_graph_input_is_refused_for_a_float_input():
             "outputs": {"result": {"node": "d", "output": "result"}},
         },
         registry,
-    ).run({"x": 2}).outputs == {"result": 4.0}
+    ).run_sync({"x": 2}).outputs == {"result": 4.0}
 
 
 def test_a_table_wired_into_a_series_input_is_a_type_mismatch_naming_table():
@@ -2905,8 +2909,8 @@ def test_a_bool_is_refused_for_a_hosts_number_type_that_accepts_int():
     ).problems
     assert problem.type == "invalid_value"
     with pytest.raises(InvalidCallError):
-        Graph.compile(make_graph(half), registry).run({"value": True})
-    waiting = Graph.compile(make_graph(ask_number), registry).run()
+        Graph.compile(make_graph(half), registry).run_sync({"value": True})
+    waiting = Graph.compile(make_graph(ask_number), registry).run_sync()
     with pytest.raises(InvalidCallError):
         waiting.with_answers(waiting.waiting[0], True)
 
@@ -2973,13 +2977,13 @@ def test_a_run_keeps_its_graph_and_both_are_freed_without_the_cycle_collector(ra
     try:
         if ran == "once":
             graph = Graph.compile(make_graph(upper), registry)
-            run = graph.run({"text": "a"})
+            run = graph.run_sync({"text": "a"})
         else:
             graph = Graph.compile(make_graph(words, upper, join), registry)
             run = (
-                graph.run({"text": "a b"})
+                graph.run_sync({"text": "a b"})
                 if ran == "per item"
-                else graph.run({"text": "a b"}).again({"text": "c"})
+                else graph.run_sync({"text": "a b"}).again_sync({"text": "c"})
             )
         assert run.graph is graph
         refs = [weakref.ref(graph), weakref.ref(run)]
@@ -3003,7 +3007,7 @@ def test_a_typed_dict_output_is_a_record_and_an_edge_may_name_one_of_its_fields(
         make_graph(contact, upper, edges=[("contact.result.name", "upper.text")]),
         registry_of(contact, upper),
     )
-    assert graph.problems == [] and graph.run().outputs == {"result": "BO"}
+    assert graph.problems == [] and graph.run_sync().outputs == {"result": "BO"}
 
 
 def _named_inputs(names: list[str] = []) -> dict[str, Any]:  # noqa: B006
@@ -3058,7 +3062,7 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
     assert (
         graph.problems == []
         and list(graph.inputs) == ["who"]
-        and graph.run({"who": "x"}).outputs == {"result": "who=x"}
+        and graph.run_sync({"who": "x"}).outputs == {"result": "who=x"}
     )
     graph = Graph.compile(
         {
@@ -3068,7 +3072,7 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
         },
         registry,
     )
-    assert list(graph.outputs) == ["x", "y"] and graph.run({"text": "hi"}).outputs == {
+    assert list(graph.outputs) == ["x", "y"] and graph.run_sync({"text": "hi"}).outputs == {
         "x": "hi",
         "y": "hi",
     }
@@ -3091,7 +3095,7 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
         ),
         (lambda graph: Run.from_json("{}", REGISTRY), "Run.from_json", "graph", "Graph"),
         (
-            lambda graph: graph.run({"text": "a"}, previous=graph),
+            lambda graph: graph.run_sync({"text": "a"}, previous=graph),
             "graph.with_inputs",
             "previous",
             "Run",

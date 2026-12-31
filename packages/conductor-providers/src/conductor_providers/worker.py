@@ -358,7 +358,7 @@ class Worker(Generic[M, X]):
             _, run = new_run(
                 self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
             )
-            return run.estimate(timeout=self._settings.timeout)
+            return run.estimate_sync(timeout=self._settings.timeout)
 
         return await asyncio.to_thread(estimated)
 

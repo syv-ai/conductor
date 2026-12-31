@@ -209,7 +209,7 @@ class Graph(Generic[C]):
         An editor shows these fields for the node a person is about to run, and gives no other::
 
             fields = graph.inputs_up_to(["answer"])
-            graph.run({name: typed[name] for name in fields if name in typed}, up_to=["answer"])
+            graph.run_sync({name: typed[name] for name in fields if name in typed}, up_to=["answer"])
 
         They are the graph inputs that the named nodes and every node they read take, one with a default too. A value
         for each that is ``required`` is enough for ``with_inputs(..., up_to=)``. What only a node switched off takes
@@ -776,7 +776,7 @@ class Graph(Generic[C]):
         given = self._inputs_validator(inputs, needs=how_far.needs)
         return make_run(self, given, limits["max_items"], previous, forgotten)
 
-    def run(
+    def run_sync(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
@@ -798,7 +798,7 @@ class Graph(Generic[C]):
         up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
         return self.with_inputs(
             inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
-        ).resume(
+        ).resume_sync(
             context=context,
             timeout=timeout,
             cancel=cancel,

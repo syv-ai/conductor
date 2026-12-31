@@ -94,7 +94,7 @@ def _waiting_outcomes(definition: Any, *more: Any, text: str = "a,b") -> Any:
         },
         registry_of(split, definition, *more),
     )
-    return graph, graph.run()
+    return graph, graph.run_sync()
 
 
 def _once(definition: Any, **values: Any) -> Any:
@@ -110,7 +110,7 @@ def _once(definition: Any, **values: Any) -> Any:
         },
         registry_of(definition),
     )
-    return graph, graph.run()
+    return graph, graph.run_sync()
 
 
 def _outputs_of(definition: Any) -> dict[str, Any]:
@@ -142,7 +142,9 @@ def test_a_text_return_with_a_bare_ask_is_a_free_text_question():
         question.default,
         question.required,
     ) == ("Why was T-1 closed?", "str", None, MISSING, True)
-    assert run.with_answers(waiting, "a duplicate").resume().outputs == {"result": "a duplicate"}
+    assert run.with_answers(waiting, "a duplicate").resume_sync().outputs == {
+        "result": "a duplicate"
+    }
 
 
 def test_how_a_question_looks_is_its_types_so_a_hook_can_give_each_output_a_widget():
@@ -183,7 +185,7 @@ def test_a_lone_branch_is_asked_as_required_as_its_answer_must_give_it():
         _refused(lambda: run.with_answers("q", None))[0].ctx["reason"]
         == "Input should be a valid string"
     )
-    assert run.with_answers("q", "left").resume().results["q"] == {"way": "left"}
+    assert run.with_answers("q", "left").resume_sync().results["q"] == {"way": "left"}
 
 
 def test_a_node_that_returns_nothing_is_answered_with_none_to_go_on():
@@ -193,7 +195,7 @@ def test_a_node_that_returns_nothing_is_answered_with_none_to_go_on():
 
     _, run = _once(ack, text="x")
     assert run.waiting[0].questions == {}
-    assert run.with_answers("q", None).resume().status == "complete"
+    assert run.with_answers("q", None).resume_sync().status == "complete"
 
 
 def test_an_ask_that_sets_nothing_saves_only_its_prompt():
@@ -225,7 +227,7 @@ def test_a_bool_is_a_yes_or_no_and_a_word_for_it_is_refused():
         ("q",),
         waiting.id,
     )
-    assert run.with_answers(waiting, True).resume().outputs == {"result": True}
+    assert run.with_answers(waiting, True).resume_sync().outputs == {"result": True}
 
 
 def test_a_literal_offers_its_values_and_an_answer_outside_them_is_refused():
@@ -237,7 +239,7 @@ def test_a_literal_offers_its_values_and_an_answer_outside_them_is_refused():
     (question,) = run.waiting[0].questions.values()
     assert question.choices == (Choice("low", "low"), Choice("high", "high"))
     assert _refused(lambda: run.with_answers("q", "urgent"))[0].type == "invalid_answer"
-    assert run.with_answers("q", "high").resume().outputs == {"result": "high"}
+    assert run.with_answers("q", "high").resume_sync().outputs == {"result": "high"}
 
 
 @dataclass(frozen=True)
@@ -265,9 +267,9 @@ def test_a_branch_typed_as_a_literal_offers_its_values_and_left_out_is_skipped()
     assert (question.choices, question.required) == (described["escalate_to"].choices, False)
     (fault,) = _refused(lambda: run.with_answers("q", {"reason": "done", "escalate_to": "zed"}))
     assert (fault.type, fault.ctx["question"]) == ("invalid_answer_to_question", "escalate_to")
-    taken = run.with_answers("q", {"reason": "done", "escalate_to": "ida"}).resume()
+    taken = run.with_answers("q", {"reason": "done", "escalate_to": "ida"}).resume_sync()
     assert taken.outputs["escalate_to"] == "ida"
-    skipped = run.with_answers("q", {"reason": "done"}).resume()
+    skipped = run.with_answers("q", {"reason": "done"}).resume_sync()
     assert (skipped.status, skipped.outputs["escalate_to"]) == ("complete", None)
 
 
@@ -283,7 +285,7 @@ def test_choices_the_run_knows_limit_the_answer_and_a_choice_gives_a_title():
     )
     (fault,) = _refused(lambda: run.with_answers("q", "carl"))
     assert fault.msg == 'That isn\'t a valid answer: the value is not "ida" or "bo".'
-    assert run.with_answers("q", "bo").resume().outputs == {"result": "bo"}
+    assert run.with_answers("q", "bo").resume_sync().outputs == {"result": "bo"}
 
 
 def test_a_refused_answer_names_the_choices_and_counts_those_past_five_as_a_type_mismatch_does():
@@ -310,7 +312,7 @@ def test_an_answer_picks_a_choice_by_the_value_its_type_reads_so_1_picks_the_flo
 
     _, run = _once(rate, ticket="T-1")
     # A browser sends 1.0 in JSON as 1.
-    assert run.with_answers("q", 1).resume().outputs == {"result": 1.0}
+    assert run.with_answers("q", 1).resume_sync().outputs == {"result": 1.0}
     assert (
         _refused(lambda: run.with_answers("q", 2))[0].msg
         == "That isn't a valid answer: the value is not 1.0 or 2.5."
@@ -327,10 +329,10 @@ def test_an_input_is_checked_against_its_choices_by_their_json_as_an_answer_is()
         registry_of(take),
     )
     for taken in (1, {"b": 2, "a": 1}, None):
-        assert graph.run({"x": taken}).outputs == {"result": "taken"}
+        assert graph.run_sync({"x": taken}).outputs == {"result": "taken"}
     for refused in (True, 1.0, {"a": True, "b": 2}):
         with pytest.raises(InvalidCallError) as raised:
-            graph.run({"x": refused})
+            graph.run_sync({"x": refused})
         assert 'the value is not 1 or {"a":1,"b":2}' in raised.value.problems[0].msg
 
 
@@ -349,9 +351,9 @@ def test_two_fields_whose_choices_python_takes_as_equal_each_accept_only_their_o
 
     for choice, other in ((1, True), (True, 1)):
         graph = taking(choice)
-        assert graph.run({"x": choice}).outputs == {"result": "taken"}
+        assert graph.run_sync({"x": choice}).outputs == {"result": "taken"}
         with pytest.raises(InvalidCallError):
-            graph.run({"x": other})
+            graph.run_sync({"x": other})
 
 
 def test_a_series_whose_items_take_none_is_answered_with_none_beside_its_picks():
@@ -360,7 +362,7 @@ def test_a_series_whose_items_take_none_is_answered_with_none_beside_its_picks()
         raise Ask(f"Tag {text}", choices=["a", "b"])
 
     _, run = _once(tags, text="x")
-    assert run.with_answers("q", ["a", None, "b", None]).resume().outputs == {
+    assert run.with_answers("q", ["a", None, "b", None]).resume_sync().outputs == {
         "result": ["a", None, "b", None]
     }
     assert (
@@ -396,7 +398,7 @@ def test_an_answer_of_a_float_that_is_not_finite_is_refused():
         _refused(lambda: run.with_answers("q", float("inf")))[0].msg
         == "That isn't a valid answer: Input should be a finite number."
     )
-    assert run.with_answers("q", 1.5).resume().outputs == {"result": 1.5}
+    assert run.with_answers("q", 1.5).resume_sync().outputs == {"result": 1.5}
 
 
 def test_a_series_that_takes_none_is_answered_none_beside_its_choices():
@@ -405,8 +407,8 @@ def test_a_series_that_takes_none_is_answered_none_beside_its_choices():
         raise Ask(f"Tag {text}", choices=["a", "b"])
 
     _, run = _once(tags, text="x")
-    assert run.with_answers("q", None).resume().outputs == {"result": None}
-    assert run.with_answers("q", ["a"]).resume().outputs == {"result": ["a"]}
+    assert run.with_answers("q", None).resume_sync().outputs == {"result": None}
+    assert run.with_answers("q", ["a"]).resume_sync().outputs == {"result": ["a"]}
 
 
 def test_an_ask_proposing_none_for_a_series_that_takes_none_waits_with_that_default():
@@ -451,7 +453,7 @@ def test_a_hosts_own_choice_keeps_its_fields_in_the_question_as_a_plain_choice()
     assert run.waiting[0].questions["result"].choices == (
         Choice("ida", "Ida B.", team="sales", since=None),
     )
-    assert run.with_answers("q", "ida").resume().outputs == {"result": "ida"}
+    assert run.with_answers("q", "ida").resume_sync().outputs == {"result": "ida"}
 
 
 def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_back_from_a_save():
@@ -476,7 +478,7 @@ def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_bac
     for waiting in (run, loaded):
         (choice,) = waiting.waiting[0].questions["result"].choices or ()
         assert (type(choice), choice.model_dump()) == (Choice, expected)
-    answered = loaded.with_answers("q", "ida").resume()
+    answered = loaded.with_answers("q", "ida").resume_sync()
     assert answered.outputs == {"result": "ida"}
     for read in (answered, Run.from_json(answered.to_json(), graph)):
         assert [c.model_dump() for c in read.asked[0].questions["result"].choices or ()] == [
@@ -614,7 +616,7 @@ def test_the_choices_an_ask_offers_a_series_are_each_read_as_one_item():
 
     _, run = _once(numbers)
     assert run.waiting[0].questions["result"].choices == (Choice(1.0, "1"), Choice(2.0, "Two"))
-    assert run.with_answers("q", [2, 1]).resume().outputs == {"result": [2.0, 1.0]}
+    assert run.with_answers("q", [2, 1]).resume_sync().outputs == {"result": [2.0, 1.0]}
     assert (
         _once(lists)[1].cause.ctx["reason"]
         == "the choices for 'result' are wrong (Input should be a valid number)"
@@ -634,9 +636,9 @@ def test_a_number_and_a_date_are_read_from_their_json_form_into_the_outputs_type
         make_graph(("q", when), ("w", weekday), constants={"q.name": "x"}),
         registry_of(when, weekday),
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert run.waiting[0].questions["result"].json_schema == {"format": "date", "type": "string"}
-    done = Run.from_json(run.with_answers("q", "2026-11-10").to_json(), graph).resume()
+    done = Run.from_json(run.with_answers("q", "2026-11-10").to_json(), graph).resume_sync()
     assert done.results["q"]["result"] == datetime.date(2026, 11, 10) and done.outputs == {
         "result": 2
     }
@@ -670,7 +672,7 @@ def test_a_question_whose_type_takes_none_may_be_answered_with_none():
 
     _, run = _once(note, name="x")
     assert run.waiting[0].questions["result"].required is True
-    assert run.with_answers("q", None).resume().outputs == {"result": None}
+    assert run.with_answers("q", None).resume_sync().outputs == {"result": None}
 
 
 @dataclass(frozen=True)
@@ -707,7 +709,7 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
             "q@0": {"approved": True},
             "q@1": {"approved": False, "amount": 5, "note": "late", "due": "2027-01-01"},
         }
-    ).resume()
+    ).resume_sync()
     assert answered.results["q"] == {
         "approved": [True, False],
         "amount": [100.0, 5.0],
@@ -770,7 +772,7 @@ def test_a_question_whose_default_is_skipped_proposes_nothing_and_left_out_is_a_
 
     answered = run.with_answers(
         {"q@0": {"note": "fine"}, "q@1": {"note": "late", "escalate": "boss"}}
-    ).resume()
+    ).resume_sync()
 
     assert answered.results["q"] == {"note": ["fine", "late"], "escalate": [None, "boss"]}
     assert answered.results["q"] == Run.from_json(answered.to_json(), run.graph).results["q"]
@@ -781,7 +783,7 @@ def test_a_dataclass_answers_a_node_with_branches_and_a_branch_not_chosen_is_lef
     _, run = _waiting_outcomes(route)
     answered = run.with_answers(
         {"q@0": Routed(note="fine"), "q@1": Routed(note="late", escalate="boss")}
-    ).resume()
+    ).resume_sync()
 
     assert answered.results["q"] == {"note": ["fine", "late"], "escalate": [None, "boss"]}
     assert run.graph.answers_as_json({"q@0": Routed(note="fine")}) == {"q@0": {"note": "fine"}}
@@ -946,8 +948,8 @@ def test_refusing_stale_ids_takes_time_by_their_number_not_by_its_square():
         make_graph(items, check, inputs={"n": "items.n", "of": "check.of"}),
         registry_of(items, check),
     )
-    run = graph.run({"n": 2_000, "of": 1})
-    asked_again = run.again({"of": 2})
+    run = graph.run_sync({"n": 2_000, "of": 1})
+    asked_again = run.again_sync({"of": 2})
 
     began = time.monotonic()
     refused = _refused(
@@ -969,12 +971,12 @@ def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_
     _, run = _once(keep_one, text="a")
     (waiting,) = run.waiting
     for answer in (Kept(note="x"), {"keep": SKIPPED, "drop": SKIPPED, "note": "x"}):
-        direct = run.with_answers(waiting, answer).resume().results
+        direct = run.with_answers(waiting, answer).resume_sync().results
         queued = run.graph.answers_as_json({waiting.id: answer})
 
         assert direct["q"] == {"keep": 1, "drop": None, "note": "x"}, answer
         assert queued == {waiting.id: {"note": "x"}}, answer
-        assert run.with_answers(queued).resume().results == direct, answer
+        assert run.with_answers(queued).resume_sync().results == direct, answer
 
 
 def test_an_answer_mapping_may_give_a_branch_skipped_and_it_is_left_out_as_from_a_dataclass():
@@ -983,12 +985,12 @@ def test_an_answer_mapping_may_give_a_branch_skipped_and_it_is_left_out_as_from_
     (waiting,) = run.waiting
     answer = {"keep": 1, "drop": SKIPPED}
 
-    answered = run.with_answers(waiting, answer).resume()
+    answered = run.with_answers(waiting, answer).resume_sync()
     queued = run.graph.answers_as_json({waiting.id: answer})
 
     assert answered.results["q"] == {"keep": 1, "drop": None, "note": "fallback"}
     assert queued == {waiting.id: {"keep": 1}}
-    assert run.with_answers(queued).resume().results == answered.results
+    assert run.with_answers(queued).resume_sync().results == answered.results
 
 
 @dataclass(frozen=True)
@@ -1021,7 +1023,7 @@ def test_default_in_json_is_what_leaving_the_question_out_gives_and_null_is_only
     assert Waiting.model_validate_json(run.waiting[0].model_dump_json()) == run.waiting[0]
     answered = run.with_answers(
         run.waiting[0], {"note": "n", "escalate": "e", "keep": "k"}
-    ).resume()
+    ).resume_sync()
     assert answered.results["q"] == {
         "note": "n",
         "comment": None,
@@ -1079,8 +1081,11 @@ def test_an_ask_may_propose_a_default_for_one_branch_which_another_answered_bran
         MISSING,
         False,
     )
-    assert run.with_answers("q", {}).resume().results["q"] == {"keep": "a", "drop": None}
-    assert run.with_answers("q", {"drop": "b"}).resume().results["q"] == {"keep": None, "drop": "b"}
+    assert run.with_answers("q", {}).resume_sync().results["q"] == {"keep": "a", "drop": None}
+    assert run.with_answers("q", {"drop": "b"}).resume_sync().results["q"] == {
+        "keep": None,
+        "drop": "b",
+    }
 
 
 @dataclass(frozen=True)
@@ -1148,11 +1153,11 @@ def test_a_waiting_call_shows_the_choices_and_default_its_answer_is_checked_agai
         False,
     )
 
-    assert run.with_answers("q", {"note": "fine"}).resume().outputs == {
+    assert run.with_answers("q", {"note": "fine"}).resume_sync().outputs == {
         "note": "fine",
         "escalate": "team",
     }  # The Ask's default, not None.
-    assert run.with_answers("q", {"note": "fine", "escalate": "boss"}).resume().outputs == {
+    assert run.with_answers("q", {"note": "fine", "escalate": "boss"}).resume_sync().outputs == {
         "note": "fine",
         "escalate": "boss",
     }
@@ -1222,7 +1227,7 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
     graph = Graph.compile(
         make_graph(pick_lines, constants={"pick-lines.order": "O-1"}), registry_of(pick_lines)
     )
-    run = graph.run()
+    run = graph.run_sync()
     (waiting,) = run.waiting
     (question,) = waiting.questions.values()
     b = {
@@ -1233,7 +1238,7 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
     }
     assert question.choices is not None and question.choices[1].id == b
     assert question.json_schema["enum"][1] == b
-    done = run.with_answers(waiting, [{"sku": "B", "qty": 2}]).resume()
+    done = run.with_answers(waiting, [{"sku": "B", "qty": 2}]).resume_sync()
     assert done.outputs["result"].to_dicts() == [{"sku": "B", "qty": 2}]
     refused = _refused(lambda: run.with_answers(waiting, [{"sku": "C", "qty": 3}]))
     assert [problem.type for problem in refused] == ["invalid_answer"]
@@ -1241,7 +1246,7 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
 
 def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json():
     graph = _lines_graph()
-    run = graph.run()
+    run = graph.run_sync()
     (question,) = run.waiting[0].questions.values()
     assert (
         not question.is_series
@@ -1264,21 +1269,21 @@ def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json
         .to_json(),
         graph,
     )
-    assert answered.resume().outputs == {"result": ["BB", "CCC"]}
+    assert answered.resume_sync().outputs == {"result": ["BB", "CCC"]}
 
 
 def test_a_table_default_survives_saving_and_answers_like_any_value():
     graph = _lines_graph()
-    run = Run.from_json(graph.run().to_json(), graph)
-    assert run.with_answers("q", run.waiting[0].questions["result"].default).resume().outputs == {
-        "result": ["A"]
-    }
+    run = Run.from_json(graph.run_sync().to_json(), graph)
+    assert run.with_answers(
+        "q", run.waiting[0].questions["result"].default
+    ).resume_sync().outputs == {"result": ["A"]}
 
 
 def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refused():
     graph = _lines_graph()
-    run = graph.run()
-    done = run.with_answers("q", []).resume()
+    run = graph.run_sync()
+    done = run.with_answers("q", []).resume_sync()
     assert (
         done.status == "complete"
         and done.results["q"]["result"].columns == ["sku", "qty"]
@@ -1302,8 +1307,8 @@ def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refuse
 
 def test_a_table_answer_is_read_as_a_callers_records_are_with_its_cells_read_strictly():
     graph = _lines_graph()
-    run = graph.run()
-    extra = run.with_answers("q", [{"sku": "B", "qty": 2, "colour": "red"}]).resume()
+    run = graph.run_sync()
+    extra = run.with_answers("q", [{"sku": "B", "qty": 2, "colour": "red"}]).resume_sync()
     assert extra.results["q"]["result"].columns == ["sku", "qty"] and extra.outputs == {
         "result": ["BB"]
     }
@@ -1327,12 +1332,12 @@ def test_a_hooks_outputs_are_asked_by_their_types():
         "nodes": {"q": {"node": "checks", "inputs": {"names": {"constant": "signed,paid"}}}},
         "outputs": outputs_declared,
     }
-    run = Graph.compile(record, registry_of(checks)).run()
+    run = Graph.compile(record, registry_of(checks)).run_sync()
     assert [(q.name, q.json_schema) for q in run.waiting[0].questions.values()] == [
         ("signed", {"type": "boolean"}),
         ("paid", {"type": "boolean"}),
     ]
-    assert run.with_answers("q", {"signed": True, "paid": False}).resume().outputs == {
+    assert run.with_answers("q", {"signed": True, "paid": False}).resume_sync().outputs == {
         "signed": True,
         "paid": False,
     }
@@ -1354,12 +1359,12 @@ def test_answering_one_branch_skips_the_other_and_answering_none_skips_both():
         ),
         registry_of(route, upper),
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert [(q.name, q.required, q.default) for q in run.waiting[0].questions.values()] == [
         ("keep", False, MISSING),
         ("drop", False, MISSING),
     ]
-    done = run.with_answers("q", {"keep": "a"}).resume()
+    done = run.with_answers("q", {"keep": "a"}).resume_sync()
     assert (
         done.status == "complete"
         and done.results["k"]["result"] == "A"
@@ -1369,7 +1374,7 @@ def test_answering_one_branch_skips_the_other_and_answering_none_skips_both():
         _refused(lambda: run.with_answers("q", {"keep": "a", "drop": "a"}))[0].msg
         == "That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node."
     )
-    neither = run.with_answers("q", {}).resume()
+    neither = run.with_answers("q", {}).resume_sync()
     assert neither.status == "complete" and neither.results["k"] == neither.results["d"] == {
         "result": None
     }
@@ -1405,7 +1410,7 @@ def test_two_ways_to_go_are_two_nodes_and_an_answer_to_each_is_checked_on_its_ow
             },
         },
         registry_of(route, side),
-    ).run()
+    ).run_sync()
 
     problems = _refused(
         lambda: run.with_answers(
@@ -1416,7 +1421,7 @@ def test_two_ways_to_go_are_two_nodes_and_an_answer_to_each_is_checked_on_its_ow
         "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node",
         "'left' and 'right' both have a value, but they default to SKIPPED, so they are branches of one node",
     ]
-    done = run.with_answers({"r": {"keep": "a"}, "s": {"left": "b"}}).resume()
+    done = run.with_answers({"r": {"keep": "a"}, "s": {"left": "b"}}).resume_sync()
     assert done.outputs == {"keep": "a", "left": "b"}
 
 
@@ -1435,7 +1440,7 @@ def test_a_series_of_a_literal_is_a_pick_of_several_run_end_to_end_through_json(
         ),
         registry_of(split, colours, upper, join),
     )
-    run = Run.from_json(graph.run().to_json(), graph)
+    run = Run.from_json(graph.run_sync().to_json(), graph)
     (question,) = run.waiting[0].questions.values()
     assert (question.is_series, question.default, [c.id for c in question.choices]) == (
         True,
@@ -1452,7 +1457,7 @@ def test_a_series_of_a_literal_is_a_pick_of_several_run_end_to_end_through_json(
         [None, None],
         [],
     ]  # One list of picks per item. u hasn't run on them yet, so its results are None.
-    done = answered.resume()
+    done = answered.resume_sync()
     assert (
         done.status == "complete"
         and done.results["q"]["result"] == [["red", "blue"], []]
@@ -1478,7 +1483,9 @@ def test_a_series_with_choices_the_run_knows_is_a_pick_of_several_of_those():
         _refused(lambda: run.with_answers("q", ["ida", "eve"]))[0].msg
         == 'That isn\'t a valid answer: the value is not "ida", "bo" or "carl".'
     )
-    assert run.with_answers("q", ["carl", "ida"]).resume().outputs == {"result": ["carl", "ida"]}
+    assert run.with_answers("q", ["carl", "ida"]).resume_sync().outputs == {
+        "result": ["carl", "ida"]
+    }
 
 
 def test_a_set_answered_for_a_series_is_refused_as_set_has_no_order():
@@ -1508,7 +1515,7 @@ def test_a_frame_answered_for_a_table_is_read_as_a_callers_frame_is_keeping_only
         pl.col("when").dt.replace_time_zone("Europe/Copenhagen")
     )
 
-    (outcome,) = run.with_answers("q", frame).resume().outputs.values()
+    (outcome,) = run.with_answers("q", frame).resume_sync().outputs.values()
     assert (outcome.columns, outcome.rows()) == (["amount"], [(1,)])
 
 
@@ -1535,13 +1542,17 @@ def test_a_choice_whose_id_is_a_dict_or_a_list_is_picked_by_its_json():
         raise Ask("Which?", choices=[[1, 2], [3]])
 
     _, one = _once(pick, ticket="t")
-    assert one.with_answers("q", {"b": 2, "a": 1}).resume().outputs == {"result": {"b": 2, "a": 1}}
+    assert one.with_answers("q", {"b": 2, "a": 1}).resume_sync().outputs == {
+        "result": {"b": 2, "a": 1}
+    }
     assert (
         _refused(lambda: one.with_answers("q", {"c": 4}))[0].msg
         == 'That isn\'t a valid answer: the value is not {"a":1,"b":2} or {"c":3}.'
     )
     _, several = _once(picks, ticket="t")
-    assert several.with_answers("q", [[3], [1, 2]]).resume().outputs == {"result": [[3], [1, 2]]}
+    assert several.with_answers("q", [[3], [1, 2]]).resume_sync().outputs == {
+        "result": [[3], [1, 2]]
+    }
     assert (
         _refused(lambda: several.with_answers("q", [[3], [3]]))[0].msg
         == "That isn't a valid answer: a choice is picked twice."
@@ -1557,9 +1568,9 @@ def test_a_node_per_item_of_a_list_answered_empty_shows_an_empty_list_before_and
         make_graph(("q", colours), ("u", upper), constants={"q.name": "x"}),
         registry_of(colours, upper),
     )
-    answered = graph.run().with_answers("q", [])
+    answered = graph.run_sync().with_answers("q", [])
     assert answered.results["u"]["result"] == []
-    assert answered.resume().outputs == {"result": []}
+    assert answered.resume_sync().outputs == {"result": []}
 
 
 # -- a wrong Ask fails the node --------------------------------------------------------------
@@ -1684,7 +1695,7 @@ def test_a_question_on_inputs_with_no_json_form_fails_its_node_naming_the_input(
 
     import asyncio
 
-    run = asyncio.run(streamed()) if stream else graph.run({"text": "x"})
+    run = asyncio.run(streamed()) if stream else graph.run_sync({"text": "x"})
     assert (run.status, run.cause.type, run.cause.loc, run.cause.ctx) == (
         "failed",
         "question_unwritable",
@@ -1709,10 +1720,10 @@ def test_a_person_is_shown_an_input_as_deep_as_json_is_read():
 
     graph = Graph.compile(make_graph(nest, approve), registry_of(nest, approve))
 
-    waiting = graph.run({"depth": 200})
+    waiting = graph.run_sync({"depth": 200})
     assert waiting.waiting[0].inputs == {"value": nest(200)}
     assert waiting.with_answers("approve", True).status == "complete"
-    assert graph.run({"depth": 201}).cause.type == "question_unwritable"
+    assert graph.run_sync({"depth": 201}).cause.type == "question_unwritable"
 
 
 @pytest.mark.parametrize(
@@ -1822,7 +1833,7 @@ def test_an_answer_by_name_may_be_any_mapping_and_each_value_is_read_from_its_js
         raise Ask("?")
 
     _, run = _once(sort)
-    assert run.with_answers("q", MappingProxyType({"keep": "a"})).resume().outputs == {
+    assert run.with_answers("q", MappingProxyType({"keep": "a"})).resume_sync().outputs == {
         "keep": "a",
         "drop": None,
     }
@@ -1902,7 +1913,7 @@ def test_a_question_whose_choices_limit_it_must_be_answered_even_if_its_type_tak
         _refused(lambda: run.with_answers("q", {}))[0].msg
         == "The question 'who' isn't answered. Give it an answer."
     )
-    assert run.with_answers("q", {"who": "a"}).resume().outputs == {"who": "a", "note": None}
+    assert run.with_answers("q", {"who": "a"}).resume_sync().outputs == {"who": "a", "note": None}
 
 
 @pytest.mark.parametrize(
@@ -1922,7 +1933,7 @@ def test_an_answer_is_read_strictly_from_its_json_form(returns, wrong, right):
         assert [f.type for f in _refused(lambda value=value: run.with_answers("q", value))] == [
             "invalid_answer"
         ], value
-    assert run.with_answers("q", right).resume().status == "complete"
+    assert run.with_answers("q", right).resume_sync().status == "complete"
 
 
 def _returning(returns: Any) -> Any:
@@ -1969,7 +1980,7 @@ def test_a_run_cant_be_changed_and_a_run_made_from_it_doesnt_share_its_inputs():
     leaky. Setting ``max_items`` would skip the check ``with_max_items`` makes. The run ``with_answers`` returns would
     share its inputs with the run it was made from, so changing one would change both.
     """
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     answered = run.with_answers(run.waiting[0], True)
     with pytest.raises(FrozenInstanceError):
         run.max_items = -3  # type: ignore[misc]
@@ -1994,12 +2005,12 @@ def test_a_run_whose_every_question_is_answered_is_complete_when_nothing_is_left
 
 
 def test_a_run_whose_every_question_is_answered_is_ready_while_a_node_has_calls_to_make():
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     answered = run.with_answers(run.waiting[0], True)
     assert (answered.status, answered.waiting) == ("ready", [])
     with pytest.raises(RunError):
         answered.outputs
-    assert answered.resume().outputs == {"result": "paid A; paid B"}
+    assert answered.resume_sync().outputs == {"result": "paid A; paid B"}
 
 
 def _ask_or_wait_or_fail() -> Any:
@@ -2020,17 +2031,17 @@ def _ask_or_wait_or_fail() -> Any:
 
 def test_a_run_that_timed_out_and_is_answered_is_ready_as_its_outcomes_say_also_read_back():
     graph, _ = _waiting_outcomes(_ask_or_wait_or_fail(), text="ask,slow,slow")
-    timed_out = graph.with_inputs().resume(timeout=0.03)
+    timed_out = graph.with_inputs().resume_sync(timeout=0.03)
     assert (timed_out.status, timed_out.cause.type) == ("timed_out", "run_timed_out")
     answered = timed_out.with_answers(timed_out.waiting[0], "A")
     assert (answered.status, answered.cause, answered.waiting) == ("ready", None, [])
     assert Run.from_json(answered.to_json(), graph).status == "ready"
-    assert answered.resume().outputs == {"result": ["A", "slow", "slow"]}
+    assert answered.resume_sync().outputs == {"result": ["A", "slow", "slow"]}
 
 
 def test_an_empty_answer_changes_nothing_so_a_run_that_timed_out_stays_timed_out():
     graph, _ = _waiting_outcomes(_ask_or_wait_or_fail(), text="ask,slow,slow")
-    timed_out = graph.with_inputs().resume(timeout=0.03)
+    timed_out = graph.with_inputs().resume_sync(timeout=0.03)
     assert timed_out.status == "timed_out"
 
     answered = timed_out.with_answers({})
@@ -2158,7 +2169,7 @@ def test_a_value_no_question_can_read_is_refused_as_a_problem_never_an_exception
     graph = _lines_graph()
     for value in ([object()], [{"sku": object(), "qty": 1}], pl.DataFrame({"sku": [1]})):
         assert [
-            f.type for f in _refused(lambda value=value: graph.run().with_answers("q", value))
+            f.type for f in _refused(lambda value=value: graph.run_sync().with_answers("q", value))
         ] == ["invalid_answer"]
 
 
@@ -2181,9 +2192,9 @@ def test_after_an_answer_resume_calls_only_what_waited_on_it_and_an_item_left_un
         },
         registry_of(split, gate, upper),
     )
-    run = graph.run()
+    run = graph.run_sync()
     called.clear()
-    resumed = Run.from_json(run.with_answers("q@1", "yes").to_json(), graph).resume()
+    resumed = Run.from_json(run.with_answers("q@1", "yes").to_json(), graph).resume_sync()
     assert (
         called == []
         and resumed.status == "waiting"
@@ -2211,7 +2222,7 @@ def test_a_node_that_reads_the_world_is_not_called_again_when_a_run_goes_on_from
         make_graph(("n", now), ("q", ask), constants={"n.text": "x"}),
         registry_of(now, ask),
     )
-    graph.run().with_answers("q", "y").resume()
+    graph.run_sync().with_answers("q", "y").resume_sync()
     assert read == ["x"]
 
 
@@ -2238,9 +2249,9 @@ def test_an_item_skipped_above_never_asks_and_the_others_complete_when_answered(
         },
         registry_of(split, only_b, gate),
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert called == ["b1", "b2"] and [place(w) for w in run.waiting] == ["q@1", "q@2"]
-    assert run.with_answers({"q@1": "1", "q@2": "2"}).resume().results["q"]["result"] == [
+    assert run.with_answers({"q@1": "1", "q@2": "2"}).resume_sync().results["q"]["result"] == [
         None,
         "1",
         "2",
@@ -2274,7 +2285,7 @@ def test_waiting_calls_are_listed_in_node_then_item_order_whatever_order_they_as
         ),
         registry_of(split, slow_ask, ask),
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert [place(w) for w in run.waiting] == ["a@0", "a@1", "a@2", "b@0", "b@1", "b@2"]
     assert [place(w) for w in Run.from_json(run.to_json(), graph).waiting] == [
         place(w) for w in run.waiting
@@ -2306,7 +2317,7 @@ def test_a_waiting_call_keeps_the_table_and_series_it_received_through_a_save():
         ),
         registry_of(rows, records, look),
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert run.waiting[0].inputs == {
         "names": ["Ida", "Bo"],
         "table": {"columns": [{"name": "name", "type": "str", "values": ["Ida", "Bo"]}]},
@@ -2332,7 +2343,7 @@ def test_a_waiting_call_shows_a_float_that_is_not_finite_in_a_host_model_as_its_
         raise Ask("Right?")
 
     graph = Graph.compile(make_graph(measure, confirm), registry_of(measure, confirm))
-    assert graph.run().waiting[0].inputs == {"reading": {"level": "Infinity"}}
+    assert graph.run_sync().waiting[0].inputs == {"reading": {"level": "Infinity"}}
 
 
 def test_a_waiting_id_is_the_same_when_a_store_gives_the_saved_inputs_back_with_their_keys_in_another_order():
@@ -2346,12 +2357,12 @@ def test_a_waiting_id_is_the_same_when_a_store_gives_the_saved_inputs_back_with_
         "outputs": _outputs_of(check),
     }
     graph = Graph.compile(record, registry_of(check))
-    run = graph.run({"data": {"a": 1, "b": 2}})
+    run = graph.run_sync({"data": {"a": 1, "b": 2}})
     saved = json.loads(run.to_json())
     saved["inputs"]["data"] = {"b": 2, "a": 1}
     loaded = Run.from_json(json.dumps(saved), graph)
     assert [w.id for w in loaded.waiting] == [w.id for w in run.waiting]
-    assert loaded.with_answers(run.waiting[0].id, True).resume().outputs == {"result": True}
+    assert loaded.with_answers(run.waiting[0].id, True).resume_sync().outputs == {"result": True}
 
 
 def test_items_made_of_what_a_caller_gives_pause_save_answer_and_finish():
@@ -2370,9 +2381,9 @@ def test_items_made_of_what_a_caller_gives_pause_save_answer_and_finish():
         },
         registry_of(split, gate),
     )
-    run = Run.from_json(graph.run({"text": "a,b"}).to_json(), graph)
+    run = Run.from_json(graph.run_sync({"text": "a,b"}).to_json(), graph)
     assert [place(w) for w in run.waiting] == ["q@1"]
-    assert Run.from_json(run.with_answers("q@1", "B").to_json(), graph).resume().outputs == {
+    assert Run.from_json(run.with_answers("q@1", "B").to_json(), graph).resume_sync().outputs == {
         "result": ["a", "B"]
     }
 
@@ -2393,8 +2404,8 @@ def test_an_answer_names_its_item_by_index_so_one_for_an_item_that_no_longer_wai
         },
         registry_of(split, gate),
     )
-    run = graph.run({"text": "b1,a"})
-    moved = run.again({"text": "a,b1"})  # The same question, now on item 1.
+    run = graph.run_sync({"text": "b1,a"})
+    moved = run.again_sync({"text": "a,b1"})  # The same question, now on item 1.
     assert [place(w) for w in run.waiting] == ["q@0"] and [place(w) for w in moved.waiting] == [
         "q@1"
     ]
@@ -2429,7 +2440,7 @@ def test_a_saved_waiting_call_with_its_question_taken_out_is_loaded_as_a_call_no
     saved["outcomes"]["q"]["fingerprints"][1] = None
     loaded = Run.from_json(json.dumps(saved), graph)
     assert loaded.waiting == []
-    assert [place(w) for w in loaded.resume().waiting] == [
+    assert [place(w) for w in loaded.resume_sync().waiting] == [
         "q@1"
     ]  # The node is called again, and asks again.
 
@@ -2497,7 +2508,7 @@ def test_a_literal_says_the_type_of_its_values_on_an_input_and_on_a_question():
     assert [port.type for port in priority.describe().inputs] == ["str", "str"]
     run = Graph.compile(
         make_graph(priority, constants={"priority.level": "a"}), registry_of(priority)
-    ).run({"ticket": "T-1"})
+    ).run_sync({"ticket": "T-1"})
     (question,) = run.waiting[0].questions.values()
     assert question.type == "str" and question.json_schema == {
         "enum": ["low", "high"],
@@ -2593,7 +2604,7 @@ def test_an_enum_is_described_asked_and_answered_by_its_values():
     graph, run = _once(shade, ticket="T-1")
     (question,) = run.waiting[0].questions.values()
     answered = run.with_answers(run.waiting[0], "red")
-    answered.resume()
+    answered.resume_sync()
 
     assert [(choice.id, choice.title) for choice in output.choices] == [
         ("red", "red"),
@@ -2670,7 +2681,7 @@ def test_an_answer_to_an_enum_is_read_as_the_enum_reads_it():
 
     _, run = _once(weigh, ticket="T-1")
     answered = run.with_answers(run.waiting[0], 1)
-    answered.resume()
+    answered.resume_sync()
 
     assert answered.outputs == {"result": _Weight.ONE}
 
@@ -2722,7 +2733,7 @@ def test_an_id_whose_item_index_is_not_a_number_answers_nothing_not_even_a_node_
     def once(text: str) -> str:
         raise Ask("ok?")
 
-    run = Graph.compile(make_graph(once), registry_of(once)).run({"text": "x"})
+    run = Graph.compile(make_graph(once), registry_of(once)).run_sync({"text": "x"})
     assert [(f.type, f.loc) for f in _refused(lambda: run.with_answers("once@banana", "y"))] == [
         ("not_waiting", ("once",))
     ]
@@ -2766,11 +2777,11 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
     )
     run = Graph.compile(
         make_graph(registry["both"], constants={"both.first": "a", "both.second": "b"}), registry
-    ).run()
+    ).run_sync()
     assert [
         (w.id.partition("~")[0], w.loc, [q.name for q in w.questions.values()]) for w in run.waiting
     ] == [("both/q", ("both", "q"), ["result"]), ("both/q2", ("both", "q2"), ["result"])]
-    done = run.with_answers({w.id: "yes" for w in run.waiting}).resume()
+    done = run.with_answers({w.id: "yes" for w in run.waiting}).resume_sync()
     assert done.outputs == {"first": "yes", "second": "yes"}
 
 
@@ -2805,7 +2816,7 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
         ),
     )
     graph = Graph.compile(make_graph(registry["vetting"]), registry)
-    run = graph.run({"text": "a"})
+    run = graph.run_sync({"text": "a"})
 
     (waiting,) = run.waiting
     assert (waiting.loc, waiting.node, waiting.version) == (("vetting", "check"), "vet", 3)
@@ -2881,7 +2892,7 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
             },
         },
         registry,
-    ).run({"z1_t": "1", "z2_t": "2"})
+    ).run_sync({"z1_t": "1", "z2_t": "2"})
     answers = {
         w.id: {q.name: "A" if q.name == "a" else 5 for q in w.questions.values()}
         for w in run.waiting
@@ -2890,7 +2901,7 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
         ("e", "z1"): ["a", "b"],
         ("e", "z2"): ["a", "b"],
     }
-    assert run.with_answers(answers).resume().results == {
+    assert run.with_answers(answers).resume_sync().results == {
         "e/z1": {"a": "A", "b": 5},
         "e/z2": {"a": "A", "b": 5},
         "e": {"z1_a": "A", "z1_b": 5, "z2_a": "A", "z2_b": 5},
@@ -2908,7 +2919,7 @@ def test_an_answer_to_a_run_with_nothing_waiting_says_the_runs_status():
     def plain(text: str) -> str:
         return text
 
-    run = Graph.compile(make_graph(plain), registry_of(plain)).run({"text": "a"})
+    run = Graph.compile(make_graph(plain), registry_of(plain)).run_sync({"text": "a"})
     (problem,) = _refused(lambda: run.with_answers("plain", "b"))
     assert (problem.type, problem.ctx["status"]) == (
         "not_waiting",
@@ -2957,11 +2968,11 @@ def test_a_declared_choice_is_answered_by_the_id_its_question_shows() -> None:
         raise Ask("When?")
 
     for asking, read in ((amount, Decimal(1)), (when, datetime.datetime(2024, 1, 2, 9))):
-        run = Graph.compile(make_graph(asking), registry_of(asking)).run({"ticket": "t"})
+        run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync({"ticket": "t"})
         (waiting,) = run.waiting
         shown = waiting.questions["result"].choices
         assert shown is not None
-        assert run.with_answers(waiting, shown[0].id).resume().outputs == {"result": read}
+        assert run.with_answers(waiting, shown[0].id).resume_sync().outputs == {"result": read}
 
 
 def test_an_ask_pickled_as_another_process_raises_it_still_proposes_no_default() -> None:
@@ -3105,10 +3116,12 @@ def test_a_function_defined_inside_a_node_is_not_read_so_a_valid_node_is_never_r
 
     for function in (never_called, with_its_own_ask):
         definition = node("inside", title="Inside", description="For a test.")(function)
-        run = Graph.compile(make_graph(definition), registry_of(definition)).run({"ticket": "T-1"})
+        run = Graph.compile(make_graph(definition), registry_of(definition)).run_sync(
+            {"ticket": "T-1"}
+        )
         assert run.results["inside"]["result"] == "T-1", function.__name__
     definition = node("inside", title="Inside", description="For a test.")(called)
-    run = Graph.compile(make_graph(definition), registry_of(definition)).run({"ticket": "T-1"})
+    run = Graph.compile(make_graph(definition), registry_of(definition)).run_sync({"ticket": "T-1"})
     assert (run.cause.type, run.cause.loc) == ("ask_not_declared", ("inside",))
 
 
@@ -3119,7 +3132,7 @@ def test_a_node_whose_source_cannot_be_read_is_declared_and_its_ask_fails_the_ru
     definition = node("typed_in", title="Typed in", description="For a test.")(
         namespace["typed_in"]
     )
-    run = Graph.compile(make_graph(definition), registry_of(definition)).run({"ticket": "T-1"})
+    run = Graph.compile(make_graph(definition), registry_of(definition)).run_sync({"ticket": "T-1"})
     assert (run.cause.type, run.cause.loc) == ("ask_not_declared", ("typed_in",))
 
 
@@ -3133,7 +3146,7 @@ def test_a_node_that_catches_an_ask_and_raises_none_is_declared_and_runs():
         except Ask:
             return "no reason"
 
-    run = Graph.compile(make_graph(catches), registry_of(catches)).run({"ticket": "T-1"})
+    run = Graph.compile(make_graph(catches), registry_of(catches)).run_sync({"ticket": "T-1"})
     assert run.results["catches"]["result"] == "no reason"
 
 
@@ -3148,7 +3161,7 @@ def test_an_ask_raised_by_a_function_the_node_calls_fails_the_run_naming_the_nod
     def reason(ticket: str) -> str:
         return _ask_why(ticket)
 
-    run = Graph.compile(make_graph(reason), registry_of(reason)).run({"ticket": "T-1"})
+    run = Graph.compile(make_graph(reason), registry_of(reason)).run_sync({"ticket": "T-1"})
     assert run.status == "failed"
     assert (run.cause.type, run.cause.loc) == ("ask_not_declared", ("reason",))
     assert run.cause.msg == (
@@ -3161,7 +3174,7 @@ def test_an_undeclared_ask_on_a_thread_fails_the_same_way():
     def reason(ticket: str) -> str:
         return _ask_why(ticket)
 
-    run = Graph.compile(make_graph(reason), registry_of(reason)).run({"ticket": "T-1"})
+    run = Graph.compile(make_graph(reason), registry_of(reason)).run_sync({"ticket": "T-1"})
     assert run.cause.type == "ask_not_declared"
 
 
@@ -3194,7 +3207,7 @@ def test_a_subgraph_asks_when_a_node_inside_it_asks_however_deep():
 
 
 def test_approval_then_pay_waits_only_when_approval_asks():
-    run = _approve_then_pay().run({"text": "A:100,B:200"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:200"})
     assert run.outputs == {"result": "paid A; paid B"}
     assert calls_made == [
         ("approval", "A"),
@@ -3204,7 +3217,7 @@ def test_approval_then_pay_waits_only_when_approval_asks():
     ]
 
     calls_made.clear()
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     (waiting,) = run.waiting
     assert waiting.prompt == "Pay B?" and waiting.id.startswith("approval@1~")
     assert [(question.name, question.type) for question in waiting.questions.values()] == [
@@ -3217,20 +3230,20 @@ def test_approval_then_pay_waits_only_when_approval_asks():
 
 
 def test_an_answer_resumes_pay_with_ok_and_asks_nothing_again():
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     calls_made.clear()
-    done = run.with_answers(run.waiting[0], False).resume()
+    done = run.with_answers(run.waiting[0], False).resume_sync()
     assert done.outputs == {"result": "paid A; held B"}
     assert calls_made == [("pay", "B", False)]
 
 
 def test_an_answer_saved_before_resume_and_read_back_in_another_process_resumes_pay_with_it():
     graph = _approve_then_pay()
-    run = Run.from_json(graph.run({"text": "B:900"}).to_json(), graph)
+    run = Run.from_json(graph.run_sync({"text": "B:900"}).to_json(), graph)
     answered = Run.from_json(run.with_answers(run.waiting[0], True).to_json(), graph)
     assert answered.waiting == []
     calls_made.clear()
-    assert answered.resume().outputs == {"result": "paid B"}
+    assert answered.resume_sync().outputs == {"result": "paid B"}
     assert calls_made == [("pay", "B", True)]
 
 
@@ -3247,11 +3260,11 @@ def test_pay_failing_after_the_answer_is_retried_and_resumed_and_nothing_is_aske
         return f"paid {invoice['number']}"
 
     graph = _approve_then_pay(flaky_pay)
-    run = graph.run({"text": "B:900"})
-    failed = run.with_answers(run.waiting[0], True).resume()
+    run = graph.run_sync({"text": "B:900"})
+    failed = run.with_answers(run.waiting[0], True).resume_sync()
     assert failed.status == "failed" and attempts == [True, True]
     calls_made.clear()
-    assert Run.from_json(failed.to_json(), graph).resume().outputs == {"result": "paid B"}
+    assert Run.from_json(failed.to_json(), graph).resume_sync().outputs == {"result": "paid B"}
     assert attempts == [True, True, True] and calls_made == []
 
 
@@ -3259,7 +3272,7 @@ def test_pay_failing_after_the_answer_is_retried_and_resumed_and_nothing_is_aske
 
 
 def test_a_declined_question_ends_the_run_declined_with_the_reason_in_ctx_and_keeps_what_ran():
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     calls_made.clear()
     declined = run.with_decline(run.waiting[0], reason="Over budget")
     assert (declined.status, declined.waiting) == ("declined", [])
@@ -3277,11 +3290,11 @@ def test_a_declined_question_ends_the_run_declined_with_the_reason_in_ctx_and_ke
 
 
 async def test_a_declined_run_calls_no_node_on_resume_or_stream_and_stays_declined():
-    run = _approve_then_pay().run({"text": "B:900"})
+    run = _approve_then_pay().run_sync({"text": "B:900"})
     declined = run.with_decline(run.waiting[0].id)
     assert declined.cause.ctx.get("reason") is None
     calls_made.clear()
-    resumed = declined.resume()
+    resumed = declined.resume_sync()
     assert (resumed.status, resumed.cause, resumed.waiting) == ("declined", declined.cause, [])
     events = [event async for event in declined.stream()]
     assert [event.type for event in events] == ["run_start", "run_end"]
@@ -3290,30 +3303,30 @@ async def test_a_declined_run_calls_no_node_on_resume_or_stream_and_stays_declin
 
 
 def test_again_after_a_decline_starts_a_new_run_that_reuses_what_ran_and_asks_again():
-    run = _approve_then_pay().run({"text": "A:100,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     declined = run.with_decline(run.waiting[0])
     calls_made.clear()
-    again = declined.again()
+    again = declined.again_sync()
     assert (again.status, [w.id for w in again.waiting]) == ("waiting", [run.waiting[0].id])
     # Only the declined question is asked again: what ran for A is reused.
     assert calls_made == [("approval", "B")]
-    assert again.with_answers(again.waiting[0], True).resume().outputs == {
+    assert again.with_answers(again.waiting[0], True).resume_sync().outputs == {
         "result": "paid A; paid B"
     }
 
 
 def test_a_declined_run_saved_and_read_back_is_declined_with_the_same_cause_and_calls_nothing():
     graph = _approve_then_pay()
-    run = graph.run({"text": "B:900"})
+    run = graph.run_sync({"text": "B:900"})
     declined = run.with_decline(run.waiting[0], reason="Over budget")
     read = Run.from_json(declined.to_json(), graph)
     assert (read.status, read.cause, read.waiting) == ("declined", declined.cause, [])
     calls_made.clear()
-    assert read.resume().status == "declined" and calls_made == []
+    assert read.resume_sync().status == "declined" and calls_made == []
 
 
 def test_a_decline_ends_the_other_questions_too_so_an_answer_or_a_decline_to_them_is_not_waiting():
-    run = _approve_then_pay().run({"text": "A:900,B:900"})
+    run = _approve_then_pay().run_sync({"text": "A:900,B:900"})
     first, second = run.waiting
     declined = run.with_decline(first)
     assert declined.waiting == []
@@ -3328,7 +3341,7 @@ def test_a_decline_ends_the_other_questions_too_so_an_answer_or_a_decline_to_the
 def _cancelled_by_resume(run: Run) -> Run:
     cancel = ThreadEvent()
     cancel.set()
-    return run.resume(cancel=cancel)
+    return run.resume_sync(cancel=cancel)
 
 
 def _declined(run: Run) -> Run:
@@ -3352,7 +3365,7 @@ async def test_a_cancelled_run_is_as_final_as_a_declined_one(
     """A run a person declined and one the host cancelled have both ended for good, by one rule: what ran is kept,
     nothing waits, every answer and decline is ``not_waiting``, and neither ``resume`` nor ``stream`` calls a node. A
     new run made from it reuses what ran and asks again."""
-    run = _approve_then_pay().run({"text": "A:100,B:900,C:900"})
+    run = _approve_then_pay().run_sync({"text": "A:100,B:900,C:900"})
     first, second = run.waiting
     calls_made.clear()
 
@@ -3366,21 +3379,21 @@ async def test_a_cancelled_run_is_as_final_as_a_declined_one(
         lambda: ended.with_decline(second),
     ):
         assert {(p.type, p.ctx["status"]) for p in _refused(refused)} == {("not_waiting", status)}
-    resumed = ended.resume()
+    resumed = ended.resume_sync()
     assert (resumed.status, resumed.cause) == (status, ended.cause)
     events = [event async for event in ended.stream()]
     assert [event.type for event in events] == ["run_start", "run_end"]
     assert (events[-1].status, events[-1].cause) == (status, ended.cause)
-    assert ended.with_max_items(9).resume().status == status
+    assert ended.with_max_items(9).resume_sync().status == status
     assert calls_made == []
-    again = ended.again()
+    again = ended.again_sync()
     assert [w.id for w in again.waiting] == [first.id, second.id]
     assert calls_made == [("approval", "B"), ("approval", "C")]
 
 
 def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_nothing():
     """Conductor 2.x saved a cancelled run with its questions still waiting. It reads back as final as any other."""
-    run = _approve_then_pay().run({"text": "B:900"})
+    run = _approve_then_pay().run_sync({"text": "B:900"})
     saved = json.loads(run.to_json())
     cause = {"type": "run_cancelled", "loc": [], "msg": "The run was cancelled."}
     saved["ended_early"] = {"status": "cancelled", "cause": cause}
@@ -3393,7 +3406,7 @@ def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_not
 
 
 def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
-    run = _approve_then_pay().run({"text": "B:900"})
+    run = _approve_then_pay().run_sync({"text": "B:900"})
     cancelled = run.with_cancel()
     assert (cancelled.status, cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
         "cancelled",
@@ -3404,14 +3417,14 @@ def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that
     assert run.status == "waiting"  # the run cancelled is left as it was
 
     declined = run.with_decline(run.waiting[0])
-    complete = run.with_answers(run.waiting[0], True).resume()
+    complete = run.with_answers(run.waiting[0], True).resume_sync()
     for ended in (cancelled, declined, complete):
         assert ended.with_cancel() is ended
 
 
 def test_a_decline_names_its_call_by_the_rules_an_answer_does():
     graph = _approve_then_pay()
-    run = graph.run({"text": "A:900"})
+    run = graph.run_sync({"text": "A:900"})
     (waiting,) = run.waiting
     declined = run.with_decline(waiting)
     (twice,) = _refused(lambda: declined.with_decline(waiting))
@@ -3421,7 +3434,7 @@ def test_a_decline_names_its_call_by_the_rules_an_answer_does():
         "declined",
         "not_waiting",
     )
-    moved = graph.with_inputs({"text": "A:950"}, previous=run).resume()
+    moved = graph.with_inputs({"text": "A:950"}, previous=run).resume_sync()
     (stale,) = _refused(lambda: moved.with_decline(waiting))
     assert (stale.type, stale.ctx["current"]) == ("answer_stale", moved.waiting[0].id)
 
@@ -3431,7 +3444,7 @@ def test_a_decline_whose_reason_isnt_text_is_refused_and_the_run_is_left_as_it_w
 
     A lone surrogate is a ``str``, but JSON can't write it, so the run would fail when it is saved.
     """
-    run = _approve_then_pay().run({"text": "A:900"})
+    run = _approve_then_pay().run_sync({"text": "A:900"})
     (waiting,) = run.waiting
     for reason, error in (
         (123, "string_type"),
@@ -3458,7 +3471,7 @@ def test_a_cancel_keeps_its_reason_as_a_decline_does_and_refuses_what_a_decline_
     """The reason is kept as the text JSON reads it back as: bytes as their URL-safe base64 text and a ``str`` enum
     member as its plain text. What isn't text, or is text JSON can't write, is refused, also by a run that has ended
     for good, which has nothing to cancel."""
-    run = _approve_then_pay().run({"text": "B:900"})
+    run = _approve_then_pay().run_sync({"text": "B:900"})
     (waiting,) = run.waiting
     for reason, kept in (
         ("Over budget", {"reason": "Over budget"}),
@@ -3511,7 +3524,9 @@ def test_an_answer_queued_for_later_is_refused_when_json_cant_write_it():
 
     The run refuses the same answer at its question, naming the question on a node of several.
     """
-    run = Graph.compile(make_graph(_ask_for_a_pair), registry_of(_ask_for_a_pair)).run({"x": 1})
+    run = Graph.compile(make_graph(_ask_for_a_pair), registry_of(_ask_for_a_pair)).run_sync(
+        {"x": 1}
+    )
     (waiting,) = run.waiting
     for answer in (
         "\ud800",
@@ -3553,7 +3568,7 @@ def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is()
     def rows(x: int) -> Rows:
         raise Ask("?")
 
-    run = Graph.compile(make_graph(rows), registry_of(rows)).run({"x": 1})
+    run = Graph.compile(make_graph(rows), registry_of(rows)).run_sync({"x": 1})
     (waiting,) = run.waiting
 
     unnamed = {
@@ -3574,7 +3589,9 @@ def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is()
 
 
 def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
-    run = Graph.compile(make_graph(_ask_for_a_pair), registry_of(_ask_for_a_pair)).run({"x": 1})
+    run = Graph.compile(make_graph(_ask_for_a_pair), registry_of(_ask_for_a_pair)).run_sync(
+        {"x": 1}
+    )
     (waiting,) = run.waiting
     for answer in (_Pair(name="bolt", count=3), {"name": "bolt", "count": 3}, {"name": 3}):
         queued = run.graph.answers_as_json({waiting.id: answer})[waiting.id]
@@ -3596,7 +3613,7 @@ def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
 def _outcome(answer: Any) -> Any:
     """What a run does with an answer: the outputs once resumed, or the problems it refuses the answer with."""
     try:
-        return answer().resume().outputs
+        return answer().resume_sync().outputs
     except InvalidCallError as refused:
         return refused.problems
 
@@ -3606,11 +3623,11 @@ def _outcome(answer: Any) -> Any:
 
 def test_with_inputs_reuses_the_answer_and_asks_only_for_the_invoice_that_changed():
     graph = _approve_then_pay()
-    run = graph.run({"text": "A:900,B:900"})
+    run = graph.run_sync({"text": "A:900,B:900"})
     old_a, old_b = (waiting.id for waiting in run.waiting)
-    run = run.with_answers({old_a: True, old_b: False}).resume()
+    run = run.with_answers({old_a: True, old_b: False}).resume_sync()
     calls_made.clear()
-    again = graph.with_inputs({"text": "A:900,B:950"}, previous=run).resume()
+    again = graph.with_inputs({"text": "A:900,B:950"}, previous=run).resume_sync()
     assert [waiting.prompt for waiting in again.waiting] == ["Pay B?"]
     assert calls_made == [("approval", "B")]  # pay for A is reused, its arguments unchanged.
     (problem,) = _refused(lambda: again.with_answers(old_b, True))
@@ -3633,7 +3650,9 @@ def test_an_answer_after_the_nodes_code_changed_is_answer_stale_and_its_message_
             return True
         raise Ask(f"Ok {item}?")
 
-    before = Graph.compile(make_graph(vet_before), registry_of(vet_before)).run({"item": "big"})
+    before = Graph.compile(make_graph(vet_before), registry_of(vet_before)).run_sync(
+        {"item": "big"}
+    )
     after_graph = Graph.compile(make_graph(vet_after), registry_of(vet_after))
     loaded = Run.from_json(before.to_json(), after_graph)
     assert [waiting.prompt for waiting in loaded.waiting] == ["Ok big?"]
@@ -3660,21 +3679,23 @@ def test_two_identical_invoices_answered_differently_keep_their_answers_when_one
     kept: Callable[[Run, Graph], Run],
 ):
     graph = _approve_then_pay()
-    run = graph.run({"text": "A:900,A:900"})
+    run = graph.run_sync({"text": "A:900,A:900"})
     first, second = run.waiting
-    run = run.with_answers({first.id: True, second.id: False}).resume()
+    run = run.with_answers({first.id: True, second.id: False}).resume_sync()
     assert run.outputs == {"result": "paid A; held A"}
     calls_made.clear()
-    again = graph.with_inputs({"text": "C:100,A:900,A:900"}, previous=kept(run, graph)).resume()
+    again = graph.with_inputs(
+        {"text": "C:100,A:900,A:900"}, previous=kept(run, graph)
+    ).resume_sync()
     assert again.outputs == {"result": "paid C; paid A; held A"}
     assert calls_made == [("approval", "C"), ("pay", "C", True)]
 
 
 def test_an_answer_given_and_not_yet_resumed_is_reused_by_a_run_of_changed_inputs():
     graph = _approve_then_pay()
-    run = graph.run({"text": "A:900"})
+    run = graph.run_sync({"text": "A:900"})
     answered = run.with_answers(run.waiting[0], True)
-    moved = graph.with_inputs({"text": "A:900,B:100"}, previous=answered).resume()
+    moved = graph.with_inputs({"text": "A:900,B:100"}, previous=answered).resume_sync()
     assert moved.outputs == {"result": "paid A; paid B"}
 
 
@@ -3700,10 +3721,10 @@ def test_approval_and_pay_as_a_subgraph_is_one_node_that_waits_where_approval_as
     assert sorted(graph.describe().nodes) == ["approve_and_pay", "invoices", "summary"]
     assert "approve_and_pay" in {entry.id for entry in registry.describe().nodes}
 
-    run = graph.run({"text": "A:100,B:900"})
+    run = graph.run_sync({"text": "A:100,B:900"})
     (waiting,) = run.waiting
     assert waiting.loc == ("approve_and_pay", 1, "approval") and waiting.prompt == "Pay B?"
-    assert run.with_answers(waiting, True).resume().outputs == {"result": "paid A; paid B"}
+    assert run.with_answers(waiting, True).resume_sync().outputs == {"result": "paid A; paid B"}
 
 
 def test_results_show_one_none_per_item_of_a_branch_inside_a_loop_while_a_question_outside_waits():
@@ -3746,12 +3767,12 @@ def test_results_show_one_none_per_item_of_a_branch_inside_a_loop_while_a_questi
     }
     graph = Graph.compile(json.dumps(record), registry_of(lines, gate, pick, loud))
 
-    waiting = graph.run({"text": "a,b"})
+    waiting = graph.run_sync({"text": "a,b"})
 
     assert waiting.status == "waiting"
     assert {name: waiting.results[name] for name in ("pick", "loud")} == {
         "pick": {"yes": [None, None], "no": [None, None]},
         "loud": {"result": [None, None]},
     }
-    answered = waiting.with_answers(waiting.waiting[0], "!").resume()
+    answered = waiting.with_answers(waiting.waiting[0], "!").resume_sync()
     assert answered.results["loud"] == {"result": ["A!", None]}

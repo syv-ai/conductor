@@ -53,7 +53,7 @@ def rows(table: Table) -> int:
 
 
 graph = Graph.compile(make_graph(sales, first_row, rows), registry)
-results = graph.run().results
+results = graph.run_sync().results
 first = results["first-row"]["result"]
 assert isinstance(first, pl.DataFrame)
 assert first["region"].to_list() == ["north"]
@@ -79,7 +79,7 @@ base.add(trim, upper)
 clean = subgraph("clean", make_graph(trim, upper), title="Clean", description="For a test.")
 base.add(clean)
 outer = make_graph(clean, upper, edges=[("clean.result", "upper.text")], constants={"clean.text": "  hi  "})
-assert Graph.compile(outer, base).run().outputs == {"result": "HI"}
+assert Graph.compile(outer, base).run_sync().outputs == {"result": "HI"}
 """
 
 
@@ -192,7 +192,7 @@ graph = Graph.compile(record.model_dump_json(), registry)
 assert isinstance(read_json(record.model_dump_json()), dict)
 
 csv: dict[str, str] = {"csv": "name,amount\\nIda,100\\nBo,5000\\n"}
-run = graph.run(csv)
+run = graph.run_sync(csv)
 given = run.inputs["csv"]
 assert isinstance(given, str)
 for waiting in run.waiting:
@@ -201,9 +201,9 @@ for waiting in run.waiting:
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
 run.with_cancel(reason="Not today")
-run.with_answers(queued).resume()
-run.with_decline(run.waiting[0], reason="No").resume()
-answered = Run.from_json(run.with_answers(run.waiting[0], True).resume().to_json(), graph)
+run.with_answers(queued).resume_sync()
+run.with_decline(run.waiting[0], reason="No").resume_sync()
+answered = Run.from_json(run.with_answers(run.waiting[0], True).resume_sync().to_json(), graph)
 for asked in answered.asked:
     if asked.answer is not None:
         assert asked.answer["result"] is True
@@ -212,7 +212,7 @@ summed = answered.outputs["result"]
 assert isinstance(summed, str)
 assert summed.startswith("2 of 2")
 assert answered.results["approve"]["result"] == [True, True]
-answered.again({"csv": "name,amount\\n"})
+answered.again_sync({"csv": "name,amount\\n"})
 answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
 
 for port in registry.describe().nodes[0].inputs:
@@ -362,8 +362,8 @@ def result_of(run: Run) -> object:
 
 
 runs: list[Run] = [
-    Graph.compile(make_graph(upper), plain).run({"text": "a"}),
-    compiled(signing, "sign").run({"text": "a"}, context=Session("Ida")),
+    Graph.compile(make_graph(upper), plain).run_sync({"text": "a"}),
+    compiled(signing, "sign").run_sync({"text": "a"}, context=Session("Ida")),
 ]
 assert [result_of(run) for run in runs] == ["A", "a, Ida"]
 assert result_of(Run.from_json(saved(runs[0]), compiled(plain, "upper"))) == "A"

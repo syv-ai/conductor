@@ -654,7 +654,7 @@ registry.add_subregistry(conductor_nodes.text.registry)
 graph = Graph.compile(make_graph(text.split, text.uppercase), registry)
 
 print(len(registry), sorted({d.category for d in registry.values()}))
-print(graph.run({"text": "a\nb"}).outputs)</pre>
+print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <pre class="out">10 ['text']
 {'result': ['A', 'B']}</pre>
     </div>
@@ -799,7 +799,7 @@ def if_[T](value: T,
                "control-if.value": "pass"},
     outputs={"result": "text-uppercase.result"}), conductor_nodes.registry)
 for word in ("hi", "hey"):
-    run = graph.run({"text": word})
+    run = graph.run_sync({"text": word})
     print(word, run.results["control-if"], run.outputs)</pre>
         <pre class="out">hi {'then': 'pass', 'else': None} {'result': 'PASS'}
 hey {'then': None, 'else': 'pass'} {'result': None}</pre>
@@ -898,7 +898,7 @@ graph = Graph.compile(make_graph(series.split, control.switch, text.uppercase, s
            ("text-uppercase.result", "series-collect.values")],
     constants={"control-switch.cases": [{"name": "invoice"}, {"name": "receipt"}]},
     outputs={"result": "series-collect.result"}), conductor_nodes.registry)
-run = graph.run({"value": items})
+run = graph.run_sync({"value": items})
 print(run.results["control-switch"])
 print(run.outputs)</pre>
         <pre class="out">{'invoice': ['a', None, None], 'receipt': [None, 'b', None], 'else': [None, None, 'c']}
@@ -926,8 +926,8 @@ print(run.outputs)</pre>
         <pre data-lang="py">graph = Graph.compile(make_graph(json_ops.get_path, control.default,
     constants={"json-get.path": "user.name",
                "control-default.fallback": "nobody"}), conductor_nodes.registry)
-print(graph.run({"value": {"user": {}}}).outputs)
-print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
+print(graph.run_sync({"value": {"user": {}}}).outputs)
+print(graph.run_sync({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
         <pre class="out">{'result': 'nobody'}
 {'result': 'Ida'}</pre>
         <p class="cap">With <code>value</code> wired from the output <code>then</code> of a <code>control-if</code> whose answer is no, it is skipped:</p>
@@ -935,7 +935,7 @@ print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
     edges=[("control-if.then", "control-default.value")],
     constants={"control-if.then": False, "control-default.fallback": "nobody"},
     outputs={"result": "control-default.result"}), conductor_nodes.registry)
-print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
+print(skipped.run_sync({"value": "Ida"}).results["control-default"])</pre>
         <pre class="out">{'result': None}</pre>
       </div>
     </div>
@@ -969,7 +969,7 @@ print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
                "way.cases": [{"name": "long", "title": "More than 5"}, {"name": "medium", "title": "3 to 5"}]},
     outputs={"long": "way.long", "medium": "way.medium", "short": "way.else"}), conductor_nodes.registry)
 for word in ("Conductor", "Hello", "Hi"):
-    print(graph.run({"text": word}).outputs)</pre>
+    print(graph.run_sync({"text": word}).outputs)</pre>
         <pre class="out">{'long': 9, 'medium': None, 'short': None}
 {'long': None, 'medium': 5, 'short': None}
 {'long': None, 'medium': None, 'short': 2}</pre>
@@ -988,7 +988,7 @@ for word in ("Conductor", "Hello", "Hi"):
                "control-choose.then": "long", "control-choose.otherwise": "short",
                "text-concat.separator": ": "}), conductor_nodes.registry)
 for word in ("Hello", "Hi"):
-    print(graph.run({"text": word, "value": word}).outputs)</pre>
+    print(graph.run_sync({"text": word, "value": word}).outputs)</pre>
         <pre class="out">{'result': 'HELLO: long'}
 {'result': 'hi: short'}</pre>
         <p class="cap">A relation that can't compare what it gets fails the node with a problem:</p>
@@ -1093,7 +1093,7 @@ contacts = Graph.compile(make_graph(
 d = contacts.describe()
 print({n: d.nodes[n].per_item_of for n in ("series-split", "greet", "table-collect")})
 print([(i.port.name, i.port.type) for i in d.nodes["table-collect"].inputs])
-greeted = contacts.run({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
+greeted = contacts.run_sync({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
 assert isinstance(greeted, pl.DataFrame)
 print(greeted.to_dicts())</pre>
       <pre class="out">{'series-split': None, 'greet': 'series-split.result', 'table-collect': None}
@@ -1129,7 +1129,7 @@ print([(p.type, p.loc) for p in whole.problems])</pre>
       <pre data-lang="py">graph = Graph.compile(make_graph(regex_ops.match,
     constants={"regex-match.pattern": "(a+)+$"}), conductor_nodes.registry)
 for n in (30, 5000):
-    run = graph.run({"text": "a" * n + "b"})
+    run = graph.run_sync({"text": "a" * n + "b"})
     print(n, run.status, run.outputs if run.status == "complete" else run.cause.type)</pre>
       <pre class="out">30 complete {'result': False}
 5000 failed pattern_timeout</pre>

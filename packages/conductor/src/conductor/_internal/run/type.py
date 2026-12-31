@@ -209,7 +209,7 @@ class Run(Generic[C]):
             self, max_items=LimitsValidator()({"max_items": max_items})["max_items"]
         )
 
-    def resume(
+    def resume_sync(
         self,
         *,
         context: C | None = None,
@@ -261,7 +261,7 @@ class Run(Generic[C]):
                 a graph input that those nodes take and the run has no value for.
         """
         limits = LimitsValidator()({"timeout": timeout, "cancel": cancel})
-        not_called = self._not_called("run.resume", up_to)
+        not_called = self._not_called("run.resume_sync", up_to)
         return self._run_scheduler(
             not_called,
             self.graph._context_validator(context),
@@ -334,7 +334,7 @@ class Run(Generic[C]):
         )
         return stream(run_scheduler, limits["timeout"], limits["cancel"], limits["hand_back"])
 
-    def estimate(
+    def estimate_sync(
         self, *, timeout: float | None = None, up_to: Collection[str] | None = None
     ) -> RunProgress:
         """Says how many calls each node will have, by calling only the nodes that cost nothing.
@@ -367,7 +367,7 @@ class Run(Generic[C]):
             if not node.policy.costs_nothing
         }
         return self._run_scheduler(
-            self._not_called("run.estimate", up_to) | costly,
+            self._not_called("run.estimate_sync", up_to) | costly,
             None,
             None,
             stop_check(limits["timeout"], None),
@@ -801,7 +801,7 @@ class Run(Generic[C]):
             up_to=up_to,
         )
 
-    def again(
+    def again_sync(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
@@ -818,7 +818,7 @@ class Run(Generic[C]):
         """
         # both calls below take the ids, and an iterator can be read only once
         up_to = HowFar(self.graph, up_to, function="graph.with_inputs").up_to
-        return self.with_inputs(inputs, forget=forget, up_to=up_to).resume(
+        return self.with_inputs(inputs, forget=forget, up_to=up_to).resume_sync(
             context=context,
             timeout=timeout,
             cancel=cancel,

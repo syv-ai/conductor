@@ -51,7 +51,7 @@ graph = Graph.compile(GraphRecord.model_validate({            # a graph is data:
 }), registry)
 assert graph.is_runnable, graph.problems
 
-run = graph.run({"text": "a\nb\nc"})    # the graph input text, declared under inputs and taken by lines
+run = graph.run_sync({"text": "a\nb\nc"})    # the graph input text, declared under inputs and taken by lines
 run.outputs                        # {"result": "A+B+C"}: what the graph returns, by the names its outputs declare
 run.results["upper"]["result"]     # ["A", "B", "C"]: ran once per item of lines.result
 run.results["join"]["result"]      # "A+B+C": Series[str] received every value, once
@@ -661,7 +661,7 @@ What is inside a subgraph is told with where it is.
 
 ```python
 chained = Graph.compile(make_graph(lines, upper, join), registry)    # the quick start's graph, as a chain
-print(chained.run({"text": "a\nb"}).outputs)  # {'result': 'A+B'}
+print(chained.run_sync({"text": "a\nb"}).outputs)  # {'result': 'A+B'}
 
 record = make_graph(upper, join, constants={"upper.text": "x"})
 print(record.model_dump(mode="json")["nodes"]["upper"]["inputs"])  # {'text': {'constant': 'x'}}
@@ -940,9 +940,9 @@ def approve(invoice: str) -> bool:
 
 
 approving = Graph.compile(make_graph(approve, constants={"approve.invoice": "INV-1"}), registry)
-paused = approving.run()                                 # paused.status == "waiting"
+paused = approving.run_sync()                                 # paused.status == "waiting"
 answered = paused.with_answers(paused.waiting[0], True)        # raises here if wrong; no node runs
-finished = answered.resume()
+finished = answered.resume_sync()
 again = Run.from_json(finished.to_json(), approving)           # a run is JSON
 ```
 
@@ -1025,7 +1025,7 @@ again = Run.from_json(finished.to_json(), approving)           # a run is JSON
 - `reason`: a decline's reason, else `None`.
 
 ```python
-waiting = approving.run()
+waiting = approving.run_sync()
 answered = waiting.with_answers(waiting.waiting[0], True)
 replies = Run.from_json(answered.to_json(), approving).asked      # reads the same from a run read back
 assert [(one.prompt, one.answer) for one in replies] == [("Approve INV-1?", {"result": True})]
@@ -1062,7 +1062,7 @@ def sign(ctx: Context[Signer], text: str) -> str:
 
 
 print(sign(Signer("Ida"), "Done"))  # Done, Ida
-signed = Graph.compile(make_graph(sign), signing).run({"text": "Done"}, context=Signer("Ida"))
+signed = Graph.compile(make_graph(sign), signing).run_sync({"text": "Done"}, context=Signer("Ida"))
 print(signed.outputs)  # {'result': 'Done, Ida'}
 ```
 
@@ -1103,8 +1103,8 @@ def send(contact: str) -> str:
 
 
 sending = Graph.compile(make_graph(lines, send), registry)
-first = sending.run({"text": "ida@a.dk\nbo@b.dk"})              # two mails
-second = first.again({"text": "ida@a.dk\nbo@b.dk\neva@c.dk"})   # one contact added: one mail
+first = sending.run_sync({"text": "ida@a.dk\nbo@b.dk"})              # two mails
+second = first.again_sync({"text": "ida@a.dk\nbo@b.dk\neva@c.dk"})   # one contact added: one mail
 ```
 
 **What a call is matched by.** The key is what the call is about to receive, by content: its JSON, with a host's object written by the schema of the class it is made of. So what that JSON leaves out, such as a private attribute or an excluded field, doesn't count. A subclass returned where the port names its parent counts with its own fields until the run is saved, and as the parent once it is read back, so a call that got it is then made again, a person's answer included ("Saving a run"). To that it adds the node's `@node` id and version, its code (the function's own source as Python parses it, without its name, its `@node` line, comments or docstrings, so a new Python version keeps the key; a function whose source `inspect.getsource` can't read is hashed by its bytecode instead, such as one made by `exec` with no file, one typed into `python -c` or a REPL that keeps no source, or one from a package installed without its `.py` files; so is a lambda, whose source is its whole line, and a function whose lines at its place aren't Python, hold no `def`, or whose first `def` has another name than the one its code was compiled with, as when `exec` compiles a text under a real file's name; `@node` works the code out when it declares the function), the definitions of its own package the code uses ("What the code covers"), its ports, the Series it runs per item of, and whether it may ask (`asks=True`). So a node that stops or starts asking is called again. The key is taken once, when the call is made, and kept with the call's outcome, a saved run's too. So an outcome made before a deploy that changed the node's code keeps the old code in its key, and no call after the deploy reuses it. The run's context is not part of the key. So `again` with another context reuses the outcome made with the first, and `sign` ("Context") gives back Ida's name to Bo. A node whose result depends on the context takes that value as an input instead, or says `Policy(reuse_when_inputs_match=False)` ("Never reuse" below).
@@ -1174,7 +1174,7 @@ def size_of(page: str) -> int:
 
 
 sizes = Graph.compile(make_graph(lines, size_of), registry)
-run = sizes.run({"text": "home\nbroken\nabout"})
+run = sizes.run_sync({"text": "home\nbroken\nabout"})
 print(run.status, run.outputs)  # complete {'result': [4, None, 5]}
 for problem in run.failed_calls:
     print(problem.loc, problem.type, problem.msg)  # ('size-of', 1) unreadable The page can't be read.
@@ -1256,7 +1256,7 @@ def research(ctx: Context[Session], words: list[str]) -> list[str]:
     """Looks up each word with a graph."""
     results = []
     for word in words:
-        run = look_up_graph.run({"word": word}, context=ctx, cancel=ctx.cancel, timeout=60)
+        run = look_up_graph.run_sync({"word": word}, context=ctx, cancel=ctx.cancel, timeout=60)
         if run.cause is not None:
             raise NodeError(f"The look-up ended {run.status}.", type="look_up_ended", ctx={"cause": run.cause.model_dump(mode="json")})
         found = run.outputs["result"]
@@ -1266,7 +1266,7 @@ def research(ctx: Context[Session], words: list[str]) -> list[str]:
 
 
 session = Session(threading.Event())
-researched = Graph.compile(make_graph(research), tools).run({"words": ["a", "b"]}, context=session, cancel=session.cancel)
+researched = Graph.compile(make_graph(research), tools).run_sync({"words": ["a", "b"]}, context=session, cancel=session.cancel)
 print(researched.outputs)  # {'result': ['A', 'B']}
 ```
 
@@ -1626,7 +1626,7 @@ half_done = Graph.compile(
     registry,
 )
 print([(problem.type, problem.loc) for problem in half_done.problems])  # [('input_has_no_value', ('mail', 'to'))]
-pressed = half_done.run({"text": "a\nb"}, up_to=["read"])
+pressed = half_done.run_sync({"text": "a\nb"}, up_to=["read"])
 print(pressed.status, pressed.results["read"])  # ready {'result': ['a', 'b']}
 ```
 
@@ -1646,7 +1646,7 @@ print(pressed.status, pressed.results["read"])  # ready {'result': ['a', 'b']}
 
 **Calls that cost nothing.** `Policy(costs_nothing=True)` marks a node whose call costs nothing and touches nothing outside the run. Such a node hands on an upload, splits a table, or returns a list given to it.
 
-- `run.estimate(*, timeout=None, up_to=None)` calls only those nodes, and returns the `RunProgress` after those calls. So `graph.with_inputs({"files": files}).estimate()` gives every total the inputs decide, before any call that costs something. It takes no context, since no such node does.
+- `run.estimate_sync(*, timeout=None, up_to=None)` calls only those nodes, and returns the `RunProgress` after those calls. So `graph.with_inputs({"files": files}).estimate()` gives every total the inputs decide, before any call that costs something. It takes no context, since no such node does.
 - The rule for the other nodes is the one for a node outside `up_to`: never called, but reused and skipped. So the progress of a run made from another counts what is reused as `finished`, and the calls left are `total` less `finished` less `waiting`. With `up_to` too, a node is called only if both allow it.
 - It leaves the run as it was and keeps nothing the calls returned, so `resume()` makes them again.
 - A node behind a call that costs something stays at `total: None`, with `known` as its floor. Conductor does not guess.

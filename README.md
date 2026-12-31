@@ -49,7 +49,7 @@ def join(texts: Series[str]) -> str:
 
 
 graph = Graph.compile(make_graph(lines, shout, join), registry)
-run = graph.run({"text": "a\nb\nc"})
+run = graph.run_sync({"text": "a\nb\nc"})
 print(run.results["shout"]["result"])  # ['A!', 'B!', 'C!']
 print(run.outputs)                     # {'result': 'A!+B!+C!'}
 ```
@@ -206,7 +206,7 @@ Compiling only raises `InvalidCallError` when the JSON isn't a graph record at a
 
 ```python
 csv = "name,amount\nIda,100\nBo,5000\n"
-run = graph.run({"csv": csv})
+run = graph.run_sync({"csv": csv})
 
 print(run.status)  # waiting
 for waiting in run.waiting:
@@ -228,7 +228,7 @@ Days later, in another process, compile the same record, load the run and answer
 
 ```python
 run = Run.from_json(saved, Graph.compile(record, registry))
-run = run.with_answers(run.waiting[0], True).resume()  # keep the run it returns
+run = run.with_answers(run.waiting[0], True).resume_sync()  # keep the run it returns
 
 print(run.status)   # complete
 print(run.outputs)  # {'summary': '2 of 2 approved'}
@@ -248,7 +248,7 @@ Bo's invoice was for 5500, not 5000. Run again with the corrected CSV:
 
 ```python
 edited = csv.replace("Bo,5000", "Bo,5500")
-run = run.again({"csv": edited})
+run = run.again_sync({"csv": edited})
 
 for waiting in run.waiting:
     print(waiting.prompt)
@@ -258,7 +258,7 @@ for waiting in run.waiting:
 A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.again(forget=["approve"])` (`python -m conductor.about running-again`).
 
 ```python
-run = run.with_answers(run.waiting[0], True).again({"csv": edited + "Eva,7000\n"})
+run = run.with_answers(run.waiting[0], True).again_sync({"csv": edited + "Eva,7000\n"})
 
 for waiting in run.waiting:
     print(waiting.prompt)

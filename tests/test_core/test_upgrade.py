@@ -806,7 +806,7 @@ def test_compile_leaves_a_pinned_version_alone():
 
     assert graph.describe().nodes["r"].version == 1
     assert graph.is_runnable, graph.problems
-    assert graph.run().outputs == {"result": "Ada Lovelace"}
+    assert graph.run_sync().outputs == {"result": "Ada Lovelace"}
 
 
 # --- what moves with a renamed port ---------------------------------------------
@@ -1718,7 +1718,7 @@ def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_
         ("input_has_no_value", ("e", "text"))
     ]
     del upgraded.nodes["e"]
-    assert Graph.compile(upgraded, registry).run().outputs == {}
+    assert Graph.compile(upgraded, registry).run_sync().outputs == {}
 
 
 def test_a_drop_of_an_input_a_hook_added_is_not_checked_and_the_upgrade_removes_it():

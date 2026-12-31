@@ -624,9 +624,9 @@ run = graph.with_inputs({"text": "a\nb\nc"})
 print(run.status)
 print(run.progress.nodes["shout"].model_dump())
 
-print(run.estimate().nodes["shout"].model_dump())
+print(run.estimate_sync().nodes["shout"].model_dump())
 
-done = run.resume()
+done = run.resume_sync()
 print(done.status, done.outputs)
 print(done.results)</pre>
 <pre class="out">ready
@@ -755,7 +755,7 @@ def approve(line: str) -> bool:
 graph = Graph.compile(make_graph(lines, tidy, gate, approve, edges=[
     ("lines.result", "tidy.line"), ("tidy.result", "gate.line"),
     ("gate.keep", "approve.line")]), registry)
-run = graph.run({"text": "ok\n \nskip\nask"})
+run = graph.run_sync({"text": "ok\n \nskip\nask"})
 print(run.status, run.results["approve"]["result"])
 print(run.results["gate"])
 print(run.none_input_calls)
@@ -804,7 +804,7 @@ print(answered.status)
 
 declined = run.with_decline(run.waiting[0], reason="Over budget")
 print(declined.status, declined.cause.type, declined.cause.loc)
-print(declined.resume().status, declined.waiting)</pre>
+print(declined.resume_sync().status, declined.waiting)</pre>
 <pre class="out">waiting
 complete
 declined answer_declined ('approve', 3)
@@ -908,7 +908,7 @@ def chain(*definitions):
         time.sleep(0.05)
         return line
 
-    run = chain(lines, slow).run({"text": "\n".join("abcdefgh")})
+    run = chain(lines, slow).run_sync({"text": "\n".join("abcdefgh")})
     print(policy.concurrency, run.status,
           "one thread" if len(seen) == 1 else "several threads",
           "main" if seen == {threading.main_thread().name} else "pool")</pre>
@@ -942,7 +942,7 @@ def stuck(line: str) -> str:
     time.sleep(0.3)
     return line
 
-run = chain(lines, stuck).run({"text": "a"})
+run = chain(lines, stuck).run_sync({"text": "a"})
 print(run.status, run.cause.model_dump(mode="json"))</pre>
 <pre class="out">failed {'type': 'timeout', 'loc': ['stuck', 0], 'msg': "The node didn't return within 0.05 seconds, or this call couldn't begin in that time, since calls that had timed out still held every place its Policy(concurrency=) allows. Its Policy(attempt_timeout=) sets how long an attempt may take, and Policy(retries=) how many more are made.", 'ctx': {'seconds': 0.05}}</pre>
     <p class="small">The call is made three times, and each attempt is given up after 0.05 seconds. Its function runs on, beside the next one: <code>python -m conductor.about retries-and-timeouts</code> says what that means for a node that pays or sends something.</p>
@@ -968,7 +968,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
 <script type="text/x-python">
 def make_and_run(*definitions_and_inputs):
     *definitions, inputs = definitions_and_inputs
-    return chain(*definitions).run(inputs)
+    return chain(*definitions).run_sync(inputs)
 </script>
 <pre data-lang="py">@node("parse")
 def parse(line: str) -> int:
@@ -1131,9 +1131,9 @@ ticking = chain(lines, tick)
 ten_lines = "\n".join("abcdefghij")
 </script>
 <pre data-lang="py"># tick sleeps 30 ms, called once per line of ten
-part = ticking.with_inputs({"text": ten_lines}).resume(timeout=0.1)
+part = ticking.with_inputs({"text": ten_lines}).resume_sync(timeout=0.1)
 print(part.status, part.cause.type, part.progress.nodes["tick"].finished < 10)
-rest = part.resume()
+rest = part.resume_sync()
 print(rest.status, rest.progress.nodes["tick"].finished)</pre>
 <pre class="out">timed_out run_timed_out True
 complete 10</pre>
@@ -1141,9 +1141,9 @@ complete 10</pre>
     </div>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
-<pre data-lang="py">big = graph.run({"text": "a\nb\nc"}, max_items=2)
+<pre data-lang="py">big = graph.run_sync({"text": "a\nb\nc"}, max_items=2)
 print(big.status, big.cause.model_dump(mode="json"))
-print(big.with_max_items(10).resume().outputs)</pre>
+print(big.with_max_items(10).resume_sync().outputs)</pre>
 <pre class="out">stopped {'type': 'item_limit', 'loc': ['lines'], 'msg': "lines.result has 3 items, more than this run's max_items of 2. Raise max_items and resume the run.", 'ctx': {'series': 'lines.result', 'items': 3, 'max_items': 2}}
 {'result': 'A!+B!+C!'}</pre>
     </div>
@@ -1168,7 +1168,7 @@ async for event in ticking.stream({"text": ten_lines}, checkpoint_every=0.05):
         last = event.run
 print("run_checkpoint" in kinds, kinds[-1], last.status)
 saved = last.to_json()                 # what a host stores
-print(Run.from_json(saved, ticking).resume().status)</pre>
+print(Run.from_json(saved, ticking).resume_sync().status)</pre>
 <pre class="out">True run_end running
 complete</pre>
       <p class="small">How many checkpoints come, and how far the last one is, depends on the machine. Whichever it is, the run read back goes on to the end.</p>
@@ -1180,7 +1180,7 @@ complete</pre>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):
     try:
-        ticking.run({"text": "a"}, **limits)
+        ticking.run_sync({"text": "a"}, **limits)
     except InvalidCallError as refused:
         print(limits, [problem.type for problem in refused.problems])</pre>
 <pre class="out">{'max_items': 0} ['invalid_limit']

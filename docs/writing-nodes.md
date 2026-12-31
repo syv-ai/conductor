@@ -46,7 +46,7 @@ To run the node, put it in a graph:
 
 ```python
 graph = Graph.compile(make_graph(shout), registry)
-run = graph.run({"text": "hello"})
+run = graph.run_sync({"text": "hello"})
 print(run.outputs)  # {'result': 'HELLO!'}
 ```
 
@@ -65,7 +65,7 @@ def count_letters(text: str) -> int:
     return sum(char.isalpha() for char in text)
 
 
-run = Graph.compile(make_graph(shout, count_letters), registry).run({"text": "hi there"})
+run = Graph.compile(make_graph(shout, count_letters), registry).run_sync({"text": "hi there"})
 print(run.results["shout"])  # {'result': 'HI THERE!'}
 print(run.outputs)           # {'result': 7}
 ```
@@ -80,11 +80,11 @@ You can also say exactly how a graph is wired. Each place in it is written `"nod
 
 ```python
 fixed = Graph.compile(make_graph(shout, constants={"shout.text": "hey"}), registry)
-print(fixed.run().outputs)  # {'result': 'HEY!'}
+print(fixed.run_sync().outputs)  # {'result': 'HEY!'}
 
 flexible = Graph.compile(make_graph(shout, defaults={"shout.text": "hey"}), registry)
-print(flexible.run().outputs)           # {'result': 'HEY!'}
-print(flexible.run({"text": "yo"}).outputs)  # {'result': 'YO!'}
+print(flexible.run_sync().outputs)           # {'result': 'HEY!'}
+print(flexible.run_sync({"text": "yo"}).outputs)  # {'result': 'YO!'}
 ```
 
 `make_graph` only writes the graph. It raises when it can't, for example for a place that isn't written `"node.name"`. Every other fault is reported when the graph is compiled, in `graph.problems`. The one that can come from either is a [hook](#inputs-and-outputs-that-a-constant-decides) that fails: `make_graph` raises the problem where it needs the ports, to draw a chain or to name outputs after a subgraph. [What a person sees](#what-a-person-sees) shows one. The full rules of `make_graph` are in `python -m conductor.about writing-a-graph-in-python`.
@@ -311,7 +311,7 @@ def mirror(photo: Photo) -> Photo:
     return store_photo(storage[photo.key][::-1])
 
 
-run = Graph.compile(make_graph(mirror), registry).run({"photo": store_photo(b"abc" * 1_000_000)})
+run = Graph.compile(make_graph(mirror), registry).run_sync({"photo": store_photo(b"abc" * 1_000_000)})
 print(len(run.to_json()) < 1000)  # True
 ```
 
@@ -347,7 +347,7 @@ def reachable(contacts: Table[Contact]) -> Table[Contact]:
     return contacts.filter(pl.col("email").is_not_null())
 
 
-run = Graph.compile(make_graph(contacts, reachable), registry).run({"csv": "name,email,phone\nIda,ida@a.dk,1234\nBo,,5678\n"})
+run = Graph.compile(make_graph(contacts, reachable), registry).run_sync({"csv": "name,email,phone\nIda,ida@a.dk,1234\nBo,,5678\n"})
 reached = run.outputs["result"]
 assert isinstance(reached, pl.DataFrame)  # narrow an output before using it: python -m conductor.about running
 print(reached.to_dicts())  # [{'name': 'Ida', 'email': 'ida@a.dk'}]
@@ -409,7 +409,7 @@ def report(temperature: Temperature) -> str:
     return f"{temperature.degrees} degrees"
 
 
-print(Graph.compile(make_graph(measure, report), registry).run().outputs)  # {'result': '21.5 degrees'}
+print(Graph.compile(make_graph(measure, report), registry).run_sync().outputs)  # {'result': '21.5 degrees'}
 ```
 
 `accepts` only allows the edge. Your class still has to read the value itself, and here `from_attributes` does that.
@@ -450,7 +450,7 @@ def count(texts: Series[str]) -> int:
 
 
 letter = make_graph(open_letter, tag, count, edges=[("open.lines", "tag.line"), ("open.sender", "tag.sender"), ("tag.result", "count.texts")])
-run = Graph.compile(letter, registry).run({"text": "Ida\nhello\nsee you"})
+run = Graph.compile(letter, registry).run_sync({"text": "Ida\nhello\nsee you"})
 print(run.results["tag"]["result"])  # ['Ida: hello', 'Ida: see you']
 print(run.outputs)                   # {'result': 2}
 ```
@@ -488,7 +488,7 @@ every = make_graph(
     open_letter, shout, collect, compare,
     edges=[("open.lines", "shout.text"), ("shout.result", "series-collect.values"), ("open.lines", "compare.line"), ("series-collect.result", "compare.others")],
 )
-print(Graph.compile(every, registry).run({"text": "Ida\nhello\nsee you"}).results["compare"]["result"])  # ['hello against 2', 'see you against 2']
+print(Graph.compile(every, registry).run_sync({"text": "Ida\nhello\nsee you"}).results["compare"]["result"])  # ['hello against 2', 'see you against 2']
 ```
 
 `series-collect` takes nothing but a `Series`, so it is outside the loop. It runs once and returns every shouted line as one list, and each call of `compare` gets that same list.
@@ -528,8 +528,8 @@ def notify(amount: int) -> str:
 
 
 graph = Graph.compile(make_graph(route, notify, edges=[("route.large", "notify.amount")]), registry)
-print(graph.run({"amount": 5000}).results["notify"])  # {'result': 'told the manager about 5000'}
-print(graph.run({"amount": 5}).results["notify"])     # {'result': None}
+print(graph.run_sync({"amount": 5000}).results["notify"])  # {'result': 'told the manager about 5000'}
+print(graph.run_sync({"amount": 5}).results["notify"])     # {'result': None}
 ```
 
 For 5, `route` gave `small` the value, so `notify` was skipped. A skipped node's outputs show as `None` in `run.results` and `run.outputs`.
@@ -564,7 +564,7 @@ def hemisphere(lat: float) -> str:
 
 print([output.name for output in locate.describe().outputs])  # ['result']
 graph = Graph.compile(make_graph(locate, hemisphere, edges=[("locate.result.lat", "hemisphere.lat")]), registry)
-print(graph.run({"city": "Aarhus"}).outputs)  # {'result': 'north'}
+print(graph.run_sync({"city": "Aarhus"}).outputs)  # {'result': 'north'}
 ```
 
 Such a value's fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
@@ -582,7 +582,7 @@ def keep[T](value: T) -> T:
 
 graph = Graph.compile(make_graph(route, keep, notify, edges=[("route.large", "keep.value"), ("keep.result", "notify.amount")]), registry)
 print(graph.describe().nodes["keep"].outputs[0].type)  # int
-print(graph.run({"amount": 5000}).outputs)                  # {'result': 'told the manager about 5000'}
+print(graph.run_sync({"amount": 5000}).outputs)                  # {'result': 'told the manager about 5000'}
 ```
 
 `route.large` is an `int`, so in this graph `keep` takes an `int` and returns one. That is why `notify.amount` may be wired to it. Conductor checks what the node returns against the type that arrived.
@@ -600,7 +600,7 @@ def each[T](value: Table[T] | list[T]) -> Series[T]:
 
 
 graph = Graph.compile(make_graph(contacts, each, shout, edges=[("contacts.result", "each.value"), ("each.result.name", "shout.text")]), registry)
-print(graph.run({"csv": "name,email\nIda,ida@a.dk\nBo,\n"}).outputs)  # {'result': ['IDA!', 'BO!']}
+print(graph.run_sync({"csv": "name,email\nIda,ida@a.dk\nBo,\n"}).outputs)  # {'result': ['IDA!', 'BO!']}
 ```
 
 A `Table[Contact]` arrived, so `T` is `Contact`. That is why the edge may name one field of each row: `each.result.name` is the `name` of each contact. Wired to a `list[int]`, the same node returns a `Series[int]`.
@@ -620,7 +620,7 @@ def check[T](value: T, ok: bool) -> Checked[T]:
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": False}).outputs)  # {'passed': None, 'failed': 'late'}
+print(Graph.compile(make_graph(check), registry).run_sync({"value": "late", "ok": False}).outputs)  # {'passed': None, 'failed': 'late'}
 ```
 
 Here no edge reaches `value`, so nothing says what `T` is, and the caller's value is taken as it is.
@@ -688,7 +688,7 @@ graph = Graph.compile(
     registry,
 )
 print(list(graph.outputs))                   # ['name', 'city']
-print(graph.run({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
+print(graph.run_sync({"line": "Ida,Aarhus"}).outputs)  # {'name': 'Ida', 'city': 'Aarhus'}
 ```
 
 The hook is called when the graph is compiled, and by `make_graph`, with the constant given to `names`. So `names` must be a constant: no edge or caller can give it. The node returns its outputs as a dict by name, and its return type says so: `@registry.node` refuses `-> str` on it (`outputs_not_a_mapping`).
@@ -713,7 +713,7 @@ def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
     raise Ask(f"Who takes {ticket}?", default="ida")
 
 
-run = Graph.compile(make_graph(assign), registry).run({"ticket": "T-1"})
+run = Graph.compile(make_graph(assign), registry).run_sync({"ticket": "T-1"})
 print(run.status)                           # waiting
 print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
 ```
@@ -727,7 +727,7 @@ def pick(ticket: str, team: list[str]) -> str:
     raise Ask(f"Who takes {ticket}?", choices=team)
 
 
-run = Graph.compile(make_graph(pick), registry).run({"ticket": "T-1", "team": ["ida", "al"]})
+run = Graph.compile(make_graph(pick), registry).run_sync({"ticket": "T-1", "team": ["ida", "al"]})
 print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
 ```
 
@@ -751,14 +751,14 @@ def review(proposal: str) -> Review:
 
 
 graph = Graph.compile(make_graph(review), registry)
-run = graph.run({"proposal": "Move the server"})
+run = graph.run_sync({"proposal": "Move the server"})
 stored = run.to_json()  # store this, and the person may answer next week
 
 run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 (waiting,) = run.waiting
 print(list(waiting.questions))  # ['approved', 'owner', 'note']
 
-run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
+run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume_sync()  # keep the run it returns
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
@@ -808,11 +808,11 @@ def pay(bill: Bill, ok: bool) -> str:
 
 approve_and_pay = make_graph(approval, pay, edges=[("approval.result", "pay.ok")], inputs={"bill": ["approval.bill", "pay.bill"]})
 graph = Graph.compile(approve_and_pay, registry)
-print(graph.run({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'result': 'paid B-1'}
+print(graph.run_sync({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'result': 'paid B-1'}
 
-run = graph.run({"bill": {"number": "B-2", "amount": 900}})
+run = graph.run_sync({"bill": {"number": "B-2", "amount": 900}})
 print({name: question.type for name, question in run.waiting[0].questions.items()})  # {'result': 'bool'}
-print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'held B-2'}
+print(run.with_answers(run.waiting[0], False).resume_sync().outputs)  # {'result': 'held B-2'}
 ```
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
@@ -835,7 +835,7 @@ def parse(text: str) -> int:
     return int(text)
 
 
-run = Graph.compile(make_graph(parse), registry).run({"text": "twelve"})
+run = Graph.compile(make_graph(parse), registry).run_sync({"text": "twelve"})
 if run.cause is not None:  # a run that failed, stopped or timed out says why
     print(run.status, run.cause.type, run.cause.msg)  # failed not_a_number The text is not a number.
 ```
@@ -868,7 +868,7 @@ def parse_strictly(text: str) -> int:
     return int(text)
 
 
-cause = Graph.compile(make_graph(parse_strictly), registry).run({"text": "twelve"}).cause
+cause = Graph.compile(make_graph(parse_strictly), registry).run_sync({"text": "twelve"}).cause
 assert cause is not None
 print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
 print([kind.type for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
@@ -897,7 +897,7 @@ def fetch(url: str) -> str:
     return "<html>"
 
 
-run = Graph.compile(make_graph(fetch), registry).run({"url": "https://example.com"})
+run = Graph.compile(make_graph(fetch), registry).run_sync({"url": "https://example.com"})
 print(run.status, len(attempts))  # complete 3
 ```
 
@@ -965,8 +965,8 @@ def pay_invoice(number: str, amount: int) -> str:
 
 
 paying = Graph.compile(make_graph(pay_invoice), registry)
-print(paying.run({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
-print(paying.run({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
+print(paying.run_sync({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
+print(paying.run_sync({"number": "B-1", "amount": 900}).outputs)  # {'result': 'receipt 1: 900 kr.'}
 print(len(paid))                                             # 1
 ```
 
@@ -996,7 +996,7 @@ def album(names: str) -> Series[str]:
     return names.split()
 
 
-run = Graph.compile(make_graph(album, photo_size), registry).run({"names": "sea.jpg notes.txt sun.jpg"})
+run = Graph.compile(make_graph(album, photo_size), registry).run_sync({"names": "sea.jpg notes.txt sun.jpg"})
 print(run.status, run.outputs)  # complete {'result': [7, None, 7]}
 
 for problem in run.failed_calls:
@@ -1055,7 +1055,7 @@ def agent(ctx: Context[Session], question: str, tools: Annotated[list[ToolName],
     ]
     while "tool" in (reply := ctx.model(messages)):
         try:
-            run = TOOLS[reply["tool"]].run(reply["arguments"], context=ctx, cancel=ctx.cancel, timeout=30)
+            run = TOOLS[reply["tool"]].run_sync(reply["arguments"], context=ctx, cancel=ctx.cancel, timeout=30)
         except InvalidCallError as error:
             result: object = {"problems": [problem.model_dump(mode="json") for problem in error.problems]}
         else:
@@ -1076,7 +1076,7 @@ def scripted(messages: list[dict[str, Any]]) -> dict[str, Any]:
 
 answered = Graph.compile(make_graph(agent, constants={"agent.tools": ["count_words"]}), agents)
 session = Session(scripted)
-print(answered.run({"question": "How many words is this?"}, context=session, cancel=session.cancel).outputs)  # {'result': 'It has 5 words.'}
+print(answered.run_sync({"question": "How many words is this?"}, context=session, cancel=session.cancel).outputs)  # {'result': 'It has 5 words.'}
 ```
 
 The tool graphs are compiled once, outside the function, and the agent offers only one that can run and never asks a person, since nothing outside the call could answer. `graph.schemas.inputs_schema()` is one JSON schema of all the graph's inputs, which is what a model takes as a tool's parameters. Use it rather than put the `json_schema` of each input in one yourself: each is a document of its own, so a `$ref` in one, as a model of yours may have, leads nowhere inside another. The agent reads each run as a host does, and gives the model what it finds: arguments the graph refuses raise `InvalidCallError`, a run that ended early has its `Problem` in `run.cause`, and a complete run has its values in `run.outputs`. The outer run gets the cancel event of the context too, so setting it stops both. The rules, with how reuse treats the inner graph, are in `python -m conductor.about retries-and-timeouts`, under "A node that runs a graph".
@@ -1101,10 +1101,10 @@ def summarize(name: str) -> str:
 
 
 ready = Graph.compile(make_graph(files, summarize), registry).with_inputs({"names": ["a.pdf", "b.pdf", "c.pdf"]})
-estimated = ready.estimate()
+estimated = ready.estimate_sync()
 
 print(estimated.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
-print(ready.resume().status)         # complete
+print(ready.resume_sync().status)         # complete
 ```
 
 `graph.with_inputs` makes a run without starting it. `estimate()` calls only the free nodes, and gives the run's progress after that: `summarize` will be called 3 times. It leaves the run as it was, so `resume()` calls `files` too.
@@ -1141,7 +1141,7 @@ def sign(ctx: Context[HostContext], text: str) -> str:
 ida = HostContext(caller=Caller("Ida"))
 print(sign(ida, "Done"))  # Done, Ida
 
-signed = Graph.compile(make_graph(sign), signing).run({"text": "Done"}, context=ida)
+signed = Graph.compile(make_graph(sign), signing).run_sync({"text": "Done"}, context=ida)
 print(signed.outputs)  # {'result': 'Done, Ida'}
 ```
 
@@ -1166,7 +1166,7 @@ def greet_caller(ctx: Context[HasCaller]) -> str:
     return f"Hello {ctx.caller.name}"
 
 
-print(Graph.compile(make_graph(greet_caller), signing).run(context=ida).outputs)  # {'result': 'Hello Ida'}
+print(Graph.compile(make_graph(greet_caller), signing).run_sync(context=ida).outputs)  # {'result': 'Hello Ida'}
 ```
 
 Write each member as a read-only property, as here: a frozen dataclass can't satisfy a `Protocol` whose member is a plain attribute. Compiling checks each node's `Context[...]` against the registry's class. A node that asks for a member the class lacks gets the problem `context_does_not_fit_missing_member`. The rules are in `python -m conductor.about context`.
@@ -1294,7 +1294,7 @@ def greet(person: str, greeting: str = "Hello") -> str:
 
 
 saved = make_graph(greet_v1, constants={"greet.name": "Ida"})
-print(Graph.compile(saved, registry).run().outputs)  # {'result': 'Hello Ida'}: it still runs version 1
+print(Graph.compile(saved, registry).run_sync().outputs)  # {'result': 'Hello Ida'}: it still runs version 1
 
 moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'version': 2, 'inputs': {'person': {'constant': 'Ida'}}}

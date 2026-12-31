@@ -40,11 +40,11 @@ asking = Graph.compile({"nodes": {
     "approve": {"node": "approve", "inputs": {"proposal": {"sources": [{"node": "drafts", "output": "result"}]}}},
 }}, registry)
 
-first = asking.run()
+first = asking.run_sync()
 assert first.status == "waiting" and [waiting.inputs["proposal"] for waiting in first.waiting] == ["first", "second"]
 stored = Run.from_json(first.to_json(), asking)               # how a host keeps the run until it is answered
 answered = stored.with_answers(stored.waiting[1].id, "Second, approved")
-second = answered.resume()
+second = answered.resume_sync()
 assert [waiting.inputs["proposal"] for waiting in second.waiting] == ["first"]
 ```
 
