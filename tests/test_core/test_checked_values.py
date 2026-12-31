@@ -226,7 +226,7 @@ def test_an_asks_choice_is_what_its_types_own_check_gives_as_an_answer_is():
     ).run()
 
     assert run.status == "waiting"
-    assert [choice.id for choice in run.waiting[0].questions[0].choices] == [{"side": 2}]
+    assert [choice.id for choice in run.waiting[0].questions["result"].choices] == [{"side": 2}]
 
 
 def test_a_value_its_types_own_check_gives_as_another_class_is_returned_saved_and_read_back():

@@ -660,7 +660,7 @@ def test_a_question_asks_for_the_type_itself():
     gives."""
     graph = compile_wired({"f: find": {"n": "x"}, "q: ask-number": {"n": "f.result"}}, "q.result")
     (waiting,) = graph.run({"x": 1}).waiting
-    assert said(waiting.questions[0]) == NEVER
+    assert said(waiting.questions["result"]) == NEVER
     assert said(graph.outputs["q_result"]) == MAY_BE_NONE
 
 

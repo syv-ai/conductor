@@ -3666,7 +3666,7 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
 
     assert refused.value.problems[0].type == "saved_run_of_another_graph"
     assert calls == [] and [w.id for w in moved.waiting] == [w.id for w in old.waiting]
-    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
+    assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
     finished = moved.with_answers(moved.waiting[0].id, False).resume()
     assert calls == [] and finished.results["t"]["result"] == "v2: 1 of 2"
 
@@ -3706,7 +3706,7 @@ def test_a_waiting_call_an_edit_moves_to_another_item_waits_there_and_its_old_id
 
     (bo,) = old.waiting
     assert calls == ["al"] and [place(w) for w in moved.waiting] == ["a@0", "a@2"]
-    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
+    assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
     with pytest.raises(InvalidCallError) as refused:
         moved.with_answers(bo.id, True)
     (problem,) = refused.value.problems

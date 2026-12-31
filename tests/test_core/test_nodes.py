@@ -2730,7 +2730,9 @@ def test_a_fields_choices_on_its_plain_type_title_its_values_and_limit_what_it_t
     with pytest.raises(InvalidCallError):
         Graph.compile(make_graph(size), registry).run({"name": "XL"})
     assert Graph.compile(make_graph(size), registry).run({"name": "M"}).outputs == {"result": "M"}
-    asked = Graph.compile(make_graph(rate), registry).run({"text": "x"}).waiting[0].questions[0]
+    asked = (
+        Graph.compile(make_graph(rate), registry).run({"text": "x"}).waiting[0].questions["result"]
+    )
     assert asked.choices == (Choice("low", "Lav"), Choice("high", "Høj"))
     for wrong, code in (
         (("low", "low", "high"), "choices_invalid"),
@@ -3311,7 +3313,7 @@ def test_a_choice_of_a_hosts_class_is_written_by_its_own_schema_as_its_default_i
         raise Ask("Which shade?", choices=[Shade("red"), Shade("blue")])
 
     asking = declared(tint, asks=True)
-    (question,) = compiled_graph(asking).run({"text": "wall"}).waiting[0].questions
+    (question,) = compiled_graph(asking).run({"text": "wall"}).waiting[0].questions.values()
     assert [choice.id for choice in question.choices or ()] == ["red", "blue"]
 
 

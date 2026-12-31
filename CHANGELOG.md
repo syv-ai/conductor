@@ -89,6 +89,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `Worker.estimate` and `POST /estimate` give what `run.estimate()` gives. So an estimate no longer calls the worker's `context`.
 - **`graph.stream(inputs)` streams a new run (additive).** It is `graph.with_inputs(...)` and then `run.stream(...)`, with every argument of both, as `graph.run` is for `run.resume`.
 - **`registry.upgrade(record)` moves every node to its newest version (additive).** With a node id it moves that one, as before, and `to=` is only for that. If some nodes can't be moved, such as one the registry doesn't have, all of them are named and nothing is moved.
+- **`asked.questions` is what a person was asked, and `Question` is gone (breaking).** An `Asked` has `loc`, `node`, `version`, `prompt`, `questions` and `inputs` itself, as a `Waiting` has them, beside `answer` and `reason`. They were on `asked.question`.
+  - `questions` of a `Waiting` and of an `Asked` is a dict by output name, where it was a list: `run.waiting[0].questions["result"]`. An answer to several questions is a dict by the same names.
+  - Runs saved by 4.x are read as before. So are the outcomes and events a worker of 4.x stored, whose questions are lists.
 
 ## [4.7.0]
 

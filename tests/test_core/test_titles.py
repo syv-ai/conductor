@@ -350,7 +350,7 @@ def test_a_waiting_question_shows_the_titles_and_the_saved_run_keeps_the_nodes_o
     run_plain = Graph.compile(record, plain).run({"text": "a"})
     run_titled = Graph.compile(record, titled).run({"text": "a"})
 
-    (question,) = run_titled.waiting[0].questions
+    (question,) = run_titled.waiting[0].questions.values()
     assert (question.title, [c.title for c in question.choices]) == ("Svar", ["Ja", "Nej"])
     assert run_titled.to_json() == run_plain.to_json()
 
@@ -369,7 +369,7 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
     )
     run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run()
 
-    (question,) = run.waiting[0].questions
+    (question,) = run.waiting[0].questions.values()
     assert [c.title for c in question.choices] == ["Yes, keep it", "Nej"]
 
 

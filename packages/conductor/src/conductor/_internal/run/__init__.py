@@ -18,7 +18,7 @@ The files, roughly in the order a run uses them:
 - ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
   goes.
 - ``stream.py``, ``events.py`` and ``node_events.py``: ``run.stream()`` and the events it yields.
-- ``waiting.py``: ``Question``, a call that asked as a person is shown it, and ``Waiting``, one still waiting, with the id to answer it by.
+- ``waiting.py``: ``Waiting``, a call that waits as a person is shown it, with the id to answer it by, and what it shares with ``Asked``.
 - ``asked.py``: ``Asked``, a call a person answered or declined, with their reply, for ``run.asked``.
 - ``results.py``: ``run.results`` and ``run.outputs``.
 - ``progress.py``: ``run.progress``, how far a run is.
@@ -60,7 +60,7 @@ from .type import (
     make_run,
 )
 from .validator import NodeIdsValidator, WaitingIdValidator
-from .waiting import Question, Waiting
+from .waiting import Waiting
 
 __all__ = [
     "RUN_ENDED_EARLY",
@@ -82,7 +82,6 @@ __all__ = [
     "NodeStart",
     "NodeWaiting",
     "NoneInputCall",
-    "Question",
     "Run",
     "RunBlueprint",
     "RunCodec",

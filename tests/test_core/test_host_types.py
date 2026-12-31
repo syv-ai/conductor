@@ -690,7 +690,7 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
     (waiting,) = run.waiting
     queued = run.with_answers({waiting.id: Point(3, 4)})
 
-    assert [question.name for question in waiting.questions] == ["result"]
+    assert [question.name for question in waiting.questions.values()] == ["result"]
     assert queued.resume().outputs == {"result": Point(3, 4)}
     assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume().outputs == {
         "result": Point(3, 4)

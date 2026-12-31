@@ -1605,9 +1605,7 @@ async def test_an_answer_and_a_decline_given_through_the_worker_are_in_the_rows_
     compiled = Graph.compile(graph, registry)
     answered = Run.from_json(store.rows[run_id].run, compiled).asked
     declined = Run.from_json(store.rows[other].run, compiled).asked
-    assert [
-        (a.question.loc, a.question.prompt, a.answer, a.reason) for a in answered + declined
-    ] == [
+    assert [(a.loc, a.prompt, a.answer, a.reason) for a in answered + declined] == [
         (("confirm",), "Go on?", {"result": True}, None),
         (("confirm",), "Go on?", None, "Not now"),
     ]

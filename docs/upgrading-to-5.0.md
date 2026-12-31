@@ -111,3 +111,6 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 | `only_costs_nothing=True` of `graph.run`, `run.resume`, `run.stream` and `run.again` is `run.estimate()`. | `graph.with_inputs(inputs).estimate()` is what `graph.run(inputs, only_costs_nothing=True).progress` was. Give it no context. To go on, `resume()` the run you estimated: it makes the free calls again. |
 | An estimate of a worker doesn't call your `context`. | Take out what your `context` does only for an estimate. |
 | `registry.upgrade(record)` moves the whole graph. | Nothing. A loop over the record's nodes, with one call for each, can go. |
+| `asked.question.prompt` is `asked.prompt`, and so for `loc`, `node`, `version`, `questions` and `inputs`. `Question` is gone. | Take `.question` out, in Python and in what reads the JSON. |
+| `questions` of a waiting and of an asked call is a dict by output name, in the JSON too. | `waiting.questions[0]` is `waiting.questions["result"]` for a node of one output. A loop over the questions is one over `questions.values()`, or in JavaScript `Object.values(waiting.questions)`. |
+| A row's `outcome` and an event that a worker of 5.0 writes have `questions` as an object, which 4.x can't read. | Stop the workers of 4.x before those of 5.0 start on the same table. 5.0 reads what 4.x wrote. |

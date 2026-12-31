@@ -658,7 +658,7 @@ def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
 
 run = Graph.compile(make_graph(assign), registry).run({"ticket": "T-1"})
 print(run.status)                           # waiting
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
+print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
 ```
 
 When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
@@ -670,7 +670,7 @@ def pick(ticket: str, team: list[str]) -> str:
 
 
 run = Graph.compile(make_graph(pick), registry).run({"ticket": "T-1", "team": ["ida", "al"]})
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
+print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
 ```
 
 A form works the same way, with `Param(choices=)` on a field. Since a form has several questions, an `Ask`'s `choices` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
@@ -697,7 +697,7 @@ stored = run.to_json()  # store this, and the person may answer next week
 
 run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 (waiting,) = run.waiting
-print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
+print(list(waiting.questions))  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
@@ -750,7 +750,7 @@ graph = Graph.compile(approve_and_pay, registry)
 print(graph.run({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'result': 'paid B-1'}
 
 run = graph.run({"bill": {"number": "B-2", "amount": 900}})
-print([(question.name, question.type) for question in run.waiting[0].questions])  # [('result', 'bool')]
+print({name: question.type for name, question in run.waiting[0].questions.items()})  # {'result': 'bool'}
 print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'held B-2'}
 ```
 

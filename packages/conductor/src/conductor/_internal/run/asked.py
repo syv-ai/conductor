@@ -5,8 +5,8 @@ declined, the question as they were shown it and their reply. Say ``approve(line
 lines ``a`` and ``b``, a person answered ``True`` for ``a`` and declined ``b`` as "Over budget". ``run.asked`` then
 lists::
 
-    Asked(question=Question(loc=("approve", 0), prompt="Approve a?", ...), answer={"result": True}, reason=None)
-    Asked(question=Question(loc=("approve", 1), prompt="Approve b?", ...), answer=None, reason="Over budget")
+    Asked(loc=("approve", 0), prompt="Approve a?", ..., answer={"result": True}, reason=None)
+    Asked(loc=("approve", 1), prompt="Approve b?", ..., answer=None, reason="Over budget")
 
 A record has no id to answer by: its call was answered or declined already, so it is never an answer's target.
 
@@ -16,22 +16,20 @@ ended (``EndedEarly.declined``, a ``Declined``), so both read the same from a ru
 
 from __future__ import annotations
 
-from conductor._internal.base import ConductorModel
-
 from .json import RunCodec, answer_to_json
 from .outcome import Done
 from .outcomes import RunOutcomes
 from .state import EndedEarly, LastResume
-from .waiting import Question, question_of
+from .waiting import AskingCall, asking_call
 
 
-class Asked(ConductorModel):
+class Asked(AskingCall):
     """A call of a node that asked a person, and what they replied: an answer, or a decline.
 
+    It says which call it is (``loc``, ``node``, ``version``) and what the person was shown (``prompt``, ``questions`` by
+    output name, ``inputs``), as the ``Waiting`` they answered did. The choices and defaults are as the ``Ask`` gave them.
+
     Attributes:
-        question: What the person was shown: the call's ``Question``, with the ``Ask``'s prompt, choices and
-            default, and the call's inputs, where ``run.waiting`` showed a ``Waiting``. It has no id, since the call
-            was answered or declined already: a record is never an answer's target.
         answer: The outputs the answer gave, by output name, as JSON, as a saved run writes them. A node of one
             output has its value under ``result``, and a branch the answer left out isn't named. ``None`` when the
             person declined.
@@ -39,7 +37,6 @@ class Asked(ConductorModel):
             reason.
     """
 
-    question: Question
     answer: dict[str, object] | None
     reason: str | None
 
@@ -61,8 +58,13 @@ def asked_of(outcomes: RunOutcomes, last_resume: LastResume, codec: RunCodec) ->
             what the person was shown or answered.
     """
     records = [
-        Asked(
-            question=question_of(node, item_indexes, outcome.asked, outcomes, record=True),
+        asking_call(
+            Asked,
+            node,
+            item_indexes,
+            outcome.asked,
+            outcomes,
+            record=True,
             answer=answer_to_json(codec, node, item_indexes, outcome),
             reason=None,
         )
@@ -72,10 +74,13 @@ def asked_of(outcomes: RunOutcomes, last_resume: LastResume, codec: RunCodec) ->
     if isinstance(last_resume, EndedEarly) and (declined := last_resume.declined) is not None:
         node = outcomes.blueprint.function_nodes[declined.node_path]
         records.append(
-            Asked(
-                question=question_of(
-                    node, declined.item_indexes, declined.question, outcomes, record=True
-                ),
+            asking_call(
+                Asked,
+                node,
+                declined.item_indexes,
+                declined.question,
+                outcomes,
+                record=True,
                 answer=None,
                 reason=declined.reason,
             )

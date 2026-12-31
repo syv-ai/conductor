@@ -852,7 +852,7 @@ class Run(Generic[C]):
         for. The answered calls come in the graph's node order, the order a run tries its nodes, each after the
         nodes upstream of it, then in item order; not in the order the answers came. A declined one comes last, since
         it ended the run. A call the function returned for isn't listed, nor one still waiting (``run.waiting`` lists
-        those). A record's ``question`` is a ``Question``, with no id: it is never an answer's target.
+        those). An ``Asked`` has no id, since it is never an answer's target.
 
         Raises:
             RunError: ``question_unwritable`` or ``run_unwritable`` at the call, if a node put a value JSON can't write

@@ -632,7 +632,7 @@ def questions(definition, *, leave_out=(), **inputs):
     hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
-        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
+        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"].values()
     ]
     return asked[0] if len(asked) == 1 else asked
 </script>
@@ -665,8 +665,8 @@ print(run.results)</pre><pre class="out">waiting
   "node": "approve",
   "version": 1,
   "prompt": "Approve 'this is long'?",
-  "questions": [
-    {
+  "questions": {
+    "result": {
       "name": "result",
       "title": null,
       "description": null,
@@ -683,7 +683,7 @@ print(run.results)</pre><pre class="out">waiting
       "takes_any": false,
       "loops": []
     }
-  ],
+  },
   "inputs": {
     "line": "this is long"
   },
@@ -1230,7 +1230,7 @@ print(after.status, after.results["approve"], after.waiting)</pre>
 print([w.id for w in loaded.waiting])
 answered = loaded.with_answers(loaded.waiting[0].id, False)
 print(answered.resume().outputs)
-print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
+print([(a.prompt, a.answer) for a in answered.asked])</pre>
       <pre class="out">['approve@1~23c82614']
 {'result': '2 of 3 approved'}
 [("Approve 'this is long'?", {'result': False})]</pre>

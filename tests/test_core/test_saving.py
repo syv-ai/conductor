@@ -3012,7 +3012,7 @@ def test_a_value_with_aliased_fields_enters_at_every_door_and_comes_out_as_itsel
         run = graph.run({"text": "a"})
 
         assert run.status == "waiting"
-        (question,) = run.waiting[0].questions
+        (question,) = run.waiting[0].questions.values()
         assert question.default == (as_json if "default" in proposed else MISSING)
         assert [choice.id for choice in question.choices or ()] == (
             [] if "default" in proposed else [as_json]
