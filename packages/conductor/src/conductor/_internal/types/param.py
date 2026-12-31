@@ -75,7 +75,15 @@ from conductor._internal.problem import (
 from conductor._internal.widget import Widget
 
 from .choice import check_one_of, declared_choices, pick_texts
-from .hint import BARE_ALIAS, READ_AS, literal_classes, union_members, union_of_types
+from .hint import (
+    BARE_ALIAS,
+    READ_AS,
+    aliased,
+    is_alias,
+    literal_classes,
+    union_members,
+    union_of_types,
+)
 from .host_type import NotBlank
 
 #: The limits ``Param`` takes: by the keyword that writes each, the class pydantic is handed it as, whose attribute
@@ -374,7 +382,7 @@ def as_written(hint: Any) -> str:
     return hint.__name__ if isinstance(hint, type) else str(hint)
 
 
-def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
+def split_hint(hint: Any, inside: tuple[Any, ...] = ()) -> tuple[Any, Param, tuple[Any, ...]]:
     """Takes a hint apart into its bare type, its ``Param`` and its other metadata.
 
     For example, ``Annotated[X, Param(title="X")] | None`` gives ``X | None`` and that ``Param``. Several
@@ -393,6 +401,13 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
     ``Annotated[str, AfterValidator(f)] | None`` the validator never sees ``None``, and in JsonValue's union each
     member keeps the ``Tag`` its ``Discriminator`` picks it by.
 
+    A ``Param`` is lifted from what a ``type`` alias stands for too, but for its limits and choices, which stay in the
+    type the alias names: ``type Age = Annotated[int, Param(title="Age", ge=0)]`` gives ``Age`` and its title.
+
+    Args:
+        hint: The hint.
+        inside: The aliases ``hint`` is inside of, so one that is a member of itself ends.
+
     Returns:
         The hint with every ``Param`` taken off, all of them merged into one (an empty one if there are none), and
         the hint's own other ``Annotated`` metadata, which is left for pydantic.
@@ -403,20 +418,25 @@ def split_hint(hint: Any) -> tuple[Any, Param, tuple[Any, ...]]:
     # a class that means another hint is taken apart as that hint: EmailStr as Annotated[str, EmailStr], and
     # typing.Tuple as tuple
     if isinstance(hint, type | BARE_ALIAS) and hint in READ_AS:
-        return split_hint(READ_AS[hint])
+        return split_hint(READ_AS[hint], inside)
+    if is_alias(hint):
+        if hint in inside:
+            return hint, _NO_PARAM, ()
+        _, param, _ = split_hint(aliased(hint), (*inside, hint))
+        return hint, dataclasses.replace(param, choices=None, **dict.fromkeys(LIMITS)), ()
     members = union_members(hint)
     if len(members) == 1:
         if get_origin(hint) is not Annotated:
             return hint, _NO_PARAM, ()
         inner, *given = get_args(hint)
         metadata = list(_as_params(given))
-        bare, inner_param, inner_others = split_hint(inner)
+        bare, inner_param, inner_others = split_hint(inner, inside)
         params = [m for m in metadata if isinstance(m, Param)]
         own = [m for m in metadata if not isinstance(m, Param)]
         return bare, merged_param(inner_param, *params), (*inner_others, *own)
     options, params = [], list[Param]()
     for member in members:
-        option, param, kept = split_hint(member)
+        option, param, kept = split_hint(member, inside)
         # a limit belongs to the member it is written on: Annotated[int, Ge(0)] | str limits only the int
         params.append(dataclasses.replace(param, **dict.fromkeys(LIMITS)))
         on_member = (*kept, *param.limits)

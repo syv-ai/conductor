@@ -491,6 +491,14 @@ def test_the_args_of_a_docstring_describe_the_inputs():
             "Cuts.\n\n    Args:\n      text: The text.\n      n: How many.\n    ",
             ("The text.", "How many."),
         ),
+        # a name at another depth than the first, which says how deep a name is
+        ("Cuts.\n\nArgs:\n      text: The text.\n    n: How many.", ("The text.", "How many.")),
+        ("Cuts.\n\nArgs:\n    text: The text.\n     n: more.", ("The text. n: more.", None)),
+        # a line ends at a new line alone, not at Unicode's line separator
+        (
+            "Cuts.\n\nArgs:\n    text: The\u2028text.\n    n: How many.",
+            ("The\u2028text.", "How many."),
+        ),
         # names that are no input: the context, a hook's inputs, a misspelling
         (
             "Cuts.\n\nArgs:\n    ctx: The run's context.\n    **more: The rest.\n    n: How many.",
@@ -528,6 +536,7 @@ def test_the_description_of_a_node_ends_where_its_args_begin():
 
 
 _Name = Annotated[str, Field(description="A person's name.")]
+type _NamedName = Annotated[str, Field(description="A person's name.")]
 
 
 class _Person(BaseModel):
@@ -549,6 +558,9 @@ class _Contact(TypedDict):
         (Series[Annotated[str, Param(description="In code.")]], "In code."),
         # an alias is the hint it stands for
         (_Name, "A person's name."),
+        (_NamedName, "A person's name."),
+        (_NamedName | None, "A person's name."),
+        (Series[_NamedName], "A person's name."),
     ],
 )
 def test_a_node_with_an_input_described_in_code_reads_nothing_from_its_docstring(
@@ -583,7 +595,9 @@ def test_a_node_with_a_description_on_the_decorator_reads_nothing_from_its_docst
     assert _texts(greet) == ("Greets.", {"name": None})
 
 
-@pytest.mark.parametrize("hint", [_Person, _Contact, Table[_Contact], list[_Name]])
+@pytest.mark.parametrize(
+    "hint", [_Person, _Contact, Table[_Contact], list[_Name], list[_NamedName]]
+)
 def test_a_description_inside_a_type_is_the_types_and_not_the_inputs(hint: Any):
     def greet(who: hint) -> str:
         """Greets.

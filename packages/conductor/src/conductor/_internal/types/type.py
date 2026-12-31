@@ -97,6 +97,7 @@ from .choice import Choice, canonical_json, declared_choices
 from .fit import fit
 from .hint import (
     READ_AS,
+    aliased,
     declares_fields,
     field_hints,
     has_own_config,
@@ -829,6 +830,8 @@ class Type:
         given = None
         if len(self.options) == 1:
             (option,) = self.options
+            if is_alias(option):  # the choices of what it stands for
+                return Type(aliased(option)).choices
             if get_origin(option) is Literal:
                 given = get_args(option)
             elif isinstance(option, type) and issubclass(option, Enum):

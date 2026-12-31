@@ -21,6 +21,7 @@ import pytest
 from annotated_types import Ge, LowerCase, Predicate, Timezone, Unit
 from conductor import (
     Ask,
+    Choice,
     Graph,
     InvalidCallError,
     NodeDeclarationError,
@@ -1842,3 +1843,37 @@ def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_litera
         )
         assert child.returncode == 0, child.stderr
         assert child.stdout == printed
+
+
+_Letters = Annotated[
+    str,
+    Param(title="Size", choices=[Choice("s", "Small"), "m"], widget=Textarea(), constant_only=True),
+]
+type _NamedLetters = _Letters
+type _MaybeLetters = _Letters | None
+type _NamedLetter = Literal["s", "m"]
+type _Nested = _Nested | Annotated[int, Param(title="Depth")]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [_NamedLetters, _NamedLetters | None, _MaybeLetters, Annotated[_NamedLetters, Param()]],
+)
+def test_a_param_in_a_type_alias_is_the_ports_as_one_written_in_the_hint_is(hint: Any) -> None:
+    (named,) = node("pick")(_returning_its_input(hint)).describe().inputs
+    (written,) = node("pick")(_returning_its_input(_Letters)).describe().inputs
+
+    for part in ("title", "choices", "widget", "constant_only"):
+        assert getattr(named, part) == getattr(written, part)
+    assert named.choices is not None
+    assert named.type in ("_NamedLetters", "_MaybeLetters")  # the alias is still the type's name
+
+
+def test_a_type_alias_of_a_literal_has_its_values_as_choices() -> None:
+    (described,) = node("pick")(_returning_its_input(_NamedLetter)).describe().inputs
+    assert described.choices == (Choice("s", "s"), Choice("m", "m"))
+
+
+def test_a_type_alias_that_is_a_member_of_itself_ends() -> None:
+    (described,) = node("dig")(_returning_its_input(_Nested)).describe().inputs
+    assert (described.title, described.type) == ("Depth", "_Nested")

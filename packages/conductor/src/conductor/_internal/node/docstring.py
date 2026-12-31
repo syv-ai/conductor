@@ -32,24 +32,27 @@ def read_docstring(function: Callable[..., object]) -> tuple[str | None, dict[st
     is ``None`` when there is none, and a name with no text is left out. A method that overrides another doesn't take
     the other's docstring.
     """
-    lines = inspect.cleandoc(function.__doc__ or "").splitlines()
+    lines = inspect.cleandoc(function.__doc__ or "").split("\n")
     before = list(takewhile(lambda line: line.rstrip() != _ARGS, lines))
     under_args = takewhile(lambda line: not line or line[0].isspace(), lines[len(before) + 1 :])
-    of_names = {name: _first_paragraph(text) for name, text in _by_name(under_args)}
+    of_names = {name: _first_paragraph(text) for name, text in _by_name(list(under_args))}
     return _first_paragraph(before), {name: text for name, text in of_names.items() if text}
 
 
-def _by_name(section: Iterable[str]) -> Iterator[tuple[str, list[str]]]:
-    """Yields each name of an ``Args:`` section with the lines of its text, which are indented deeper than the name."""
-    lines = inspect.cleandoc("\n".join(["", *section])).splitlines()
-    starts = [at for at, line in enumerate(lines) if line and not line[0].isspace()]
-    for start, end in pairwise([*starts, len(lines)]):
-        if (named := _OF_A_NAME.fullmatch(lines[start])) is not None:
+def _by_name(section: list[str]) -> Iterator[tuple[str, list[str]]]:
+    """Yields each name of an ``Args:`` section with the lines of its text, which are indented deeper than the first
+    name."""
+    indents = [
+        (at, len(line) - len(line.lstrip())) for at, line in enumerate(section) if line.strip()
+    ]
+    starts = [at for at, indent in indents if indent <= indents[0][1]]
+    for start, end in pairwise([*starts, len(section)]):
+        if (named := _OF_A_NAME.fullmatch(section[start].strip())) is not None:
             name, text = named.groups()
-            yield name, [text, *lines[start + 1 : end]]
+            yield name, [text, *section[start + 1 : end]]
 
 
 def _first_paragraph(lines: Iterable[str]) -> str | None:
     """Returns the lines up to the first blank one as one text, or ``None`` if there is none."""
     text = "\n".join(lines).strip()
-    return " ".join(takewhile(bool, map(str.strip, text.splitlines()))) or None
+    return " ".join(takewhile(bool, map(str.strip, text.split("\n")))) or None

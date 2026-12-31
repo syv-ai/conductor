@@ -51,7 +51,7 @@ def cut_text(text: str, n: Annotated[int, Field(gt=0)] = 3) -> str:
 print(cut_text.describe().inputs[1].description)  # How many letters to keep.
 ```
 
-Or write the descriptions in the code, as when the docstring is written for developers. It is one or the other for each node: with a `description=` on the decorator, or on the `Param` or `Field` of any input, nothing is read from the docstring. Use the code too if you run Python with `-OO`, which takes docstrings away. An output is always described in its own `Param`. `title=` can be given either way:
+Or write the descriptions in the code, as when the docstring is written for developers. It is one or the other for each node: with a `description=` on the decorator, or on the `Param` or `Field` of any input, nothing is read from the docstring. A shared alias with a description, such as `Name = Annotated[str, Field(description="A person's name")]`, is in the code too, so using it on one input turns the docstring off for the whole node. Use the code too if you run Python with `-OO`, which takes docstrings away. An output is always described in its own `Param`. `title=` can be given either way:
 
 ```python
 @registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")

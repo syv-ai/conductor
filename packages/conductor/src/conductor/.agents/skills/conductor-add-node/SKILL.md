@@ -44,7 +44,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 **Id, title and description.**
 - The id is required, since stored graphs hold it.
 - The title and description are what a person reads in the palette. By default the title is the id written out ("split-lines" gives "Split lines"), and the description is the first paragraph of the function's docstring. A Google-style `Args:` section there describes the inputs.
-- The descriptions of a node have one source. If any is written in the code, `description=` or a `Param(description=)` on an input, all are, and the docstring is for developers and isn't read. So write them all in the docstring, or all in the code. Titles and limits don't count, and an output is always described in its own `Param`.
+- The descriptions of a node have one source. If any is written in the code, `description=`, or a `Param(description=)` on an input or in a shared alias it uses, all are, and the docstring is for developers and isn't read. So write them all in the docstring, or all in the code. Titles and limits don't count, and an output is always described in its own `Param`.
 - A port's title is its `Param(title=)`, and `None` without one.
 
 **Inputs.**
