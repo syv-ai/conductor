@@ -166,8 +166,8 @@ A condition that is `None` isn't yes, so the next case is tried, and `else` gets
 
 A case is `{"name": "large", "title": "More than 1.5 million"}`:
 
-- Edges are wired to the `name`. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
-- The `title` is what a person sees, on each port of the case. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
+- The `name` is a key, like a node's id, that edges are wired to. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
+- The `title` is what a person sees on each port of the case, and what you reword. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
 - `control-switch` matches the `name`, never the `title`. For a text that can't be a name, such as `3.5`, or that isn't a good one, say it in `equals`: `{"name": "v3_5", "equals": "3.5"}` matches `3.5` alone. No two cases match one text. A case of `control-if` takes no `equals`.
 
 You can wire several branches into one input, and that node takes whichever one has the value.

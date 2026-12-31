@@ -129,12 +129,14 @@ _NOT_BLANK = r"[^\s\x1c-\x1f]"
 class Case(TypedDict):
     """One case of ``control-if``, such as ``{"name": "large", "title": "More than 1.5 million"}``.
 
+    Its ``name`` is a key, like a node's id, that edges are wired to. Its ``title`` is what a person sees, and what you
+    reword.
+
     Attributes:
-        name: The name of the case's output, and on ``control-if`` of its input. Edges are wired to it, so a graph
-            whose case is renamed has to be wired again. Like any name in a graph record, it isn't empty and has no
-            ``.``, ``/``, ``@`` or ``~``.
-        title: What a person sees for the case, on each port it names. It can be any text that isn't blank, and
-            rewording it breaks no edge.
+        name: The name of the case's output, and on ``control-if`` of its input. A graph whose case is renamed has to
+            be wired again. Like any name in a graph record, it isn't empty and has no ``.``, ``/``, ``@`` or ``~``.
+        title: The title of each port the case names. It can be any text that isn't blank, and rewording it breaks no
+            edge.
     """
 
     name: str
@@ -253,6 +255,9 @@ def if_[T](
     ``cases`` decides which ports the node has, so it must be a constant written in the graph. Each case is a yes-or-no
     input and an output, both by the case's name. With nothing said there is one case, ``then``, so the node is a plain
     if/else: the input ``then``, and the outputs ``then`` and ``else``.
+
+    A case's name is a key, like a node's id, that edges are wired to. Its title is what a person sees, and what you
+    reword.
 
     No condition has a default, so a graph must wire each one or give it a value. One that doesn't is
     ``input_has_no_value`` when it is compiled.
