@@ -1016,7 +1016,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
     <p class="muted"><span class="lvl int">Internal</span> The listener, <code class="int" title="Internal">NodeEvents</code>, turns what the scheduler reports about calls into events about nodes. An asyncio queue carries each event to the generator.</p>
   </div>
 
-    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for calls, it asks that check every 50 milliseconds. Leaving the <code>async for</code> early stops the calls once the generator is closed, and cancels those of <code>async def</code> nodes, so hold it with <code>contextlib.aclosing</code>.</figcaption>
+    <figcaption>While a scheduler with a <code class="int" title="Internal">stop</code> check waits for calls, it asks that check every 50 milliseconds. A <code>break</code> out of <code>async for event in run.stream()</code> starts no more calls, and cancels those of <code>async def</code> nodes. A stream kept in a variable runs on until its <code>aclose()</code> is awaited.</figcaption>
     <p class="small">Solid boxes are public. They are the loop you write and the events you set. The dashed boxes are internal.</p>
   <p class="muted">The events are the classes of <code>conductor.events</code>, in the order a run reports them. What each one carries, and when it comes, is in the reference: <code>python -m conductor.about events</code>. <code>run_end</code> and <code>run_checkpoint</code> also hand the host the run itself as <code>event.run</code>, which isn't part of the event's JSON.</p>
     </div>

@@ -684,15 +684,57 @@ async def test_cancelling_the_task_that_awaits_a_run_cancels_its_calls():
     assert seen.steps == ["started", "cleaned up"], "it waited for the clean-up"
 
 
-async def test_leaving_a_stream_cancels_its_calls():
-    seen = Seen()
-    stream = _graph(wait).with_inputs({"text": "a"}).stream(context=seen)
-    async with contextlib.aclosing(stream):
-        async for event in stream:
-            if isinstance(event, NodeStart):
-                await _started(seen)
-                break
+async def test_a_break_out_of_a_stream_cancels_an_async_call_at_once():
+    """Nothing else holds the stream, so Python closes it as the loop is left."""
+    seen, before = Seen(), _scheduler_threads()
+    async for event in _graph(wait).with_inputs({"text": "a"}).stream(context=seen):
+        if isinstance(event, NodeStart):
+            await _started(seen)
+            break
+    await _until_scheduled_calls_end(before)
     assert seen.steps == ["started", "cleaned up"]
+
+
+async def test_a_break_out_of_a_stream_lets_a_def_call_end_and_starts_no_other():
+    calls, may_return, before = [], ThreadEvent(), _scheduler_threads()
+
+    @node("slow", title="Slow", description="For a test.")
+    def slow(page: str) -> str:
+        calls.append(page)
+        may_return.wait(_FOR_EVER)
+        return page
+
+    run = _graph(pages, slow).with_inputs({"count": 5})
+    async for event in run.stream(context=Seen()):
+        if isinstance(event, NodeStart) and event.loc == ("slow",):
+            break
+    # the stream is closed on the next turns of the loop, before the call returns
+    for _ in range(5):
+        await asyncio.sleep(0)
+    may_return.set()
+    await _until_scheduled_calls_end(before)
+    assert calls == ["p0"]
+
+
+async def test_a_stream_kept_in_a_variable_runs_on_after_a_break_until_it_is_closed():
+    seen = Seen()
+    events = _graph(wait).with_inputs({"text": "a"}).stream(context=seen)
+    async for event in events:
+        if isinstance(event, NodeStart):
+            await _started(seen)
+            break
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert seen.steps == ["started"]
+    await events.aclose()
+    assert seen.steps == ["started", "cleaned up"], "it waited for the clean-up"
+
+
+async def _until_scheduled_calls_end(before: list[Thread]) -> None:
+    """Waits until the threads of the streams started since ``before`` have ended, without blocking the loop."""
+    for thread in set(_scheduler_threads()) - set(before):
+        await asyncio.to_thread(thread.join, _FOR_EVER)
+        assert not thread.is_alive()
 
 
 def _scheduler_threads() -> list[Thread]:

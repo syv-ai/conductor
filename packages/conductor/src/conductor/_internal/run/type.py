@@ -332,10 +332,13 @@ class Run(Generic[C]):
         It can also stop in three ways a host controls:
 
         - Set ``cancel`` to end the run before the next call, for good. The calls of ``async def`` nodes are cancelled.
-          Those on threads finish, and the ``RunEnd`` carries them, so read on to it. Leaving the loop early stops the calls too, once the generator is
-          closed. Python only closes an async generator when it is garbage collected, so close it yourself:
-          ``async with contextlib.aclosing(run.stream()) as events:``, then loop over ``events``. But a closed stream
-          hands back no run, so a call that finishes after the close is lost, and resuming the last run you have makes
+          Those on threads finish, and the ``RunEnd`` carries them, so read on to it.
+
+          A ``break`` out of ``async for event in run.stream():`` stops the calls at once too: those of ``async def``
+          nodes are cancelled, those on threads finish, and none starts. That is so because nothing else holds the
+          stream. One you keep in a variable, ``events = run.stream()``, runs on after a ``break``, so end it with
+          ``await events.aclose()``, which also waits for the cancelled calls to clean up. A closed stream hands back
+          no run, so a call that finishes after the close is lost, and resuming the last run you have makes
           it again. A ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
           process. A host that shuts down does this. The calls going on are waited for and kept. The last event is
