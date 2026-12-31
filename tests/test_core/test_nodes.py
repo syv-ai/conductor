@@ -46,6 +46,7 @@ from conductor import (
     SKIPPED,
     Ask,
     Choice,
+    Context,
     ExternalError,
     Graph,
     GraphInputRecord,
@@ -419,6 +420,290 @@ def test_a_node_is_described_by_the_first_paragraph_of_its_docstring_as_one_text
 ):
     """A person reads it in a palette, so what a developer needs, such as ``Args:``, isn't shown."""
     assert _described_as(docstring) == description
+
+
+def _texts(definition: Any) -> tuple[str | None, dict[str, str | None]]:
+    """The description of a node, and of each of its inputs by name."""
+    described = definition.describe()
+    return described.description, {port.name: port.description for port in described.inputs}
+
+
+def _cut_described_by(docstring: str) -> dict[str, str | None]:
+    def cut(text: str, n: Annotated[int, Param(title="Letters", gt=0)] = 3) -> str:
+        return text[:n]
+
+    cut.__doc__ = docstring
+    return _texts(node("cut")(cut))[1]
+
+
+def test_the_args_of_a_docstring_describe_the_inputs():
+    @node("cut")
+    def cut(text: str, n: Annotated[int, Param(title="Letters", gt=0)] = 3) -> str:
+        """Keeps the first letters of a text.
+
+        Args:
+            text: The text to cut.
+            n: How many letters
+                to keep.
+
+        Returns:
+            The letters: at most n of them.
+        """
+        return text[:n]
+
+    assert _texts(cut) == (
+        "Keeps the first letters of a text.",
+        {"text": "The text to cut.", "n": "How many letters to keep."},
+    )
+    described = cut.describe()
+    # the rest of the input is as its hint says
+    assert (described.inputs[1].title, described.inputs[1].default) == ("Letters", 3)
+    assert described.inputs[1].json_schema == {"type": "integer", "exclusiveMinimum": 0}
+    assert described.outputs[0].description is None
+
+
+@pytest.mark.parametrize(
+    ("docstring", "inputs"),
+    [
+        # a type in brackets, as Google's style allows
+        (
+            "Cuts.\n\nArgs:\n    text (str): The text.\n    n (int, optional): How many.",
+            ("The text.", "How many."),
+        ),
+        ("Cuts.\n\nArgs:\n    text (Callable[[int], str]): The text.", ("The text.", None)),
+        # a colon in the text, and a line in it that reads like an input
+        (
+            "Cuts.\n\nArgs:\n    text: The text (a: b).\n        n: is no input here.",
+            ("The text (a: b). n: is no input here.", None),
+        ),
+        # the text on the line after the name
+        (
+            "Cuts.\n\nArgs:\n    text:\n        The text.\n    n: How many.",
+            ("The text.", "How many."),
+        ),
+        # the first paragraph alone, as for the node, and the inputs after a blank line
+        (
+            "Cuts.\n\nArgs:\n    text: The text.\n\n        More on it.\n\n    n: How many.",
+            ("The text.", "How many."),
+        ),
+        # two spaces, and the indentation of a docstring in a function
+        (
+            "Cuts.\n\n    Args:\n      text: The text.\n      n: How many.\n    ",
+            ("The text.", "How many."),
+        ),
+        # a name at another depth than the first, which says how deep a name is
+        ("Cuts.\n\nArgs:\n      text: The text.\n    n: How many.", ("The text.", "How many.")),
+        ("Cuts.\n\nArgs:\n    text: The text.\n     n: more.", ("The text. n: more.", None)),
+        # a line ends at a new line alone, not at Unicode's line separator
+        (
+            "Cuts.\n\nArgs:\n    text: The\u2028text.\n    n: How many.",
+            ("The\u2028text.", "How many."),
+        ),
+        # names that are no input: the context, a hook's inputs, a misspelling
+        (
+            "Cuts.\n\nArgs:\n    ctx: The run's context.\n    **more: The rest.\n    n: How many.",
+            (None, "How many."),
+        ),
+        ("Cuts.\n\nArgs:\n    text:\n    n: How many.", (None, "How many.")),
+        # the section ends at the next line that isn't indented
+        ("Cuts.\n\nArgs:\n    text: The text.\n\nRaises:\n    n: No input.", ("The text.", None)),
+        (
+            "Cuts.\n\nArgs:\n    text: The text.\nThat is all.\n    n: No input.",
+            ("The text.", None),
+        ),
+        ("Cuts.\n\nReturns:\n    text: No input.", (None, None)),
+        ("Cuts.\n\nExample:\n    Args:\n        text: No input.", (None, None)),
+        ("Cuts.\n\nArgs:", (None, None)),
+        # only Google's style is read
+        ("Cuts.\n\nParameters\n----------\ntext : str\n    The text.", (None, None)),
+        ("Cuts.\n\n:param text: The text.", (None, None)),
+    ],
+)
+def test_which_lines_of_a_docstring_describe_an_input(
+    docstring: str, inputs: tuple[str | None, str | None]
+):
+    assert _cut_described_by(docstring) == dict(zip(("text", "n"), inputs, strict=True))
+
+
+def test_the_description_of_a_node_ends_where_its_args_begin():
+    def cut(text: str) -> str:
+        return text
+
+    cut.__doc__ = "Cuts a text.\nArgs:\n    text: The text."
+    assert _texts(node("cut")(cut)) == ("Cuts a text.", {"text": "The text."})
+    cut.__doc__ = "\n    Args:\n        text: The text.\n    "
+    assert _texts(node("cut")(cut)) == (None, {"text": "The text."})
+
+
+_Name = Annotated[str, Field(description="A person's name.")]
+type _NamedName = Annotated[str, Field(description="A person's name.")]
+
+
+class _Person(BaseModel):
+    """A person."""
+
+    name: str = Field(description="The person's name.")
+
+
+class _Contact(TypedDict):
+    name: Annotated[str, Param(description="The contact's name.")]
+
+
+@pytest.mark.parametrize(
+    ("hint", "description"),
+    [
+        (Annotated[str, Param(description="In code.")], "In code."),
+        (Annotated[str, Field(description="In code.")], "In code."),
+        (Annotated[str, Param(description="In code.")] | None, "In code."),
+        (Series[Annotated[str, Param(description="In code.")]], "In code."),
+        # an alias is the hint it stands for
+        (_Name, "A person's name."),
+        (_NamedName, "A person's name."),
+        (_NamedName | None, "A person's name."),
+        (Series[_NamedName], "A person's name."),
+    ],
+)
+def test_a_node_with_an_input_described_in_code_reads_nothing_from_its_docstring(
+    hint: Any, description: str
+):
+    def greet(name: hint, times: int = 1) -> str:
+        """For the developer.
+
+        Args:
+            name: For the developer.
+            times: For the developer.
+        """
+        return ""
+
+    assert _texts(node("greet")(greet)) == (None, {"name": description, "times": None})
+    assert _texts(node("greet", description="Greets.")(greet)) == (
+        "Greets.",
+        {"name": description, "times": None},
+    )
+
+
+def test_a_node_with_a_description_on_the_decorator_reads_nothing_from_its_docstring():
+    @node("greet", description="Greets.")
+    def greet(name: str) -> str:
+        """For the developer.
+
+        Args:
+            name: For the developer.
+        """
+        return name
+
+    assert _texts(greet) == ("Greets.", {"name": None})
+
+
+@pytest.mark.parametrize(
+    "hint", [_Person, _Contact, Table[_Contact], list[_Name], list[_NamedName]]
+)
+def test_a_description_inside_a_type_is_the_types_and_not_the_inputs(hint: Any):
+    def greet(who: hint) -> str:
+        """Greets.
+
+        Args:
+            who: Who to greet.
+        """
+        return ""
+
+    assert _texts(node("greet")(greet)) == ("Greets.", {"who": "Who to greet."})
+
+
+def test_an_output_is_described_in_its_param_whichever_the_other_texts_come_from():
+    @dataclasses.dataclass
+    class Halves:
+        """Two halves.
+
+        Attributes:
+            left: For the developer.
+        """
+
+        left: str
+        right: Annotated[str, Param(description="The other half.")]
+
+    @node("halves")
+    def halves(text: str) -> Halves:
+        """Halves a text.
+
+        Args:
+            text: The text.
+        """
+        return Halves(text, text)
+
+    assert _texts(halves) == ("Halves a text.", {"text": "The text."})
+    assert [port.description for port in halves.describe().outputs] == [None, "The other half."]
+
+
+def test_an_input_a_hook_adds_is_described_by_its_hook():
+    def fields(names: list[str]) -> dict[str, Any]:
+        return {name: Annotated[str, Param(description=f"The {name}.")] for name in names}
+
+    @node("letter", compute_added_inputs=fields)
+    def letter(names: list[str], **values: str) -> str:
+        """Writes a letter.
+
+        Args:
+            names: The fields to fill in.
+            city: For the developer.
+        """
+        return ""
+
+    graph = Graph.compile(
+        make_graph(letter, constants={"letter.names": ["city"]}), registry_of(letter)
+    )
+    described = graph.describe().nodes["letter"]
+    assert _texts(letter) == ("Writes a letter.", {"names": "The fields to fill in."})
+    assert [each.port.description for each in described.inputs] == [
+        "The fields to fill in.",
+        "The city.",
+    ]
+
+
+def test_a_context_in_args_is_the_developers():
+    @node("sign")
+    def sign(ctx: Context[_Person], text: str) -> str:
+        """Signs a text.
+
+        Args:
+            ctx: Who signs.
+            text: The text to sign.
+        """
+        return text + ctx.name
+
+    assert _texts(sign) == ("Signs a text.", {"text": "The text to sign."})
+
+
+def test_a_registrys_titles_replace_what_a_docstring_says():
+    @node("cut")
+    def cut(text: str, n: int = 3) -> str:
+        """Cuts a text.
+
+        Args:
+            text: The text.
+            n: How many letters to keep.
+        """
+        return text[:n]
+
+    danish = registry_of(cut).with_titles(
+        nodes={"cut": {"inputs": {"text": {"description": "Teksten."}}}}
+    )
+    assert _texts(danish["cut"]) == (
+        "Cuts a text.",
+        {"text": "Teksten.", "n": "How many letters to keep."},
+    )
+
+
+def test_what_a_docstring_says_of_an_input_changes_no_saved_run():
+    def cut(text: str) -> str:
+        """Cuts."""
+        return text
+
+    plain = compiled_graph(node("cut")(cut))
+    cut.__doc__ = "Cuts.\n\nArgs:\n    text: The text."
+    described = compiled_graph(node("cut")(cut))
+    # a saved run holds the fingerprint of each call
+    assert plain.run({"text": "a"}).to_json() == described.run({"text": "a"}).to_json()
 
 
 def test_a_description_that_is_given_is_shown_whole():

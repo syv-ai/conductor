@@ -26,6 +26,15 @@ from regex import error as RegexError
 
 registry = NodeRegistry(category="regex")
 
+#: The text and the switch each of the nodes takes.
+_Text = Annotated[str, Param(widget=Textarea(), description="The text to search in.")]
+_Pattern = Annotated[
+    str, Param(description="The regular expression to look for, such as \\d+ for a whole number.")
+]
+_IgnoreCase = Annotated[
+    bool, Param(description="Whether capital and small letters count as the same.")
+]
+
 #: The kinds of problem the regular-expression nodes fail with.
 PROBLEMS = ProblemCatalogue()
 
@@ -107,7 +116,7 @@ def _compiled(pattern: str, ignore_case: bool) -> Pattern[str]:
     policy=Policy(costs_nothing=True),
 )
 def match(
-    text: Annotated[str, Param(widget=Textarea())], pattern: str, ignore_case: bool = False
+    text: _Text, pattern: _Pattern, ignore_case: _IgnoreCase = False
 ) -> Annotated[bool, Param(title="Matched")]:
     """Whether the pattern is found anywhere in the text."""
     compiled = _compiled(pattern, ignore_case)
@@ -122,10 +131,16 @@ def match(
     policy=Policy(costs_nothing=True),
 )
 def replace_all(
-    text: Annotated[str, Param(widget=Textarea())],
-    pattern: str,
-    replacement: Annotated[str, Param(title="Replace with")] = "",
-    ignore_case: bool = False,
+    text: _Text,
+    pattern: _Pattern,
+    replacement: Annotated[
+        str,
+        Param(
+            title="Replace with",
+            description="What to put in place of each match. \\1 stands for what the pattern's first group matched. Left blank, each match is removed.",
+        ),
+    ] = "",
+    ignore_case: _IgnoreCase = False,
 ) -> str:
     """Replaces every match of the pattern with ``replacement``.
 
@@ -147,7 +162,14 @@ def replace_all(
     policy=Policy(costs_nothing=True),
 )
 def extract(
-    text: Annotated[str, Param(widget=Textarea())], pattern: str, ignore_case: bool = False
+    text: _Text,
+    pattern: Annotated[
+        str,
+        Param(
+            description="The regular expression to look for, such as \\d+ for a whole number. When it has groups, you get what the first group matched and not the whole match."
+        ),
+    ],
+    ignore_case: _IgnoreCase = False,
 ) -> Annotated[Series[str], Param(title="Matches")]:
     """Returns every match, as a ``Series``.
 
