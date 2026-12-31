@@ -158,7 +158,8 @@ from threading import Thread
 from typing import Any, Literal
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import ItemIndexes, NodePath, place_text
+from conductor._internal.base import ItemIndexes, Loc, NodePath, place_text
+from conductor._internal.graph import GRAPH
 from conductor._internal.node import LONGEST_WAIT, RunningCalls, shared_running_calls
 from conductor._internal.problem import (
     LOGGER,
@@ -448,15 +449,16 @@ class Scheduler:
         self.left_uncalled: set[tuple[BlueprintFunctionNode, ItemIndexes]] = set()
 
         # 4. Stopping, the item limit and checkpoints.
-        #: The series that end the run when they are over the item limit, each as a node's path and its output: those a
-        #: loop runs over that a node this ``resume()`` may call returned, or runs per item of.
+        #: The series that end the run when they are over the item limit, each as a node's path and its output, or as what
+        #: gives it: those a loop runs over that a node this ``resume()`` may call returned, or runs per item of.
         self.limited_series: set[tuple[NodePath, str]] = set()
         for node in self.nodes:
             if node not in not_called:
                 self.limited_series.update(
                     (node.node_path, output) for output in node.looped_outputs
                 )
-                self.limited_series.update(node.loops)
+                self.limited_series.update(map(outcomes.blueprint.list_named, node.loops))
+        self.limited_series &= outcomes.blueprint.lists_read_by_item
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         self.checkpoints = checkpoints
 
@@ -1516,6 +1518,14 @@ class Scheduler:
         """
         if self.max_items is None:
             return
+        for series, given in self.outcomes.lists_given.items():
+            if series in self.limited_series and length(given) > self.max_items:
+                path, name = series
+                loc = ("inputs", name) if path == GRAPH else (*path, name)
+                self._end_over_item_limit(
+                    loc, place_text(path, name), length(given), self.max_items
+                )
+                return
         for node in self.nodes:
             if not node.looped_outputs:
                 continue
@@ -1547,19 +1557,16 @@ class Scheduler:
             items = length(outcome.outputs[output])
             if items > self.max_items and (node.node_path, output) in self.limited_series:
                 if self.going:
-                    self._end_early(
-                        EndedEarly(
-                            status="stopped",
-                            cause=run_problems.item_limit(
-                                *outcome_loc(node, item_indexes),
-                                series=place_text((series.node,), series.output),
-                                items=items,
-                                max_items=self.max_items,
-                            ),
-                        )
+                    self._end_over_item_limit(
+                        outcome_loc(node, item_indexes), str(series), items, self.max_items
                     )
                 return True
         return False
+
+    def _end_over_item_limit(self, loc: Loc, series: str, items: int, max_items: int) -> None:
+        """Ends the run as ``stopped``, for the list ``series`` at ``loc``, which has more than ``max_items`` items."""
+        cause = run_problems.item_limit(*loc, series=series, items=items, max_items=max_items)
+        self._end_early(EndedEarly(status="stopped", cause=cause))
 
     def _in_series_over_item_limit(
         self, node: BlueprintFunctionNode, item_indexes: ItemIndexes
@@ -1570,8 +1577,8 @@ class Scheduler:
         are too many pages, or when its own page has too many lines.
         """
         return self.max_items is not None and any(
-            length(self.outcomes.of(series)[item_indexes[:depth]].outputs[output]) > self.max_items  # type: ignore[union-attr]
-            for depth, (series, output) in enumerate(node.loops)
+            length(self.outcomes.series(loop, item_indexes[:depth])) > self.max_items
+            for depth, loop in enumerate(node.loops)
         )
 
     def _checkpoint_if_due(self) -> None:

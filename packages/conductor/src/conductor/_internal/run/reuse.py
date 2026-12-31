@@ -333,12 +333,11 @@ def call_fingerprint(
     """
     hashed = [node.code_fingerprint, arguments]
     if node.compiled_node.definition.asks:
-        # The node that returned each series has outputs here, since a call inside a loop is only made once its
-        # series exists.
+        # Each series exists here, since a call inside a loop is only made once it does.
         hashed.append(
             [
-                outcomes.of(series)[item_indexes[:depth]].outputs[output][item_indexes[depth]]  # type: ignore[union-attr]
-                for depth, (series, output) in enumerate(node.loops)
+                outcomes.series(loop, item_indexes[:depth])[item_indexes[depth]]
+                for depth, loop in enumerate(node.loops)
             ]
         )
     try:

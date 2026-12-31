@@ -21,7 +21,6 @@ The files:
 - ``hint.py``: small helpers that take a hint apart, and ``type_fields``, the fields a class declares.
 - ``json_schema.py``: how a type's JSON schema is written, with the limits JSON Schema has no keyword for.
 - ``fit.py``: whether an edge may join two types.
-- ``narrowest.py``: the one type of a value that goes to several inputs as it is.
 - ``fields.py``: one field taken out of a value.
 - ``rules.py``: the rules conductor adds to a type's own check, from which ``Type`` builds the check of an argument
   and of an output.
@@ -63,7 +62,6 @@ from .hint import (
 from .host_type import NAMES, NotBlank, host_type, is_declared
 from .json_schema import takes_null
 from .kind_by_key import KindByKey
-from .narrowest import narrowest, not_taking
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
     FRAMES_INSIDE,
@@ -112,9 +110,7 @@ __all__ = [
     "is_typed_dict",
     "json_by_its_class",
     "made_key",
-    "narrowest",
     "not_finite",
-    "not_taking",
     "output_as_json",
     "pick_texts",
     "read_as_argument",

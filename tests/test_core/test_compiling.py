@@ -1349,7 +1349,7 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
     ("a_hint", "b_hint"),
     [
         (int, str),
-        (int, float),
+        (float, Annotated[int, Param(ge=0)] | str),
         (Annotated[int, Param(ge=0)], Annotated[int, Param(le=9)]),
         (Literal["a", "b"], Literal["b", "c"]),
         (Annotated[int, Param(choices=[1])], Annotated[int, Param(choices=[1, 2])]),
@@ -1359,7 +1359,7 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
             Annotated[int, AfterValidator(lambda v: -v)],
         ),
     ],
-    ids=["type", "converted", "limits", "literals", "choices", "validator"],
+    ids=["type", "one-of-two", "limits", "literals", "choices", "validator"],
 )
 @pytest.mark.parametrize("turned", [False, True])
 def test_two_inputs_of_one_graph_input_that_each_refuse_values_of_the_other_are_used_two_ways(

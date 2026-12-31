@@ -40,8 +40,8 @@ class Unfinished:
 
     Attributes:
         nodes: The ids of the nodes that can't be called.
-        untyped_inputs: The graph inputs that have no type now, so a value given for one can't be checked. The nodes
-            that take it didn't compile or disagree on its type, or no node takes it. They are sorted by name.
+        untyped_inputs: The graph inputs that have no type now, so a value given for one can't be checked. It declares
+            none, and the nodes that take it didn't compile or disagree on it, or no node takes it. They are sorted by name.
     """
 
     def __init__(
@@ -82,7 +82,7 @@ class Unfinished:
             if problem.type == compile_problems.graph_input_used_two_ways.code
         }
         offered = record.inputs_offered.keys()
-        not_taken = record.inputs.keys() - self._taking.keys()
+        not_taken = record.inputs.keys() - self._taking.keys() - set(typed_inputs)
         self.untyped_inputs = tuple(
             sorted((offered - (set(typed_inputs) - used_two_ways)) | not_taken)
         )

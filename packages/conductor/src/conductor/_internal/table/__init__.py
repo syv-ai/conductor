@@ -30,9 +30,10 @@ The full rules are in the reference: ``python -m conductor.about types``.
 
 from .read import is_bare_table_row, table_and_cells_schema
 from .type import Table, TableType, hash_fallback, json_fallback, untyped_as_json, with_rows_checked
-from .write import own_copy, written_columns
+from .write import CELLS, own_copy, written_columns
 
 __all__ = [
+    "CELLS",
     "Table",
     "TableType",
     "hash_fallback",
