@@ -37,6 +37,7 @@ from conductor import (
     Param,
     Policy,
     Run,
+    RunError,
     Series,
     Table,
     host_type,
@@ -1454,7 +1455,7 @@ def test_saving_a_run_with_an_output_that_has_no_json_form_raises_naming_the_out
         registry_of(opaque),
     ).run({"text": "x"})
 
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.to_json()
 
     (problem,) = refused.value.problems
@@ -1523,7 +1524,7 @@ def test_saving_a_run_whose_ask_has_no_json_form_blames_no_output():
     asks = _asks_with_half_an_emoji
     run = Graph.compile(make_graph(asks), registry_of(asks)).run({"text": "x"})
 
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.to_json()
 
     (problem,) = refused.value.problems
@@ -1556,7 +1557,7 @@ def test_saving_a_run_whose_node_has_outcomes_and_reusable_outcomes_names_the_ou
     )
     second = graph.run({"text": "a,c,q"}).with_inputs({"text": "b,q"}).resume()
 
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         second.to_json()
 
     (problem,) = refused.value.problems
@@ -1572,7 +1573,7 @@ def test_a_graph_input_a_node_changed_is_named_and_the_message_is_true_of_it():
         return len(given)
 
     run = Graph.compile(make_graph(fill), registry_of(fill)).run({"given": {}})
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.to_json()
 
     (problem,) = refused.value.problems

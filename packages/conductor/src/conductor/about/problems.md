@@ -15,7 +15,7 @@ from typing import Annotated, Protocol, TypedDict
 import polars as pl
 from conductor import (
     Ask, Context, Graph, GraphRecord, InvalidCallError, NodeDeclarationError, NodeError, NodeRegistry,
-    Param, Policy, Problem, Run, SKIPPED, Series, Table, Upgrade, emit, host_type, make_graph, node, subgraph, type_fields,
+    Param, Policy, Problem, Run, RunError, SKIPPED, Series, Table, Upgrade, emit, host_type, make_graph, node, subgraph, type_fields,
 )
 from conductor.testing import check_registry
 
@@ -128,6 +128,16 @@ def why_it_stopped(run: Run) -> Problem:
     """The problem a run ended early on."""
     assert run.cause is not None, f"the run is {run.status}"
     return run.cause
+
+
+def unreadable(read: Callable[[], object]) -> Problem:
+    """The problem of a run that can't give what is read: it raises ``RunError``, which carries it."""
+    try:
+        read()
+    except RunError as error:
+        (problem,) = error.problems
+        return problem
+    raise AssertionError("the run could be read")
 ```
 
 <!-- problems: conductor.PROBLEMS -->

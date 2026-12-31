@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Any
 
-from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunProgress
+from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunError, RunProgress
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
 
 from conductor_providers.log import RUN_ID, log
@@ -140,6 +140,14 @@ class _AnySet(Event):
 
     def is_set(self) -> bool:
         return any(event.is_set() for event in self._events)
+
+
+class _HostFailedError(Exception):
+    """A function the host gave the worker raised, whatever it raised. That exception is the ``__cause__``.
+
+    It may be conductor's own, as when the function reads another run. Its problem is about that run then, and may name
+    what this one's reader mustn't see.
+    """
 
 
 class HeldRun:
@@ -295,7 +303,7 @@ class HeldRun:
             the worker shuts down keeps its state, its queue included.
 
         Raises:
-            StoreFailedError: The store failed. Anything else that raises fails the run: conductor's refusal with
+            StoreFailedError: The store failed. Anything else that raises fails the run: conductor's own error with
                 its first problem, and anything else with ``raised_outside_a_node``.
         """
         settings, row = self._settings, self._row
@@ -307,9 +315,11 @@ class HeldRun:
         failures: list[Problem] = []
         told_of_stop = False
         try:
-            run = await settings.load(row, row.metadata)
+            nodes = await self._from_host(settings.nodes_for, row.metadata)
+            graph = await asyncio.to_thread(Graph.compile, row.stored.graph, nodes)
+            run = await asyncio.to_thread(settings.loaded, row.stored, row.metadata, graph)
             last = run
-            context = await asyncio.to_thread(
+            context = await self._from_host(
                 settings.context_for, row.stored.id, row.metadata, self._stop
             )
             stream = run.stream(
@@ -363,7 +373,7 @@ class HeldRun:
             )
         except StoreFailedError:
             raise
-        except InvalidCallError as refusal:
+        except (InvalidCallError, RunError) as refusal:
             every = "; ".join(
                 f"{problem.type} at {'.'.join(map(str, problem.loc))}: {problem.msg}"
                 for problem in refusal.problems
@@ -378,8 +388,25 @@ class HeldRun:
             cause: Problem = refusal.problems[0]  # a cause is one problem; the log has them all
         except Exception as error:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
-            cause = raised_outside_a_node(error=type(error).__name__)
+            raised = error.__cause__ if isinstance(error, _HostFailedError) else error
+            cause = raised_outside_a_node(error=type(raised).__name__)
         return lambda state: state.failed(cause, last)
+
+    async def _from_host[**Params, T](
+        self, function: Callable[Params, T], *args: Params.args, **kwargs: Params.kwargs
+    ) -> T:
+        """Calls a function the host gave the worker, on a thread, and returns what it gives.
+
+        Raises:
+            StoreFailedError: The function read the worker's store, and the store failed.
+            _HostFailedError: It raised anything else.
+        """
+        try:
+            return await asyncio.to_thread(function, *args, **kwargs)
+        except StoreFailedError:
+            raise
+        except Exception as error:
+            raise _HostFailedError from error
 
     async def _write_checkpoint(
         self, checkpoint: Run[Any], listed: tuple[int, int] | None

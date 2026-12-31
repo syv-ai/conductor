@@ -106,8 +106,8 @@ def execution_failed(*loc: str | int, error: str) -> str:
         why_it_stopped(Graph.compile(make_graph(divide), registry).run({"n": 0}))
     """
     return (
-        f"The node raised {error}, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is."
-        " Its developer can find the details in the conductor log."
+        f"The node raised {error}. Its developer can find the details in the conductor log. It isn't retried: only an"
+        " ExternalError, or a class in Policy(retry_on=), is."
     )
 
 
@@ -427,6 +427,9 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
     A question carries the arguments of the call that asked, so the person answering can see them. Those must be JSON.
     Why the argument can't be written might quote it, so the exception's text and its traceback go to the
     ``conductor`` logger, and ``ctx.error`` only has the exception's class name.
+
+    A node may also put such a value into the argument once the call waits or is answered. Then the run goes on, and
+    ``run.waiting`` or ``run.asked`` raises this in a ``RunError``.
 
     To fix it, give the input a type that pydantic can write as JSON. Or ask in a node that takes such a type.
 
