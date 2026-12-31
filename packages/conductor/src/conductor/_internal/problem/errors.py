@@ -95,7 +95,8 @@ def conductor_error(
 
     Args:
         error_type: The error's code, one of ``OWN_ERRORS``, like ``"column_missing"``.
-        message: The message, a template with ``{key}`` for each key of ``ctx``.
+        message: The message, a template with ``{key}`` for each key of ``ctx``. With no ``ctx``, a ``ConstantMessage``
+            where the error refuses a value: any other text is replaced, as a host's is.
         ctx: The values the message is made from.
 
     Returns:
