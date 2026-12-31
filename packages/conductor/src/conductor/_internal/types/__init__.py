@@ -15,6 +15,8 @@ The files:
 
 - ``type.py``: ``Type``, and which hints a node may declare.
 - ``param.py`` and ``choice.py``: ``Param``, and ``Choice`` with the rules a value is held to a type's choices by.
+- ``column.py``: ``Column``, the name of a column of a table, which is a ``Literal`` once the row is known.
+- ``column_as_a_type_checker_reads_it.pyi``: what a type checker sees for ``Column[R]``, a ``str``.
 - ``host_type.py``: ``@host_type``, and the names of conductor's own classes and of Python's.
 - ``hint.py``: small helpers that take a hint apart, and ``type_fields``, the fields a class declares.
 - ``json_schema.py``: how a type's JSON schema is written, with the limits JSON Schema has no keyword for.
@@ -42,6 +44,7 @@ from .choice import (
     pick_texts,
     retitled_choices,
 )
+from .column import Column
 from .fields import UnreadableFieldError, field_of
 from .fit import fit
 from .hint import (
@@ -80,6 +83,7 @@ __all__ = [
     "UNTYPED",
     "Choice",
     "Choices",
+    "Column",
     "KindByKey",
     "UnreadableFieldError",
     "NotBlank",
