@@ -718,7 +718,8 @@ print(categories["logic"], categories["control"], categories["math"])</pre>
       <p class="small">Besides those, the package uses <code>pydantic</code> (for <code>JsonValue</code>), <code>polars</code>, the <code>regex</code> package and <code>typing-extensions</code>, which its <code>pyproject.toml</code> lists beside <code>syv-conductor</code>. <code>Textarea</code> is its one widget, on the long text inputs only (<a href="#widgets">see below</a>).</p>
     </div>
     <div class="sample">
-      <pre data-lang="py">from conductor import NodeError, NodeRegistry, Param, Policy, SKIPPED, Series, Table
+      <pre data-lang="py">from conductor import (SKIPPED, Choice, Name, NodeError, NodeRegistry, Param, Policy,
+    ProblemCatalogue, Series, Table, type_fields)
 from conductor.widgets import Textarea</pre>
       <p class="muted">Each node is a typed function under <a href="nodes-and-types.html#signature"><code>@registry.node</code></a>, with <a href="nodes-and-types.html#hint"><code>Param</code></a> where a port needs more than its type. The two pages on <a href="nodes-and-types.html">a node and its types</a> and on <a href="series-and-tables.html">Series and tables</a> explain these names.</p>
     </div>
@@ -729,9 +730,9 @@ from conductor.widgets import Textarea</pre>
     <div class="use"><h3>Table<span>a whole table as one value</span></h3><p><code>series-split</code> takes <code>Table[T] | list[T]</code> and gives its rows or items. <code>series-stack</code> returns <a href="series-and-tables.html#table"><code>Table[R]</code></a>. <code>table-collect</code> takes a <code>Table</code> and returns one with new columns.</p></div>
     <div class="use"><h3>Param<span>titles, limits, widgets</span></h3><p>It gives output titles such as <code>Sum</code> and <code>Parts</code>. It sets limits that are checked before the node runs, such as <code>ge=0, le=8</code> on <code>json-stringify.indent</code>, <code>ge=0, le=10</code> on <code>math-round.decimals</code>, and <code>min_length=1</code> on <code>text-split.separator</code> and on <code>text-replace.needle</code>.</p></div>
     <div class="use"><h3>Policy<span>calls that cost nothing</span></h3><p>Every node in the package is declared with <code>policy=</code><a href="nodes-and-types.html#policy"><code>Policy(costs_nothing=True)</code></a>, since none touches anything outside the run. So <a href="saved-runs-and-reuse.html#policy"><code>run.resume(only_costs_nothing=True)</code></a> calls all of them, and the totals after <code>text-split</code>, <code>text-list</code>, <code>regex-extract</code> and <code>series-split</code> are known before any node that costs something is called. A node's own error, such as <code>invalid_pattern</code>, can then fail that call.</p></div>
-    <div class="use"><h3>SKIPPED<span>a branch not chosen</span></h3><p>A <a href="nodes-and-types.html#outputs">branch</a> is an output whose default is <code>SKIPPED</code>. <code>control-decide</code> gives <code>SKIPPED</code> on the branch not chosen. <code>control-switch</code> returns <code>SKIPPED</code> for every branch but the chosen one.</p></div>
+    <div class="use"><h3>SKIPPED<span>a branch not chosen</span></h3><p>A <a href="nodes-and-types.html#outputs">branch</a> is an output whose default is <code>SKIPPED</code>. <code>control-if</code> and <code>control-switch</code> return <code>SKIPPED</code> for every branch but the chosen one.</p></div>
     <div class="use"><h3>NodeError<span>a failure with a code</span></h3><p>The package raises it with codes of its own, such as <code>division_by_zero</code>, <code>not_json</code>, <code>invalid_pattern</code>, <code>not_ordered</code>, <code>columns_differ</code> and <code>columns_not_aligned</code>. Raised inside a <a href="nodes-and-types.html#hooks">hook</a>, it becomes a <a href="graph-record-and-compiling.html#hooks"><code>compute_hook_failed</code></a> <a href="problems.html">problem</a> when the graph is compiled.</p></div>
-    <div class="use"><h3>Hooks<span>keywords of <code>@node</code></span></h3><p><code>control-switch</code> has <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a>. <code>table-collect</code> has <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a> and <code>compute_outputs</code>. These are the nodes with hooks, and the ones set by a constant: <code>cases</code>, <code>columns</code> and <code>constant_columns</code>.</p></div>
+    <div class="use"><h3>Hooks<span>keywords of <code>@node</code></span></h3><p><code>control-switch</code> has <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a>, and <code>logic-all</code> and <code>logic-any</code> have <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a>. <code>control-if</code> and <code>table-collect</code> have both. Each is set by a constant: <code>cases</code>, <code>count</code>, <code>columns</code> and <code>constant_columns</code>.</p></div>
   </div>
 </section>
 
@@ -742,18 +743,18 @@ from conductor.widgets import Textarea</pre>
   <div class="section-head two">
     <div class="stack">
       <p class="eyebrow">Choosing a way</p>
-      <h2 id="ctrl-h">Decide, switch and default</h2>
+      <h2 id="ctrl-h">If, switch and default</h2>
       <p class="muted">A <a href="nodes-and-types.html#outputs">branch</a> is an output. The chosen branch gets the value, and the others get <a href="nodes-and-types.html#outputs"><code>SKIPPED</code></a>, so the nodes after them are skipped for that call. Several branches can be wired into one input. That node takes the value of whichever branch was chosen, so there is no node to join the branches again. All three pass <code>value</code> on unchanged.</p>
     </div>
     <div class="stack">
-      <h3><code class="id">control-decide</code> sends a value one way or the other</h3>
-      <p class="muted">It sends <code>value</code> to <code>if_true</code> when <code>when</code> is true, and to <code>if_false</code> when it's false. Another node works out the yes or no, and you wire it into <code>when</code>. <code>when</code> has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
+      <h3><code class="id">control-if</code> is if / else if / else</h3>
+      <p class="muted">Each of its <code>cases</code> is a yes-or-no input and an output of the same name. The first case that is yes gets <code>value</code>, and <code>else</code> gets it when none is. With no <code>cases</code> given there is one, <code>then</code>. Another node works out the yes or no, and you wire it in. It has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
     </div>
   </div>
   <div class="ctrl-row three">
       <div class="stack">
         <div class="diagram">
-          <svg viewBox="0 0 560 230" role="img" aria-label="text-length feeds logic-compare, whose answer is control-decide's when. value goes into control-decide, and if_true feeds text-uppercase.">
+          <svg viewBox="0 0 560 230" role="img" aria-label="text-length feeds logic-compare, whose answer is control-if's then. value goes into control-if, and its output then feeds text-uppercase.">
             <path class="d-edge" d="M140 52 L 196 52"/>
             <path class="d-edge" d="M318 52 C 350 52, 340 110, 372 110"/>
             <path class="d-edge" d="M140 150 C 260 150, 300 132, 372 128"/>
@@ -761,11 +762,11 @@ from conductor.widgets import Textarea</pre>
             <path class="d-edge" id="dec-false" d="M484 134 C 512 134, 516 200, 492 204"/>
             <rect class="d-box" x="20" y="32" width="120" height="40" rx="8"/><text class="d-label" x="80" y="51" text-anchor="middle">text-length</text><text class="d-sub" x="80" y="65" text-anchor="middle" id="dec-text">text "hi"</text>
             <rect class="d-box" x="196" y="32" width="122" height="40" rx="8"/><text class="d-label" x="257" y="51" text-anchor="middle">logic-compare</text><text class="d-sub" x="257" y="65" text-anchor="middle">equals 2</text>
-            <text class="d-val" x="330" y="94" id="dec-when">when True</text>
+            <text class="d-val" x="330" y="94" id="dec-when">then: True</text>
             <rect class="d-box" x="20" y="130" width="120" height="40" rx="8"/><text class="d-label" x="80" y="149" text-anchor="middle">graph input</text><text class="d-sub" x="80" y="163" text-anchor="middle">value "pass"</text>
-            <rect class="d-box on" x="372" y="94" width="112" height="50" rx="8"/><text class="d-label" x="428" y="115" text-anchor="middle">control-decide</text><text class="d-sub" x="428" y="131" text-anchor="middle">if_true | if_false</text>
-            <rect class="d-box" id="dec-up" x="360" y="36" width="110" height="40" rx="8"/><text class="d-label" x="415" y="55" text-anchor="middle">text-uppercase</text><text class="d-sub" x="415" y="69" text-anchor="middle" id="dec-up-sub">gets if_true</text>
-            <text class="d-tag" x="484" y="208" text-anchor="end" id="dec-false-tag">if_false: nothing wired</text>
+            <rect class="d-box on" x="372" y="94" width="112" height="50" rx="8"/><text class="d-label" x="428" y="115" text-anchor="middle">control-if</text><text class="d-sub" x="428" y="131" text-anchor="middle">then | else</text>
+            <rect class="d-box" id="dec-up" x="360" y="36" width="110" height="40" rx="8"/><text class="d-label" x="415" y="55" text-anchor="middle">text-uppercase</text><text class="d-sub" x="415" y="69" text-anchor="middle" id="dec-up-sub">gets then</text>
+            <text class="d-tag" x="484" y="208" text-anchor="end" id="dec-false-tag">else: nothing wired</text>
           </svg>
         </div>
         <div class="controls">
@@ -779,29 +780,28 @@ from conductor.widgets import Textarea</pre>
       </div>
       <div class="stack">
         <p class="cap">The source in <code class="int" title="Internal">control.py</code> <span class="lvl int">Internal</span></p>
-        <pre data-lang="py">@dataclass(frozen=True)
-class Decided[T]:
-    if_true: Annotated[T, Param(title="If true")] = SKIPPED
-    if_false: Annotated[T, Param(title="If false")] = SKIPPED
-
-@registry.node("control-decide", title="Decision", description="...")
-def decision[T](value: T, when: bool) -> Decided[T]:
-    return Decided(if_true=value) if when else Decided(if_false=value)</pre>
+        <pre data-lang="py" data-run="no">@registry.node("control-if", ...,
+    compute_added_inputs=_conditions, compute_outputs=_ways)
+def if_[T](value: T, cases: _Cases = [{"name": "then"}],
+           **conditions: bool) -> dict[str, Any]:
+    holds = (case["name"] for case in cases
+             if conditions[case["name"]])
+    return _sent(value, next(holds, "else"), cases)</pre>
       </div>
       <div class="stack">
         <p class="cap">The same graph, run with both texts:</p>
-        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.decision, text.uppercase,
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.if_, text.uppercase,
     edges=[("text-length.result", "logic-compare.value"),
-           ("logic-compare.result", "control-decide.when"),
-           ("control-decide.if_true", "text-uppercase.text")],
+           ("logic-compare.result", "control-if.then"),
+           ("control-if.then", "text-uppercase.text")],
     constants={"logic-compare.relation": "equals", "logic-compare.other": 2,
-               "control-decide.value": "pass"},
+               "control-if.value": "pass"},
     outputs={"result": "text-uppercase.result"}), conductor_nodes.registry)
 for word in ("hi", "hey"):
     run = graph.run({"text": word})
-    print(word, run.results["control-decide"], run.outputs)</pre>
-        <pre class="out">hi {'if_true': 'pass', 'if_false': None} {'result': 'PASS'}
-hey {'if_true': None, 'if_false': 'pass'} {'result': None}</pre>
+    print(word, run.results["control-if"], run.outputs)</pre>
+        <pre class="out">hi {'then': 'pass', 'else': None} {'result': 'PASS'}
+hey {'then': None, 'else': 'pass'} {'result': None}</pre>
       </div>
   </div>
 </section>
@@ -811,25 +811,26 @@ hey {'if_true': None, 'if_false': 'pass'} {'result': None}</pre>
 <section id="switch" aria-labelledby="switch-h">
   <div class="section-head prose">
     <p class="eyebrow">Choosing a way</p>
-    <h2 id="switch-h"><code class="id">control-switch</code> has a branch per case and one called <code>other</code></h2>
+    <h2 id="switch-h"><code class="id">control-switch</code> has a branch per case and one called <code>else</code></h2>
   </div>
   <div class="ctrl-row">
       <div class="stack">
-        <p class="muted">Its outputs are named by <code>cases</code>, a constant written in the graph. Its <a href="nodes-and-types.html#hooks"><code>compute_outputs</code> hook</a> reads it when the graph is compiled. With <code>["invoice", "receipt"]</code> the outputs are <code>invoice</code>, <code>receipt</code> and <code>other</code>. A value whose <code>case</code> is none of them goes down <code>other</code>, so it isn't lost. The hook gets <code>value: type</code>, the type wired into <code>value</code>, and gives each name <code>(value, SKIPPED)</code>, so every branch has that type and the default <code>SKIPPED</code>. The match is exact. To ignore upper and lower case, put <code>text-lowercase</code> in front.</p>
+        <p class="muted">Its outputs are named by <code>cases</code>, a constant written in the graph. Its <a href="nodes-and-types.html#hooks"><code>compute_outputs</code> hook</a> reads it when the graph is compiled. A case is <code>{"name": "invoice", "title": "Invoice"}</code>: edges are wired to its <code>name</code>, and a person reads its <code>title</code>, which you can leave out. With the cases <code>invoice</code> and <code>receipt</code> the outputs are <code>invoice</code>, <code>receipt</code> and <code>else</code>. A value whose <code>case</code> is none of them goes down <code>else</code>, so it isn't lost. The hook gets <code>value: type</code>, the type wired into <code>value</code>, and gives each name <code>(value, SKIPPED)</code>, with the case's title, so every branch has that type and the default <code>SKIPPED</code>. The match is exact, and on the name alone. To ignore upper and lower case, put <code>text-lowercase</code> in front.</p>
         <p class="cap">The source in <code class="int" title="Internal">control.py</code> <span class="lvl int">Internal</span></p>
-        <pre data-lang="py" data-run="no">def _branches(cases: list[str], value: type) -> dict[str, Any]:
-    ...  # refuses a case named "other", and a case given twice
-    return {name: (value, SKIPPED) for name in [*cases, "other"]}
+        <pre data-lang="py" data-run="no">def _ways(value: type, cases: list[Case]) -> dict[str, Any]:
+    ways = {name: (Annotated[value, param], SKIPPED)
+            for name, param in _by_name(cases).items()}
+    return {**ways, "else": (value, SKIPPED)}
 
-@registry.node("control-switch", ..., compute_outputs=_branches)
-def switch[T](value: T, case: str, cases: list[str]) -> dict[str, Any]:
-    taken = case if case in cases else "other"
-    return {name: value if name == taken else SKIPPED
-            for name in [*cases, "other"]}</pre>
+@registry.node("control-switch", ..., compute_outputs=_ways)
+def switch[T](value: T, case: str, cases: _Cases) -> dict[str, Any]:
+    names = {known["name"] for known in cases}
+    return _sent(value, case if case in names else "else", cases)</pre>
+        <p class="small"><code>control-if</code> has the same hook. <code>_by_name</code> refuses a name no port can have, a name the node uses itself, such as <code>else</code>, and one given twice.</p>
       </div>
       <div class="stack">
         <div class="diagram">
-          <svg viewBox="0 0 600 270" role="img" aria-label="series-split gives three items. control-switch sends each text down invoice, receipt or other by its label. All three branches are wired into text-uppercase, and series-collect gathers the results.">
+          <svg viewBox="0 0 600 270" role="img" aria-label="series-split gives three items. control-switch sends each text down invoice, receipt or else by its label. All three branches are wired into text-uppercase, and series-collect gathers the results.">
             <path class="d-edge" id="sw-in" d="M130 135 L 176 135"/>
             <path class="d-edge sw-br" id="sw-b0" d="M300 120 C 340 120, 330 62, 370 62"/>
             <path class="d-edge sw-br" id="sw-b1" d="M300 135 L 370 135"/>
@@ -843,7 +844,7 @@ def switch[T](value: T, case: str, cases: list[str]) -> dict[str, Any]:
             <g id="sw-ports"></g>
             <rect class="d-box" x="478" y="112" width="110" height="46" rx="8"/><text class="d-label" x="533" y="132" text-anchor="middle">text-uppercase</text><text class="d-sub" x="533" y="148" text-anchor="middle">all three wired in</text>
             <rect class="d-box" id="sw-col" x="478" y="196" width="110" height="46" rx="8"/><text class="d-label" x="533" y="216" text-anchor="middle">series-collect</text><text class="d-sub" x="533" y="232" text-anchor="middle" id="sw-col-sub">waits for all</text>
-            <text class="d-sub" x="16" y="30">cases = ["invoice", "receipt"]</text>
+            <text class="d-sub" x="16" y="30">cases: invoice, receipt</text>
             <text class="d-val" x="16" y="190" id="sw-item"></text>
           </svg>
         </div>
@@ -867,14 +868,15 @@ def switch[T](value: T, case: str, cases: list[str]) -> dict[str, Any]:
   </div>
   <div class="two">
     <div class="stack">
-        <p class="cap">Two graphs compiled with <code>cases</code> the hook refuses. Each refusal is a <a href="graph-record-and-compiling.html#walls"><code>graph.problems</code></a> entry, with the hook's code in its <code>ctx</code>.</p>
-        <pre data-lang="py">for cases in (["invoice", "other"], ["a", "b", "a"]):
+        <p class="cap">Three graphs compiled with <code>cases</code> the hook refuses. Each refusal is a <a href="graph-record-and-compiling.html#walls"><code>graph.problems</code></a> entry, with the hook's code in its <code>ctx</code>.</p>
+        <pre data-lang="py">for names in (["invoice", "else"], ["a", "b", "a"], ["3.5"]):
     graph = Graph.compile(make_graph(control.switch,
-        constants={"control-switch.cases": cases},
-        outputs={"result": "control-switch.other"}), conductor_nodes.registry)
-    print(cases, [(p.type, p.ctx["error"]) for p in graph.problems])</pre>
-        <pre class="out">['invoice', 'other'] [('compute_hook_failed', 'case_named_other')]
-['a', 'b', 'a'] [('compute_hook_failed', 'case_given_twice')]</pre>
+        constants={"control-switch.cases": [{"name": name} for name in names]},
+        outputs={"result": "control-switch.else"}), conductor_nodes.registry)
+    print(names, [(p.type, p.ctx["error"]) for p in graph.problems])</pre>
+        <pre class="out">['invoice', 'else'] [('compute_hook_failed', 'case_name_taken')]
+['a', 'b', 'a'] [('compute_hook_failed', 'case_given_twice')]
+['3.5'] [('compute_hook_failed', 'case_name_invalid')]</pre>
         <p class="small"> Since the hook reads <code>cases</code>, the input takes only a constant, and <code>describe()</code> marks it <a href="nodes-and-types.html#hooks"><code>constant_only</code></a>.</p>
     </div>
     <div class="stack">
@@ -886,14 +888,14 @@ graph = Graph.compile(make_graph(series.split, control.switch, text.uppercase, s
            ("series-split.result.text", "control-switch.value"),
            ("control-switch.invoice", "text-uppercase.text"),
            ("control-switch.receipt", "text-uppercase.text"),
-           ("control-switch.other", "text-uppercase.text"),
+           ("control-switch.else", "text-uppercase.text"),
            ("text-uppercase.result", "series-collect.values")],
-    constants={"control-switch.cases": ["invoice", "receipt"]},
+    constants={"control-switch.cases": [{"name": "invoice"}, {"name": "receipt"}]},
     outputs={"result": "series-collect.result"}), conductor_nodes.registry)
 run = graph.run({"value": items})
 print(run.results["control-switch"])
 print(run.outputs)</pre>
-        <pre class="out">{'invoice': ['a', None, None], 'receipt': [None, 'b', None], 'other': [None, None, 'c']}
+        <pre class="out">{'invoice': ['a', None, None], 'receipt': [None, 'b', None], 'else': [None, None, 'c']}
 {'result': ['A', 'B', 'C']}</pre>
     </div>
   </div>
@@ -922,10 +924,10 @@ print(graph.run({"value": {"user": {}}}).outputs)
 print(graph.run({"value": {"user": {"name": "Ida"}}}).outputs)</pre>
         <pre class="out">{'result': 'nobody'}
 {'result': 'Ida'}</pre>
-        <p class="cap">With <code>value</code> wired from <code>control-decide.if_true</code> and <code>when</code> false, it is skipped:</p>
-        <pre data-lang="py">skipped = Graph.compile(make_graph(control.decision, control.default,
-    edges=[("control-decide.if_true", "control-default.value")],
-    constants={"control-decide.when": False, "control-default.fallback": "nobody"},
+        <p class="cap">With <code>value</code> wired from the output <code>then</code> of a <code>control-if</code> whose answer is no, it is skipped:</p>
+        <pre data-lang="py">skipped = Graph.compile(make_graph(control.if_, control.default,
+    edges=[("control-if.then", "control-default.value")],
+    constants={"control-if.then": False, "control-default.fallback": "nobody"},
     outputs={"result": "control-default.result"}), conductor_nodes.registry)
 print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
         <pre class="out">{'result': None}</pre>
@@ -938,24 +940,41 @@ print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
 <section id="if-else" aria-labelledby="if-else-h">
   <div class="section-head prose">
     <p class="eyebrow">Choosing a way</p>
-    <h2 id="if-else-h">An if/else from <code class="id">logic-compare</code>, <code class="id">control-decide</code> and <code class="id">control-choose</code></h2>
+    <h2 id="if-else-h">Conditions from <code class="id">logic-compare</code> and <code class="id">logic-all</code></h2>
   </div>
     <div class="ctrl-row">
       <div class="stack">
         <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too, a <code>float</code> beside it compared by its exact binary value), two texts, two dates or two dates with a time. The text relations take two texts, and every text contains <code>""</code>. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>, and a table with <code>not_a_single_value</code>.</p>
-        <p class="muted">A missing value, a <code>None</code> on either side or an <code>other</code> left out, makes every relation false, does not equal included, but is empty and is not empty. So a value that is missing takes the else way. To ask whether it is missing, use is empty. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
+        <p class="muted">A missing value, a <code>None</code> on either side or an <code>other</code> left out, makes every relation false, does not equal included, but is empty and is not empty. So a value that is missing takes no case, and goes to <code>else</code>. To ask whether it is missing, use is empty. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
         <p class="muted"><code>logic-all</code> and <code>logic-any</code> join several answers: "this and that", "this or that". <code>count</code> gives them one input each, <code>value_1</code> to <code>value_&lt;count&gt;</code>, since two independent edges can't share one input.</p>
-        <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the decision gets. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparison, the decision and the choice as one card. What it stores and runs is these nodes.</p>
+        <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the <code>control-if</code> gets. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparisons, the <code>control-if</code> and the choice as one card. What it stores and runs is these nodes.</p>
       </div>
       <div class="sample">
+        <p class="cap">If / else if / else: a length above 5 is <code>long</code>, one from 3 to 5 is <code>medium</code>, and any other goes to <code>else</code>.</p>
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, ("above-5", logic.compare), ("from-3", logic.compare),
+    ("to-5", logic.compare), ("from-3-to-5", logic.all_of), ("way", control.if_),
+    edges=[("text-length.result", "above-5.value"), ("text-length.result", "from-3.value"),
+           ("text-length.result", "to-5.value"), ("text-length.result", "way.value"),
+           ("from-3.result", "from-3-to-5.value_1"), ("to-5.result", "from-3-to-5.value_2"),
+           ("above-5.result", "way.long"), ("from-3-to-5.result", "way.medium")],
+    constants={"above-5.relation": "greater", "above-5.other": 5,
+               "from-3.relation": "at_least", "from-3.other": 3,
+               "to-5.relation": "at_most", "to-5.other": 5,
+               "way.cases": [{"name": "long", "title": "More than 5"}, {"name": "medium", "title": "3 to 5"}]},
+    outputs={"long": "way.long", "medium": "way.medium", "short": "way.else"}), conductor_nodes.registry)
+for word in ("Conductor", "Hello", "Hi"):
+    print(graph.run({"text": word}).outputs)</pre>
+        <pre class="out">{'long': 9, 'medium': None, 'short': None}
+{'long': None, 'medium': 5, 'short': None}
+{'long': None, 'medium': None, 'short': 2}</pre>
         <p class="cap">A text longer than 3 goes up in capitals and is labelled <code>long</code>, any other goes down in small letters and is labelled <code>short</code>. The two ways join at <code>text-concat.a</code>.</p>
-        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.decision, control.choose,
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, logic.compare, control.if_, control.choose,
     text.uppercase, text.lowercase, text.concat,
     edges=[("text-length.result", "logic-compare.value"),
-           ("logic-compare.result", "control-decide.when"),
+           ("logic-compare.result", "control-if.then"),
            ("logic-compare.result", "control-choose.when"),
-           ("control-decide.if_true", "text-uppercase.text"),
-           ("control-decide.if_false", "text-lowercase.text"),
+           ("control-if.then", "text-uppercase.text"),
+           ("control-if.else", "text-lowercase.text"),
            ("text-uppercase.result", "text-concat.a"),
            ("text-lowercase.result", "text-concat.a"),
            ("control-choose.result", "text-concat.b")],
@@ -987,19 +1006,21 @@ not_text</pre>
   </div>
     <div class="ctrl-row">
       <div class="stack">
-        <p class="muted"><code>value</code> is a type variable <code>T</code>, and so are the outputs. When a graph is compiled, <code>T</code> becomes the type on the edge into <code>value</code>. Wire in the <code>int</code> of <code>text-length</code>, and both branches are <code>int</code>. A node wired after a branch is checked against <code>int</code>. Wire <code>if_true</code> into <code>text-uppercase.text</code>, a <code>str</code>, and <a href="graph-record-and-compiling.html#compiling">compiling</a> reports it.</p>
-        <p class="small">With no edge into <code>value</code>, say a constant, the type stays <code>Any</code>. The palette's runs show that. There each node is alone, so <code>control-decide</code>'s outputs are <code>Any</code>.</p>
+        <p class="muted"><code>value</code> is a type variable <code>T</code>, and so are the outputs. When a graph is compiled, <code>T</code> becomes the type on the edge into <code>value</code>. Wire in the <code>int</code> of <code>text-length</code>, and both branches are <code>int</code>. A node wired after a branch is checked against <code>int</code>. Wire <code>then</code> into <code>text-uppercase.text</code>, a <code>str</code>, and <a href="graph-record-and-compiling.html#compiling">compiling</a> reports it.</p>
+        <p class="small">With no edge into <code>value</code>, say a constant, the type stays <code>Any</code>. The palette's runs show that. There each node is alone, so <code>control-if</code>'s outputs are <code>Any</code>.</p>
       </div>
       <div class="sample">
-        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.decision,
-    edges=[("text-length.result", "control-decide.value")]), conductor_nodes.registry)
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.if_,
+    edges=[("text-length.result", "control-if.value")], inputs={"holds": "control-if.then"},
+    outputs={"then": "control-if.then"}), conductor_nodes.registry)
 print([(f.name, f.type, f.required)
-       for f in graph.describe().nodes["control-decide"].outputs])</pre>
-        <pre class="out">[('if_true', 'int', False), ('if_false', 'int', False)]</pre>
-        <p class="cap">Wire <code>if_true</code> also into <code>text-uppercase.text</code>, and the graph has one <a href="problems.html">problem</a>. Below are its type, its place, and the <code>got</code> and <code>expected</code> of its <code>ctx</code>.</p>
-        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.decision, text.uppercase,
-    edges=[("text-length.result", "control-decide.value"),
-           ("control-decide.if_true", "text-uppercase.text")]), conductor_nodes.registry)
+       for f in graph.describe().nodes["control-if"].outputs])</pre>
+        <pre class="out">[('then', 'int', False), ('else', 'int', False)]</pre>
+        <p class="cap">Wire <code>then</code> also into <code>text-uppercase.text</code>, and the graph has one <a href="problems.html">problem</a>. Below are its type, its place, and the <code>got</code> and <code>expected</code> of its <code>ctx</code>.</p>
+        <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.if_, text.uppercase,
+    edges=[("text-length.result", "control-if.value"),
+           ("control-if.then", "text-uppercase.text")],
+    inputs={"holds": "control-if.then"}), conductor_nodes.registry)
 print([(p.type, p.loc, p.ctx["got"], p.ctx["expected"]) for p in graph.problems])</pre>
         <pre class="out">[('type_mismatch', ('text-uppercase', 'text'), 'int', 'str')]</pre>
       </div>
@@ -1170,12 +1191,12 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>A node for any type is generic and needs a hook only for names.</h3>
-      <p>The nodes that pass a value on, such as <code>control-decide</code>, <code>logic-compare</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-switch</code>. Its <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
+      <p>The nodes that pass a value on, such as <code>control-if</code>, <code>logic-compare</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-if</code> and <code>control-switch</code>. Their <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
       <p class="cost"><b>Cost:</b> with no edge into the value, such as a constant, the type stays <code>Any</code>.</p>
     </article>
     <article class="choice">
       <h3>A hook is used only where a constant names the ports.</h3>
-      <p>The branches of <code>control-switch</code>, the new columns of <code>table-collect</code> and the inputs of <code>logic-all</code> and <code>logic-any</code> are named in the graph, so a hook works them out when it's compiled. Each input whose value a hook reads <a href="nodes-and-types.html#hooks">takes only a constant</a>. An input whose type it reads, such as <code>value: type</code>, is wired as usual.</p>
+      <p>The cases of <code>control-if</code> and <code>control-switch</code>, the new columns of <code>table-collect</code> and the inputs of <code>logic-all</code> and <code>logic-any</code> are named in the graph, so a hook works them out when it's compiled. Each input whose value a hook reads <a href="nodes-and-types.html#hooks">takes only a constant</a>. An input whose type it reads, such as <code>value: type</code>, is wired as usual.</p>
       <p class="cost"><b>Cost:</b> <code>cases</code>, <code>columns</code> and <code>count</code> can't come from an edge. They're written when the graph is drawn.</p>
     </article>
     <article class="choice">
@@ -1183,9 +1204,9 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
       <p>A branch is an output whose default is <code>SKIPPED</code>, and a call gives a value to at most one branch of a node. A node with several branches wired into one input takes the one that has the value. So the package has no join node.</p>
     </article>
     <article class="choice">
-      <h3>The decision doesn't parse a condition.</h3>
-      <p><code>control-decide</code> takes a yes or no. Small nodes work it out: <code>logic-compare</code>, joined by <code>logic-all</code> or <code>logic-any</code>, or turned by <code>logic-not</code>. So there's no expression language to learn or to check.</p>
-      <p class="cost"><b>Cost:</b> a condition is one more node in the graph. A host's editor can draw a comparison and its decision as one card.</p>
+      <h3><code>control-if</code> doesn't parse a condition.</h3>
+      <p>It takes a yes or no per case. Small nodes work it out: <code>logic-compare</code>, joined by <code>logic-all</code> or <code>logic-any</code>, or turned by <code>logic-not</code>. So there's no expression language to learn or to check.</p>
+      <p class="cost"><b>Cost:</b> a condition is one more node in the graph. A host's editor can draw the comparisons and their <code>control-if</code> as one card.</p>
     </article>
     <article class="choice">
       <h3>One comparison, with its relation a titled choice.</h3>
@@ -1204,8 +1225,8 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
   </div>
   <div class="choices four">
     <article class="choice">
-      <h3>A switch always has <code>other</code>.</h3>
-      <p>A case none of the branches names still goes somewhere. That's why a case may not be called <code>other</code> (<code>case_named_other</code>).</p>
+      <h3>An if and a switch always have <code>else</code>.</h3>
+      <p>A value no case takes still goes somewhere. That's why a case may not be called <code>else</code> (<code>case_name_taken</code>).</p>
     </article>
     <article class="choice">
       <h3>A widget is given only where it adds something.</h3>
@@ -1479,11 +1500,11 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
     $("#dec-hi").setAttribute("aria-pressed", String(word === "hi"));
     $("#dec-hey").setAttribute("aria-pressed", String(word === "hey"));
     $("#dec-text").textContent = 'text "' + word + '"';
-    $("#dec-when").textContent = "when " + (t ? "True" : "False");
+    $("#dec-when").textContent = "then: " + (t ? "True" : "False");
     $("#dec-true").setAttribute("class", "d-edge" + (t ? " on" : " off"));
     $("#dec-false").setAttribute("class", "d-edge" + (t ? " off" : " on"));
     $("#dec-up").setAttribute("class", "d-box" + (t ? " on" : " off"));
-    $("#dec-up-sub").textContent = t ? "gets if_true" : "skipped";
+    $("#dec-up-sub").textContent = t ? "gets then" : "skipped";
   }
   $("#dec-hi").addEventListener("click", () => decide("hi"));
   $("#dec-hey").addEventListener("click", () => decide("hey"));

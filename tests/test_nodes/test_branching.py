@@ -516,14 +516,14 @@ def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
             },
             "choose": {
                 "node": "control-choose",
                 "inputs": {
                     "when": {"constant": True},
-                    "if_true": {"sources": [{"node": "decide", "output": "if_true"}]},
+                    "if_true": {"sources": [{"node": "decide", "output": "then"}]},
                     "if_false": {"constant": "y"},
                 },
             },
@@ -540,13 +540,13 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
             },
             "compare": {
                 "node": "logic-compare",
                 "inputs": {
-                    "value": {"sources": [{"node": "decide", "output": "if_true"}]},
+                    "value": {"sources": [{"node": "decide", "output": "then"}]},
                     "relation": {"constant": "is_empty"},
                 },
             },
@@ -578,10 +578,10 @@ IF_ELSE = {
             },
         },
         "decide": {
-            "node": "control-decide",
+            "node": "control-if",
             "inputs": {
                 "value": {"graph_input": "title"},
-                "when": {"sources": [{"node": "large", "output": "result"}]},
+                "then": {"sources": [{"node": "large", "output": "result"}]},
             },
         },
         "label": {
@@ -594,11 +594,11 @@ IF_ELSE = {
         },
         "up": {
             "node": "text-uppercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_true"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "then"}]}},
         },
         "down": {
             "node": "text-lowercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_false"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "else"}]}},
         },
         "labelled": {
             "node": "text-concat",
@@ -665,14 +665,14 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
                 },
             },
             "decide": {
-                "node": "control-decide",
+                "node": "control-if",
                 "inputs": {
                     "value": {"sources": [{"node": "text", "output": "result"}]},
-                    "when": {"sources": [{"node": "both", "output": "result"}]},
+                    "then": {"sources": [{"node": "both", "output": "result"}]},
                 },
             },
         },
-        "outputs": {"result": {"node": "decide", "output": "if_true"}},
+        "outputs": {"result": {"node": "decide", "output": "then"}},
     }
     graph = Graph.compile(record, REGISTRY)
 

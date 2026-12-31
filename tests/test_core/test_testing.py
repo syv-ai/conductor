@@ -7,7 +7,7 @@ node that breaks one.
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Protocol, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, Protocol, TypedDict
 
 import polars as pl
 import pytest
@@ -354,6 +354,35 @@ def test_a_hook_reading_a_list_is_checked_on_a_list_of_made_up_items(names, expe
         return dict.fromkeys(names, "")
 
     columns.__annotations__["names"] = names
+    definition = node(
+        "columns", title="Columns", description="For a test.", compute_outputs=_columns
+    )(columns)
+
+    assert found(registry_of(definition)) == expected
+
+
+class _Column(TypedDict):
+    name: str
+    title: NotRequired[Annotated[str, Param(pattern=r"^\d{4}$")]]
+
+
+class _CodedColumn(TypedDict):
+    code: Annotated[str, Param(pattern=r"^\d{4}$")]
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [(_Column, []), (_CodedColumn, [("needs_example", ("columns", 1))])],
+    ids=["only-the-keys-it-needs", "a-key-no-value-can-be-made-up-for"],
+)
+def test_a_hook_reading_a_list_of_typed_dicts_is_checked_on_a_made_up_one(item, expected):
+    def _columns(names) -> dict[str, Any]:
+        return {names[0]["name"]: str}
+
+    def columns(names) -> dict[str, Any]:
+        return {name["name"]: "" for name in names}
+
+    columns.__annotations__["names"] = list[item]
     definition = node(
         "columns", title="Columns", description="For a test.", compute_outputs=_columns
     )(columns)

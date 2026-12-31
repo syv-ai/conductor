@@ -24,7 +24,7 @@ from conductor import (
     node,
     subgraph,
 )
-from conductor_nodes.control import decision
+from conductor_nodes.control import if_
 from conductor_nodes.series import split
 from conductor_nodes.tables import collect
 from conductor_nodes.text import split as split_text
@@ -534,22 +534,22 @@ def test_scenario_8_an_excel_per_document_of_the_approved_invoices():
             upload,
             find_invoices,
             approve,
-            decision,
+            if_,
             excel,
             edges=[
                 ("upload.result.text", "find-invoices.text"),
                 ("find-invoices.result.number", "approve.number"),
                 ("find-invoices.result.amount", "approve.amount"),
-                ("find-invoices.result", "control-decide.value"),
-                ("approve.result", "control-decide.when"),
-                ("control-decide.if_true", "excel.table"),
+                ("find-invoices.result", "control-if.value"),
+                ("approve.result", "control-if.then"),
+                ("control-if.then", "excel.table"),
                 ("upload.result.name", "excel.name"),
             ],
         ),
         REGISTRY,
     )
     assert (
-        graph.describe().nodes["control-decide"].per_item_of == "find-invoices.result"
+        graph.describe().nodes["control-if"].per_item_of == "find-invoices.result"
         and graph.describe().nodes["excel"].per_item_of == "upload.result"
     )
 

@@ -1,119 +1,221 @@
-"""Nodes that send a value one way or another: ``control-decide``, ``control-switch``, ``control-choose`` and
+"""Nodes that send a value one way or another: ``control-if``, ``control-switch``, ``control-choose`` and
 ``control-default``.
 
-``control-decide`` and ``control-switch`` send their value down one of several outputs. Each output is a branch: its
-default is ``SKIPPED``. One branch gets the value and the others are skipped, so the nodes after them are skipped for
-that call. You can wire several branches into one input. That node then takes the value from whichever branch has
-it, so you don't need a node to join the branches again.
+``control-if`` and ``control-switch`` send their value down one of several outputs, as ``if`` and ``match`` do in
+Python. Their ``cases``, written in the graph, say which outputs there are: one per case, and one more called
+``else``. Each output is a branch: its default is ``SKIPPED``. One branch gets the value and the others are skipped,
+so the nodes after them are skipped for that call. You can wire several branches into one input. That node then takes
+the value from whichever branch has it, so you don't need a node to join the branches again.
 
-``control-decide`` picks its branch by ``when``, a yes or no. It doesn't parse a condition. Another node works out
-the yes or no, and you wire it in: ``logic-compare``, joined by ``logic-all`` or ``logic-any`` where there are
-several, or ``logic-not``.
+``control-if`` has a yes or no per case, and takes the first case whose answer is yes. It doesn't parse a condition.
+Another node works out the yes or no, and you wire it in: ``logic-compare``, joined by ``logic-all`` or ``logic-any``
+where there are several, or ``logic-not``. ``control-switch`` takes the case its ``case`` names.
 
 ``control-choose`` is no branch. It takes two values and gives one of them, by a yes or no. Wire the same yes or no
-into it and into a ``control-decide``, and each way gets a value of its own, such as a fixed text per way.
+into it and into a ``control-if``, and each way gets a value of its own, such as a fixed text per way.
 
-``control-decide``, ``control-switch`` and ``control-default`` pass ``value`` on, so it can be anything.
+``control-if``, ``control-switch`` and ``control-default`` pass ``value`` on, so it can be anything.
 ``control-default`` only checks whether it is ``None``. Its type is a type variable, and the outputs take the type of
 whatever is wired to it. Wire in an ``int`` from ``text-length`` and the outputs are ``int`` too.
 """
 
-from dataclasses import dataclass
-from typing import Annotated, Any
+from collections import Counter
+from typing import Annotated, Any, NotRequired, TypedDict
 
-from conductor import SKIPPED, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
+from conductor import SKIPPED, Name, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
+from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 
 registry = NodeRegistry(category="control")
 
 #: The kinds of problem the nodes that send a value one way or another fail with.
 PROBLEMS = ProblemCatalogue()
 
-_OTHER = "other"
+#: The output that gets the value when no case does.
+_ELSE = "else"
+
+#: Checks a name as conductor checks every name in a graph record.
+_NAME: TypeAdapter[str] = TypeAdapter(Name)
 
 
 @PROBLEMS.problem
-def case_named_other() -> str:
-    """A case of ``control-switch`` is called ``other``, the name of the branch for a case that has no branch.
+def case_name_invalid(*, case: str, separators: str) -> str:
+    """A case of ``control-if`` or ``control-switch`` has a name no port can have.
 
-    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error``.
-
-    To fix it, give the case another name.
-    """
-    return "'other' is the branch for a case that has no branch of its own. Give the case another name."
-
-
-@PROBLEMS.problem
-def case_given_twice(*, case: str) -> str:
-    """A name is in the ``cases`` of ``control-switch`` twice, and each case is one output.
+    A case's name is the name of its output, and on ``control-if`` of its input too. Edges are written with that name,
+    so it isn't empty and has no ``.``, ``/``, ``@`` or ``~``.
 
     It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
-    To fix it, give each case once.
+    To fix it, give the case a name such as ``large``, and put the text a person reads, such as "More than 1.5 million", in
+    its ``title``.
 
     Args:
-        case: The first name, in alphabetical order, that is given twice.
+        case: The name.
+        separators: The characters no name can have, as a text for a message.
     """
-    return f"The case '{case}' is given twice. Give each case once."
+    return (
+        f"A case can't be named '{case}'. A name can't be empty, and can't contain any of {separators}. Give the "
+        "case a short name, and put the text a person reads in its title."
+    )
 
 
-@dataclass(frozen=True)
-class Decided[T]:
-    """The two outputs of ``control-decide``. One gets the value, and the other gets ``SKIPPED``."""
+@PROBLEMS.problem
+def case_name_taken(*, case: str) -> str:
+    """A case of ``control-if`` or ``control-switch`` has a name the node uses itself.
 
-    if_true: Annotated[T, Param(title="If true")] = SKIPPED
-    if_false: Annotated[T, Param(title="If false")] = SKIPPED
+    A case's name is the name of its output, and on ``control-if`` of its input too. So no case can be called
+    ``else``, the output for a value no case takes. On ``control-if`` none can be called ``value`` or ``cases``
+    either, since those are inputs of the node.
 
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
 
-@registry.node(
-    "control-decide",
-    title="Decision",
-    description="Sends the value one way when the switch is on and the other way when it is off.",
-    policy=Policy(costs_nothing=True),
-)
-def decision[T](value: T, when: bool) -> Decided[T]:
-    """Sends ``value`` to ``if_true`` when ``when`` is true, and to ``if_false`` when it is false.
+    To fix it, give the case another name. Its ``title`` can be any text.
 
-    ``when`` has no default, so a graph must wire it or give it a value. One that doesn't is ``input_has_no_value``
-    when it is compiled, rather than a decision that always goes to ``if_true``.
+    Args:
+        case: The name.
     """
-    return Decided(if_true=value) if when else Decided(if_false=value)
+    return (
+        f"A case can't be named '{case}', since the node uses that name itself. Give the case another name; its "
+        "title can be any text."
+    )
 
 
-def _branches(cases: list[str], value: type) -> dict[str, Any]:
-    """Works out the outputs of ``control-switch``: one for each name in ``cases``, and one more called ``other``.
+@PROBLEMS.problem
+def case_given_twice(*, case: str) -> str:
+    """Two of the ``cases`` of ``control-if`` or ``control-switch`` have one name, and each case is one output.
 
-    Conductor calls this when the graph is compiled. With ``cases`` set to ``["invoice", "receipt"]``, the outputs
-    are ``invoice``, ``receipt`` and ``other``. Each has the type of what is wired to ``value``, and the default
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, give each case a name of its own.
+
+    Args:
+        case: The first name, in the order of ``cases``, that is given twice.
+    """
+    return f"Two cases are named '{case}'. Give each case a name of its own."
+
+
+@with_config(ConfigDict(extra="forbid"))
+class Case(TypedDict):
+    """One case of ``control-if`` or ``control-switch``, such as ``{"name": "large", "title": "More than 1.5 million"}``.
+
+    Attributes:
+        name: The name of the case's output, and on ``control-if`` of its input. Edges are wired to it, so a graph
+            whose case is renamed has to be wired again. Like any name in a graph record, it isn't empty and has no
+            ``.``, ``/``, ``@`` or ``~``.
+        title: What a person sees for the case, on each port it names. It can be any text that isn't blank, and
+            rewording it breaks no edge.
+    """
+
+    name: str
+    title: NotRequired[Annotated[str, Param(pattern=r"\S")]]
+
+
+#: The cases of a node, a constant written in the graph.
+_Cases = Annotated[list[Case], Param(min_length=1)]
+
+
+def _by_name(cases: list[Case], *taken: str) -> dict[str, Param]:
+    """Returns the ``Param`` with the title of each of ``cases``, by the case's name.
+
+    This is the one rule for the names of cases, for both nodes that have them.
+
+    Args:
+        cases: The cases, as the graph gives them.
+        taken: The names the node uses itself beside ``else``, which no case can have.
+
+    Raises:
+        NodeError: ``case_name_invalid`` if a case's name is no name a port can have. ``case_name_taken`` if a case is
+            called ``else`` or one of ``taken``. ``case_given_twice`` if two cases have one name.
+    """
+    for name, count in Counter(case["name"] for case in cases).items():
+        try:
+            _NAME.validate_python(name)
+        except ValidationError as invalid:
+            said = invalid.errors()[0]["ctx"]
+            raise NodeError.from_problem(
+                case_name_invalid(case=said["text"], separators=said["separators"])
+            ) from None
+        if name in (_ELSE, *taken):
+            raise NodeError.from_problem(case_name_taken(case=name))
+        if count > 1:
+            raise NodeError.from_problem(case_given_twice(case=name))
+    return {case["name"]: Param(title=case.get("title")) for case in cases}
+
+
+def _conditions(cases: list[Case]) -> dict[str, Any]:
+    """Works out the inputs ``control-if`` gets beside ``value`` and ``cases``: a yes or no for each case, by its name.
+
+    Raises:
+        NodeError: As ``_by_name`` does. ``value`` and ``cases`` are taken, since the node has those inputs already.
+    """
+    return {
+        name: Annotated[bool, param] for name, param in _by_name(cases, "value", "cases").items()
+    }
+
+
+def _ways(value: type, cases: list[Case]) -> dict[str, Any]:
+    """Works out the outputs of ``control-if`` and ``control-switch``: one for each case, and one more called ``else``.
+
+    Conductor calls this when the graph is compiled. With the cases ``invoice`` and ``receipt``, the outputs are
+    ``invoice``, ``receipt`` and ``else``. Each has the type of what is wired to ``value``, and the default
     ``SKIPPED``, which makes it a branch. Only one of them gets the value on a call.
 
     Raises:
-        NodeError: ``case_named_other`` if a case is called ``other``. ``case_given_twice`` if a name is in
-            ``cases`` twice.
+        NodeError: As ``_by_name`` does.
     """
-    if _OTHER in cases:
-        raise NodeError.from_problem(case_named_other())
-    twice = sorted({name for name in cases if cases.count(name) > 1})
-    if twice:
-        raise NodeError.from_problem(case_given_twice(case=twice[0]))
-    return {name: (value, SKIPPED) for name in [*cases, _OTHER]}
+    ways = {name: (Annotated[value, param], SKIPPED) for name, param in _by_name(cases).items()}
+    return {**ways, _ELSE: (value, SKIPPED)}
+
+
+def _sent(value: object, taken: str, cases: list[Case]) -> dict[str, Any]:
+    """Returns the outputs of a call that sends ``value`` down ``taken``: ``value`` there, and ``SKIPPED`` elsewhere."""
+    names = [*(case["name"] for case in cases), _ELSE]
+    return {name: value if name == taken else SKIPPED for name in names}
+
+
+@registry.node(
+    "control-if",
+    title="If / else if / else",
+    description="Sends the value down the way of the first case that is yes, or down 'else' when none is.",
+    compute_added_inputs=_conditions,
+    compute_outputs=_ways,
+    policy=Policy(costs_nothing=True),
+)
+def if_[T](value: T, cases: _Cases = [{"name": "then"}], **conditions: bool) -> dict[str, Any]:
+    """Sends ``value`` to the output of the first of ``cases`` whose condition is true, or to ``else`` when none is.
+
+    ``cases`` decides which ports the node has, so it must be a constant written in the graph. Each case is a yes-or-no
+    input and an output, both by the case's name. With nothing said there is one case, ``then``, so the node is a plain
+    if/else: the input ``then``, and the outputs ``then`` and ``else``.
+
+    No condition has a default, so a graph must wire each one or give it a value. One that doesn't is
+    ``input_has_no_value`` when it is compiled. A condition missing on a call, ``None`` or from a branch not taken,
+    means the node isn't called, so no way is taken, not even ``else``.
+    """
+    holds = (case["name"] for case in cases if conditions[case["name"]])
+    return _sent(value, next(holds, _ELSE), cases)
 
 
 @registry.node(
     "control-switch",
     title="Switch",
-    description="Sends the value down the branch named by the case, or down 'other' when no branch has that name.",
-    compute_outputs=_branches,
+    description="Sends the value down the branch named by the case, or down 'else' when no branch has that name.",
+    compute_outputs=_ways,
     policy=Policy(costs_nothing=True),
 )
-def switch[T](value: T, case: str, cases: list[str]) -> dict[str, Any]:
-    """Sends ``value`` to the output named ``case``, or to ``other`` when ``case`` isn't one of ``cases``.
+def switch[T](value: T, case: str, cases: _Cases) -> dict[str, Any]:
+    """Sends ``value`` to the output named ``case``, or to ``else`` when none of ``cases`` has that name.
 
     ``cases`` decides which outputs the node has, so it must be a constant written in the graph. ``case`` has to
-    match a name exactly. To ignore upper and lower case, put ``text-lowercase`` in front.
+    match a name exactly, and a case's title is never matched. To ignore upper and lower case, put ``text-lowercase``
+    in front. A name has no ``.``, ``/``, ``@`` or ``~``, so a value like ``"3.5"`` always goes to ``else``. For such
+    values use ``control-if``, with a ``logic-compare`` for each case.
     """
-    taken = case if case in cases else _OTHER
-    return {name: value if name == taken else SKIPPED for name in [*cases, _OTHER]}
+    names = {known["name"] for known in cases}
+    return _sent(value, case if case in names else _ELSE, cases)
 
 
 @registry.node(
@@ -126,8 +228,8 @@ def choose[T](when: bool, if_true: T, if_false: T) -> Annotated[T, Param(title="
     """Returns ``if_true`` when ``when`` is true, and ``if_false`` when it is false.
 
     Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
-    makes it no branch: wire the outputs of a ``control-decide`` into it and it is always skipped. Give it values
-    from before the decision instead, such as a fixed text for each way.
+    makes it no branch: wire the outputs of a ``control-if`` into it and it is always skipped. Give it values from
+    before the ``control-if`` instead, such as a fixed text for each way.
     """
     return if_true if when else if_false
 
