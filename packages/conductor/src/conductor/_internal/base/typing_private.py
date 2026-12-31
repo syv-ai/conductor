@@ -11,8 +11,11 @@ Other hints are built by ``typing`` itself while conductor runs: those a node's 
 as every hint of a module with ``from __future__ import annotations`` is, and what a ``type X = ...`` alias stands for.
 ``forget_built_hints`` empties ``typing``'s caches just before each of these is built.
 
-For that this module uses three things ``typing`` doesn't document: an alias's ``copy_with``, the constructor of the
-class an ``Annotated`` and a ``Union`` are made of, and ``_cleanups``, the list of what empties each cache.
+``AliasAskedAgain`` is a hint whose class decides what it becomes once its type variables are filled in.
+
+For that this module uses four things ``typing`` doesn't document: an alias's ``copy_with``, the constructor of the
+class an ``Annotated`` and a ``Union`` are made of, ``_GenericAlias``, the class of a generic class's hint, and
+``_cleanups``, the list of what empties each cache.
 ``tests/test_core/test_typing_private.py`` checks each against the running Python, and fails naming the one that
 changed. Importing conductor on a Python without them raises an ``ImportError`` that says so.
 """
@@ -92,6 +95,20 @@ def forget_built_hints() -> None:
 
 
 try:
+
+    class AliasAskedAgain(_typing._GenericAlias, _root=True):  # type: ignore[misc, call-arg]  # typing's own
+        """A class with its arguments, like ``Column[R]``, that asks the class again when they are filled in.
+
+        ``Table[R]`` with ``R`` filled in is ``Table`` with another argument, and ``Table`` isn't asked. This one
+        calls the class's own ``__class_getitem__``, so ``Column[R]`` with ``R`` filled in as ``Sale`` is whatever
+        ``Column[Sale]`` gives. That holds whoever fills it in: conductor, pydantic, or ``typing`` as it reads a hint
+        written as text.
+        """
+
+        def copy_with(self, args: tuple[Any, ...]) -> Any:
+            """Returns what the class gives for ``args``."""
+            return cast(Any, get_origin(self))[args if len(args) > 1 else args[0]]
+
     annotated(int, None)
     forget_built_hints()
     union_of((with_arguments(NotRequired[int], (str,)), None))

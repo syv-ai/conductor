@@ -8,13 +8,14 @@ fails names what changed.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, NotRequired, Optional, Union, get_args
+from typing import Annotated, Any, Generic, Literal, NotRequired, Optional, TypeVar, Union, get_args
 
 import pytest
 from annotated_types import Ge
 
 # a test that reaches inside: it calls the helpers it guards, so a change in Python fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    AliasAskedAgain,
     annotated,
     forget_built_hints,
     union_of,
@@ -22,6 +23,8 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
 )
 
 from tests.test_core.nodes import printed_in_processes
+
+T, U = TypeVar("T"), TypeVar("U")
 
 
 class Box[T]:
@@ -73,6 +76,23 @@ def test_a_generic_gets_its_arguments_in_the_order_given(
 def test_an_annotated_gets_another_type_and_keeps_its_metadata() -> None:
     """``with_arguments`` on an ``Annotated`` replaces the type it annotates."""
     assert with_arguments(Annotated[bool, Ge(0)], (int,)) == Annotated[int, Ge(0)]
+
+
+class Asked(Generic[T]):
+    """A generic class that gives another hint once its argument is known."""
+
+    def __class_getitem__(cls, argument: Any) -> Any:
+        return AliasAskedAgain(cls, (argument,)) if argument in (T, U) else dict[argument, argument]
+
+
+def test_an_alias_asked_again_asks_its_class_wherever_its_variable_is_filled_in() -> None:
+    """``with_arguments`` and ``typing``'s own subscript both ask the class."""
+    hint: Any = list[Asked[T]]
+
+    assert get_args(hint) == (Asked[T],) and hint.__parameters__ == (T,)
+    assert with_arguments(Asked[T], (int,)) == dict[int, int]
+    assert hint[int] == list[dict[int, int]]
+    assert hint[U].__parameters__ == (U,)
 
 
 def test_a_union_takes_a_member_that_has_no_hash_once() -> None:

@@ -78,10 +78,11 @@ from .pydantic_private import (
     without_guessed_key,
 )
 from .sentinels import REQUIRED, SKIPPED
-from .typing_private import annotated, forget_built_hints, union_of, with_arguments
+from .typing_private import AliasAskedAgain, annotated, forget_built_hints, union_of, with_arguments
 from .validator import Validator
 
 __all__ = [
+    "AliasAskedAgain",
     "JSON_LEAVES",
     "FIELD_SEPARATOR",
     "HOSTS_OWN_CLASSES",
