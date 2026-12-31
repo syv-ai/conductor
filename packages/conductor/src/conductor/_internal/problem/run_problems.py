@@ -206,6 +206,9 @@ def invalid_edge_value(
     - a host type's own check,
     - a table whose columns are only known once it is made.
 
+    A graph input is held to the same rules, so a value a caller gives may be refused here too: by an input that takes
+    less than the type the graph record declares.
+
     An edge that reads a field the value doesn't have is ``invalid_edge_value_no_such_field``, and one that reads a
     ``SKIPPED`` field is ``invalid_edge_value_field_skipped``.
 
@@ -234,8 +237,8 @@ def invalid_edge_value(
         why_it_stopped(Graph.compile(make_graph(letters, small), registry).run({"text": "many letters"}))
     """
     return (
-        f"The value an edge gave '{input}' isn't one it takes: {reason.rstrip('.')}. "
-        "Fix the node upstream, or put a node in between that converts the value."
+        f"'{input}' doesn't take the value it was given: {reason.rstrip('.')}. "
+        "Give it another value upstream, or put a node in between that converts it."
     )
 
 

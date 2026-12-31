@@ -441,7 +441,12 @@ def test_the_json_schema_gives_an_input_one_entry_of_a_constant_a_graph_input_or
         "$ref": "#/$defs/GraphInputRecord"
     }
     labels = ["title", "description", "display"]
-    assert list(schema["$defs"]["GraphInputRecord"]["properties"]) == [*labels, "default"]
+    assert list(schema["$defs"]["GraphInputRecord"]["properties"]) == [
+        *labels,
+        "default",
+        "type",
+        "columns",
+    ]
     assert "required" not in schema["$defs"]["GraphInputRecord"]
     assert schema["properties"]["outputs"]["additionalProperties"] == {
         "$ref": "#/$defs/GraphOutputRecord"

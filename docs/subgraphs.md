@@ -253,7 +253,7 @@ for call in run.none_input_calls:
 # ('shout', 1, 'exclaim') text
 ```
 
-For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, the input has the type of the one that takes the least. It reads each value first, so a `None` it doesn't take calls none of them. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, the input has the type of the one that takes the least. It reads each value first, so a `None` it doesn't take calls none of them. To let a `None` in to those that take it, declare the input's type in the subgraph's record: `{"text": {"type": "str | None"}}`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
 
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 

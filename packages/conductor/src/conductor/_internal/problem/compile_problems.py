@@ -1014,12 +1014,12 @@ def graph_input_not_declared(node_id: str, input: str, /, *, graph_input: str) -
 
 @COMPILE_PROBLEMS.problem
 def graph_input_not_used(*, graph_input: str) -> str:
-    """The graph record declares a graph input that no input takes.
+    """The graph record declares a graph input with no type, and no input takes it.
 
-    A graph input's type is the type of the inputs it feeds. One that feeds none has no type, so a value
-    given for it can't be checked. The problem belongs to the graph, not to a node, so its ``loc`` is empty.
+    Without a ``type`` in the record, a graph input has the type of the inputs it feeds. One that feeds none has no
+    type, so a value given for it can't be checked. The problem belongs to the graph, not to a node, so its ``loc`` is empty.
 
-    To fix it, name it on an input, as in ``{"graph_input": "text"}``, or remove it from ``inputs``.
+    To fix it, name it on an input, as in ``{"graph_input": "text"}``, or remove it from ``inputs``. Or give it a type, as in ``{"spare": {"type": "str"}}``.
 
     Args:
         graph_input: The graph input's name.
@@ -1029,7 +1029,7 @@ def graph_input_not_used(*, graph_input: str) -> str:
             "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
         }})
     """
-    return f"The graph input '{graph_input}' is declared, but no input takes it. Name it on an input, or remove it."
+    return f"The graph input '{graph_input}' is declared with no type, and no input takes it. Name it on an input, give it a type, or remove it."
 
 
 @COMPILE_PROBLEMS.problem

@@ -46,6 +46,39 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 
 A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds from when you have saved one copy of the run to when you are handed the next. A copy comes once a call has finished since the last one and those seconds have passed since you asked for the event after it. Choose them as the seconds of finished calls you can afford to make again after a crash. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
+### The type of a graph input
+
+A graph input has the type of the inputs it feeds. The record can say the type itself, written as in a Python signature. That suits a graph that must keep its interface while its nodes change, and an editor where a person draws the inputs first:
+
+```python
+from conductor import Column, Graph, NodeRegistry, Table, node
+
+
+@node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    return table.sort(by)
+
+
+declared = {
+    "inputs": {
+        "sales": {
+            "type": "Table",
+            "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}],
+        }
+    },
+    "nodes": {"sort": {"node": "sort", "inputs": {"table": {"graph_input": "sales"}, "by": {"constant": "amont"}}}},
+    "outputs": {"sorted": {"node": "sort", "output": "result"}},
+}
+registry = NodeRegistry()
+registry.add(sort)
+graph = Graph.compile(declared, registry)
+
+print(graph.inputs["sales"].type)  # Table[region: str, amount: float | None]
+print(graph.problems[0].msg)  # The graph record gives 'by' a value that isn't valid: Input should be 'region' or 'amount'. Give it a value of the input's type.
+```
+
+The names are `bool`, `int`, `float`, `str`, `bytes`, `date`, `datetime`, `time`, `timedelta`, `Decimal`, `Any` and `Table`, with `list[...]`, `Series[...]` and `| None` around them. From there on, the graph input is an output of that type. A node that doesn't take it has the problem an edge would give it.
+
 ## One or many
 
 A node's types say how many values it deals with. `text: str` is one value, and `Series[str]` is many. Each value in a series is an item. Conductor calls a node either once, or once per item.

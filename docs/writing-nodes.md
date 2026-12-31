@@ -609,7 +609,7 @@ print(wrong.problems[0].msg)   # The graph record gives 'by' a value that isn't 
 
 A `Table[Contact]` arrived, so `R` is `Contact`, and `Column[R]` is `Literal["name", "email"]`. From then on it is that `Literal` and nothing more: an editor gets the columns as choices, and a graph input that gives the name takes only those. Your function gets a plain `str`. For several columns, write `list[Column[R]]`.
 
-Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does one collected from rows. A table that a graph input gives has the columns that one of the inputs it feeds names, as a `Table[Contact]` input does, and none where no input names any. There `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table.
+Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does one collected from rows. A table that a graph input gives has the [columns its record declares](OVERVIEW.md#the-type-of-a-graph-input), or else those that one of the inputs it feeds names, as a `Table[Contact]` input does. Where nothing names the columns, `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table, or on the graph input.
 
 `Column[R]` takes a title from `Param`, but no limits and no `choices`, since its values are its choices already.
 

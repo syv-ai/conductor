@@ -12,13 +12,17 @@ import pytest
 from conductor import (
     Ask,
     Choice,
+    Column,
     Graph,
+    GraphInputRecord,
     InvalidCallError,
+    NodeRegistry,
     Param,
     Problem,
     Run,
     Series,
     Table,
+    Upgrade,
     make_graph,
     node,
     subgraph,
@@ -763,3 +767,264 @@ def test_a_field_an_item_lacks_fails_the_call_for_that_item_inside_a_subgraph() 
 
     assert run.cause is not None
     assert run.cause.type == "invalid_edge_value_no_such_field"
+
+
+_REGION_AND_AMOUNT = [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]
+
+
+def _declared(declared: dict[str, Any], *nodes: Any, **entries: Any) -> Graph:
+    """Compiles a graph whose graph input ``x`` is declared, and is the ``value`` of each of ``nodes``."""
+    return Graph.compile(
+        {
+            "inputs": {"x": declared},
+            "nodes": {
+                one.id: {"node": one.id, "inputs": {"value": {"graph_input": "x"}, **entries}}
+                for one in nodes
+            },
+            "outputs": {one.id: {"node": one.id, "output": "result"} for one in nodes},
+        },
+        registry_of(*nodes),
+    )
+
+
+@node("half", title="Half", description="For a test.")
+def half(value: float) -> float:
+    return value / 2
+
+
+@node("few", title="Few", description="For a test.")
+def few(value: Annotated[int, Param(le=3)]) -> int:
+    return value
+
+
+@node("sort", title="Sort", description="For a test.")
+def sort[R](value: Table[R], by: Column[R]) -> Table[R]:
+    return value.sort(by)
+
+
+@pytest.mark.parametrize(
+    ("declared", "shown", "is_series"),
+    [
+        ("int", "int", False),
+        (" list[ int|None ] ", "list[int | None]", False),
+        ("Series[date] | None", "date", True),
+        ("Any", "Any", False),
+        ("Decimal | None", "Decimal", False),
+        ("Table", "Table", False),
+    ],
+)
+def test_a_declared_type_is_the_graph_inputs_and_binds_a_type_variable(
+    declared: str, shown: str, is_series: bool
+) -> None:
+    graph = _declared({"type": declared}, same)
+
+    assert graph.problems == []
+    assert (graph.inputs["x"].type, graph.inputs["x"].is_series) == (shown, is_series)
+    assert graph.outputs["same"].type == shown
+
+
+def test_a_node_that_does_not_take_a_declared_type_has_the_problem_an_edge_gives() -> None:
+    graph = _declared({"type": "float"}, whole, half)
+
+    [problem] = graph.problems
+    assert (problem.type, problem.loc) == ("type_mismatch", ("whole", "value"))
+    assert problem.ctx["source"] == "x"
+    assert graph.inputs["x"].type == "float"
+
+
+def test_what_an_edge_checks_on_the_call_is_checked_on_the_call_for_a_declared_type() -> None:
+    graph = _declared({"type": "int"}, few, half)
+
+    assert graph.problems == []
+    assert graph.run({"x": 2}).outputs == {"few": 2, "half": 1.0}
+    cause = graph.run({"x": 5}).cause
+    assert cause is not None
+    assert (cause.type, cause.loc) == ("invalid_edge_value", ("few",))
+
+
+def test_a_declared_table_names_its_columns() -> None:
+    declared = {"type": "Table", "columns": _REGION_AND_AMOUNT}
+    graph = _declared(declared, sort, by={"constant": "amount"})
+
+    assert graph.problems == []
+    assert graph.inputs["x"].type == "Table[region: str, amount: float | None]"
+    rows = [{"region": "b", "amount": 2}, {"region": "a", "amount": 1}]
+    assert graph.run({"x": rows}).outputs["sort"].rows() == [("a", 1.0), ("b", 2.0)]
+    [problem] = _declared(declared, sort, by={"constant": "amont"}).problems
+    assert (problem.type, problem.loc) == ("invalid_value", ("sort", "by"))
+
+
+@pytest.mark.parametrize("declared", ["Table | None", "list[Table]", "Series[Table]"])
+def test_columns_are_those_of_the_table_wherever_it_stands(declared: str) -> None:
+    graph = _declared({"type": declared, "columns": _REGION_AND_AMOUNT}, same)
+
+    assert "Table[region: str, amount: float | None]" in graph.inputs["x"].type
+
+
+@pytest.mark.parametrize(
+    ("declared", "at", "error"),
+    [
+        ({"type": "integer"}, ("type",), "not_a_type"),
+        ({"type": ""}, ("type",), "not_a_type"),
+        ({"type": "int | str"}, ("type",), "not_a_type"),
+        ({"type": "list"}, ("type",), "not_a_type"),
+        ({"type": "int]"}, ("type",), "not_a_type"),
+        ({"type": "list[" * 5000}, ("type",), "not_a_type"),
+        ({"type": "Series[Series[int]]"}, (), "nested_series"),
+        ({"type": "int", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "Table", "columns": []}, ("columns",), "too_short"),
+        (
+            {"type": "Table", "columns": _REGION_AND_AMOUNT[:1] * 2},
+            ("columns",),
+            "repeated_column",
+        ),
+        (
+            {"type": "Table", "columns": [{"name": "a", "type": "text"}]},
+            ("columns", 0, "type"),
+            "not_a_type",
+        ),
+        (
+            {"type": "Table", "columns": [{"name": "a", "type": "Series[int]"}]},
+            (),
+            "table_cell_not_kept",
+        ),
+    ],
+)
+def test_a_type_that_cannot_be_read_is_a_problem_of_the_record(
+    declared: dict[str, Any], at: tuple[str | int, ...], error: str
+) -> None:
+    with pytest.raises(InvalidCallError) as refused:
+        _declared(declared, same)
+
+    [problem] = refused.value.problems
+    assert (problem.type, problem.loc) == ("invalid_record", ("record", "inputs", "x", *at))
+    assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
+
+
+def test_a_text_that_is_no_type_is_answered_with_the_names_there_are() -> None:
+    with pytest.raises(InvalidCallError) as refused:
+        _declared({"type": "integer"}, same)
+
+    [fault] = refused.value.problems[0].ctx["errors"]
+    assert fault["ctx"]["text"] == "integer"
+    assert {"int", "Decimal", "Table"} <= set(fault["ctx"]["names"].split(", "))
+
+
+def test_a_declared_type_is_in_the_fingerprint_however_it_is_spaced() -> None:
+    bare, declared = _declared({}, whole), _declared({"type": "int | None"}, whole)
+
+    assert bare.record.model_dump(mode="json")["inputs"] == {"x": {}}
+    assert bare.fingerprint != declared.fingerprint
+    assert _declared({"type": "int|None"}, whole).fingerprint == declared.fingerprint
+
+
+def test_a_declared_graph_input_that_nothing_takes_is_one_a_caller_gives() -> None:
+    graph = Graph.compile(
+        {
+            "inputs": {"x": {}, "later": {"type": "int"}, "a": {"type": "str", "default": "b"}},
+            "nodes": {"whole": {"node": "whole", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {},
+        },
+        registry_of(whole),
+    )
+
+    assert graph.problems == []
+    assert {name: port.type for name, port in graph.inputs.items()} == {
+        "x": "int",
+        "a": "str",
+        "later": "int",
+    }
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run({"x": 1})
+    assert [problem.loc for problem in refused.value.problems] == [("inputs", "later")]
+    assert graph.run({"x": 1, "later": 2}).status == "complete"
+
+
+@pytest.mark.parametrize(
+    ("nodes", "loc"), [((), ()), ((half,), ("half", "value")), ((half, whole), ("whole", "value"))]
+)
+def test_a_default_a_declared_type_refuses_is_at_an_input_that_takes_it(
+    nodes: tuple[Any, ...], loc: tuple[str, ...]
+) -> None:
+    graph = _declared({"type": "int", "default": "many"}, *nodes)
+
+    assert [(problem.type, problem.loc) for problem in graph.problems] == [("invalid_value", loc)]
+
+
+def test_a_subgraph_that_declares_a_type_lets_a_none_in_to_the_nodes_that_take_it() -> None:
+    @node("fill", title="Fill", description="For a test.")
+    def fill(value: int | None) -> int:
+        return value or 0
+
+    def used(declared: dict[str, Any]) -> Graph:
+        inner = subgraph("used", title="Used", description="For a test.")(
+            _declared(declared, fill, whole).record
+        )
+        return Graph.compile(
+            make_graph(inner, constants={"used.x": None})
+            if declared
+            else make_graph(maybe_none, inner),
+            registry_of(fill, whole, maybe_none, inner),
+        )
+
+    @node("maybe_none", title="Maybe none", description="For a test.")
+    def maybe_none() -> int | None:
+        return None
+
+    assert used({}).run().outputs == {"fill": None, "whole": None}
+    graph = used({"type": "int | None"})
+    assert graph.describe().nodes["used"].inputs[0].port.json_schema["anyOf"][1] == {"type": "null"}
+    assert graph.run().outputs == {"fill": 0, "whole": None}
+
+
+def test_a_run_with_a_declared_type_is_read_back_and_reuses_its_calls() -> None:
+    called: list[int] = []
+
+    @node("same", title="Same", description="For a test.")
+    def same[T](value: T) -> T:
+        called.append(1)
+        return value
+
+    graph = _declared({"type": "Table", "columns": _REGION_AND_AMOUNT}, same)
+    run = graph.run({"x": [{"region": "a", "amount": 1}]})
+
+    compiled_again = _declared({"type": "Table", "columns": _REGION_AND_AMOUNT}, same)
+    back = Run.from_json(run.to_json(), compiled_again)
+
+    assert back.outputs["same"].rows() == [("a", 1.0)]
+    assert back.again().status == "complete"
+    assert called == [1]
+
+
+def test_an_upgrade_that_drops_the_only_taker_keeps_a_graph_input_with_a_type() -> None:
+    @node("greet", title="Greet", description="For a test.")
+    def greet(name: str, mark: str, end: str) -> str:
+        return name + mark + end
+
+    @node(
+        "greet",
+        version=2,
+        replaces=greet,
+        upgrade=Upgrade(dropped_inputs=("mark", "end")),
+        title="Greet",
+        description="For a test.",
+    )
+    def greet_2(name: str) -> str:
+        return name
+
+    registry: NodeRegistry[Any] = registry_of(greet_2)
+    record = make_graph(greet).model_copy(
+        update={
+            "inputs": {
+                "name": GraphInputRecord(),
+                "mark": GraphInputRecord(type="str"),
+                "end": GraphInputRecord(),
+            }
+        }
+    )
+
+    assert registry.upgrade(record, "greet").inputs == {
+        "name": GraphInputRecord(),
+        "mark": GraphInputRecord(type="str"),
+    }

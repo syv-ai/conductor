@@ -128,9 +128,10 @@ def upgraded(
                 target=step.version,
             )
         )(written)
-        # a graph input that only the inputs this step dropped took goes with them
+        # A graph input that only the inputs this step dropped took goes with them. One that declares its type is what a
+        # caller was told to give, so it stays.
         taken_now = graph_inputs_taken(checked.nodes.values())
-        dropped = taken - taken_now
+        dropped = {name for name in taken - taken_now if checked.inputs[name].type is None}
         written = checked.model_dump(mode="json")
         written["inputs"] = {
             name: declared for name, declared in written["inputs"].items() if name not in dropped
