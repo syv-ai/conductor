@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [4.7.0]
+
 - **`Column[R]` is the name of a column of `Table[R]`, as a type (additive, provisional).** `def sort[R](table: Table[R], by: Column[R]) -> Table[R]` says that `by` is one of the columns of the table that arrives, as `keyof R` does in TypeScript. It means the `Literal` of the names, so a wrong one is `invalid_value` when the graph compiles, and an editor gets the columns as the input's `choices`. The function gets a plain `str`. Where the columns aren't known, as from a bare `Table`, it is text, and a wrong name fails in the node's own call as before.
 
 ## [4.6.1]
@@ -1252,7 +1254,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.6.1...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/syv-ai/conductor/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/syv-ai/conductor/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/syv-ai/conductor/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/syv-ai/conductor/compare/v4.4.0...v4.5.0
