@@ -540,17 +540,20 @@ assert digest(moved) == digest(shown) != digest(edited)
 {"inputs": {
     "count": {"type": "int"},
     "names": {"type": "Series[str]"},
+    "pages": {"type": "Series[document]"},
     "sales": {"type": "Table", "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]}
 }}
 ```
 
-- A type is written as in a node's Python signature. The names are `"bool"`, `"int"`, `"float"`, `"str"`, `"bytes"`, `"date"`, `"datetime"`, `"time"`, `"timedelta"`, `"Decimal"`, `"Any"` and `"Table"`. `list[...]` and `Series[...]` are of any of these types, at most 20 inside one another. What `@node` refuses is refused, such as a `Series` of `Series`. `| None` comes after a type that may be `None`: `int | None`, `list[int | None]`. There is no other union, no limit and no class of yours. Spaces mean nothing, and `record` keeps the text as Python code has it: `"int|None"` is `"int | None"`.
+- A type is written by its id. Conductor's own are always there: `"int"`, `"str"`, `"float"`, `"bool"`, `"bytes"`, `"date"`, `"datetime"`, `"time"`, `"timedelta"`, `"Decimal"`, `"Any"`, `"Table"`, and each other class it names ("How a type is named"), such as `"dict"`, `"UUID"` and `"HttpUrl"`. A class of yours has the id its `@host_type` gives, and is there when `registry.types` has it: a node of the registry uses it, or `NodeRegistry(types=[...])` names it. So a node that takes one document stays as it is, and the graph says whether a caller gives one, `"document"`, or a list of them, `"Series[document]"`.
+- `list[...]` and `Series[...]` are of any type, at most 20 inside one another, and no other id takes a type in brackets: a `dict[str, int]` is written `"dict"`. `| None` comes after a type that may be `None`: `int | None`, `list[int | None]`. There is no other union, no `Literal` and no limit. Spaces mean nothing, and `record` keeps the text as Python code has it: `"int|None"` is `"int | None"`.
 - `columns` are those of the `Table` in the type, wherever it stands: `Table`, `Table | None`, `list[Table]` and `Series[Table]`. Each is `{"name": ..., "type": ...}` (`ColumnRecord`), in order, and its `type` is written as a graph input's. Without `columns`, a `Table` has any columns.
 - The graph input is an output of that type, so nothing narrows it. A node that doesn't take the type has the problem an edge gives, such as `type_mismatch` or `type_mismatch_missing_column`, at its input, with the graph input's name in `ctx.source`. What an edge checks on the call is checked on the call: `{"type": "int"}` into `Annotated[int, Param(ge=0)]` compiles, and `-1` is `invalid_edge_value` there. So `graph_input_used_two_ways` is only for a graph input with no declared type.
 - `Any` takes every value, and each input checks it on the call.
 - It is in `graph.inputs` whatever takes it, also when nothing does or only nodes switched off do. Those that nothing takes come last, by name. Its title and widget come from the inputs it feeds, as for any graph input. A subgraph's record may declare types, and they are the types of the subgraph node's inputs.
-- The type and the columns are in `graph.fingerprint`. A record that declares none has the fingerprint it has without the keys.
-- What can't be read is `invalid_record`, with the code in `ctx.errors`: `not_a_type` (`ctx`: `text`, `names`) for a text that is no type, `columns_without_a_table`, `repeated_column` (`ctx`: `column`), `too_short` for `columns` of `[]`, and the code `@node` refuses a type with, such as `nested_series` or `table_cell_not_kept`.
+- The type and the columns are in `graph.fingerprint` as they are written. So the id of a class of yours is in it, and what the class is isn't, as the nodes' code isn't. Renaming an id breaks the records that name it, as renaming a node does. A record that declares none has the fingerprint it has without the keys.
+- A record is read without a registry, so what a type names is found when the graph is compiled, as what a node names is. An id that names no type, such as `"itn"`, is `unknown_type` (`ctx`: `graph_input`, `type`), once for each such id. A type `@node` refuses is `graph_input_type_invalid` (`ctx`: `graph_input`, `type`, `reason`, `errors`), with the code of `@node` in `ctx.errors`, such as `nested_series` or `table_cell_not_kept`. Both have `loc` `()`. The graph input isn't in `graph.inputs` then, no node that takes it can be called, and the graph runs up to the others.
+- A text that isn't written as a type is, such as `"int | str"` or `"list["`, is `invalid_record`, with the code in `ctx.errors`: `not_a_type` (`ctx`: `text`). So are `columns_without_a_table`, `repeated_column` (`ctx`: `column`), and `too_short` for `columns` of `[]`.
 - `make_graph` writes no types. Add them to the record it returns: `record.model_copy(update={"inputs": {**record.inputs, "count": GraphInputRecord(type="int")}})`.
 
 **A node switched off.** `"off": true` on a node switches it off: `{"node": "shout", "inputs": {...}, "off": true}`. It is read strictly, as `true` or `false` (`invalid_record`, `bool_type` in `ctx.errors`).
@@ -699,7 +702,7 @@ It never raises for a fault in the graph. Each fault is a `Problem` (`type`, `lo
 - a source listed twice (`repeated_source`), and an empty list of sources (`no_sources`);
 - an entry of no kind or of two (`one_of_constant_graph_input_sources`), and a key an entry doesn't have, such as a `default` beside `graph_input` (`extra_forbidden`);
 - a field on a graph output (`output_has_field`);
-- a graph input's type that can't be read (`not_a_type`), or columns that aren't a table's ("The type of a graph input").
+- a graph input's type that isn't written as a type is (`not_a_type`), or columns that aren't a table's ("The type of a graph input").
 
 The `loc` goes down to the fault. An entry of no kind or of two ends at its input, `("record", "nodes", "b", "inputs", "text")`. A fault inside an entry goes on to its place in the JSON, as `("record", "nodes", "b", "inputs", "text", "sources")` for a source listed twice and `("record", "nodes", "b", "inputs", "text", "default")` for a `default` beside a `graph_input`. A node id or input that is not a name ends in `"[key]"`. A fault in a record conductor wrote from Python code has the same `loc`, `ctx.where`, `ctx.reason` and `ctx.errors` under a code of its own, since the fix is in that code: `invalid_record_from_make_graph` for `make_graph`'s arguments, and `invalid_record_from_upgrade` for an `Upgrade`, with `ctx.node`, `ctx.version` and `ctx.target` naming the step.
 
@@ -763,7 +766,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 
 **Other codes.**
 
-- `unknown_node` and `unknown_version`.
+- `unknown_node` and `unknown_version`. `unknown_type` and `graph_input_type_invalid`: see "The type of a graph input".
 - `unknown_input`: an entry names an input the node lacks at the version its record names, `ctx.version`, which is 1 for a node saved without one. `registry.describe()` has the inputs the newest version declares, also when a hook failed and `graph.describe()` shows none.
 - `unknown_output`: an edge names an output that the node doesn't give. For a graph output it is `graph_output_not_found`. An edge that names a field the output's value doesn't have is `unknown_output_field`, or `unknown_output_field_of_whole_table_or_list` for a whole table or list.
 - `type_mismatch`: an edge between types that don't meet.

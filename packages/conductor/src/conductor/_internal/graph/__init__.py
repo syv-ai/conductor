@@ -13,7 +13,8 @@ The files:
 - ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
   state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
   it needs.
-- ``agreed_type.py``: the type of a graph input that the record gives none.
+- ``declared_type.py`` and ``agreed_type.py``: the type of a graph input that the record declares, and of one that it
+  gives none.
 - ``no_value.py``: which outputs of a compiled graph may be ``None`` on a run, or skipped because of one.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.

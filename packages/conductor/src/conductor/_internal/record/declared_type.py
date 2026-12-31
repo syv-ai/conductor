@@ -3,93 +3,81 @@
 A graph input is an output whose value a caller gives, and a record may say its type::
 
     {"type": "int"}
-    {"type": "Series[str]"}
+    {"type": "Series[document]"}
     {"type": "Table", "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]}
 
-A type is written as in a node's Python signature, of a few names (``NAMES``), ``list[...]``, ``Series[...]``, ``Table``
-and ``| None``. A table's columns are written beside it, as a table's own JSON has them without their values. They are
-a list, so their order is kept in a store that sorts the keys of an object.
+A type is written by its id: ``int``, ``Decimal`` or ``Table`` for one of conductor's own, and the id of its
+``@host_type`` for a host's. Around it go ``list[...]``, ``Series[...]`` and ``| None``, as in a node's Python signature.
+A table's columns are written beside it, as a table's own JSON has them without their values. They are a list, so their
+order is kept in a store that sorts the keys of an object.
+
+A record doesn't know the types, as it doesn't know the nodes. So only how the text is written is checked here. Which
+type an id names is found when the record is compiled (``graph/declared_type.py``).
 """
 
 from __future__ import annotations
 
 import re
 from collections import deque
-from typing import Annotated, Any, TypedDict
-from weakref import WeakValueDictionary
+from collections.abc import Callable
+from typing import Annotated, Any
 
 from pydantic import AfterValidator, Field
-from pydantic_core import PydanticCustomError, PydanticKnownError
+from pydantic_core import PydanticKnownError
 
 from conductor._internal.base import ConductorModel, union_of, with_arguments, writable_text
-from conductor._internal.port import Port
-from conductor._internal.problem import NodeDeclarationError, conductor_error, in_conductors_words
+from conductor._internal.problem import conductor_error
 from conductor._internal.series import Series
-from conductor._internal.table import CELLS, Table
-from conductor._internal.utils import comma_separated
+from conductor._internal.types import TYPE_ID
 
 from .node import JSON_ONLY, WRITABLE
 
-#: The names a type is written with, each with the type it is: those a table's JSON has for its cells, and ``Any``.
-NAMES: dict[str, Any] = {**{kind.__name__: kind for kind in CELLS}, "Any": Any}
+#: One type's id, or one of the signs between them. The spaces between them mean nothing.
+_WORD = re.compile(rf"{TYPE_ID.pattern}|\S")
 
-#: One word of a type's text, or one of the signs between them. The spaces between them mean nothing.
-_WORD = re.compile(r"\w+|\S")
+#: The types another one is written inside, as in ``list[int]``.
+_AROUND: dict[str, Any] = {"list": list, "Series": Series}
 
 #: The most ``list[...]`` and ``Series[...]`` that may be inside one another. What reads a type calls itself once per
 #: level or more, so this leaves most of the 1,000 calls Python allows to the host.
 _MOST_NESTED = 20
 
-#: A table's columns, each its name and its type's text.
-_Columns = tuple[tuple[str, str], ...]
 
-#: The row type of each table, by its columns, for as long as something holds the type.
-_ROWS: WeakValueDictionary[_Columns, type] = WeakValueDictionary()
-
-
-def _not_a_type(text: str) -> PydanticCustomError:
-    """Returns the error of a text that is no type a record can declare. It names the ones there are."""
-    return conductor_error(
-        "not_a_type",
-        "'{text}' isn't a type a graph record can declare. It is one of {names}, or list[...] or "
-        "Series[...] of one, with | None after one that may be None",
-        {"text": writable_text(text), "names": comma_separated([*NAMES, "Table"])},
-    )
-
-
-def hint_of(text: str, columns: _Columns | None = None) -> Any:
+def hint_of(text: str, named: Callable[[str], Any]) -> Any:
     """Returns the type hint that ``text`` writes, such as ``int | None`` for ``"int | None"``.
 
     Args:
         text: The type.
-        columns: The columns of the ``Table`` the text names, wherever it stands in it. ``None`` for a bare ``Table``.
+        named: Returns the type with an id. It is called for each id in the text, but the one before a ``[``.
 
     Raises:
-        PydanticCustomError: ``not_a_type`` if the text writes no type.
+        PydanticCustomError: ``not_a_type`` if the text isn't written as a type is.
     """
     words = deque(_WORD.findall(text))
+    fault = conductor_error(
+        "not_a_type",
+        "'{text}' isn't written as a type is: a type's id, such as int, or list[...] or Series[...] of a type, with "
+        "| None after one that may be None",
+        {"text": writable_text(text)},
+    )
     if words.count("[") > _MOST_NESTED:
-        raise _not_a_type(text)
+        raise fault
 
     def take(*expected: str) -> None:
         for word in expected:
             if not words or words.popleft() != word:
-                raise _not_a_type(text)
+                raise fault
 
     def one() -> Any:
-        name = words.popleft() if words else ""
-        hint: Any
-        if name in ("list", "Series"):
+        type_id = words.popleft() if words else ""
+        if not TYPE_ID.fullmatch(type_id):
+            raise fault
+        if type_id in _AROUND and words and words[0] == "[":
             take("[")
-            generic: Any = list if name == "list" else Series
-            hint = with_arguments(generic, (one(),))
+            hint = with_arguments(_AROUND[type_id], (one(),))
             take("]")
-        elif name == "Table":
-            hint = Table if columns is None else with_arguments(Table, (_row_of(columns),))
-        elif name in NAMES:
-            hint = NAMES[name]
         else:
-            raise _not_a_type(text)
+            hint = named(type_id)
         if words and words[0] == "|":
             take("|", "None")
             hint = union_of((hint, type(None)))
@@ -97,47 +85,24 @@ def hint_of(text: str, columns: _Columns | None = None) -> Any:
 
     hint = one()
     if words:
-        raise _not_a_type(text)
+        raise fault
     return hint
 
 
-def _row_of(columns: _Columns) -> Any:
-    """Returns the row type of a table with ``columns``.
-
-    Its name says its columns, since a call is reused by the names of the classes in its node's types. The same columns
-    give the same type while anything holds it, so two graph inputs with the same columns have one row type.
-    """
-    if (made := _ROWS.get(columns)) is not None:
-        return made
-    written = ", ".join(f"{name}: {text}" for name, text in columns)
-    row: Any = TypedDict(f"Row[{written}]", {name: hint_of(text) for name, text in columns})  # type: ignore[misc]
-    row.__module__ = "conductor"
-    return _ROWS.setdefault(columns, row)
-
-
-def check_declared(hint: Any) -> None:
-    """Refuses a type a record declares that a node couldn't.
-
-    Raises:
-        PydanticCustomError: The code and the message ``@node`` refuses the type with, such as ``nested_series``.
-    """
-    try:
-        Port("type", hint, is_output=False).whole.check_declared()
-    except NodeDeclarationError as error:
-        raise in_conductors_words(
-            error.problems[0].type, error.problems[0].msg.rstrip(".")
-        ) from None
-
-
 def _as_written(text: str) -> str:
-    """Checks the text of a type, and returns it with the spaces a Python signature has, so that one type is written one
-    way in every record.
+    """Checks how the text of a type is written, and returns it with the spaces a Python signature has, so that one type
+    is written one way in every record.
 
     Raises:
         PydanticCustomError: ``not_a_type``.
     """
-    hint_of(text)
+    hint_of(text, lambda _: Any)
     return "".join(_WORD.findall(text)).replace("|", " | ")
+
+
+def names_a_table(text: str) -> bool:
+    """Whether the type that ``text`` writes is a ``Table``, or has one in it."""
+    return "Table" in _WORD.findall(text)
 
 
 #: The text of a type, as a record declares it.
@@ -145,9 +110,8 @@ DeclaredType = Annotated[
     str,
     AfterValidator(_as_written),
     Field(
-        description="A type written as in a Python signature: "
-        f"{comma_separated([*NAMES, 'Table'])}, or list[...] or Series[...] of a type, with | None after one that may "
-        "be None.",
+        description="A type by its id: one of conductor's own, such as str, int, float, bool, date, Decimal, Any or "
+        "Table, or one of the registry's. Or list[...] or Series[...] of a type, with | None after one that may be None.",
         examples=["str", "float | None", "list[int]", "Series[str]", "Table"],
     ),
 ]

@@ -80,7 +80,8 @@ class Definitions[C](Protocol):
 
     In practice this is a ``NodeRegistry``. The registry lives in a package above this one, so this protocol names
     just what the compiler uses. ``definitions["shout"]`` gives the newest version of ``shout``, and raises
-    ``KeyError`` for an id it doesn't know. Iterating gives every definition. ``context_type`` is the class of the
+    ``KeyError`` for an id it doesn't know. Iterating gives every definition. ``types`` is every type the registry has,
+    by id, which a graph input's declared type names. ``context_type`` is the class of the
     run's context that the registry names, or ``None``. ``_event_validator`` checks what its nodes emit, or is
     ``None`` when the registry names no ``event_type``.
     """
@@ -88,6 +89,9 @@ class Definitions[C](Protocol):
     def __getitem__(self, node_id: str, /) -> NodeDefinition: ...
 
     def __iter__(self) -> Iterator[NodeDefinition]: ...
+
+    @property
+    def types(self) -> Mapping[str, type]: ...
 
     @property
     def context_type(self) -> type[C] | None: ...
