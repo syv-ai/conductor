@@ -632,7 +632,7 @@ def questions(definition, *, leave_out=(), **inputs):
     hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
-        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"].values()
+        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
     ]
     return asked[0] if len(asked) == 1 else asked
 </script>
@@ -667,8 +667,8 @@ print(run.results)</pre><pre class="out">waiting
   "node": "approve",
   "version": 1,
   "prompt": "Approve 'this is long'?",
-  "questions": {
-    "result": {
+  "questions": [
+    {
       "name": "result",
       "title": null,
       "description": null,
@@ -685,7 +685,7 @@ print(run.results)</pre><pre class="out">waiting
       "takes_any": false,
       "loops": []
     }
-  },
+  ],
   "inputs": {
     "line": "this is long"
   },
@@ -1260,7 +1260,7 @@ print([(a.prompt, a.answer) for a in answered.asked])</pre>
     <div class="rule">
       <h3>Before a run, <code>registry.describe()</code> says which nodes may ask</h3>
       <p>So does a definition's own <code>describe()</code>, and <code>graph.asks</code> for a compiled graph. A <a href="subgraphs.html#open">subgraph</a> asks when a node inside it does.</p>
-      <pre data-lang="py">print({described.id: described.asks for described in registry.describe().nodes})
+      <pre data-lang="py">print({node_id: described.asks for node_id, described in registry.describe().nodes.items()})
 print(graph.asks, checking.asks)</pre>
       <pre class="out">{'lines': False, 'approve': True, 'count': False, 'docs': False, 'check': True}
 True True</pre>

@@ -96,7 +96,8 @@ def _run(definition: Any, *more: Any, edges: list[list[str]] | None = None, **va
         (source_node, output), (target_node, name) = source.split("."), target.split(".")
         nodes[target_node]["inputs"][name] = {"sources": [{"node": source_node, "output": output}]}
     outputs = {
-        port.name: {"node": "q", "output": port.name} for port in definition.describe().outputs
+        port.name: {"node": "q", "output": port.name}
+        for port in definition.describe().outputs.values()
     }
     graph = Graph.compile(
         {"nodes": nodes, "outputs": outputs},
@@ -393,7 +394,7 @@ def test_pydantics_field_in_a_hint_is_read_as_the_param_with_the_same_arguments(
     def described(hint: Any) -> list[Any]:
         definition = node("count")(_returning_its_input(hint))
         returned = node("count")(_returning(hint))
-        return [*definition.describe().inputs, *returned.describe().outputs]
+        return [*definition.describe().inputs.values(), *returned.describe().outputs.values()]
 
     assert described(field) == described(param)
 
@@ -420,7 +421,7 @@ def test_of_a_field_and_a_param_on_one_hint_the_last_wins_argument_by_argument()
     def untitled(count: Annotated[Annotated[int, Param(title="A", ge=1)], Field(ge=0)] = 1) -> str:
         return ""
 
-    (one,), (other,) = (node("x")(each).describe().inputs for each in (titled, untitled))
+    (one,), (other,) = (node("x")(each).describe().inputs.values() for each in (titled, untitled))
 
     assert (one.title, one.constant_only, one.json_schema["minimum"]) == ("B", True, 1)
     assert (other.title, other.json_schema["minimum"]) == ("A", 0)
@@ -1175,7 +1176,7 @@ def test_a_models_class_variables_are_not_its_fields() -> None:
     for wrong in ("town", "type_id"):
         graph = compiled(wrong)
         assert [problem.type for problem in graph.problems] == ["unknown_output_field"]
-        (described,) = graph.describe().nodes["a"].outputs
+        (described,) = graph.describe().nodes["a"].outputs.values()
         assert list(described.json_schema["properties"]) == ["city"]
 
 
@@ -1209,9 +1210,9 @@ def test_a_host_type_names_the_other_classes_it_takes() -> None:
         "result": 293.15
     }
     registry = registry_of(outside, absolute, warm)
-    assert {described.id: described.accepted_as for described in registry.describe().types}[
-        "celsius"
-    ] == ["celsius", "kelvin"]
+    assert {
+        described.id: described.accepted_as for described in registry.describe().types.values()
+    }["celsius"] == ["celsius", "kelvin"]
 
 
 @pytest.mark.parametrize(
@@ -1234,7 +1235,7 @@ def test_a_widget_written_in_param_is_shown_to_a_host() -> None:
     def note(text: Annotated[str, Param(widget=Textarea())]) -> str:
         return text
 
-    assert note.describe().inputs[0].widget["type"] == "textarea"
+    assert note.describe().inputs["text"].widget["type"] == "textarea"
 
 
 def _returning(hint: Any) -> Any:
@@ -1425,7 +1426,7 @@ def test_a_row_is_named_by_its_fields_and_a_row_inside_itself_is_marked_there(
     def takes(value: row) -> str:  # type: ignore[valid-type]
         return ""
 
-    assert _declared("takes", takes).describe().inputs[0].type == named
+    assert _declared("takes", takes).describe().inputs["value"].type == named
 
 
 def test_a_generic_typed_dict_is_a_row_on_an_input_an_output_a_series_and_a_table() -> None:
@@ -1455,15 +1456,15 @@ def test_a_generic_typed_dict_is_a_row_on_an_input_an_output_a_series_and_a_tabl
             ("in-a-table", in_a_table),
         ]
     }
-    assert described["on-input"].inputs[0].type == "{name: str, value: int}"
-    assert described["on-input"].inputs[0].json_schema["properties"]["value"] == {
+    assert described["on-input"].inputs["pair"].type == "{name: str, value: int}"
+    assert described["on-input"].inputs["pair"].json_schema["properties"]["value"] == {
         "title": "Value",
         "type": "integer",
     }
-    assert described["on-output"].outputs[0].type == "{name: str, value: int}"
-    assert described["in-a-series"].outputs[0].type == "{name: str, value: int}"
-    assert described["in-a-series"].outputs[0].is_series
-    assert described["in-a-table"].outputs[0].type == "Table[name: str, value: int]"
+    assert described["on-output"].outputs["result"].type == "{name: str, value: int}"
+    assert described["in-a-series"].outputs["result"].type == "{name: str, value: int}"
+    assert described["in-a-series"].outputs["result"].is_series
+    assert described["in-a-table"].outputs["result"].type == "Table[name: str, value: int]"
 
 
 def test_an_edge_reads_a_field_of_a_generic_typed_dict_by_its_filled_in_type() -> None:
@@ -1503,7 +1504,7 @@ def test_a_generic_typed_dict_left_unfilled_reads_its_open_field_as_any() -> Non
     def in_a_table() -> Table[_Pair]:  # type: ignore[type-arg]
         return pl.DataFrame({"name": ["ida"], "value": [1]})
 
-    assert _declared("unfilled-table", in_a_table).describe().outputs[0].type == (
+    assert _declared("unfilled-table", in_a_table).describe().outputs["result"].type == (
         "Table[name: str, value: Any]"
     )
     graph = Graph.compile(
@@ -1540,11 +1541,11 @@ def test_every_reader_of_a_rows_fields_finds_the_same_fields(row: Any) -> None:
     def double(n: int) -> int:
         return n * 2
 
-    assert set(_declared("take", take).describe().inputs[0].json_schema["properties"]) == {
+    assert set(_declared("take", take).describe().inputs["pair"].json_schema["properties"]) == {
         "name",
         "value",
     }
-    assert _declared("as-a-table", as_a_table).describe().outputs[0].type == (
+    assert _declared("as-a-table", as_a_table).describe().outputs["result"].type == (
         "Table[name: str, value: int]"
     )
     graph = Graph.compile(
@@ -1682,7 +1683,7 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
     assert unknown.problems[0].type == "unknown_output_field"
-    (described,) = unknown.describe().nodes["make"].outputs
+    (described,) = unknown.describe().nodes["make"].outputs.values()
     assert list(described.json_schema["properties"]) == ["value"]
 
 
@@ -1873,8 +1874,8 @@ type _Nested = _Nested | Annotated[int, Param(title="Depth")]
     [_NamedLetters, _NamedLetters | None, _MaybeLetters, Annotated[_NamedLetters, Param()]],
 )
 def test_a_param_in_a_type_alias_is_the_ports_as_one_written_in_the_hint_is(hint: Any) -> None:
-    (named,) = node("pick")(_returning_its_input(hint)).describe().inputs
-    (written,) = node("pick")(_returning_its_input(_Letters)).describe().inputs
+    (named,) = node("pick")(_returning_its_input(hint)).describe().inputs.values()
+    (written,) = node("pick")(_returning_its_input(_Letters)).describe().inputs.values()
 
     for part in ("title", "choices", "widget", "constant_only"):
         assert getattr(named, part) == getattr(written, part)
@@ -1883,7 +1884,7 @@ def test_a_param_in_a_type_alias_is_the_ports_as_one_written_in_the_hint_is(hint
 
 
 def test_a_type_alias_of_a_literal_has_its_values_as_choices() -> None:
-    (described,) = node("pick")(_returning_its_input(_NamedLetter)).describe().inputs
+    (described,) = node("pick")(_returning_its_input(_NamedLetter)).describe().inputs.values()
     assert described.choices == (Choice("s", "s"), Choice("m", "m"))
 
 
@@ -1899,7 +1900,7 @@ def test_choices_on_one_member_of_an_alias_are_no_choices_of_the_port(hint: Any)
     """A port shows as its choices every value it takes, and the other member takes more."""
     definition = node("pick")(_returning_its_input(hint))
 
-    assert definition.describe().inputs[0].choices is None
+    assert definition.describe().inputs["value"].choices is None
     for value in (1, "s"):
         assert (
             Graph.compile(make_graph(definition), registry_of(definition))
@@ -1911,12 +1912,12 @@ def test_choices_on_one_member_of_an_alias_are_no_choices_of_the_port(hint: Any)
 
 @pytest.mark.parametrize("hint", [_SizeEnum, _SizeEnum | None])
 def test_a_type_alias_of_an_enum_has_its_members_as_choices(hint: Any) -> None:
-    (described,) = node("pick")(_returning_its_input(hint)).describe().inputs
+    (described,) = node("pick")(_returning_its_input(hint)).describe().inputs.values()
     assert described.choices == (Choice("s", "s"), Choice("m", "m"))
 
 
 def test_choices_inside_an_alias_under_a_check_are_the_ports() -> None:
-    (described,) = node("pick")(_returning_its_input(_Lowered)).describe().inputs
+    (described,) = node("pick")(_returning_its_input(_Lowered)).describe().inputs.values()
     assert described.choices == (Choice("s", "Small"), Choice("m", "m"))
 
 
@@ -1939,5 +1940,5 @@ def test_choices_of_an_alias_that_the_port_refuses_are_refused_where_it_is_decla
 
 
 def test_a_type_alias_that_is_a_member_of_itself_ends() -> None:
-    (described,) = node("dig")(_returning_its_input(_Nested)).describe().inputs
+    (described,) = node("dig")(_returning_its_input(_Nested)).describe().inputs.values()
     assert (described.title, described.type) == ("Depth", "_Nested")

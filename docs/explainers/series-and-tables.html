@@ -696,8 +696,8 @@ def join(texts: Series[str]) -&gt; str:
     registry,
 )
 for node_id, described in graph.describe().nodes.items():
-    for one in described.inputs:
-        print(f"{node_id}.{one.port.name:8} {one.source.mode:12} {one.source.series}")
+    for name, one in described.inputs.items():
+        print(f"{node_id}.{name:8} {one.source.mode:12} {one.source.series}")
 print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <pre class="out">lines.text     graph_input  None
 title.text     constant     None

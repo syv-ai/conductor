@@ -89,8 +89,8 @@ class GraphNodeDescription(ConductorModel):
             It's also ``None`` for a node that didn't compile. Whether an edge from a list puts a node in a loop
             depends on the type of the input it reaches: a ``Series[str]`` input collects the list, and a ``str``
             input loops over it. A node that didn't compile has no input types to go by.
-        inputs: Its inputs as compiled. Empty when it didn't compile.
-        outputs: Its outputs as compiled. Empty when it didn't compile.
+        inputs: Its inputs as compiled, by name. Empty when it didn't compile.
+        outputs: Its outputs as compiled, by name. Empty when it didn't compile.
         deprecated: What to use instead, for a version that is going away, as its ``@node`` or ``subgraph`` says
             it. ``None`` for one that isn't. It is the version the record names, which need not be the newest, so an editor
             can tell the graph's author to move on (``registry.upgrade``). A node whose definition was found has it
@@ -102,8 +102,8 @@ class GraphNodeDescription(ConductorModel):
     found: bool
     problems: list[Problem]
     per_item_of: str | None = None
-    inputs: list[NodeInputDescription] = []
-    outputs: list[PortDescription] = []
+    inputs: dict[Name, NodeInputDescription] = {}
+    outputs: dict[Name, PortDescription] = {}
     deprecated: str | None = None
 
 

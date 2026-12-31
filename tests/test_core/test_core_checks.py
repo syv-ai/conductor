@@ -543,7 +543,7 @@ def test_ask_forms_and_several():
     )
     run = graph.run_sync({"text": "Ida,Bo"})
     by = {place(w): w for w in run.waiting}
-    approved, note = by["r@0"].questions.values()
+    approved, note = by["r@0"].questions
     assert (approved.name, approved.json_schema, approved.default, note.default) == (
         "approved",
         {"type": "boolean"},
@@ -551,8 +551,8 @@ def test_ask_forms_and_several():
         "",
     )
     assert (
-        by["p@1"].questions["result"].json_schema == {"type": "boolean"}
-        and by["t@0"].questions["result"].is_series
+        by["p@1"].questions[0].json_schema == {"type": "boolean"}
+        and by["t@0"].questions[0].is_series
     )
     run = Run.from_json(run.to_json(), graph)
     run = run.with_answers("r@0", {"approved": False, "note": "late"}).with_answers(

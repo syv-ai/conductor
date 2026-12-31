@@ -366,7 +366,7 @@ def test_scenario_3_an_excel_per_document_with_the_documents_name_as_a_column():
         c["properties"]["name"]["const"]
         for c in graph.describe()
         .nodes["table-collect"]
-        .outputs[0]
+        .outputs["result"]
         .json_schema["properties"]["columns"]["prefixItems"]
     ] == ["number", "vendor", "amount", "document"]
 
@@ -740,7 +740,8 @@ def test_scenario_14_each_document_by_three_typed_questions():
         and graph.describe().nodes["llm"].per_item_of == "text-list.result"
     )
     feeds = {
-        i.port.name: (i.source.mode, i.source.series) for i in graph.describe().nodes["llm"].inputs
+        i.port.name: (i.source.mode, i.source.series)
+        for i in graph.describe().nodes["llm"].inputs.values()
     }
     assert feeds == {
         "prompt": ("item", "text-list.result"),

@@ -392,13 +392,13 @@ class Graph(Generic[C]):
                 found=True,
                 problems=own,
                 per_item_of=innermost_series(compiled_node.loops),
-                inputs=[
-                    NodeInputDescription(
+                inputs={
+                    name: NodeInputDescription(
                         port=node_input.port.description,
                         source=input_source_of(compiled_node.loops, node_input),
                     )
-                    for node_input in compiled_node.inputs.values()
-                ],
+                    for name, node_input in compiled_node.inputs.items()
+                },
                 outputs=compiled_node.described_outputs(),
             )
         return GraphDescription(

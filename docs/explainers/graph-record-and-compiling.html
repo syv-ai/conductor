@@ -908,7 +908,7 @@ print(graph)
 print(list(graph.inputs), {name: port.type for name, port in graph.outputs.items()})
 for node_id, n in graph.describe().nodes.items():
     print(node_id, n.per_item_of,
-          [(i.port.name, i.source.mode, i.source.series) for i in n.inputs])
+          [(name, i.source.mode, i.source.series) for name, i in n.inputs.items()])
 print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 3 nodes, runnable&gt;
@@ -1180,7 +1180,7 @@ def route(value: Any, names: str, chosen: str) -> dict[str, Any]:
 graph = Graph.compile(make_graph(count, route,
     edges=[("count.result", "route.value")], constants={"route.names": "small,big"}), registry)
 print(calls)
-print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs])
+print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs.values()])
 print(graph.run_sync({"text": "hello", "chosen": "big"}).outputs)
 </pre>
       <pre class="out">[('small,big', &lt;class 'int'&gt;), ('small,big', &lt;class 'int'&gt;)]

@@ -524,19 +524,21 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         id. So a subgraph left out adds no category, and an editor never draws an empty group.
         """
         types = self.types.items()
-        nodes = [
-            described
-            for definition in self._nodes.values()
+        nodes = {
+            node_id: described
+            for node_id, definition in self._nodes.items()
             if (described := self._described(definition)) is not None
-        ]
+        }
         return RegistryDescription(
             nodes=nodes,
             categories={
                 category: self._category_titles.get(category, category)
-                for category in _distinct_categories(described.category for described in nodes)
+                for category in _distinct_categories(
+                    described.category for described in nodes.values()
+                )
             },
-            types=[
-                TypeDescription(
+            types={
+                type_id_: TypeDescription(
                     id=type_id_,
                     title=self._type_titles.get(type_id_, Type(held).title),
                     accepted_as=[
@@ -546,7 +548,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
                     ],
                 )
                 for type_id_, held in types
-            ],
+            },
         )
 
     def _described(self, definition: NodeDefinition) -> NodeDescription | None:
@@ -578,8 +580,8 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
             return None
         return description_of(
             definition,
-            inputs=list(graph.inputs.values()),
-            outputs=list(graph.outputs.values()),
+            inputs=dict(graph.inputs),
+            outputs=dict(graph.outputs),
             asks=graph.asks,
             takes_added_inputs=False,
             computes_outputs=False,

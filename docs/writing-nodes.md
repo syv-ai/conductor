@@ -48,7 +48,7 @@ def cut_text(text: str, n: Annotated[int, Field(gt=0)] = 3) -> str:
     return text[:n]
 
 
-print(cut_text.describe().inputs[1].description)  # How many letters to keep.
+print(cut_text.describe().inputs["n"].description)  # How many letters to keep.
 ```
 
 Or write the descriptions in the code, as when the docstring is written for developers. It is one or the other for each node: with a `description=` on the decorator, or on the `Param` or `Field` of any input, nothing is read from the docstring. A shared alias with a description, such as `Name = Annotated[str, Field(description="A person's name")]`, is in the code too, so using it on one input turns the docstring off for the whole node. Use the code too if you run Python with `-OO`, which takes docstrings away. An output is always described in its own `Param`. `title=` can be given either way:
@@ -184,7 +184,7 @@ def cut(text: str, keep: Annotated[int, Param(title="Letters kept", constant_onl
     return text[:keep]
 
 
-print([port.constant_only for port in cut.describe().inputs])  # [False, True]
+print([port.constant_only for port in cut.describe().inputs.values()])  # [False, True]
 ```
 
 An editor then offers no edge for `keep`. A graph that wires an edge to it, or makes it a graph input, gets the problem `input_takes_only_a_constant` when it is compiled.
@@ -213,8 +213,8 @@ def translate(
     return f"[{language}] {text}"
 
 
-print([port.widget for port in translate.describe().inputs])  # [{'type': 'textarea', 'rows': 4}, {'type': 'dropdown'}]
-print(translate.describe().inputs[1].choices)  # (Choice(id='da', title='Danish'), Choice(id='en', title='English'))
+print([port.widget for port in translate.describe().inputs.values()])  # [{'type': 'textarea', 'rows': 4}, {'type': 'dropdown'}]
+print(translate.describe().inputs["language"].choices)  # (Choice(id='da', title='Danish'), Choice(id='en', title='English'))
 ```
 
 `Choice("en", "English")` is the value the input gets, its `id`, and then the `title` a person reads. Without titles, write `Param(choices=["da", "en"])`, or type the input `Literal["da", "en"]`, which gives the same choices and the same `enum` in its JSON schema. A `Literal` takes no `Param(choices=)`, so titled choices always go on the plain type.
@@ -262,7 +262,7 @@ def city(address: Address) -> str:
 
 
 print(city(Address(street="Nørregade 1", city="Aarhus")))  # Aarhus
-print(city.describe().inputs[0].type)                       # Address
+print(city.describe().inputs["address"].type)                       # Address
 ```
 
 The same goes for a dataclass and an enum, and for a class from a library. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A node never changes a value it is given, of any type, since every node that reads it gets the same object. It makes a new one with `model_copy(update=...)` or `dataclasses.replace`.
@@ -286,7 +286,7 @@ def amount_of(invoice: SupplierInvoice) -> int:
     return invoice.amount
 
 
-print(amount_of.describe().inputs[0].type)  # invoice
+print(amount_of.describe().inputs["invoice"].type)  # invoice
 ```
 
 Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class once, before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
@@ -396,7 +396,7 @@ def domain(email: Annotated[Email, Param(max_length=254)]) -> str:
 
 
 print(domain(Email("ida@a.dk")))        # a.dk
-print(domain.describe().inputs[0].type)  # email
+print(domain.describe().inputs["email"].type)  # email
 ```
 
 A value is checked as the builtin and then turned into your class, so a check you write in `__new__` runs. A class that needs another way to be checked or written as JSON can define `__get_pydantic_core_schema__`, and `@host_type` leaves that alone. That schema must take a value of your class itself, not only its JSON form, since what a node returns is checked by it.
@@ -584,7 +584,7 @@ def hemisphere(lat: float) -> str:
     return "north" if lat >= 0 else "south"
 
 
-print([output.name for output in locate.describe().outputs])  # ['result']
+print(list(locate.describe().outputs))  # ['result']
 graph = Graph.compile(make_graph(locate, hemisphere, edges=[("locate.result.lat", "hemisphere.lat")]), registry)
 print(graph.run_sync({"city": "Aarhus"}).outputs)  # {'result': 'north'}
 ```
@@ -603,7 +603,7 @@ def keep[T](value: T) -> T:
 
 
 graph = Graph.compile(make_graph(route, keep, notify, edges=[("route.large", "keep.value"), ("keep.result", "notify.amount")]), registry)
-print(graph.describe().nodes["keep"].outputs[0].type)  # int
+print(graph.describe().nodes["keep"].outputs["result"].type)  # int
 print(graph.run_sync({"amount": 5000}).outputs)                  # {'result': 'told the manager about 5000'}
 ```
 
@@ -677,7 +677,7 @@ def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
 
 
 graph = Graph.compile(make_graph(contacts, sort, constants={"sort.by": "name"}), registry)
-print([choice.id for choice in graph.describe().nodes["sort"].inputs[1].port.choices or ()])  # ['name', 'email']
+print([choice.id for choice in graph.describe().nodes["sort"].inputs["by"].port.choices or ()])  # ['name', 'email']
 
 wrong = Graph.compile(make_graph(contacts, sort, constants={"sort.by": "nmae"}), registry)
 print(wrong.problems[0].type)  # invalid_value
@@ -737,7 +737,7 @@ def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
 
 run = Graph.compile(make_graph(assign), registry).run_sync({"ticket": "T-1"})
 print(run.status)                           # waiting
-print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
+print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
 ```
 
 When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
@@ -750,7 +750,7 @@ def pick(ticket: str, team: list[str]) -> str:
 
 
 run = Graph.compile(make_graph(pick), registry).run_sync({"ticket": "T-1", "team": ["ida", "al"]})
-print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
+print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
 ```
 
 A form works the same way, with `Param(choices=)` on a field. Since a form has several questions, an `Ask`'s `choices` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
@@ -778,7 +778,7 @@ stored = run.to_json()  # store this, and the person may answer next week
 
 run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 (waiting,) = run.waiting
-print(list(waiting.questions))  # ['approved', 'owner', 'note']
+print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume_sync()  # keep the run it returns
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
@@ -833,7 +833,7 @@ graph = Graph.compile(approve_and_pay, registry)
 print(graph.run_sync({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'result': 'paid B-1'}
 
 run = graph.run_sync({"bill": {"number": "B-2", "amount": 900}})
-print({name: question.type for name, question in run.waiting[0].questions.items()})  # {'result': 'bool'}
+print({question.name: question.type for question in run.waiting[0].questions})  # {'result': 'bool'}
 print(run.with_answers(run.waiting[0], False).resume_sync().outputs)  # {'result': 'held B-2'}
 ```
 
@@ -1395,7 +1395,7 @@ def declared(version: NodeDefinition, registry: NodeRegistry[Any]) -> object:
     if isinstance(version, SubgraphDefinition):
         return Graph.compile(version.graph, registry).fingerprint
     described = version.describe()
-    return {"asks": described.asks, "inputs": {p.name: port(p) for p in described.inputs}, "outputs": {p.name: port(p) for p in described.outputs}}
+    return {"asks": described.asks, "inputs": {name: port(p) for name, p in described.inputs.items()}, "outputs": {name: port(p) for name, p in described.outputs.items()}}
 
 
 def snapshot(registry: NodeRegistry[Any]) -> dict[str, object]:

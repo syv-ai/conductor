@@ -650,7 +650,7 @@ print(inner, list(inner.inputs), list(inner.outputs))
 print({n: d.per_item_of for n, d in inner.describe().nodes.items()})
 
 d = graph.describe().nodes["loud"]
-print([i.port.name for i in d.inputs], [o.name for o in d.outputs], d.per_item_of)</pre>
+print(list(d.inputs), list(d.outputs), d.per_item_of)</pre>
 <pre class="out">&lt;Graph of 2 nodes, runnable&gt; ['line'] ['result']
 {'strip': None, 'shout': None}
 ['line'] ['result'] lines.result</pre>
@@ -889,7 +889,7 @@ registry.add(per_line)
 run = g.run_sync({"text": "a,b;c"})
 print(run.results["per-line"]["result"], run.results["join"]["result"])
 print(g.describe().nodes["join"].per_item_of)
-out = g.describe().nodes["per-line"].outputs[0]
+out = g.describe().nodes["per-line"].outputs["result"]
 print(out.type, out.is_series, out.loops)</pre>
 <pre class="out">[['A', 'B'], ['C']] ['A B', 'C']
 per-line/documents.result
@@ -964,16 +964,16 @@ def known(contacts: Table[Contact]) -> Table[Contact]:
         title="Shout contacts", description="Writes each contact's name in capitals.",
     ),
 )
-palette = {d.id: d for d in registry.describe().nodes}
-print(palette["shout-names"].inputs[0].type)
-print(palette["shout-contacts"].inputs[0].type)
+palette = registry.describe().nodes
+print(palette["shout-names"].inputs["value"].type)
+print(palette["shout-contacts"].inputs["contacts"].type)
 registry["shout-names"].describe()</pre>
 <pre class="out">Table | list
 Table[name: str]
 AttributeError: 'SubgraphDefinition' object has no attribute 'describe'</pre>
 <pre data-lang="py">registry.add(strip, check, review)
-entry = {d.id: d for d in registry.describe().nodes}["review"]
-print([i.name for i in entry.inputs], [o.name for o in entry.outputs])
+entry = registry.describe().nodes["review"]
+print(list(entry.inputs), list(entry.outputs))
 print(entry.asks, entry.takes_added_inputs, entry.computes_outputs)</pre>
 <pre class="out">['line'] ['result']
 True False False</pre>

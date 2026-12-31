@@ -51,7 +51,7 @@ def schema_of(hint: Any) -> dict[str, Any]:
 
     take.__annotations__ = {"value": hint, "return": str}
     described = node("take", title="Take", description="Takes a value.")(take).describe()
-    schema = described.inputs[0].json_schema
+    schema = described.inputs["value"].json_schema
     # it is plain JSON data in Python too, so a host may write it with json.dumps
     assert json.loads(json.dumps(schema)) == schema
     return schema
@@ -190,7 +190,7 @@ def test_a_hosts_own_schema_is_kept_as_it_is_and_sees_no_key_of_conductors():
         return "taken"
 
     described = node("take", title="Take", description="Takes a day.")(take).describe()
-    assert described.inputs[0].json_schema == {
+    assert described.inputs["day"].json_schema == {
         "anyOf": (FROM_DAY_SCHEMA, {"type": "null"}),
         "x-handed": ["format", "type", "x-limits"],
         "x-names": {1: "one"},

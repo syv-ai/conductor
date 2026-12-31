@@ -139,7 +139,7 @@ def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside
         make_graph(REGISTRY["shout-lines"], show, edges=[("shout-lines.result", "show.values")]),
         REGISTRY,
     )
-    described = graph.describe().nodes["shout-lines"].outputs[0]
+    described = graph.describe().nodes["shout-lines"].outputs["result"]
     assert (described.is_series, described.type, described.json_schema) == (
         True,
         "str",
@@ -149,9 +149,7 @@ def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside
         "documents.result",
         "lines.result",
     ]  # a list per document of a list per line
-    in_palette = next(
-        entry for entry in REGISTRY.describe().nodes if entry.id == "shout-lines"
-    ).outputs[0]
+    in_palette = REGISTRY.describe().nodes["shout-lines"].outputs["result"]
     assert in_palette == described
     assert (
         graph.describe().nodes["show"].per_item_of == "shout-lines/documents.result"
@@ -163,7 +161,7 @@ def test_a_series_returned_once_per_document_is_described_as_a_series_of_series_
         Graph.compile(make_graph(REGISTRY["split-lines"]), REGISTRY)
         .describe()
         .nodes["split-lines"]
-        .outputs[0]
+        .outputs["result"]
     )
     assert (described.is_series, described.type, described.loops) == (
         True,

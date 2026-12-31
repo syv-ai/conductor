@@ -385,7 +385,7 @@ def _outputs_of(
     )
     unknown: dict[str, list[Problem]] = {}
     for node_id, hook in hooks.items():
-        names[node_id] = tuple(output.name for output in nodes[node_id].outputs)
+        names[node_id] = tuple(nodes[node_id].outputs)
         if not nodes[node_id].found:
             unknown[node_id] = _why_no_ports(parts.given[node_id], nodes[node_id].problems)
         if not names[node_id] and hook.reads_types and type_unknown:

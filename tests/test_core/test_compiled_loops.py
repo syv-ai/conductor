@@ -232,7 +232,7 @@ def input_sources(graph, node_id: str) -> dict[str, tuple[str, str | None]]:
     """
     return {
         i.port.name: (i.source.mode, i.source.series)
-        for i in graph.describe().nodes[node_id].inputs
+        for i in graph.describe().nodes[node_id].inputs.values()
     }
 
 
@@ -535,7 +535,7 @@ def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fi
         "source": "r.result.phone",
         "field": "phone",
     }
-    (described,) = graph.describe().nodes["r"].outputs
+    (described,) = graph.describe().nodes["r"].outputs.values()
     assert list(described.json_schema["properties"]) == ["name", "email"]
 
 
@@ -678,9 +678,9 @@ def test_a_subgraph_is_one_node_with_the_inputs_and_outputs_its_record_declares(
     )
     assert graph.is_runnable
     described = graph.describe().nodes["e"]
-    assert [i.port.name for i in described.inputs] == ["text"] and [
-        o.name for o in described.outputs
-    ] == ["result"]
+    assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
+        "result"
+    ]
     assert graph.describe().nodes["e"].per_item_of == "d.result" and input_sources(graph, "c") == {
         "items": ("collected", "d.result")
     }
@@ -689,7 +689,7 @@ def test_a_subgraph_is_one_node_with_the_inputs_and_outputs_its_record_declares(
 def test_an_output_inside_a_loop_of_a_subgraph_is_offered_as_a_series():
     registry = _with_subgraph({"d": "documents", "u": "upper"}, [("d.result", "u.text")])
     graph = compile_graph({"e": "inner", "c": "count"}, [("e.result", "c.items")], registry)
-    assert graph.is_runnable and graph.describe().nodes["e"].outputs[0].is_series
+    assert graph.is_runnable and graph.describe().nodes["e"].outputs["result"].is_series
     assert input_sources(graph, "c") == {"items": ("collected", "e/d.result")}
 
 

@@ -198,8 +198,8 @@ class FunctionDefinition[**P, R](_Version):
         """Describes the node for an editor's palette."""
         return description_of(
             self,
-            inputs=[port.description for port in self._inputs.values()],
-            outputs=[port.description for port in self._outputs.values()],
+            inputs={name: port.description for name, port in self._inputs.items()},
+            outputs={name: port.description for name, port in self._outputs.items()},
             takes_added_inputs="compute_added_inputs" in self._hooks,
             computes_outputs="compute_outputs" in self._hooks,
             asks=self.asks,
@@ -401,8 +401,8 @@ def shared_running_calls(definition: FunctionDefinition[..., object]) -> Running
 def description_of(
     definition: NodeDefinition,
     *,
-    inputs: list[PortDescription],
-    outputs: list[PortDescription],
+    inputs: dict[str, PortDescription],
+    outputs: dict[str, PortDescription],
     asks: bool,
     takes_added_inputs: bool,
     computes_outputs: bool,
@@ -414,8 +414,8 @@ def description_of(
 
     Args:
         definition: The version.
-        inputs: The node's inputs.
-        outputs: The node's outputs.
+        inputs: The node's inputs, by name.
+        outputs: The node's outputs, by name.
         asks: Whether a call may wait for a person.
         takes_added_inputs: Whether the node's constants can add inputs.
         computes_outputs: Whether the node's outputs depend on its constants and on the types its edges bring.

@@ -142,7 +142,10 @@ def _compiled(
 
 def _types(graph: Any, node_id: str) -> dict[str, tuple[bool, str]]:
     described = graph.describe().nodes[node_id]
-    ports = [*(node_input.port for node_input in described.inputs), *described.outputs]
+    ports = [
+        *(node_input.port for node_input in described.inputs.values()),
+        *described.outputs.values(),
+    ]
     return {port.name: (port.is_series, port.type) for port in ports}
 
 
@@ -394,7 +397,7 @@ def test_a_bare_variable_binds_without_none_so_a_none_is_a_none_input() -> None:
         "value": (False, "str"),
         "result": (False, "str"),
     }
-    assert not graph.describe().nodes["seen"].inputs[0].port.json_schema.get("anyOf")
+    assert not graph.describe().nodes["seen"].inputs["value"].port.json_schema.get("anyOf")
     run = graph.run_sync()
     assert calls == [] and [(n.loc, n.input) for n in run.none_input_calls] == [
         (("seen",), "value")
@@ -557,36 +560,36 @@ def test_a_generic_dataclass_of_outputs_fills_in_its_arguments_and_reads_an_open
     def bare() -> Decided:  # type: ignore[type-arg]
         return Decided(if_true=1)
 
-    assert [(port.name, port.type) for port in filled.describe().outputs] == [
+    assert [(port.name, port.type) for port in filled.describe().outputs.values()] == [
         ("if_true", "int"),
         ("if_false", "int"),
     ]
-    assert [(port.name, port.type) for port in bare.describe().outputs] == [
+    assert [(port.name, port.type) for port in bare.describe().outputs.values()] == [
         ("if_true", "Any"),
         ("if_false", "Any"),
     ]
-    assert bare.describe().outputs[0].type_variables == []
+    assert bare.describe().outputs["if_true"].type_variables == []
 
 
 def test_a_generic_definition_describes_any_and_its_compiled_node_the_bound_types() -> None:
-    assert [(port.name, port.type) for port in decision.describe().inputs] == [
+    assert [(port.name, port.type) for port in decision.describe().inputs.values()] == [
         ("value", "Any"),
         ("when", "bool"),
     ]
-    assert [(port.name, port.type) for port in decision.describe().outputs] == [
+    assert [(port.name, port.type) for port in decision.describe().outputs.values()] == [
         ("if_true", "Any"),
         ("if_false", "Any"),
     ]
-    assert decision.describe().inputs[0].type_variables == ["T"]
+    assert decision.describe().inputs["value"].type_variables == ["T"]
     compiled_node = (
         _compiled(text, decision, edges=[["text.result", "decision.value"]])
         .describe()
         .nodes["decision"]
     )
-    assert [node_input.port.type_variables for node_input in compiled_node.inputs] == [
+    assert [node_input.port.type_variables for node_input in compiled_node.inputs.values()] == [
         [],
         [],
-    ] and [output.type_variables for output in compiled_node.outputs] == [[], []]
+    ] and [output.type_variables for output in compiled_node.outputs.values()] == [[], []]
 
 
 def test_an_input_a_hook_adds_with_a_type_variable_is_bound_by_its_edge() -> None:
@@ -604,7 +607,7 @@ def test_an_input_a_hook_adds_with_a_type_variable_is_bound_by_its_edge() -> Non
     graph = _compiled(text, echo, edges=[["text.result", "echo.value"]])
     assert [
         (node_input.port.type, node_input.port.type_variables)
-        for node_input in graph.describe().nodes["echo"].inputs
+        for node_input in graph.describe().nodes["echo"].inputs.values()
     ] == [("str", [])]
     assert graph.run_sync().outputs == {"result": "'a'"}
 

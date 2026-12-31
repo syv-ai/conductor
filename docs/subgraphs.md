@@ -113,7 +113,7 @@ titled = subgraph("titled", titled_record, description="Writes a text in capital
 registry.add(titled)
 titled_graph = Graph.compile(make_graph(titled), registry)
 
-print(titled_graph.describe().nodes["titled"].inputs[0].port.title)  # Text to shout
+print(titled_graph.describe().nodes["titled"].inputs["text"].port.title)  # Text to shout
 print(titled_graph.outputs["loud"].title)  # Shouted text
 ```
 
@@ -184,8 +184,8 @@ run = graph.run_sync({"text": "a,b;c"})
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
 print(graph.describe().nodes["join"].per_item_of)  # per-line/documents.result
-print(graph.describe().nodes["per-line"].outputs[0].type)  # str
-print(graph.describe().nodes["per-line"].outputs[0].loops)  # ['documents.result', 'lines.result']
+print(graph.describe().nodes["per-line"].outputs["result"].type)  # str
+print(graph.describe().nodes["per-line"].outputs["result"].loops)  # ['documents.result', 'lines.result']
 ```
 
 `join` takes a `Series[str]`, so it collects the inner loop. It's called once per document, with that document's lines. A node that takes one `str` would be called once per line instead. Again, that's what the same nodes do when drawn in one graph.
@@ -280,7 +280,7 @@ The graph's output `shout.result` is typed `str`, and `graph.outputs` says that 
 
 ```python
 print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
-print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+print(graph.describe().nodes["shout"].outputs["result"].json_schema)  # {'type': 'string'}
 ```
 
 The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
@@ -340,9 +340,9 @@ typed = subgraph(
 )
 registry.add(untyped, typed)
 
-palette = {described.id: described for described in registry.describe().nodes}
-print(palette["shout-names"].inputs[0].type)  # Table | list
-print(palette["shout-contacts"].inputs[0].type)  # Table[name: str]
+palette = registry.describe().nodes
+print(palette["shout-names"].inputs["value"].type)  # Table | list
+print(palette["shout-contacts"].inputs["contacts"].type)  # Table[name: str]
 ```
 
 `shout-names` takes any table. So nothing checks the edge `each.result.name` until a run, and a misspelled field would still compile.
@@ -407,7 +407,7 @@ Everything that happens inside on a run is reported with a `loc`. The `loc` star
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
 - The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
-In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
+In `registry.describe().nodes`, the nodes an editor offers, a subgraph's entry shows its inputs and outputs, as any node's does. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 
 All the rules for subgraphs are in the reference: `python -m conductor.about the-graph-record`.
 

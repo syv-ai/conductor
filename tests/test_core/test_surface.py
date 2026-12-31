@@ -1031,11 +1031,11 @@ def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():
     registry = registry_of(upper)
     described = registry.describe()
     assert isinstance(described, RegistryDescription) and isinstance(
-        described.nodes[0], NodeDescription
+        described.nodes["upper"], NodeDescription
     )
-    assert isinstance(described.nodes[0].inputs[0], PortDescription) and described.nodes[0].inputs[
-        0
-    ].json_schema == {"type": "string"}
+    assert isinstance(described.nodes["upper"].inputs["text"], PortDescription) and described.nodes[
+        "upper"
+    ].inputs["text"].json_schema == {"type": "string"}
     assert isinstance(
         Graph.compile(
             make_graph(("u", upper)),

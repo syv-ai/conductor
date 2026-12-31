@@ -606,7 +606,7 @@ def test_two_of_three_branches_joined_inside_a_subgraph_may_be_skipped():
     graph = compile_wired(
         {"s: two-of-three": {"n": "x"}, "d: double": {"n": "s.m_result"}}, "d.result"
     )
-    (port,) = graph.describe().nodes["s"].outputs
+    (port,) = graph.describe().nodes["s"].outputs.values()
     assert (said(port), said(graph.outputs["d_result"])) == (MAY_BE_SKIPPED, MAY_BE_SKIPPED)
     assert graph.run_sync({"x": 2}).outputs == {"d_result": None}
 
@@ -646,13 +646,13 @@ def test_a_nodes_own_ports_say_what_a_call_of_it_gives():
          "out: doubled": {"n": "f.result"}},
         "d.result", "in.d_result", "out.d_result",
     )  # fmt: skip
-    palette = {node.id: node for node in REGISTRY.describe().nodes}
+    palette = REGISTRY.describe().nodes
     nodes = graph.describe().nodes
     assert [said(port) for port in graph.outputs.values()] == [MAY_BE_NONE] * 3
     for node_id, expected in {"d": NEVER, "in": MAY_BE_NONE, "out": NEVER}.items():
-        (port,) = nodes[node_id].outputs
+        (port,) = nodes[node_id].outputs.values()
         assert said(port) == expected
-        assert [port] == palette[nodes[node_id].node].outputs
+        assert nodes[node_id].outputs == palette[nodes[node_id].node].outputs
 
 
 def test_a_question_asks_for_the_type_itself():
@@ -660,7 +660,7 @@ def test_a_question_asks_for_the_type_itself():
     gives."""
     graph = compile_wired({"f: find": {"n": "x"}, "q: ask-number": {"n": "f.result"}}, "q.result")
     (waiting,) = graph.run_sync({"x": 1}).waiting
-    assert said(waiting.questions["result"]) == NEVER
+    assert said(waiting.questions[0]) == NEVER
     assert said(graph.outputs["q_result"]) == MAY_BE_NONE
 
 
@@ -679,7 +679,7 @@ BRANCHES = (("only",), ("even", "odd"), ("low", "middle", "high"))
 def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
     """Returns a graph of up to ten nodes wired at random, with every output a graph output. A node whose edges don't
     compile is left out."""
-    ports = {node.id: node for node in REGISTRY.describe().nodes}
+    ports = REGISTRY.describe().nodes
     of_rows: set[str] = set()
     wired: dict[str, dict[str, str | list[str]]] = {
         "n0: find": {"n": "x"},
@@ -692,7 +692,7 @@ def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
             break
         definition = chance.choice(nodes)
         given: dict[str, str | list[str]] = {}
-        for port in ports[definition].inputs:
+        for port in ports[definition].inputs.values():
             source = chance.choice(places)
             field = chance.choice([".sure", ".maybe"]) if source in of_rows else ""
             node_id, _, output = source.partition(".")
@@ -703,7 +703,7 @@ def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
             else:
                 given[port.name] = source + field
         added = {**wired, f"n{index}: {definition}": given}
-        outputs = [f"n{index}.{port.name}" for port in ports[definition].outputs]
+        outputs = [f"n{index}.{port.name}" for port in ports[definition].outputs.values()]
         try:
             graph = compile_wired(added, *places, *outputs)
         except AssertionError:
@@ -730,7 +730,7 @@ def test_a_run_gives_only_what_the_outputs_say(seed: int):
     chance = Random(seed)
     nodes = [
         node.id
-        for node in REGISTRY.describe().nodes
+        for node in REGISTRY.describe().nodes.values()
         if not node.asks and node.id not in ("height", "no-way")
     ]
     graph = _random_graph(chance, nodes)

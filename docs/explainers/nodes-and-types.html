@@ -585,7 +585,7 @@ def repeat(
 
 print(type(repeat).__name__, repr(repeat("ab", 3)))
 described = repeat.describe()
-print([port.name for port in described.inputs], [port.name for port in described.outputs])
+print(list(described.inputs), list(described.outputs))
 registry = NodeRegistry()
 print("repeat" in registry)
 registry.add(repeat)
@@ -600,7 +600,7 @@ True</pre>
       <pre data-lang="py">repeat.title = "Shout"</pre>
 <pre class="out">dataclasses.FrozenInstanceError: cannot assign to field 'title'</pre>
       <p class="label">What <code>describe()</code> hands an editor, one <code>PortDescription</code> per input and output</p>
-<pre data-lang="py">for port in [*repeat.describe().inputs, *repeat.describe().outputs]:
+<pre data-lang="py">for port in [*described.inputs.values(), *described.outputs.values()]:
     print(port.model_dump_json(exclude_defaults=True))</pre>
 <pre class="out">{"name":"text","is_series":false,"type":"str","json_schema":{"type":"string"},"required":true}
 {"name":"times","title":"Times","is_series":false,"type":"int","json_schema":{"maximum":10,"minimum":1,"type":"integer"},"required":false,"default":2}
@@ -703,7 +703,7 @@ def split(text: str,
           ) -> list[str]:
     return text.split(separator)
 
-sep = split.describe().inputs[1]
+sep = split.describe().inputs["separator"]
 print(sep.title, sep.widget, sep.type, sep.json_schema)</pre>
       <pre class="out">Separator {'type': 'text-input'} str {'anyOf': [{'minLength': 1, 'type': 'string'}, {'type': 'null'}]}</pre>
     </div>
@@ -718,7 +718,7 @@ def size(
     literal: Literal["s", "m"] = "s",
 ) -> str: ...
 
-for port in size.describe().inputs:
+for port in size.describe().inputs.values():
     print(port.name, port.type, [(c.id, c.title) for c in port.choices],
           port.json_schema)</pre>
       <pre class="out">pick str [('s', 'Small'), ('m', 'Medium')] {'enum': ['s', 'm'], 'type': 'string'}
@@ -748,7 +748,7 @@ def upper(text: str) -&gt; str:
 
 
 print(upper.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in upper.describe().outputs])</pre>
+print([(f.name, f.type, f.required) for f in upper.describe().outputs.values()])</pre>
 <pre class="out">False
 [('result', 'str', True)]</pre>
     </div>
@@ -770,7 +770,7 @@ def route(amount: int) -&gt; Routed:
 
 
 print(route.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in route.describe().outputs])
+print([(f.name, f.type, f.required) for f in route.describe().outputs.values()])
 print(route(5))</pre>
 <pre class="out">False
 [('large', 'int', False), ('small', 'int', False)]
@@ -790,7 +790,7 @@ def cells(line: str, names: list[str]) -&gt; dict[str, str]:
 
 
 print(cells.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in cells.describe().outputs])</pre>
+print([(f.name, f.type, f.required) for f in cells.describe().outputs.values()])</pre>
 <pre class="out">True
 []</pre>
     </div>
@@ -804,7 +804,7 @@ def log(line: str) -&gt; None:
 
 
 print(log.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in log.describe().outputs])</pre>
+print([(f.name, f.type, f.required) for f in log.describe().outputs.values()])</pre>
 <pre class="out">False
 []</pre>
     </div>
@@ -841,7 +841,7 @@ def report(temperature: Temperature, count: int, ratio: float) -> str: ...
 @registry.node("measure", title="Measure", description="Measures the temperature.")
 def measure(ok: bool) -> Celsius: ...
 
-for t in registry.describe().types:
+for t in registry.describe().types.values():
     print(f"{t.id:12} {t.title:14} accepted_as={t.accepted_as}")</pre>
       <pre class="out" id="accepted-as">temperature  Temperature    accepted_as=['temperature']
 int          Whole number   accepted_as=['int', 'float']
@@ -978,12 +978,12 @@ def sum_of(count: int, **values: float) -> float:
 def pick(value: Any, names: str, chosen: str) -> dict[str, Any]: ...
 
 
-print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
-print([(f.name, f.constant_only) for f in pick.describe().inputs])
+print([(f.name, f.constant_only) for f in sum_of.describe().inputs.values()])
+print([(f.name, f.constant_only) for f in pick.describe().inputs.values()])
 
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
     defaults={"sum.value_0": 0.0, "sum.value_1": 0.0, "sum.value_2": 0.0}), registry)
-print([i.port.name for i in graph.describe().nodes["sum"].inputs])
+print(list(graph.describe().nodes["sum"].inputs))
 print(graph.run_sync({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
@@ -1045,7 +1045,7 @@ def lookup(ctx: Context[HasDatabase], key: str) -&gt; str: ...
 
 
 print(sign(HostContext("Ida"), "Done"))
-print([port.name for port in sign.describe().inputs])
+print(list(sign.describe().inputs))
 for problem in Graph.compile(make_graph(lookup), registry).problems:
     print(problem.type, problem.loc, problem.msg)</pre>
     </div>

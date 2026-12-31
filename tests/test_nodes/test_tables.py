@@ -134,7 +134,7 @@ def compile_graph(
 
 
 def output(graph, node_id: str):
-    (described,) = graph.describe().nodes[node_id].outputs
+    (described,) = graph.describe().nodes[node_id].outputs.values()
     return described
 
 
@@ -345,7 +345,9 @@ def test_collect_types_its_table_by_the_rows_and_what_arrives_on_each_new_column
     assert columns["sent"] == {"anyOf": [{"type": "string"}, {"type": "null"}]} and columns[
         "team"
     ] == {"type": "string"}
-    feeds = {i.port.name: i.source.mode for i in graph.describe().nodes["table-collect"].inputs}
+    feeds = {
+        i.port.name: i.source.mode for i in graph.describe().nodes["table-collect"].inputs.values()
+    }
     assert (feeds["rows"], feeds["sent"], feeds["team"]) == (
         "collected",
         "collected",
@@ -381,7 +383,9 @@ def test_collect_takes_the_rows_as_a_table_and_keeps_its_columns_as_they_are():
     made = graph.run_sync().results["table-collect"]["result"]
 
     assert [
-        i.port.type for i in graph.describe().nodes["table-collect"].inputs if i.port.name == "rows"
+        i.port.type
+        for i in graph.describe().nodes["table-collect"].inputs.values()
+        if i.port.name == "rows"
     ] == ["Table"]
     assert made.schema == {"n": pl.Int64, "name": pl.String, "loud": pl.String} and made[
         "loud"
@@ -1016,7 +1020,9 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():
     assert text.split.title == "Split text"
-    assert {port.name: port.default for port in text.split.describe().inputs}["separator"] == "\n"
+    assert {port.name: port.default for port in text.split.describe().inputs.values()}[
+        "separator"
+    ] == "\n"
     assert (
         text.split("a\nb") == ["a", "b"]
         and text.split("a,b", separator=",") == ["a", "b"]

@@ -149,12 +149,12 @@ class _CompiledNodeBase:
             per_item=port.is_series,
         )
 
-    def described_outputs(self) -> list[PortDescription]:
-        """Returns each output as an editor shows it.
+    def described_outputs(self) -> dict[str, PortDescription]:
+        """Returns each output as an editor shows it, by name.
 
         A waiting call shows its questions this way too, when its ``Ask`` sets no choices or default.
         """
-        return [port.description for port in self.outputs.values()]
+        return {name: port.description for name, port in self.outputs.items()}
 
 
 @typing.final
@@ -333,14 +333,14 @@ class CompiledSubgraphNode(_CompiledNodeBase):
         edge = self.inner._edge_reading(output).in_outer_graph((self.id,), self.loops)
         return replace(edge, wired_to=Source(self.id, output), type=self.outputs[output].type)
 
-    def described_outputs(self) -> list[PortDescription]:
-        """Returns each output as an editor shows it: as its subgraph's graph describes its outputs (``inner.outputs``).
+    def described_outputs(self) -> dict[str, PortDescription]:
+        """Returns each output as an editor shows it, by name: as its subgraph's graph describes its outputs (``inner.outputs``).
 
         For ``e`` above, ``shouted`` is described as ``shout``'s ``result``: the type ``str``, ``is_series`` true,
         and the ``loops`` ``["documents.result", "lines.result"]``. That's a list per document of a list per line
         of ``str``.
         """
-        return list(self.inner.outputs.values())
+        return dict(self.inner.outputs)
 
 
 #: One node of a compiled graph: a function, or a subgraph.

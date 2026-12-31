@@ -84,7 +84,7 @@ def _waiting_outcomes(definition: Any, *more: Any, text: str = "a,b") -> Any:
                 "q": {
                     "node": definition.id,
                     "inputs": {
-                        definition.describe().inputs[0].name: {
+                        next(iter(definition.describe().inputs)): {
                             "sources": [{"node": "s", "output": "result"}]
                         }
                     },
@@ -115,7 +115,10 @@ def _once(definition: Any, **values: Any) -> Any:
 
 def _outputs_of(definition: Any) -> dict[str, Any]:
     """Returns a graph output for each output of ``definition``, placed as node ``q``, under the same name."""
-    return {port.name: {"node": "q", "output": port.name} for port in definition.describe().outputs}
+    return {
+        port.name: {"node": "q", "output": port.name}
+        for port in definition.describe().outputs.values()
+    }
 
 
 def _refused(call: Any) -> list[Any]:
@@ -134,7 +137,7 @@ def test_a_text_return_with_a_bare_ask_is_a_free_text_question():
 
     _, run = _once(reason, ticket="T-1")
     (waiting,) = run.waiting
-    (question,) = waiting.questions.values()
+    (question,) = waiting.questions
     assert (
         waiting.prompt,
         question.type,
@@ -156,9 +159,7 @@ def test_how_a_question_looks_is_its_types_so_a_hook_can_give_each_output_a_widg
         raise Ask("Notes", default={"a": "none"})
 
     _, run = _once(notes, names="a,b")
-    assert [
-        (q.name, q.widget, q.default, q.required) for q in run.waiting[0].questions.values()
-    ] == [
+    assert [(q.name, q.widget, q.default, q.required) for q in run.waiting[0].questions] == [
         ("a", {"type": "textarea", "rows": 2}, "none", False),
         ("b", {"type": "textarea", "rows": 2}, MISSING, True),
     ]
@@ -179,7 +180,7 @@ def test_a_lone_branch_is_asked_as_required_as_its_answer_must_give_it():
         raise Ask("Which way?")
 
     _, run = _once(lone, text="a")
-    [question] = run.waiting[0].questions.values()
+    [question] = run.waiting[0].questions
     assert (question.name, question.required) == ("way", True)
     assert (
         _refused(lambda: run.with_answers("q", None))[0].ctx["reason"]
@@ -194,7 +195,7 @@ def test_a_node_that_returns_nothing_is_answered_with_none_to_go_on():
         raise Ask(f"Seen {text}?")
 
     _, run = _once(ack, text="x")
-    assert run.waiting[0].questions == {}
+    assert run.waiting[0].questions == []
     assert run.with_answers("q", None).resume_sync().status == "complete"
 
 
@@ -214,7 +215,7 @@ def test_a_bool_is_a_yes_or_no_and_a_word_for_it_is_refused():
 
     graph, run = _once(confirm, name="F-1")
     (waiting,) = run.waiting
-    (question,) = waiting.questions.values()
+    (question,) = waiting.questions
     assert (place(waiting), waiting.prompt, question.json_schema, question.required) == (
         "q",
         "Approve F-1?",
@@ -236,7 +237,7 @@ def test_a_literal_offers_its_values_and_an_answer_outside_them_is_refused():
         raise Ask("How urgent?")
 
     _, run = _once(urgency, name="x")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert question.choices == (Choice("low", "low"), Choice("high", "high"))
     assert _refused(lambda: run.with_answers("q", "urgent"))[0].type == "invalid_answer"
     assert run.with_answers("q", "high").resume_sync().outputs == {"result": "high"}
@@ -260,10 +261,10 @@ def test_a_branch_typed_as_a_literal_offers_its_values_and_left_out_is_skipped()
     def close(ticket: str) -> _Closing:
         raise Ask(f"Close {ticket}")
 
-    described = {output.name: output for output in close.describe().outputs}
+    described = close.describe().outputs
     assert described["escalate_to"].choices == (Choice("ida", "ida"), Choice("bo", "bo"))
     _, run = _once(close, ticket="T-1")
-    (question,) = [q for q in run.waiting[0].questions.values() if q.name == "escalate_to"]
+    (question,) = [q for q in run.waiting[0].questions if q.name == "escalate_to"]
     assert (question.choices, question.required) == (described["escalate_to"].choices, False)
     (fault,) = _refused(lambda: run.with_answers("q", {"reason": "done", "escalate_to": "zed"}))
     assert (fault.type, fault.ctx["question"]) == ("invalid_answer_to_question", "escalate_to")
@@ -279,7 +280,7 @@ def test_choices_the_run_knows_limit_the_answer_and_a_choice_gives_a_title():
         raise Ask(f"Who takes {ticket}?", choices=[Choice("ida", "Ida B."), "bo"])
 
     _, run = _once(assign, ticket="T-1")
-    assert run.waiting[0].questions["result"].choices == (
+    assert run.waiting[0].questions[0].choices == (
         Choice("ida", "Ida B."),
         Choice("bo", "bo"),
     )
@@ -417,7 +418,7 @@ def test_an_ask_proposing_none_for_a_series_that_takes_none_waits_with_that_defa
         raise Ask(f"Tag {text}", choices=["a"], default=None)
 
     _, run = _once(tags, text="x")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert (question.default, question.required) == (None, True)
 
 
@@ -435,8 +436,8 @@ def test_a_hosts_own_choice_is_a_plain_choice_with_its_fields_as_keywords_on_a_p
     def own(x: Annotated[str, Param(choices=[Person("ida", "Ida", team="s")])]) -> str:
         return x
 
-    (given,) = plain.describe().inputs[0].choices or ()
-    (subclassed,) = own.describe().inputs[0].choices or ()
+    (given,) = plain.describe().inputs["x"].choices or ()
+    (subclassed,) = own.describe().inputs["x"].choices or ()
     assert (type(given), given.model_dump()) == (Choice, {"id": "ida", "title": "Ida", "team": "s"})
     assert (type(subclassed), subclassed.model_dump()) == (
         Choice,
@@ -450,7 +451,7 @@ def test_a_hosts_own_choice_keeps_its_fields_in_the_question_as_a_plain_choice()
         raise Ask(f"Who takes {ticket}?", choices=[Person("ida", "Ida B.", team="sales")])
 
     _, run = _once(assign, ticket="T-1")
-    assert run.waiting[0].questions["result"].choices == (
+    assert run.waiting[0].questions[0].choices == (
         Choice("ida", "Ida B.", team="sales", since=None),
     )
     assert run.with_answers("q", "ida").resume_sync().outputs == {"result": "ida"}
@@ -471,19 +472,17 @@ def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_bac
         )
 
     expected = {"id": "ida", "title": "Ida B.", "team": "sales", "since": "2026-01-02"}
-    described = assign.describe().inputs[1]
+    described = assign.describe().inputs["team"]
     assert type(described).model_validate_json(described.model_dump_json()) == described
     graph, run = _once(assign, ticket="T-1")
     loaded = Run.from_json(run.to_json(), graph)
     for waiting in (run, loaded):
-        (choice,) = waiting.waiting[0].questions["result"].choices or ()
+        (choice,) = waiting.waiting[0].questions[0].choices or ()
         assert (type(choice), choice.model_dump()) == (Choice, expected)
     answered = loaded.with_answers("q", "ida").resume_sync()
     assert answered.outputs == {"result": "ida"}
     for read in (answered, Run.from_json(answered.to_json(), graph)):
-        assert [c.model_dump() for c in read.asked[0].questions["result"].choices or ()] == [
-            expected
-        ]
+        assert [c.model_dump() for c in read.asked[0].questions[0].choices or ()] == [expected]
 
 
 def test_a_choice_with_a_set_in_a_keyword_is_refused_since_a_set_has_no_order():
@@ -508,9 +507,9 @@ def test_a_choice_is_read_by_the_type_it_is_a_value_of_so_1_on_a_float_is_1_0():
     def scale(by: Annotated[float, Param(choices=[1, Choice(2, "Double")])] = 1.0) -> float:
         raise Ask("How much?", choices=[1, 2])
 
-    declared = scale.describe().inputs[0].choices
+    declared = scale.describe().inputs["by"].choices
     _, run = _once(scale)
-    asked = run.waiting[0].questions["result"].choices
+    asked = run.waiting[0].questions[0].choices
     for choices in (declared, asked):
         assert choices is not None and [(choice.id, type(choice.id)) for choice in choices] == [
             (1.0, float),
@@ -615,7 +614,7 @@ def test_the_choices_an_ask_offers_a_series_are_each_read_as_one_item():
         raise Ask("Which?", choices=[[1.0, 2.0]])
 
     _, run = _once(numbers)
-    assert run.waiting[0].questions["result"].choices == (Choice(1.0, "1"), Choice(2.0, "Two"))
+    assert run.waiting[0].questions[0].choices == (Choice(1.0, "1"), Choice(2.0, "Two"))
     assert run.with_answers("q", [2, 1]).resume_sync().outputs == {"result": [2.0, 1.0]}
     assert (
         _once(lists)[1].cause.ctx["reason"]
@@ -637,7 +636,7 @@ def test_a_number_and_a_date_are_read_from_their_json_form_into_the_outputs_type
         registry_of(when, weekday),
     )
     run = graph.run_sync()
-    assert run.waiting[0].questions["result"].json_schema == {"format": "date", "type": "string"}
+    assert run.waiting[0].questions[0].json_schema == {"format": "date", "type": "string"}
     done = Run.from_json(run.with_answers("q", "2026-11-10").to_json(), graph).resume_sync()
     assert done.results["q"]["result"] == datetime.date(2026, 11, 10) and done.outputs == {
         "result": 2
@@ -657,11 +656,11 @@ def test_a_lone_output_is_titled_by_its_own_param_never_by_the_node():
     # a lone output is asked under the title the compiled graph's describe shows for it, which is its own
     graph, run = _once(ask)
     assert (
-        run.waiting[0].questions["result"].title
-        is graph.describe().nodes["q"].outputs[0].title
+        run.waiting[0].questions[0].title
+        is graph.describe().nodes["q"].outputs["result"].title
         is None
     )
-    question = _once(named)[1].waiting[0].questions["result"]
+    question = _once(named)[1].waiting[0].questions[0]
     assert (question.title, question.description) == ("Decision", "What you decided")
 
 
@@ -671,7 +670,7 @@ def test_a_question_whose_type_takes_none_may_be_answered_with_none():
         raise Ask("A note?")
 
     _, run = _once(note, name="x")
-    assert run.waiting[0].questions["result"].required is True
+    assert run.waiting[0].questions[0].required is True
     assert run.with_answers("q", None).resume_sync().outputs == {"result": None}
 
 
@@ -690,7 +689,7 @@ def review(name: str) -> Review:
 
 def test_a_frozen_dataclass_is_a_form_of_one_question_per_field():
     _, run = _waiting_outcomes(review)
-    approved, amount, note, due = run.waiting[0].questions.values()
+    approved, amount, note, due = run.waiting[0].questions
     assert [q.name for q in (approved, amount, note, due)] == ["approved", "amount", "note", "due"]
     assert (approved.required, amount.default, amount.required, note.required, note.widget) == (
         True,
@@ -761,7 +760,7 @@ def route(text: str) -> Routed:
 
 def test_a_question_whose_default_is_skipped_proposes_nothing_and_left_out_is_a_branch_not_taken():
     _, run = _waiting_outcomes(route)
-    note, escalate = run.waiting[0].questions.values()
+    note, escalate = run.waiting[0].questions
     assert (note.required, escalate.required, escalate.default) == (
         True,
         False,
@@ -1011,7 +1010,7 @@ def test_default_in_json_is_what_leaving_the_question_out_gives_and_null_is_only
     _, run = _once(triage, text="a")
     written = {
         q["name"]: (q["required"], q.get("default", "no default"))
-        for q in run.waiting[0].model_dump(mode="json")["questions"].values()
+        for q in run.waiting[0].model_dump(mode="json")["questions"]
     }
     assert written == {
         "note": (True, "no default"),  # Must be answered.
@@ -1038,12 +1037,12 @@ def test_an_output_in_the_palette_is_the_question_its_type_sets():
     def maybe(text: str) -> str | None:
         raise Ask("Anything?")
 
-    (in_palette,) = maybe.describe().outputs
+    (in_palette,) = maybe.describe().outputs.values()
     _, run = _once(maybe, text="a")
     assert (in_palette.required, in_palette.default) == (False, None)
-    assert in_palette == run.graph.describe().nodes["q"].outputs[0]
+    assert in_palette == run.graph.describe().nodes["q"].outputs["result"]
     # One output is answered with a value, so its question is required.
-    assert run.waiting[0].questions["result"] == in_palette.model_copy(update={"required": True})
+    assert run.waiting[0].questions[0] == in_palette.model_copy(update={"required": True})
 
 
 @dataclass(frozen=True)
@@ -1074,7 +1073,7 @@ def test_an_ask_may_propose_a_default_for_one_branch_which_another_answered_bran
         raise Ask(f"Keep {text}?", default={"keep": "a"})
 
     _, run = _once(route, text="a")
-    keep, drop = run.waiting[0].questions.values()
+    keep, drop = run.waiting[0].questions
     assert (keep.default, keep.required, drop.default, drop.required) == (
         "a",
         False,
@@ -1104,7 +1103,7 @@ def test_an_ask_may_propose_a_default_for_a_lone_branch(returned):
 
     _, run = _once(route, text="a")
     assert run.status == "waiting", run.cause
-    assert [q.default for q in run.waiting[0].questions.values() if q.name == branch] == ["a"]
+    assert [q.default for q in run.waiting[0].questions if q.name == branch] == ["a"]
 
 
 @pytest.mark.parametrize(
@@ -1145,7 +1144,7 @@ def route_to(text: str) -> Noted:
 
 def test_a_waiting_call_shows_the_choices_and_default_its_answer_is_checked_against():
     _, run = _once(route_to, text="a")
-    note, escalate = run.waiting[0].questions.values()
+    note, escalate = run.waiting[0].questions
     assert (note.required, note.choices, note.default) == (True, None, MISSING)
     assert ([c.id for c in escalate.choices], escalate.default, escalate.required) == (
         ["boss", "team"],
@@ -1229,7 +1228,7 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
     )
     run = graph.run_sync()
     (waiting,) = run.waiting
-    (question,) = waiting.questions.values()
+    (question,) = waiting.questions
     b = {
         "columns": [
             {"name": "sku", "type": "str", "values": ["B"]},
@@ -1247,7 +1246,7 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
 def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json():
     graph = _lines_graph()
     run = graph.run_sync()
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert (
         not question.is_series
         and question.type.startswith("Table")
@@ -1275,9 +1274,9 @@ def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json
 def test_a_table_default_survives_saving_and_answers_like_any_value():
     graph = _lines_graph()
     run = Run.from_json(graph.run_sync().to_json(), graph)
-    assert run.with_answers(
-        "q", run.waiting[0].questions["result"].default
-    ).resume_sync().outputs == {"result": ["A"]}
+    assert run.with_answers("q", run.waiting[0].questions[0].default).resume_sync().outputs == {
+        "result": ["A"]
+    }
 
 
 def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refused():
@@ -1333,7 +1332,7 @@ def test_a_hooks_outputs_are_asked_by_their_types():
         "outputs": outputs_declared,
     }
     run = Graph.compile(record, registry_of(checks)).run_sync()
-    assert [(q.name, q.json_schema) for q in run.waiting[0].questions.values()] == [
+    assert [(q.name, q.json_schema) for q in run.waiting[0].questions] == [
         ("signed", {"type": "boolean"}),
         ("paid", {"type": "boolean"}),
     ]
@@ -1360,7 +1359,7 @@ def test_answering_one_branch_skips_the_other_and_answering_none_skips_both():
         registry_of(route, upper),
     )
     run = graph.run_sync()
-    assert [(q.name, q.required, q.default) for q in run.waiting[0].questions.values()] == [
+    assert [(q.name, q.required, q.default) for q in run.waiting[0].questions] == [
         ("keep", False, MISSING),
         ("drop", False, MISSING),
     ]
@@ -1441,7 +1440,7 @@ def test_a_series_of_a_literal_is_a_pick_of_several_run_end_to_end_through_json(
         registry_of(split, colours, upper, join),
     )
     run = Run.from_json(graph.run_sync().to_json(), graph)
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert (question.is_series, question.default, [c.id for c in question.choices]) == (
         True,
         ["red"],
@@ -1474,7 +1473,7 @@ def test_a_series_with_choices_the_run_knows_is_a_pick_of_several_of_those():
         )
 
     _, run = _once(people, team="sales")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert (question.is_series, [c.title for c in question.choices]) == (
         True,
         ["Ida B.", "Bo K.", "Carl"],
@@ -1889,7 +1888,7 @@ def test_a_default_obeys_what_an_answer_must_and_none_is_no_pick():
         raise Ask("?", choices=["t1", "t2"], default=["t1", "t1"])
 
     # None counts as no pick. A type that takes None takes it on top of its choices, as an input's Param does.
-    (question,) = _once(blank)[1].waiting[0].questions.values()
+    (question,) = _once(blank)[1].waiting[0].questions
     assert (question.default, question.required) == (None, True)
     assert (
         _once(twice)[1].cause.ctx["reason"]
@@ -1908,7 +1907,7 @@ def test_a_question_whose_choices_limit_it_must_be_answered_even_if_its_type_tak
         raise Ask("?", choices={"who": ["a"]})
 
     _, run = _once(pick)
-    assert [q.required for q in run.waiting[0].questions.values()] == [True, False]
+    assert [q.required for q in run.waiting[0].questions] == [True, False]
     assert (
         _refused(lambda: run.with_answers("q", {}))[0].msg
         == "The question 'who' isn't answered. Give it an answer."
@@ -2461,8 +2460,8 @@ def test_a_question_record_is_json_a_host_draws_from_with_no_graph_loaded():
         "version": 1,
         "prompt": "Who takes T-1?",
         "inputs": {"ticket": "T-1"},
-        "questions": {
-            "result": {
+        "questions": [
+            {
                 "name": "result",
                 "title": "Assignee",
                 "is_series": False,
@@ -2478,26 +2477,20 @@ def test_a_question_record_is_json_a_host_draws_from_with_no_graph_loaded():
                 "constant_only": False,
                 "takes_any": False,
             }
-        },
+        ],
     }
     # A host that stored the record reads it back, though its one question is required and has a default.
     assert Waiting.model_validate_json(run.waiting[0].model_dump_json()) == run.waiting[0]
 
 
-def test_a_waiting_call_stored_with_its_questions_in_a_list_is_read_by_their_names():
-    """Conductor 4 wrote them so in the events a stream gave, and in what a worker stored of a run that waits."""
+def test_a_stored_waiting_call_keeps_the_order_of_its_form_where_a_store_sorts_the_keys():
+    """A Postgres ``jsonb`` column gives an object's keys back in an order of its own, and a list as it was."""
+    waiting = _once(triage, text="a")[1].waiting[0]
+    stored = json.dumps(waiting.model_dump(mode="json"), sort_keys=True)
 
-    @node("assign", title="Assign", description="For a test.", asks=True)
-    def assign(ticket: str) -> Annotated[str, Param(title="Assignee", widget=Textarea())]:
-        raise Ask(f"Who takes {ticket}?", choices=[Choice("ida", "Ida B.")], default="ida")
-
-    waiting = _once(assign, ticket="T-1")[1].waiting[0]
-    stored = waiting.model_dump(mode="json")
-    stored["questions"] = list(stored["questions"].values())
-
-    assert Waiting.model_validate_json(json.dumps(stored)) == waiting
-    with pytest.raises(ValidationError):
-        Waiting.model_validate({**stored, "questions": ["result"]})
+    questions = Waiting.model_validate_json(stored).questions
+    assert questions == waiting.questions
+    assert [q.name for q in questions] == ["note", "comment", "escalate", "keep", "drop"]
 
 
 def test_a_literal_says_the_type_of_its_values_on_an_input_and_on_a_question():
@@ -2505,11 +2498,11 @@ def test_a_literal_says_the_type_of_its_values_on_an_input_and_on_a_question():
     def priority(level: Literal["a", "b"], ticket: str) -> Literal["low", "high"]:
         raise Ask(f"How urgent is {ticket}?")
 
-    assert [port.type for port in priority.describe().inputs] == ["str", "str"]
+    assert [port.type for port in priority.describe().inputs.values()] == ["str", "str"]
     run = Graph.compile(
         make_graph(priority, constants={"priority.level": "a"}), registry_of(priority)
     ).run_sync({"ticket": "T-1"})
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert question.type == "str" and question.json_schema == {
         "enum": ["low", "high"],
         "type": "string",
@@ -2539,11 +2532,11 @@ def test_a_questions_schema_lists_its_choices_as_its_enum(hint: Any, asked: Any,
         raise Ask(f"Who takes {ticket}?", choices=asked)
 
     _, run = _once(assign, ticket="T-1")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert question.json_schema["enum"] == enum
     assert [choice.id for choice in question.choices] == [i for i in enum if i is not None]
     if asked is None:
-        assert assign.describe().outputs[0].json_schema == question.json_schema
+        assert assign.describe().outputs["result"].json_schema == question.json_schema
 
 
 class _Chosen(TypedDict):
@@ -2580,7 +2573,7 @@ def test_choices_below_the_top_are_their_schemas_enum_too(hint: Any, enum_of: An
     def assign(ticket: str) -> hint:  # type: ignore[valid-type]
         raise Ask(f"Who takes {ticket}?")
 
-    (output,) = assign.describe().outputs
+    (output,) = assign.describe().outputs.values()
     assert enum_of(output.json_schema) == ["ida", "bo"]
 
 
@@ -2600,9 +2593,9 @@ def test_an_enum_is_described_asked_and_answered_by_its_values():
     def shade(ticket: str) -> _Shade:
         raise Ask(f"Shade {ticket}?")
 
-    (output,) = shade.describe().outputs
+    (output,) = shade.describe().outputs.values()
     graph, run = _once(shade, ticket="T-1")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     answered = run.with_answers(run.waiting[0], "red")
     answered.resume_sync()
 
@@ -2625,9 +2618,9 @@ def test_an_ask_narrows_an_enum_and_param_titles_its_members():
     ) -> Annotated[_Shade, Param(choices=[Choice(_Shade.RED, "Red"), Choice("blue", "Blue")])]:
         raise Ask(f"Shade {ticket}?", choices=[_Shade.RED])
 
-    (output,) = shade.describe().outputs
+    (output,) = shade.describe().outputs.values()
     _, run = _once(shade, ticket="T-1")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
 
     assert [(choice.id, choice.title) for choice in output.choices] == [
         ("red", "Red"),
@@ -2656,9 +2649,9 @@ def test_an_enum_narrowed_to_some_members_is_read_by_draft_07_as_only_those():
         return []
 
     _, run = _once(shade, ticket="T-1")
-    (question,) = run.waiting[0].questions.values()
-    column = _column(rows.describe().outputs[0].json_schema, "shade")
-    schema_of_rows = rows.describe().outputs[0].json_schema
+    (question,) = run.waiting[0].questions
+    column = _column(rows.describe().outputs["result"].json_schema, "shade")
+    schema_of_rows = rows.describe().outputs["result"].json_schema
 
     assert Draft7Validator(question.json_schema).is_valid("red")
     assert not Draft7Validator(question.json_schema).is_valid("blue")
@@ -2699,7 +2692,7 @@ def test_an_ask_narrowing_a_type_whose_check_converts_shows_its_question():
         raise Ask(f"Bang {ticket}?", choices=["x"])
 
     _, run = _once(bang, ticket="T-1")
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
 
     assert [(choice.id, choice.title) for choice in question.choices] == [("x!", "x")]
     with pytest.raises(InvalidCallError) as raised:
@@ -2715,7 +2708,7 @@ def test_an_ask_that_offers_some_of_a_types_titled_choices_by_id_keeps_their_tit
         raise Ask(f"Who takes {ticket}?", choices=["bo"])
 
     _, run = _once(assign, ticket="T-1")
-    assert run.waiting[0].questions["result"].choices == (Choice("bo", "Bo K."),)
+    assert run.waiting[0].questions[0].choices == (Choice("bo", "Bo K."),)
 
 
 def test_one_item_answered_twice_in_one_call_is_refused_and_nothing_is_answered():
@@ -2779,7 +2772,7 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
         make_graph(registry["both"], constants={"both.first": "a", "both.second": "b"}), registry
     ).run_sync()
     assert [
-        (w.id.partition("~")[0], w.loc, [q.name for q in w.questions.values()]) for w in run.waiting
+        (w.id.partition("~")[0], w.loc, [q.name for q in w.questions]) for w in run.waiting
     ] == [("both/q", ("both", "q"), ["result"]), ("both/q2", ("both", "q2"), ["result"])]
     done = run.with_answers({w.id: "yes" for w in run.waiting}).resume_sync()
     assert done.outputs == {"first": "yes", "second": "yes"}
@@ -2894,8 +2887,7 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
         registry,
     ).run_sync({"z1_t": "1", "z2_t": "2"})
     answers = {
-        w.id: {q.name: "A" if q.name == "a" else 5 for q in w.questions.values()}
-        for w in run.waiting
+        w.id: {q.name: "A" if q.name == "a" else 5 for q in w.questions} for w in run.waiting
     }
     assert {w.loc: sorted(answers[w.id]) for w in run.waiting} == {
         ("e", "z1"): ["a", "b"],
@@ -2970,7 +2962,7 @@ def test_a_declared_choice_is_answered_by_the_id_its_question_shows() -> None:
     for asking, read in ((amount, Decimal(1)), (when, datetime.datetime(2024, 1, 2, 9))):
         run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync({"ticket": "t"})
         (waiting,) = run.waiting
-        shown = waiting.questions["result"].choices
+        shown = waiting.questions[0].choices
         assert shown is not None
         assert run.with_answers(waiting, shown[0].id).resume_sync().outputs == {"result": read}
 
@@ -2985,7 +2977,7 @@ def test_an_ask_pickled_as_another_process_raises_it_still_proposes_no_default()
         )  # As if the node's body ran in another process.
 
     _, run = _once(who, ticket="T-1")
-    assert run.status == "waiting" and run.waiting[0].questions["result"].required
+    assert run.status == "waiting" and run.waiting[0].questions[0].required
 
 
 # -- a node that asks, and a node that gets the answer through an edge -----------------------------------
@@ -3199,7 +3191,7 @@ def test_a_subgraph_asks_when_a_node_inside_it_asks_however_deep():
     )
     registry.subgraph("outer", make_graph(inner), title="Outer", description="For a test.")
     registry.subgraph("pays", make_graph(pay), title="Pays", description="For a test.")
-    asks = {entry.id: entry.asks for entry in registry.describe().nodes}
+    asks = {entry.id: entry.asks for entry in registry.describe().nodes.values()}
     assert asks == {"approval": True, "pay": False, "inner": True, "outer": True, "pays": False}
 
 
@@ -3220,7 +3212,7 @@ def test_approval_then_pay_waits_only_when_approval_asks():
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     (waiting,) = run.waiting
     assert waiting.prompt == "Pay B?" and waiting.id.startswith("approval@1~")
-    assert [(question.name, question.type) for question in waiting.questions.values()] == [
+    assert [(question.name, question.type) for question in waiting.questions] == [
         ("result", "bool")
     ]
     assert waiting.inputs == {"invoice": {"number": "B", "amount": 900}}
@@ -3719,7 +3711,7 @@ def test_approval_and_pay_as_a_subgraph_is_one_node_that_waits_where_approval_as
     ]
     graph = Graph.compile(make_graph(invoices, approve_and_pay, summary, edges=edges), registry)
     assert sorted(graph.describe().nodes) == ["approve_and_pay", "invoices", "summary"]
-    assert "approve_and_pay" in {entry.id for entry in registry.describe().nodes}
+    assert "approve_and_pay" in registry.describe().nodes
 
     run = graph.run_sync({"text": "A:100,B:900"})
     (waiting,) = run.waiting

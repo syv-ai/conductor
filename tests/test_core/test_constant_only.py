@@ -112,10 +112,16 @@ def test_an_input_a_hook_reads_with_no_value_has_no_value_and_is_told_to_take_a_
 
 def test_describe_says_which_inputs_take_only_a_constant():
     for described in (pad.describe(), parts.describe()):
-        assert {f.name: f.constant_only for f in described.inputs} == {"text": False, "width": True}
+        assert {f.name: f.constant_only for f in described.inputs.values()} == {
+            "text": False,
+            "width": True,
+        }
     graph = Graph.compile(make_graph(word, pad), REGISTRY)
-    assert [i.port.constant_only for i in graph.describe().nodes["pad"].inputs] == [False, True]
-    assert pad.describe().model_dump(mode="json")["inputs"][1]["constant_only"] is True
+    assert [i.port.constant_only for i in graph.describe().nodes["pad"].inputs.values()] == [
+        False,
+        True,
+    ]
+    assert pad.describe().model_dump(mode="json")["inputs"]["width"]["constant_only"] is True
 
 
 def test_make_graph_never_makes_it_a_graph_input():
@@ -181,7 +187,9 @@ def test_stacked_params_merge_each_argument_the_last_one_given(hint: Any, consta
         return text.ljust(width)
 
     widen.__annotations__["width"] = hint
-    [_, width] = node("widen", title="Widen", description="For a test.")(widen).describe().inputs
+    [_, width] = (
+        node("widen", title="Widen", description="For a test.")(widen).describe().inputs.values()
+    )
     assert (width.title, width.constant_only) == ("Width", constant_only)
 
 
@@ -210,7 +218,7 @@ def test_a_series_item_can_take_only_a_constant():
     def pick(text: str, at: Series[Annotated[int, Param(constant_only=True)]]) -> str:
         return "".join(text[i] for i in at)
 
-    [_, at] = pick.describe().inputs
+    [_, at] = pick.describe().inputs.values()
     assert at.constant_only and at.is_series
     record = {
         "nodes": {
@@ -265,7 +273,10 @@ def test_an_input_a_hook_adds_can_take_only_a_constant(
     assert [(p.type, p.loc, p.ctx.get("given")) for p in graph.problems] == (
         [] if found is None else [(found[0], ("s", "setting0"), found[1])]
     )
-    assert [i.port.constant_only for i in graph.describe().nodes["s"].inputs] == [True, True]
+    assert [i.port.constant_only for i in graph.describe().nodes["s"].inputs.values()] == [
+        True,
+        True,
+    ]
 
 
 def test_a_refused_edge_decides_no_type():
@@ -293,8 +304,8 @@ def test_a_refused_edge_decides_no_type():
     graph = Graph.compile(record, registry_of(word, number, either))
     assert [p.type for p in graph.problems] == ["input_takes_only_a_constant"]
     described = graph.describe().nodes["e"]
-    assert [f.port.type for f in described.inputs] == ["int", "int"]
-    assert [f.type for f in described.outputs] == ["int"]
+    assert [f.port.type for f in described.inputs.values()] == ["int", "int"]
+    assert [f.type for f in described.outputs.values()] == ["int"]
 
 
 def test_an_output_cannot_take_only_a_constant():

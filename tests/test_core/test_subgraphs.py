@@ -534,9 +534,9 @@ def test_a_subgraph_node_offers_the_inputs_and_outputs_its_record_declares():
     graph = compile_graph({"e": "shout-inner"})
     assert list(graph.inputs) == ["text"]
     described = graph.describe().nodes["e"]
-    assert [i.port.name for i in described.inputs] == ["text"] and [
-        o.name for o in described.outputs
-    ] == ["result"]
+    assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
+        "result"
+    ]
     two = compile_graph({"a": "shout-inner", "b": "shout-inner"}, [("a.result", "b.text")])
     assert two.is_runnable
 
@@ -573,7 +573,7 @@ def test_a_node_that_uses_a_broken_subgraph_has_one_problem_and_no_ports():
     assert problems(graph) == [("subgraph_has_problems", ("e",))]
     described = graph.describe().nodes["e"]
     assert not described.found and described.problems == graph.problems
-    assert described.inputs == [] and described.outputs == []
+    assert described.inputs == {} and described.outputs == {}
 
 
 def inside_a_loop_with_problems(inner: str):
@@ -813,7 +813,7 @@ def test_a_subgraph_left_out_of_the_palette_is_warned_about_with_the_line_that_l
     uses = subgraph("uses", make_graph(wrong), title="Uses", description="For a test.")
     registry = registry_of(upper, fixed, uses)
 
-    assert "uses" not in [described.id for described in registry.describe().nodes]
+    assert "uses" not in list(registry.describe().nodes)
     (warning,) = caplog.messages
     (inside,) = _run_the_line_in(warning, registry)
     assert [p.type for p in _run_the_line_in(inside.msg, registry)] == ["unknown_node"]
@@ -1076,7 +1076,7 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
         deep.describe().nodes["x"].per_item_of,
     ) == ("e/w.result", "e/c.result")  # each loop is named by its series inside
     described = {
-        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs[0]
+        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs["result"]
         for inner in ("lines-inner", "deep-inner", "series-per-item-inner")
     }
     assert [(output.is_series, output.type) for output in described.values()] == [
@@ -1117,7 +1117,7 @@ def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_ite
 
 def test_a_table_returned_per_item_inside_a_subgraph_is_offered_as_a_series_of_tables():
     graph = compile_graph({"e": "table-per-item-inner"})
-    tables = graph.describe().nodes["e"].outputs[0]
+    tables = graph.describe().nodes["e"].outputs["result"]
     assert graph.problems == [] and (tables.is_series, tables.type, tables.loops) == (
         True,
         "Table",
@@ -1135,15 +1135,15 @@ def test_a_branch_inside_a_subgraph_is_not_a_branch_of_the_subgraph_node():
     last = compile_graph({"e": subgraph_of("decide")})
     assert {
         output.name: (output.required, output.default)
-        for output in last.describe().nodes["e"].outputs
+        for output in last.describe().nodes["e"].outputs.values()
     } == {"long": (False, MISSING), "short": (False, MISSING)}
-    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs
+    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs.values()
     # read from nodes after the branches inside, so they may be skipped too
     assert {output.name: output.required for output in downstream} == {
         "short": False,
         "long": False,
     }
-    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs
+    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs.values()
     assert [(output.name, output.required) for output in plain] == [("result", True)]
     joined = compile_graph(
         {"e": subgraph_of("decide"), "j": "exclaim"}, [("e.short", "j.text"), ("e.long", "j.text")]
@@ -2429,14 +2429,14 @@ def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports
     )
     outer = Graph.compile(make_graph(registry["loud"]), registry)
     described = outer.describe().nodes["loud"]
-    (palette,) = [node for node in registry.describe().nodes if node.id == "loud"]
+    palette = registry.describe().nodes["loud"]
 
-    assert [_labels(port) for port in palette.inputs] == [("Text", "One line.", {"y": 2})]
-    assert [_labels(port) for port in palette.outputs] == [("Loud text", None, {"x": 1})]
-    assert [_labels(node_input.port) for node_input in described.inputs] == [
+    assert [_labels(port) for port in palette.inputs.values()] == [("Text", "One line.", {"y": 2})]
+    assert [_labels(port) for port in palette.outputs.values()] == [("Loud text", None, {"x": 1})]
+    assert [_labels(node_input.port) for node_input in described.inputs.values()] == [
         ("Text", "One line.", {"y": 2})
     ]
-    assert [_labels(port) for port in described.outputs] == [("Loud text", None, {"x": 1})]
+    assert [_labels(port) for port in described.outputs.values()] == [("Loud text", None, {"x": 1})]
     assert _labels(outer.inputs["text"]) == ("Text", "One line.", {})
 
 

@@ -151,7 +151,7 @@ def test_a_series_given_as_a_graph_input_is_looped_over_by_a_node_that_takes_one
         "n4": "x",
         "letters": None,
     }
-    assert [described.nodes[one].inputs[0].source.model_dump() for one in ("n0", "n2")] == [
+    assert [described.nodes[one].inputs["value"].source.model_dump() for one in ("n0", "n2")] == [
         {"mode": "graph_input", "series": None},
         {"mode": "item", "series": "x"},
     ]
@@ -193,7 +193,7 @@ def test_a_hook_gets_the_type_of_a_graph_input_and_is_called_once() -> None:
     )
 
     assert calls == ["inputs", "outputs"]
-    assert [port.type for port in graph.describe().nodes["n1"].outputs] == ["int", "int"]
+    assert [port.type for port in graph.describe().nodes["n1"].outputs.values()] == ["int", "int"]
 
 
 def test_a_subgraph_node_and_a_node_switched_off_say_the_type_of_a_graph_input_as_any_node_does() -> (
@@ -1239,7 +1239,9 @@ def test_a_subgraph_that_declares_a_type_lets_a_none_in_to_the_nodes_that_take_i
 
     assert used({}).run_sync().outputs == {"fill": None, "whole": None}
     graph = used({"type": "int | None"})
-    assert graph.describe().nodes["used"].inputs[0].port.json_schema["anyOf"][1] == {"type": "null"}
+    assert graph.describe().nodes["used"].inputs["x"].port.json_schema["anyOf"][1] == {
+        "type": "null"
+    }
     assert graph.run_sync().outputs == {"fill": 0, "whole": None}
 
 

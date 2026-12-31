@@ -82,7 +82,7 @@ def _returning(returned: Any, return_type: Any) -> Any:
     definition = node("give", title="Give", description="For a test.")(give)
     outputs = {
         port.name: GraphOutputRecord(node="g", output=port.name)
-        for port in definition.describe().outputs
+        for port in definition.describe().outputs.values()
     }
     return Graph.compile(
         GraphRecord(nodes={"g": NodeRecord(node="give")}, outputs=outputs), registry_of(definition)
@@ -96,7 +96,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    (name,) = (port.name for port in sink.describe().inputs)
+    (name,) = (port.name for port in sink.describe().inputs.values())
     return Graph.compile(
         GraphRecord(
             nodes={
@@ -107,7 +107,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
             },
             outputs={
                 port.name: GraphOutputRecord(node="b", output=port.name)
-                for port in sink.describe().outputs
+                for port in sink.describe().outputs.values()
             },
         ),
         registry_of(definition, sink),
@@ -232,7 +232,7 @@ def test_an_asks_choice_is_what_its_types_own_check_gives_as_an_answer_is():
     ).run_sync()
 
     assert run.status == "waiting"
-    assert [choice.id for choice in run.waiting[0].questions["result"].choices] == [{"side": 2}]
+    assert [choice.id for choice in run.waiting[0].questions[0].choices] == [{"side": 2}]
 
 
 def test_a_value_its_types_own_check_gives_as_another_class_is_returned_saved_and_read_back():

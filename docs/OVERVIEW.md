@@ -297,7 +297,7 @@ def start(inputs: dict[str, object], language: str) -> list[str]:
     return []
 
 
-print(REGISTRIES["da"].describe().nodes[0].title)  # Rabat
+print(REGISTRIES["da"].describe().nodes["discount"].title)  # Rabat
 print(start({"percent": 80}, "da"))  # ["'price' mangler.", "'Procent' er forkert: det må højst være 50."]
 print(start({"price": 200.0, "percent": 80}, "en")[0])
 # The value given for 'Percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.

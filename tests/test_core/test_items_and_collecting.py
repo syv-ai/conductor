@@ -1643,7 +1643,9 @@ def test_each_input_in_describe_says_how_it_receives_on_each_call_of_its_node():
     nodes = compiled.describe().nodes
 
     def source_of(node_id: str) -> dict[str, tuple[str, str | None]]:
-        return {i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs}
+        return {
+            i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs.values()
+        }
 
     assert nodes["j"].per_item_of is None
     assert nodes["u"].per_item_of == "s.result"
@@ -1683,12 +1685,8 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
         "u": "s.result",
         "j": None,
     }
-    assert [node_input["source"] for node_input in nodes["u"]["inputs"]] == [
-        {"mode": "item", "series": "s.result"}
-    ]
-    assert [node_input["source"] for node_input in nodes["j"]["inputs"]] == [
-        {"mode": "collected", "series": "s.result"}
-    ]
+    assert nodes["u"]["inputs"]["text"]["source"] == {"mode": "item", "series": "s.result"}
+    assert nodes["j"]["inputs"]["texts"]["source"] == {"mode": "collected", "series": "s.result"}
 
 
 # -- no items, and skips upstream of a loop ----------------------------------------------------
@@ -2422,7 +2420,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
         edges=(*READ_EDGES, ("lines.result.vendor", "check.vendor")),
     )
     assert compiled.problems == []
-    (result,) = compiled.describe().nodes["read"].outputs
+    (result,) = compiled.describe().nodes["read"].outputs.values()
     assert (
         not result.is_series
         and result.type.startswith("Table")
@@ -2435,7 +2433,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
 
 
 def test_a_bare_table_offers_no_columns():
-    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs
+    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs.values()
     assert (result.is_series, result.type) == (
         False,
         "Table",
@@ -3350,7 +3348,7 @@ def test_a_loop_over_a_series_returned_inside_a_subgraph_is_named_by_its_inner_s
         "split": None,
         "u2": "e/split.result",
     }
-    assert compiled.describe().nodes["u2"].inputs[0].source.series == "e/split.result"
+    assert compiled.describe().nodes["u2"].inputs["text"].source.series == "e/split.result"
 
 
 def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_skipped():
@@ -3359,7 +3357,7 @@ def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_sk
 
     assert {
         output.name: (output.required, output.default)
-        for output in compiled.describe().nodes["e"].outputs
+        for output in compiled.describe().nodes["e"].outputs.values()
     } == {"no": (False, MISSING), "yes": (False, MISSING)}
 
 
@@ -3456,7 +3454,7 @@ def test_a_nested_subgraph_names_its_inputs_and_outputs_by_the_names_each_graph_
     compiled = _nested()
 
     assert compiled.problems == [] and sorted(compiled.inputs) == ["a", "b", "c"]
-    assert [o.name for o in compiled.describe().nodes["o"].outputs] == ["a", "b", "c"]
+    assert list(compiled.describe().nodes["o"].outputs) == ["a", "b", "c"]
 
 
 def test_a_nested_subgraph_runs_with_its_inputs_and_outputs_named_by_each_graph_record():

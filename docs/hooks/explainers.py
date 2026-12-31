@@ -176,7 +176,7 @@ def _palette() -> list[dict[str, Any]]:
         and getattr(value, "id", None) in getattr(conductor_nodes, name).registry
     }
     palette = []
-    for node in json.loads(conductor_nodes.registry.describe().model_dump_json())["nodes"]:
+    for node in json.loads(conductor_nodes.registry.describe().model_dump_json())["nodes"].values():
         module, function = defined[node["id"]]
         example = examples[node["id"]][1 if node["id"] == "control-switch" else 0]
         # The node alone, each input a constant. Its outputs are read once it is compiled, since a hook may decide
@@ -189,8 +189,8 @@ def _palette() -> list[dict[str, Any]]:
             {"nodes": {node["id"]: alone}, "outputs": {}}, conductor_nodes.registry
         )
         outputs = {
-            o.name: {"node": node["id"], "output": o.name}
-            for o in first.describe().nodes[node["id"]].outputs
+            name: {"node": node["id"], "output": name}
+            for name in first.describe().nodes[node["id"]].outputs
         }
         graph = Graph.compile(
             {"nodes": {node["id"]: alone}, "outputs": outputs}, conductor_nodes.registry
@@ -207,15 +207,17 @@ def _palette() -> list[dict[str, Any]]:
                 "category": node["category"],
                 "module": module,
                 "function": function,
-                "inputs": [_port(f) for f in node["inputs"]],
-                "outputs": [_port(f) for f in node["outputs"]],
+                "inputs": [_port(f) for f in node["inputs"].values()],
+                "outputs": [_port(f) for f in node["outputs"].values()],
                 "added_inputs": node["takes_added_inputs"],
                 "computes_outputs": node["computes_outputs"],
                 "example": example,
                 "compiled_inputs": [
-                    _port(i.port.model_dump(), full=False) for i in compiled.inputs
+                    _port(i.port.model_dump(), full=False) for i in compiled.inputs.values()
                 ],
-                "compiled_outputs": [_port(o.model_dump(), full=False) for o in compiled.outputs],
+                "compiled_outputs": [
+                    _port(o.model_dump(), full=False) for o in compiled.outputs.values()
+                ],
                 "status": run.status,
                 "results": {name: _shown(value) for name, value in run.results[node["id"]].items()},
             }
@@ -421,7 +423,7 @@ def _breaks() -> list[dict[str, Any]]:
                 node_id: {
                     "found": described.found,
                     "per_item_of": described.per_item_of,
-                    "inputs": {i.port.name: i.source.mode for i in described.inputs},
+                    "inputs": {name: given.source.mode for name, given in described.inputs.items()},
                 }
                 for node_id, described in graph.describe().nodes.items()
             }

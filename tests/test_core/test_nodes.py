@@ -149,7 +149,7 @@ def declared(function, **options):
 
 
 def port_of(definition, name, side="inputs"):
-    return next(f for f in getattr(definition.describe(), side) if f.name == name)
+    return getattr(definition.describe(), side)[name]
 
 
 @host_type("Text", title="Text")
@@ -425,7 +425,9 @@ def test_a_node_is_described_by_the_first_paragraph_of_its_docstring_as_one_text
 def _texts(definition: Any) -> tuple[str | None, dict[str, str | None]]:
     """The description of a node, and of each of its inputs by name."""
     described = definition.describe()
-    return described.description, {port.name: port.description for port in described.inputs}
+    return described.description, {
+        port.name: port.description for port in described.inputs.values()
+    }
 
 
 def _cut_described_by(docstring: str) -> dict[str, str | None]:
@@ -457,9 +459,9 @@ def test_the_args_of_a_docstring_describe_the_inputs():
     )
     described = cut.describe()
     # the rest of the input is as its hint says
-    assert (described.inputs[1].title, described.inputs[1].default) == ("Letters", 3)
-    assert described.inputs[1].json_schema == {"type": "integer", "exclusiveMinimum": 0}
-    assert described.outputs[0].description is None
+    assert (described.inputs["n"].title, described.inputs["n"].default) == ("Letters", 3)
+    assert described.inputs["n"].json_schema == {"type": "integer", "exclusiveMinimum": 0}
+    assert described.outputs["result"].description is None
 
 
 @pytest.mark.parametrize(
@@ -632,7 +634,10 @@ def test_an_output_is_described_in_its_param_whichever_the_other_texts_come_from
         return Halves(text, text)
 
     assert _texts(halves) == ("Halves a text.", {"text": "The text."})
-    assert [port.description for port in halves.describe().outputs] == [None, "The other half."]
+    assert [port.description for port in halves.describe().outputs.values()] == [
+        None,
+        "The other half.",
+    ]
 
 
 def test_an_input_a_hook_adds_is_described_by_its_hook():
@@ -654,7 +659,7 @@ def test_an_input_a_hook_adds_is_described_by_its_hook():
     )
     described = graph.describe().nodes["letter"]
     assert _texts(letter) == ("Writes a letter.", {"names": "The fields to fill in."})
-    assert [each.port.description for each in described.inputs] == [
+    assert [each.port.description for each in described.inputs.values()] == [
         "The fields to fill in.",
         "The city.",
     ]
@@ -728,13 +733,11 @@ def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_none()
     registry.subgraph("quiet", make_graph(whisper))
 
     described = registry.describe()
-    assert [each.description for each in described.nodes] == [None, None]
-    assert [each["description"] for each in described.model_dump(mode="json")["nodes"]] == [
-        None,
-        None,
-    ]
+    assert [each.description for each in described.nodes.values()] == [None, None]
+    written = described.model_dump(mode="json")["nodes"]
+    assert [each["description"] for each in written.values()] == [None, None]
     danish = registry.with_titles(nodes={"quiet": {"description": "Hvisker."}})
-    assert [each.description for each in danish.describe().nodes] == [None, "Hvisker."]
+    assert [each.description for each in danish.describe().nodes.values()] == [None, "Hvisker."]
 
 
 def test_each_version_of_a_node_is_described_by_its_own_docstring():
@@ -783,7 +786,7 @@ def test_a_translation_stands_in_place_of_a_title_and_a_description_nobody_wrote
     registry = registry_of(node("greet")(_greet))
     danish = registry.with_titles(nodes={"greet": {"title": "Hils", "description": "Siger hej."}})
 
-    (translated,), (own,) = danish.describe().nodes, registry.describe().nodes
+    translated, own = (each.describe().nodes["greet"] for each in (danish, registry))
     assert (translated.title, translated.description) == ("Hils", "Siger hej.")
     assert own.title == "Greet"
 
@@ -1160,7 +1163,7 @@ def test_a_param_hands_pydantic_its_limits_as_annotated_types_objects_and_the_ob
         return x
 
     def schemas(definition):
-        return [port.json_schema for port in definition.describe().inputs]
+        return [port.json_schema for port in definition.describe().inputs.values()]
 
     assert schemas(declared(by_object)) == schemas(declared(by_keyword))
     assert schemas(declared(by_keyword)) == [
@@ -1582,7 +1585,7 @@ def test_a_dict_returned_is_one_output_and_a_dataclass_that_is_not_frozen_lists_
         return x
 
     for one in (summary, anything):
-        assert [port.name for port in declared(one).describe().outputs] == ["result"], one
+        assert list(declared(one).describe().outputs) == ["result"], one
     assert compiled_graph(declared(summary)).run_sync({"labels": ["a", "b", "a"]}).outputs == {
         "result": {"a": 2, "b": 1}
     }
@@ -1595,7 +1598,7 @@ def test_a_dict_returned_is_one_output_and_a_dataclass_that_is_not_frozen_lists_
     def loose(x: int) -> Loose:
         return Loose(x)
 
-    assert [port.name for port in declared(loose).describe().outputs] == ["a"]
+    assert list(declared(loose).describe().outputs) == ["a"]
     assert compiled_graph(declared(loose)).run_sync({"x": 2}).outputs == {"a": 2}
 
 
@@ -1613,7 +1616,7 @@ def test_a_series_of_tables_is_accepted_as_many_tables():
     def f(x: Series[Table[Invoice]]) -> int:
         return 1
 
-    (port,) = declared(f).describe().inputs
+    (port,) = declared(f).describe().inputs.values()
     assert port.is_series is True and port.type == "Table[name: str, amount: int]"
 
 
@@ -1645,8 +1648,8 @@ def test_a_node_is_called_like_its_function_and_declares_from_its_signature():
         "",
         1,
     )
-    assert [(f.name, f.required) for f in described.inputs] == [("text", True)]
-    assert [f.name for f in described.outputs] == ["result"]
+    assert [(f.name, f.required) for f in described.inputs.values()] == [("text", True)]
+    assert list(described.outputs) == ["result"]
 
 
 def test_describe_is_the_node_as_json_with_no_keys_beyond_its_own():
@@ -1689,8 +1692,8 @@ def test_describe_is_the_node_as_json_with_no_keys_beyond_its_own():
         [2, 1],
         ["words"],
     )
-    assert described["inputs"][0]["widget"] == {"type": "textarea", "rows": 2}
-    assert described["outputs"][0]["type"] == "Text"
+    assert described["inputs"]["text"]["widget"] == {"type": "textarea", "rows": 2}
+    assert described["outputs"]["result"]["type"] == "Text"
 
 
 def test_a_sink_node_declares_no_outputs_and_runs():
@@ -1701,7 +1704,7 @@ def test_a_sink_node_declares_no_outputs_and_runs():
         seen.append(text)
 
     graph = compiled_graph(log)
-    assert log.describe().outputs == [] and graph.problems == [] and list(graph.outputs) == []
+    assert log.describe().outputs == {} and graph.problems == [] and list(graph.outputs) == []
     assert graph.run_sync({"text": "hi"}).status == "complete" and seen == ["hi"]
 
 
@@ -1717,7 +1720,7 @@ def test_each_of_several_outputs_has_its_own_type_and_title():
     def parts(text: str) -> Parts:
         return Parts(text, None, True, 1.0)
 
-    outputs = {f.name: f for f in parts.describe().outputs}
+    outputs = parts.describe().outputs
     assert {n: f.type for n, f in outputs.items()} == {
         "name": "str",
         "count": "int",
@@ -1749,7 +1752,7 @@ def test_an_untitled_field_has_no_title_and_none_is_guessed_from_its_name():
     ) -> str:
         return ""
 
-    assert [i.title for i in f.describe().inputs] == [None, None, "Given"]
+    assert [i.title for i in f.describe().inputs.values()] == [None, None, "Given"]
 
 
 # -- the type of an input or output ------------------------------------------------------------
@@ -1760,7 +1763,7 @@ def test_an_input_or_output_that_may_be_none_is_described_by_its_type_without_no
     def f(many: Series[Text | None], one: Text | None) -> Text | None:
         return None
 
-    assert [(i.name, i.type, i.is_series) for i in f.describe().inputs] == [
+    assert [(i.name, i.type, i.is_series) for i in f.describe().inputs.values()] == [
         ("many", "Text", True),
         ("one", "Text", False),
     ]
@@ -1778,7 +1781,7 @@ def test_a_none_default_on_an_optional_type_is_not_required_and_arrives_as_none(
     ) -> str:
         return f"{x}-{picked}"
 
-    assert [i.required for i in f.describe().inputs] == [False, False]
+    assert [i.required for i in f.describe().inputs.values()] == [False, False]
     assert compiled_graph(f).run_sync().results["f"]["result"] == "None-None"
 
 
@@ -1924,7 +1927,7 @@ def test_an_any_input_has_a_json_form_before_anything_is_wired():
     def f(x: Any) -> str:
         return ""
 
-    assert json.loads(f.describe().model_dump_json(exclude_none=True))["inputs"][0] == {
+    assert json.loads(f.describe().model_dump_json(exclude_none=True))["inputs"]["x"] == {
         "name": "x",
         "is_series": False,
         "required": True,
@@ -1947,7 +1950,7 @@ def test_each_key_a_field_description_writes_is_its_python_name():
     def f(x: int) -> str:
         return ""
 
-    port = f.describe().inputs[0]
+    port = f.describe().inputs["x"]
     written = json.loads(port.model_dump_json())
     assert set(written) <= set(type(port).model_fields)
     assert written["json_schema"] == port.json_schema == {"type": "integer"}
@@ -1964,7 +1967,7 @@ def test_describe_writes_each_default_as_its_type_writes_it_as_json():
         return ""
 
     written = json.loads(f.describe().model_dump_json())
-    assert [i["default"] for i in written["inputs"]] == [[{"x": 1}]]
+    assert written["inputs"]["b"]["default"] == [{"x": 1}]
 
 
 def test_a_parameter_named_like_a_pydantic_model_attribute_checks_and_runs_without_a_warning():
@@ -1988,7 +1991,7 @@ def test_a_series_input_takes_many_values_of_its_element_type_and_a_list_is_one_
     def f(texts: Series[Text], numbers: list[float]) -> str:
         return ""
 
-    assert [(i.is_series, i.type) for i in f.describe().inputs] == [
+    assert [(i.is_series, i.type) for i in f.describe().inputs.values()] == [
         (True, "Text"),
         (False, "list[float]"),
     ]
@@ -2035,7 +2038,7 @@ def test_a_param_with_a_widget_describes_with_one_title_on_the_field():
     ) -> str:
         return lang
 
-    described = f.describe().inputs[0]
+    described = f.describe().inputs["lang"]
     assert (described.title, described.description, described.type) == (
         "Language",
         "Which one",
@@ -2052,7 +2055,7 @@ def test_a_param_with_a_title_alone_is_an_input_with_no_control():
     def f(x: Annotated[str, Param(title="Text")], y: str) -> str:
         return x
 
-    assert [i.widget is not None for i in f.describe().inputs] == [False, False]
+    assert [i.widget is not None for i in f.describe().inputs.values()] == [False, False]
 
 
 def test_a_widget_is_frozen_keyword_only_and_refuses_a_key_it_does_not_have():
@@ -2087,7 +2090,7 @@ def test_a_hosts_own_widget_compiles_runs_and_is_described_with_its_config():
     def greet(who: Annotated[str, Param(widget=EntityPicker(entity_kind="user"))]) -> str:
         return f"hi {who}"
 
-    assert greet.describe().inputs[0].widget == {"type": "entity-picker", "entity_kind": "user"}
+    assert greet.describe().inputs["who"].widget == {"type": "entity-picker", "entity_kind": "user"}
     graph = compiled_graph(greet)
     assert (
         graph.problems == [] and graph.run_sync({"who": "Bo"}).results["greet"]["result"] == "hi Bo"
@@ -2255,9 +2258,7 @@ def test_a_subgraph_may_be_declared_at_a_version_of_its_own():
 
     inner = subgraph("inner", make_graph(read), title="Inner", description="For a test.", version=3)
     assert inner.version == 3 and list(inner.versions) == [3]
-    assert (
-        next(n for n in registry_of(read, inner).describe().nodes if n.id == "inner").version == 3
-    )
+    assert registry_of(read, inner).describe().nodes["inner"].version == 3
     graph = compiled_graph(
         read,
         inner,
@@ -2348,7 +2349,7 @@ def test_a_hook_gets_the_constant_or_else_the_declared_default():
     def fan(n: int = 2) -> dict:
         return {f"o{i}": i for i in range(n)}
 
-    assert compiled_graph(fan).describe().nodes["fan"].outputs[1].name == "o1"
+    assert compiled_graph(fan).describe().nodes["fan"].outputs["o1"].name == "o1"
     assert set(seen) == {2}
     seen.clear()
     compiled_graph(fan, constants={"fan.n": 3})
@@ -2432,7 +2433,7 @@ def test_an_output_a_hook_declares_may_be_none_when_its_type_says_so():
         return {"result": None}
 
     graph = compiled_graph(maybe, outputs={"result": "maybe.result"})
-    output = graph.describe().nodes["maybe"].outputs[0]
+    output = graph.describe().nodes["maybe"].outputs["result"]
     assert output.type == "int" and {"type": "null"} in output.json_schema["anyOf"]
     assert graph.run_sync({"x": "a"}).results["maybe"]["result"] is None
 
@@ -2464,7 +2465,7 @@ def test_a_hook_reads_the_element_type_a_series_input_receives():
             edges=[("lengths.result", "first.items"), ("first.result", "double.n")],
         ),
     )
-    assert graph.problems == [] and graph.describe().nodes["first"].outputs[0].type == "int"
+    assert graph.problems == [] and graph.describe().nodes["first"].outputs["result"].type == "int"
     assert graph.describe().nodes["first"].per_item_of is None
     assert graph.run_sync({"text": "ab c"}).results["double"]["result"] == 4
 
@@ -2570,7 +2571,7 @@ def test_a_hook_is_given_any_for_an_input_whose_edge_is_refused_as_for_one_nothi
         ),
     )
     assert problem_types(graph) == ["unknown_output"] and arrived == [Any]
-    assert [o.type for o in graph.describe().nodes["n"].outputs] == ["Any"]
+    assert [o.type for o in graph.describe().nodes["n"].outputs.values()] == ["Any"]
 
 
 def test_a_series_of_tables_from_a_hook_compiles_with_no_problems():
@@ -2937,7 +2938,7 @@ def test_params_stacked_on_an_alias_merge_as_pydantics_fields_do_the_later_one_w
     def f(separator: Annotated[line, Param(min_length=1, title="Separator")] = ",") -> int:
         return 1
 
-    (port,) = declared(f).describe().inputs
+    (port,) = declared(f).describe().inputs.values()
     assert (port.title, port.widget, port.json_schema) == (
         "Separator",
         {"type": "text-input"},
@@ -3076,7 +3077,7 @@ def test_a_bare_series_is_many_values_of_anything():
     def count(xs: Series) -> int:
         return len(xs)
 
-    assert [(i.is_series, i.type) for i in count.describe().inputs] == [(True, "Any")]
+    assert [(i.is_series, i.type) for i in count.describe().inputs.values()] == [(True, "Any")]
     assert (
         compiled_graph(count, constants={"count.xs": [1, "a"]})
         .run_sync()
@@ -3090,7 +3091,7 @@ def test_a_series_that_may_be_none_is_still_many_values():
     def f(xs: Series[int] | None = None) -> str:
         return repr(xs)
 
-    assert [(i.is_series, i.type) for i in f.describe().inputs] == [(True, "int")]
+    assert [(i.is_series, i.type) for i in f.describe().inputs.values()] == [(True, "int")]
 
 
 def test_a_limit_its_type_cannot_take_is_refused_naming_the_type_as_written():
@@ -3144,7 +3145,7 @@ def test_a_literal_inputs_choices_are_in_its_record_and_a_widget_draws_them():
     def priority(level: Annotated[Literal["low", "high"], Param(widget=Dropdown())]) -> str:
         return level
 
-    described = priority.describe().inputs[0]
+    described = priority.describe().inputs["level"]
     assert described.choices == (Choice("low", "low"), Choice("high", "high"))
     assert described.widget == {"type": "dropdown"}
 
@@ -3166,8 +3167,11 @@ def test_a_fields_choices_on_its_plain_type_title_its_values_and_limit_what_it_t
     def rate(text: str) -> Annotated[str, Param(choices=titled)]:
         raise Ask("How urgent?")
 
-    assert priority.describe().inputs[0].choices == (Choice("low", "Lav"), Choice("high", "Høj"))
-    assert size.describe().inputs[0].choices == (Choice("S", "S"), Choice("M", "M"))
+    assert priority.describe().inputs["level"].choices == (
+        Choice("low", "Lav"),
+        Choice("high", "Høj"),
+    )
+    assert size.describe().inputs["name"].choices == (Choice("S", "S"), Choice("M", "M"))
     registry = registry_of(size, rate)
     with pytest.raises(InvalidCallError):
         Graph.compile(make_graph(size), registry).run_sync({"name": "XL"})
@@ -3175,10 +3179,7 @@ def test_a_fields_choices_on_its_plain_type_title_its_values_and_limit_what_it_t
         "result": "M"
     }
     asked = (
-        Graph.compile(make_graph(rate), registry)
-        .run_sync({"text": "x"})
-        .waiting[0]
-        .questions["result"]
+        Graph.compile(make_graph(rate), registry).run_sync({"text": "x"}).waiting[0].questions[0]
     )
     assert asked.choices == (Choice("low", "Lav"), Choice("high", "Høj"))
     for wrong, code in (
@@ -3285,7 +3286,7 @@ def test_the_choices_of_a_literal_are_its_values_and_none_is_one_only_when_it_li
         def level(given: hint) -> str:  # type: ignore[valid-type]
             return str(given)
 
-        assert tuple(choice.id for choice in level.describe().inputs[0].choices) == choices
+        assert tuple(choice.id for choice in level.describe().inputs["given"].choices) == choices
         registry.add(level)
         graph = Graph.compile(make_graph(level), registry)
         assert [graph.run_sync({"given": value}).outputs for value in ("low", None)] == [
@@ -3448,9 +3449,9 @@ def test_a_declared_choice_is_read_as_an_answer_is_so_an_enums_value_or_its_memb
     def a_day(day: Annotated[datetime.date, Param(choices=["2024-01-02"])]) -> str:
         return day.isoformat()
 
-    assert [c.id for c in by_value.describe().inputs[0].choices or ()] == ["red"]
-    assert [c.id for c in by_member.describe().inputs[0].choices or ()] == ["red"]
-    assert a_day.describe().inputs[0].choices == (Choice("2024-01-02", "2024-01-02"),)
+    assert [c.id for c in by_value.describe().inputs["color"].choices or ()] == ["red"]
+    assert [c.id for c in by_member.describe().inputs["color"].choices or ()] == ["red"]
+    assert a_day.describe().inputs["day"].choices == (Choice("2024-01-02", "2024-01-02"),)
 
 
 @host_type("hue", title="Hue")
@@ -3535,7 +3536,7 @@ def test_an_enum_with_two_names_for_one_member_is_a_type_with_that_member_once()
     def mix(paint: Paint) -> Paint:
         return paint
 
-    described = mix.describe().inputs[0]
+    described = mix.describe().inputs["paint"]
     assert [choice.id for choice in described.choices or ()] == ["red", "blue"]
     assert described.json_schema["enum"] == ["red", "blue"]
 
@@ -3633,7 +3634,7 @@ def test_a_literal_of_a_str_or_int_enums_member_is_declared_and_reads_back(membe
 
     read = Run.from_json(run.to_json(), graph).outputs["result"]
     assert read is member
-    assert [choice.id for choice in definition.describe().outputs[0].choices or ()] == [
+    assert [choice.id for choice in definition.describe().outputs["result"].choices or ()] == [
         member.value
     ]
 
@@ -3752,7 +3753,7 @@ def test_a_choice_of_a_hosts_class_is_written_by_its_own_schema_as_its_default_i
         return shade.name
 
     definition = declared(tinted)
-    (described,) = definition.describe().inputs
+    (described,) = definition.describe().inputs.values()
     assert [choice.id for choice in described.choices or ()] == ["red", "blue"]
     assert compiled_graph(definition).run_sync().outputs == {"result": "red"}
 
@@ -3760,7 +3761,7 @@ def test_a_choice_of_a_hosts_class_is_written_by_its_own_schema_as_its_default_i
         raise Ask("Which shade?", choices=[Shade("red"), Shade("blue")])
 
     asking = declared(tint, asks=True)
-    (question,) = compiled_graph(asking).run_sync({"text": "wall"}).waiting[0].questions.values()
+    (question,) = compiled_graph(asking).run_sync({"text": "wall"}).waiting[0].questions
     assert [choice.id for choice in question.choices or ()] == ["red", "blue"]
 
 
@@ -4202,7 +4203,7 @@ def test_a_default_is_described_as_its_json_and_a_graph_input_offers_the_records
     ) -> int:
         return len(rows)
 
-    described = {port.name: port.default for port in t.describe().inputs}
+    described = {port.name: port.default for port in t.describe().inputs.values()}
     record = make_graph(t, defaults={"t.rows": [{"n": 3}], "t.when": datetime.date(2026, 1, 3)})
     offered = {
         name: given.default for name, given in Graph.compile(record, registry_of(t)).inputs.items()

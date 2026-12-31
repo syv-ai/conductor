@@ -681,9 +681,7 @@ def test_a_graph_that_cannot_run_is_a_422_before_anything_is_saved_and_compile_s
             ]
             described = (await a.client.post("/compile", json=broken)).json()
             assert [p["type"] for p in described["nodes"]["x"]["problems"]] == ["unknown_node"]
-            assert "greet" in {
-                node["id"] for node in (await a.client.get("/nodes")).json()["nodes"]
-            }
+            assert "greet" in (await a.client.get("/nodes")).json()["nodes"]
 
     _run(scenario)
 

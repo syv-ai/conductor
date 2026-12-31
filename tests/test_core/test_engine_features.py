@@ -1324,13 +1324,12 @@ def test_two_series_on_different_branches_refused():
 def test_a_registrys_description_has_each_nodes_hooks_branches_and_the_types_each_type_accepts():
     reg7 = registry_of(count, double, attach, size, formula, route, decide)
     palette = json.loads(reg7.describe().model_dump_json())
-    nodes = {n["id"]: n for n in palette["nodes"]}
+    nodes = palette["nodes"]
     assert nodes["formula"]["takes_added_inputs"] and nodes["route"]["computes_outputs"]
-    assert [(o["name"], o["required"], "default" in o) for o in nodes["decide"]["outputs"]] == [
-        ("yes", False, False),
-        ("no", False, False),
-    ]
-    types = {t["id"]: t["accepted_as"] for t in palette["types"]}
+    assert {
+        name: (o["required"], "default" in o) for name, o in nodes["decide"]["outputs"].items()
+    } == {"yes": (False, False), "no": (False, False)}
+    types = {type_id: t["accepted_as"] for type_id, t in palette["types"].items()}
     assert "number" in types["integer"] and "integer" not in types["number"], types
 
 
@@ -1354,9 +1353,7 @@ def test_a_compiled_graph_describes_a_nodes_added_inputs_with_one_that_no_edge_r
         reg7,
     )
     described = json.loads(graph.describe().model_dump_json())["nodes"]
-    assert [f["port"]["name"] for f in described["f"]["inputs"]] == ["formula", "a", "b"], (
-        described["f"]
-    )
+    assert list(described["f"]["inputs"]) == ["formula", "a", "b"], described["f"]
 
 
 # -- 7. what a node's signature declares ------------------------------------------------------------
@@ -1377,7 +1374,7 @@ def test_an_input_hint_written_as_optional_annotated_any_or_bare_series_is_descr
     ) -> str:
         return type(whole).__name__
 
-    ports = {f.name: f for f in kinds.describe().inputs}
+    ports = kinds.describe().inputs
     assert ports["maybe"].title == "Maybe" and not ports["maybe"].is_series
     assert ports["many"].is_series and ports["some"].is_series
     graph = Graph.compile(

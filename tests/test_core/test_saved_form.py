@@ -542,7 +542,7 @@ def test_an_answered_call_keeps_what_its_ask_showed_beside_the_answer_and_reads_
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb\nc"})
     one, two, _ = first.waiting
-    answered = first.with_answers({one.id: "Yes", two.id: two.questions["result"].default})
+    answered = first.with_answers({one.id: "Yes", two.id: two.questions[0].default})
 
     saved = answered.to_json()
     approve = json.loads(saved)["outcomes"]["reply"]
@@ -596,7 +596,7 @@ def _replies(asked: Any) -> list[tuple[Any, str, Any, Any, Any]]:
         (
             one.loc,
             one.prompt,
-            [(q.default, [c.id for c in q.choices or []]) for q in one.questions.values()],
+            [(q.default, [c.id for c in q.choices or []]) for q in one.questions],
             one.answer,
             one.reason,
         )
@@ -851,7 +851,7 @@ def test_a_deploy_that_tightens_an_asking_node_s_type_offers_only_what_it_takes_
     back = Run.from_json(saved, _draft_graph(tightened=tightened))
 
     assert back.status == "waiting" and back.to_json() == saved
-    form, record = back.waiting[0].questions["result"], back.asked[0].questions["result"]
+    form, record = back.waiting[0].questions[0], back.asked[0].questions[0]
     assert ([c.id for c in form.choices or []], form.default, form.required) == (
         ["Yes"],
         MISSING,
@@ -881,7 +881,7 @@ def test_a_waiting_call_whose_every_saved_choice_its_type_refuses_is_shown_with_
 
     back = Run.from_json(json.dumps(saved), graph)
 
-    (question,) = back.waiting[0].questions.values()
+    (question,) = back.waiting[0].questions
     assert (question.choices, question.default) == (None, MISSING)
     assert json.loads(back.to_json()) == saved
     assert back.with_answers(back.waiting[0], "Sure").resume_sync().status == "complete"
