@@ -6,9 +6,9 @@ A graph input is an output whose value a caller gives, and a record may say its 
     {"type": "Series[document]"}
     {"type": "Table", "columns": [{"name": "region", "type": "str"}, {"name": "amount", "type": "float | None"}]}
 
-A type is written by its id, as ``registry.types`` lists it: ``int``, ``Decimal`` or ``Table`` for one of conductor's
-own, the id of its ``@host_type`` for a host's, and ``box[int]`` for a host's generic model. Around it go ``list[...]``,
-``Series[...]`` and ``| None``, as in a node's Python signature.
+A type is written by its id: ``int``, ``Decimal`` or ``Table`` for one of conductor's own, and the id of its
+``@host_type`` for a host's. A generic model's is written exactly as ``registry.types`` lists it: ``box[int]``. Around
+it go ``list[...]``, ``Series[...]`` and ``| None``, as in a node's Python signature.
 
 A table's columns are written beside it, as a table's own JSON has them without their values. They are a list, so their
 order is kept in a store that sorts the keys of an object.
