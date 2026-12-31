@@ -72,7 +72,7 @@ print(flexible.run().outputs)           # {'result': 'HEY!'}
 print(flexible.run({"text": "yo"}).outputs)  # {'result': 'YO!'}
 ```
 
-`make_graph` only writes the graph. It raises when it can't, for example for a place that isn't written `"node.name"`. Every other fault is reported when the graph is compiled, in `graph.problems`. The one that can come from either is a [hook](#inputs-and-outputs-that-a-constant-decides) that fails: in a chain, `make_graph` needs its ports to draw the edges, so it raises the problem. [What a person sees](#what-a-person-sees) shows one. The full rules of `make_graph` are in `python -m conductor.about writing-a-graph-in-python`.
+`make_graph` only writes the graph. It raises when it can't, for example for a place that isn't written `"node.name"`. Every other fault is reported when the graph is compiled, in `graph.problems`. The one that can come from either is a [hook](#inputs-and-outputs-that-a-constant-decides) that fails: `make_graph` raises the problem where it needs the ports, to draw a chain or to name outputs after a subgraph. [What a person sees](#what-a-person-sees) shows one. The full rules of `make_graph` are in `python -m conductor.about writing-a-graph-in-python`.
 
 ## A registry of your own
 

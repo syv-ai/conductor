@@ -101,7 +101,8 @@ def make_graph(
 
     Hooks. The inputs and outputs a node's hooks give are ports like any other, in all of the above. ``make_graph``
     calls the hooks to learn them, as compiling does, with the node's constants and the types that arrive at it. A
-    hook that fails, or isn't given a constant it reads, gives none, and compiling the record says why. The types a
+    hook that fails, or isn't given a constant it reads, gives none, and compiling the record says why.
+    ``make_graph`` raises it itself where a chain needs the ports, and beside ``hook_outputs_not_named``. The types a
     subgraph gives need the registry, so a hook gets ``Any`` for them here. Outputs a hook names by such a type must
     be named in ``outputs``.
 
@@ -137,7 +138,8 @@ def make_graph(
             automatic graph input and output the same way.
             ``hook_outputs_not_named``: a node's ``compute_outputs`` hook reads types and gives no outputs, and the
             graph has a subgraph, whose types aren't known here. ``edges`` has no edge out of the node, and
-            ``outputs`` names none of its outputs.
+            ``outputs`` names none of its outputs. If the hook failed, its own problem is listed too, since it may have
+            failed for another reason than the type.
         NodeDeclarationError: A node has a hook, and no registry could hold these nodes together, such as when two of
             them use two classes of one type id (``duplicate_type_id``).
     """
@@ -178,14 +180,15 @@ def make_graph(
     named = _named_outputs(arguments["outputs"], definitions, problems)
     unread = [node_id for node_id in definitions if node_id not in led_out]
     outputs_of, unknown = _outputs_of(parts, sources_of, settled, unread)
-    # any other reason a hook gives no outputs is a fault of the graph, and compiling the record reports it
+    # where no type is missing, a hook that gives no outputs is the graph's own fault, and compiling reports it
     named_nodes = {source.node for source in named.values()}
     problems += [
         problem
         for node_id, reasons in unknown.items()
         if node_id not in named_nodes
+        if any(reason.type == call_problems.hook_outputs_not_named.code for reason in reasons)
         for problem in reasons
-        if problem.type == call_problems.hook_outputs_not_named.code
+        if problem not in problems
     ]
     written["outputs"] = {
         name: {"node": source.node, "output": source.output, "field": source.field}
@@ -380,10 +383,11 @@ def _outputs_of(
     unknown: dict[str, list[Problem]] = {}
     for node_id, hook in hooks.items():
         names[node_id] = tuple(output.name for output in nodes[node_id].outputs)
-        if not names[node_id] and hook.reads_types and type_unknown:
-            unknown[node_id] = [call_problems.hook_outputs_not_named(node_id)]
-        elif not nodes[node_id].found:
+        if not nodes[node_id].found:
             unknown[node_id] = _why_no_ports(parts.given[node_id], nodes[node_id].problems)
+        if not names[node_id] and hook.reads_types and type_unknown:
+            # a hook that failed may have failed for the type or for another reason, so both are told
+            unknown.setdefault(node_id, []).append(call_problems.hook_outputs_not_named(node_id))
     return names, unknown
 
 

@@ -1593,7 +1593,8 @@ def test_make_graph_refuses_a_hook_that_gives_no_outputs_for_a_type_a_subgraph_g
         with pytest.raises(InvalidCallError) as refused:
             make_graph(*nodes)
         assert [(p.type, p.loc) for p in refused.value.problems] == [
-            ("hook_outputs_not_named", ("fields",))
+            ("compute_hook_failed", ("fields",)),
+            ("hook_outputs_not_named", ("fields",)),
         ]
 
     assert set(make_graph(found, _fields, outputs={"who": "fields.name"}).outputs) == {"who"}

@@ -208,6 +208,19 @@ def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> No
     assert graph.problems == []
     assert graph.run({"text": "hi", "then": True}).outputs == {"then": "HI", "else": None}
 
+    # wrong cases are told as what they are, though the type isn't known either
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(
+            loud,
+            control.if_,
+            edges=[("loud.result", "control-if.value")],
+            constants={"control-if.cases": [{"name": "a"}, {"name": "a"}]},
+        )
+    assert [(p.type, p.loc, p.ctx.get("error")) for p in refused.value.problems] == [
+        ("compute_hook_failed", ("control-if",), "case_given_twice"),
+        ("hook_outputs_not_named", ("control-if",), None),
+    ]
+
 
 def _if_or_switch(node_id: str, cases: object, **conditions: bool | None) -> Graph[None]:
     """A graph of one ``control-if`` or ``control-switch`` with these cases, and the output of each way it has."""
