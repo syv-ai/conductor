@@ -87,6 +87,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - It needs no context. A run with a node that takes one was refused as `context_missing`, though such a node is never called.
   - It takes `timeout=` and `up_to=`, as `resume` does. It leaves the run as it was, so a `resume()` after it makes the free calls again.
   - `Worker.estimate` and `POST /estimate` give what `run.estimate()` gives. So an estimate no longer calls the worker's `context`.
+- **`graph.stream(inputs)` streams a new run (additive).** It is `graph.with_inputs(...)` and then `run.stream(...)`, with every argument of both, as `graph.run` is for `run.resume`.
+- **`registry.upgrade(record)` moves every node to its newest version (additive).** With a node id it moves that one, as before, and `to=` is only for that. If some nodes can't be moved, such as one the registry doesn't have, all of them are named and nothing is moved.
 
 ## [4.7.0]
 

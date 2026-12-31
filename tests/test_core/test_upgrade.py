@@ -312,6 +312,58 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
     ]
 
 
+def test_an_upgrade_with_no_node_id_moves_every_node_to_its_newest_version():
+    record = _graph()
+    nodes = {**record.nodes, "s": record.nodes["r"]}
+    both = GraphRecord(nodes=nodes, outputs=record.outputs)
+    registry = _registry()
+
+    moved = registry.upgrade(both)
+
+    assert {node_id: node.version for node_id, node in moved.nodes.items()} == {
+        "r": 3,
+        "s": 3,
+        "e": 1,
+    }
+    assert moved == registry.upgrade(registry.upgrade(both, "s"), "r")
+    assert Graph.compile(moved, registry).problems == []
+    assert registry.upgrade(moved) == moved
+    assert {node.version for node in both.nodes.values()} == {1}
+
+
+def test_an_upgrade_of_a_whole_graph_names_every_node_it_can_not_move_and_moves_none():
+    record = GraphRecord(
+        nodes={
+            "r": NodeRecord(node="rename"),
+            "gone": NodeRecord(node="no-such-node"),
+            "ahead": NodeRecord(node="echo", version=7),
+        }
+    )
+    with pytest.raises(InvalidCallError) as refused:
+        _registry().upgrade(record)
+    assert {(p.type, p.loc) for p in refused.value.problems} == {
+        ("unknown_node", ("gone",)),
+        ("cannot_move_to_version", ("ahead",)),
+    }
+
+
+def test_an_upgrade_of_a_whole_graph_moves_a_subgraph_to_its_newest_and_leaves_the_nodes_inside():
+    inside = make_graph(("r", rename.versions[1]))
+    box_v1 = subgraph("box", inside, title="Box", description="For a test.")
+    box = subgraph("box", inside, title="Box", description="For a test.", replaces=box_v1)
+    registry = registry_of(rename, box)
+
+    moved = registry.upgrade(make_graph(box_v1))
+
+    assert moved.nodes["box"].version == 2
+    assert registry["box"] is box and inside.nodes["r"].version == 1
+
+
+def test_a_version_to_move_to_is_given_only_with_a_node():
+    with pytest.raises(TypeError, match="to= only with the id of the node"):
+        _registry().upgrade(_graph(), to=2)  # type: ignore[call-overload]
+
+
 def test_a_node_already_at_its_latest_version_returns_the_graph_unchanged():
     graph = _graph(version=3)
     assert _registry().upgrade(graph, "r") == graph

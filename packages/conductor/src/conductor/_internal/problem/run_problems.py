@@ -389,7 +389,7 @@ def invalid_event(
 
 
         async def streamed() -> Run:
-            async for event in Graph.compile(make_graph(read), reading).with_inputs({"text": "a"}).stream():
+            async for event in Graph.compile(make_graph(read), reading).stream({"text": "a"}):
                 if event.type == "run_end":
                     return event.run
             raise AssertionError("the stream ended without a run_end event")
@@ -476,7 +476,7 @@ def run_cancelled(*, reason: str | None = None) -> str:
         async def cancelled() -> Run:
             stop = asyncio.Event()
             stop.set()
-            async for event in Graph.compile(make_graph(upper), registry).with_inputs({"text": "a"}).stream(cancel=stop):
+            async for event in Graph.compile(make_graph(upper), registry).stream({"text": "a"}, cancel=stop):
                 if event.type == "run_end":
                     return event.run
             raise AssertionError("the stream ended without a run_end event")

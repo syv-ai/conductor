@@ -1265,7 +1265,7 @@ True True</pre>
     <div class="rule">
       <h3>During a stream, the <code>node_waiting</code> event says a call waits</h3>
       <p>A stream sends <a href="running-and-streaming.html#stream"><code>NodeWaiting</code></a> as soon as the <a href="running-and-streaming.html#outcomes">outcome</a> is written, with the <code>Waiting</code> inside.</p>
-      <pre data-lang="py">async for event in graph.with_inputs({"text": "ok\nthis is long\nfine"}).stream():
+      <pre data-lang="py">async for event in graph.stream({"text": "ok\nthis is long\nfine"}):
     print(event.type, event.waiting.id if event.type == "node_waiting" else "")</pre>
       <pre class="out">run_start
 node_start

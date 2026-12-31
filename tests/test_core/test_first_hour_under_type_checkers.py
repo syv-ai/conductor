@@ -184,7 +184,8 @@ record = make_graph(
 )
 as_data: dict[str, object] = record.model_dump(mode="json")
 registry.subgraph("approved", as_data, title="Approved", description="Counts the invoices approved.")
-registry.upgrade(as_data, "read")
+registry.upgrade(as_data)
+registry.upgrade(as_data, "read", to=1)
 Graph.compile(as_data, registry)
 make_graph(repeat, constants={"repeat.text": "ho", "repeat.times": 2})
 graph = Graph.compile(record.model_dump_json(), registry)
@@ -224,7 +225,7 @@ assert Choice(True, "Yes", colour="green").id is True
 
 
 async def streamed() -> None:
-    async for event in graph.with_inputs(csv).stream():
+    async for event in graph.stream(csv):
         if isinstance(event, RunEnd):
             assert event.status == "waiting"
 

@@ -583,11 +583,26 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
     # -- graphs ------------------------------------------------------------------
 
-    def upgrade(self, record: GivenRecord, node_id: str, *, to: int | None = None) -> GraphRecord:
-        """Returns ``record`` with the node ``node_id`` moved to a newer version.
+    @overload
+    def upgrade(self, record: GivenRecord) -> GraphRecord: ...
 
-        The node moves from the version it was saved at to ``to``, or to the newest if ``to`` is ``None``. Each newer
-        version's ``Upgrade`` runs in turn. A step works like this:
+    @overload
+    def upgrade(
+        self, record: GivenRecord, node_id: str, *, to: int | None = None
+    ) -> GraphRecord: ...
+
+    def upgrade(
+        self, record: GivenRecord, node_id: str | None = None, *, to: int | None = None
+    ) -> GraphRecord:
+        """Returns ``record`` with every node moved to its newest version, or with the one node ``node_id`` moved.
+
+        ::
+
+            newest = registry.upgrade(record)
+            step = registry.upgrade(record, "greet", to=2)
+
+        A node moves from the version it was saved at to the newest, or the one node to ``to``. Each newer version's
+        ``Upgrade`` runs in turn. A step works like this:
 
         - Each renamed input takes along what it got: its constant, its graph input or the edges into it.
         - The ``rewrite``, if there is one, gets the node's constants as one dict. Every key it returns becomes a
@@ -605,21 +620,26 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
           if it has no default, and it runs on its default if it has one. Drops apply before renames, by old
           names, so a rename may land on a dropped name.
 
-        A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
-        show the author what the newer version makes of it. Compiling never upgrades on its own.
+        A node already at that version stays as it is. A subgraph is a node like any other: it moves to the newest
+        version of the subgraph, and the nodes inside belong to that version. The record returned is a new one, and it
+        isn't compiled. Compile it to show the author what the newer version makes of it. Compiling never upgrades on its own.
 
         Args:
             record: The graph record to upgrade.
-            node_id: The id of the node in the record to move.
-            to: The version to move it to, or ``None`` for the newest.
+            node_id: The id of the one node in the record to move, or ``None`` for every node.
+            to: The version to move that node to, or ``None`` for the newest.
 
         Raises:
-            InvalidCallError: The record has no node ``node_id``, this registry doesn't have its node, or it can't
+            TypeError: ``to`` is given with no ``node_id``, since a version is that of one node.
+            InvalidCallError: The problems of every node that can't be moved, and then none is. The record has no node
+                ``node_id``, this registry doesn't have a node or the version it is saved at, or a node can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
                 ``invalid_value`` if it returns a value that can't be written as JSON, and
                 ``invalid_record_from_upgrade`` if it gives a value to an input that edges lead into.
         """
+        if to is not None and node_id is None:
+            raise TypeError("registry.upgrade takes to= only with the id of the node to move")
         return upgraded(self._nodes, record, node_id, to=to)
 
 

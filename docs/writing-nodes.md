@@ -1218,9 +1218,11 @@ def greet(person: str, greeting: str = "Hello") -> str:
 saved = make_graph(greet_v1, constants={"greet.name": "Ida"})
 print(Graph.compile(saved, registry).run().outputs)  # {'result': 'Hello Ida'}: it still runs version 1
 
-moved = registry.upgrade(saved, "greet")
+moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'version': 2, 'inputs': {'person': {'constant': 'Ida'}}}
 ```
+
+`registry.upgrade(saved)` moves every node of the graph to its newest version. `registry.upgrade(saved, "greet")` moves that one node, and with `to=2` to that version. A graph with a node your registry doesn't have is refused, with the problem of every such node.
 
 A port can also go with nothing in its place. Name it in `Upgrade(dropped_inputs=("mood",))` or `dropped_outputs=(...)`: the upgrade removes what the input got, or the edges out of the output and the graph outputs that name it. A port that is gone and named nowhere in the `Upgrade` is refused where the version is declared (`upgrade_missing`), so one lost by accident is caught.
 

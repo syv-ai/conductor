@@ -26,7 +26,7 @@ runs. A host never uses them.
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import AsyncGenerator, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Generic, Protocol, runtime_checkable
@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Run, RunBlueprint, RunCodec
+    from conductor._internal.run import Event, Run, RunBlueprint, RunCodec
 
 
 @runtime_checkable
@@ -803,6 +803,41 @@ class Graph(Generic[C]):
             timeout=timeout,
             cancel=cancel,
             up_to=up_to,
+        )
+
+    def stream(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        max_items: int | None = None,
+        previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
+        context: C | None = None,
+        timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        hand_back: AsyncioEvent | ThreadEvent | None = None,
+        checkpoint_every: float | None = None,
+    ) -> AsyncGenerator[Event]:
+        """Runs the graph with these inputs, and yields an event for each thing that happens.
+
+        Use it as ``async for event in graph.stream({"text": "a"}): ...``. It is ``graph.with_inputs(...)`` and then
+        ``run.stream(...)``, and takes every argument of both. What either refuses is raised at this call, before any
+        event.
+        """
+        from conductor._internal.run import HowFar
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
+        return self.with_inputs(
+            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
+        ).stream(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+            hand_back=hand_back,
+            checkpoint_every=checkpoint_every,
         )
 
 

@@ -1225,8 +1225,8 @@ False</pre>
     <div class="stack">
       <div class="section-head">
     <p class="eyebrow">Versions</p>
-    <h2 id="up-h"><code>registry.upgrade</code> moves one node of a saved record <span class="lvl pub">Public</span></h2>
-    <p class="muted">A record names each node's version, and compiling uses that version. To move it, a host calls <code>registry.upgrade(record, node_id, *, to=None)</code>, which runs each newer version's <a href="nodes-and-types.html#versions"><code>Upgrade</code></a> in turn and returns a new record. It compiles nothing.</p>
+    <h2 id="up-h"><code>registry.upgrade</code> moves a saved record to newer versions <span class="lvl pub">Public</span></h2>
+    <p class="muted">A record names each node's version, and compiling uses that version. To move them all, a host calls <code>registry.upgrade(record)</code>, and to move one, <code>registry.upgrade(record, node_id, to=None)</code>. It runs each newer version's <a href="nodes-and-types.html#versions"><code>Upgrade</code></a> in turn and returns a new record. It compiles nothing.</p>
   </div>
     </div>
     <pre data-lang="py">@node("shout", title="Shout", description="Shouts one text.")
@@ -1246,10 +1246,10 @@ saved = GraphRecord.model_validate({"inputs": {"text": {}}, "nodes": {"s": {"nod
     "outputs": {"result": {"node": "s", "output": "result"}}})
 graph = Graph.compile(saved, versions)
 print(graph.problems == [], graph.run({"text": "hi"}).outputs)
-moved = versions.upgrade(saved, "s")
+moved = versions.upgrade(saved)
 print(dumps(json.loads(moved.model_dump_json())))
 print(Graph.compile(moved, versions).run({"text": "hi"}).outputs)
-print(versions.upgrade(moved, "s") == moved)</pre>
+print(versions.upgrade(moved) == moved)</pre>
   </div>
 </section>
 

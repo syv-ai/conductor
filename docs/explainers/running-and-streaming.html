@@ -929,7 +929,7 @@ def fetch(line: str) -> str:
         raise ExternalError("the service is busy")
     return line
 
-async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
+async for event in chain(lines, fetch).stream({"text": "a"}):
     if event.type in ("node_retry", "run_end"):
         print(event.model_dump(mode="json", exclude={"at": True, "cause": {"msg", "ctx"}}))</pre>
       <p class="small">The <code>exclude</code> leaves out when each event happened, and each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
@@ -1089,7 +1089,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
 graph = chain(lines, shout, join)
 </script>
 <pre data-lang="py">async def follow():
-    async for event in graph.with_inputs({"text": "a\nb"}).stream():
+    async for event in graph.stream({"text": "a\nb"}):
         print(event.model_dump(mode="json", exclude={"at", "seconds"}))
 
 asyncio.run(follow())</pre>
@@ -1163,7 +1163,7 @@ print(big.with_max_items(10).resume().outputs)</pre>
       </div>
       <p class="label">A sample and what it prints</p>
 <pre data-lang="py">kinds = []
-async for event in ticking.with_inputs({"text": ten_lines}).stream(checkpoint_every=0.05):
+async for event in ticking.stream({"text": ten_lines}, checkpoint_every=0.05):
     kinds.append(event.type)
     if event.type == "run_checkpoint":
         last = event.run
