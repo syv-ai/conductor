@@ -187,6 +187,21 @@ def test_a_graph_input_that_gives_a_column_takes_and_describes_the_columns() -> 
         graph.with_inputs({"by": "amuont"})
 
 
+def test_a_table_given_as_a_graph_input_has_the_columns_another_input_names() -> None:
+    def graph(by: str) -> Graph:
+        table = {"graph_input": "table"}
+        nodes = {"sort": {"table": table, "by": {"constant": by}}, "tally": {"table": table}}
+        return _graph(nodes, tally, inputs=("table",))
+
+    @node("tally", title="Tally", description="For a test.")
+    def tally(table: Table[Sale]) -> int:
+        return table.height
+
+    assert graph("amount").problems == []
+    assert _port(graph("amount"), "sort", "table").type == "Table[region: str, amount: int]"
+    assert _faults(graph("amuont")) == [("invalid_value", ("sort", "by"))]
+
+
 @pytest.mark.parametrize(
     ("other", "faults"),
     [

@@ -129,7 +129,7 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 
 | You want | Do (examples in REFERENCE.md) |
 |---|---|
-| One value for two inputs | name one graph input on both, `{"graph_input": "text"}`. In `make_graph`, `inputs={"text": ["a.text", "b.text"]}` |
+| One value for two inputs | name one graph input on both, `{"graph_input": "text"}`. In `make_graph`, `inputs={"text": ["a.text", "b.text"]}`. It has the narrowest of their types, so `int` and `T` make an `int`, while `int` and `str` are `graph_input_used_two_ways` |
 | Events as they happen | `async for event in graph.with_inputs(...).stream(): ...` |
 | To answer a node that asked | `run = run.with_answers(run.waiting[0], answer)`, or `run.with_answers({waiting.id: answer, ...})` for several, then `run.resume()` |
 | To refuse to answer it | `run = run.with_decline(run.waiting[0], reason="...")`: the run is `declined` with `answer_declined`, and has ended for good; `run.again()` starts a new run that asks again |

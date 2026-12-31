@@ -64,7 +64,7 @@ class NodeInputDescription(ConductorModel):
 
     Attributes:
         port: The input as compiled. Inputs a hook added are included, and a type variable is replaced by the
-            type the input's edges carry.
+            type that arrives.
         source: Where the input gets its value on each call of its node.
     """
 

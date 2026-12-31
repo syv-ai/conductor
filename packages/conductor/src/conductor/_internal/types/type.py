@@ -424,7 +424,7 @@ class Type:
     def check_members_apart(self) -> None:
         """Refuses the type if it is or holds a union with two members JSON writes alike (``_check_union``).
 
-        Compiling asks it of the union a graph's edges bind a type variable to, such as ``str | date`` when a ``str``
+        Compiling asks it of the union a graph binds a type variable to, such as ``str | date`` when a ``str``
         and a ``date`` arrive at ``T``. Each member was declared, and checked, on its own, so only their union is
         new.
 
@@ -530,7 +530,7 @@ class Type:
 
     @functools.cached_property
     def variables(self) -> tuple[TypeVar, ...]:
-        """The type variables in the hint, which an edge fills in."""
+        """The type variables in the hint, which an edge or a graph input fills in."""
         if isinstance(self.hint, TypeVar):
             return (self.hint,)
         return (
@@ -736,7 +736,7 @@ class Type:
 
         A constant ``{"id": "a"}`` on an input of ``Any`` stays that ``dict``, where on an input of a host's model
         ``Doc`` it becomes a ``Doc``. ``Any``, ``object`` and ``JsonValue`` take any value, and so does a type
-        variable no edge filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
+        variable nothing filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
         list's item, a dict's value, a tuple's or a union's member, a field of a ``TypedDict``, a model or a
         dataclass, a ``Series``' item and a table's column. ``dict[str, Any]`` and a bare ``list`` take any value,
         and so does a bare ``Table``, whose columns may be anything. A model, dataclass or ``TypedDict`` that allows
@@ -881,7 +881,7 @@ class Type:
             raise PydanticSerializationError(str(error)) from None
         return plain_json(data)
 
-    def fits(self, source: Type) -> dict[TypeVar, Any] | None:
+    def fits(self, source: Type, *, none_arrives: bool = False) -> dict[TypeVar, Any] | None:
         """Says whether an edge may pass a value of ``source`` to this type, and what that binds its type variables
         to.
 
@@ -890,17 +890,27 @@ class Type:
         both ``value: T`` and ``value: T | None`` bind ``T`` to ``str``. Fed ``list[str | None]``, ``values: list[T]``
         binds ``T`` to ``str | None``, since a ``None`` inside the list does reach the node.
 
+        ``none_arrives`` says that the whole value's ``None`` reaches the node too, as a caller's does. Given a graph
+        input of ``str | None``, ``value: T`` then binds ``T`` to ``str | None``.
+
         Returns:
             What each type variable binds to, or ``{}`` for a type without any. ``None`` if the value may not be
             passed. When a variable appears in two places, it binds to the union of both. A source outside a
             variable's bound doesn't fit.
         """
         bound: dict[TypeVar, Any] = {}
-        return bound if fit(self.hint, source.closed, bound, False) else None
+        return (
+            bound
+            if fit(self.hint, source.closed, bound, False, none_arrives=none_arrives)
+            else None
+        )
 
-    def holds(self, source: Type) -> bool:
-        """Says whether every value of ``source`` is already a value of this type, so it needs no check per call."""
-        return fit(self.closed, source.closed, {}, True)
+    def holds(self, source: Type, *, none_arrives: bool = False) -> bool:
+        """Says whether every value of ``source`` is already a value of this type, so it needs no check per call.
+
+        A ``None`` that is the whole value counts only when ``none_arrives``, as for ``fits``.
+        """
+        return fit(self.closed, source.closed, {}, True, none_arrives=none_arrives)
 
     def bind(self, bound: Mapping[TypeVar, Any]) -> Type:
         """Returns this type with its type variables replaced by what ``bound`` binds them to."""
