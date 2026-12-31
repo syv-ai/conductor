@@ -36,7 +36,7 @@ from conductor._internal.base import (
     write_waiting_id,
 )
 from conductor._internal.context import C
-from conductor._internal.graph import Graph, InstanceValidator, LimitsValidator
+from conductor._internal.graph import INPUTS_MAPPING, Graph, InstanceValidator, LimitsValidator
 from conductor._internal.problem import InvalidCallError, Problem, call_problems, run_problems
 
 from .asked import Asked, asked_of
@@ -767,7 +767,7 @@ class Run(Generic[C]):
         where the new run goes on.
         """
         return self.graph.with_inputs(
-            {**self._outcomes.graph_inputs, **inputs},
+            {**self._outcomes.graph_inputs, **INPUTS_MAPPING(inputs)},
             max_items=self.max_items,
             previous=self,
             forget=forget,

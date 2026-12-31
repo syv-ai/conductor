@@ -249,7 +249,7 @@ def test_node_takes_a_method_and_a_wrapped_function():
         assert node("x", title="X", description="For a test.")(function)("A") == "a"
 
 
-def test_a_param_given_as_the_default_is_shown_as_written_and_told_where_it_goes():
+def test_a_param_given_as_the_default_is_shown_as_it_is_written():
     def repeat(times: int = Param(gt=0, title="Times")) -> int:  # type: ignore[assignment]
         return times
 
@@ -259,7 +259,6 @@ def test_a_param_given_as_the_default_is_shown_as_written_and_told_where_it_goes
     (problem,) = raised.value.problems
     assert (problem.type, problem.loc) == ("default_invalid", ("x", "times"))
     assert problem.ctx["default"] == "Param(title='Times', gt=0)"
-    assert "A Param goes in the hint, as in Annotated[int, Param(ge=0)]." in problem.msg
 
 
 class _Secret:

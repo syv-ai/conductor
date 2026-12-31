@@ -50,10 +50,11 @@ from .node import (
     CompiledSubgraphNode,
 )
 from .type import Definitions, Graph
-from .validator import InstanceValidator, LimitsValidator, check_limits
+from .validator import INPUTS_MAPPING, InstanceValidator, LimitsValidator, check_limits
 
 __all__ = [
     "GRAPH",
+    "INPUTS_MAPPING",
     "CollectingInput",
     "CompiledFunctionNode",
     "CompiledNode",

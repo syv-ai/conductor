@@ -475,7 +475,7 @@ class Graph(Generic[C]):
         elif self.problems:
             raise InvalidCallError(self.problems)
         else:
-            graph_inputs = self._inputs_validator({**inputs})
+            graph_inputs = self._inputs_validator(inputs)
         return self._values_set(cls, (), graph_inputs)
 
     def _values_set[V](
@@ -756,8 +756,8 @@ class Graph(Generic[C]):
 
         Raises:
             InvalidCallError: The graph has problems, or with ``up_to``, those nodes or the ones they read do. Or
-                ``max_items`` isn't a whole number of at least 1 (``invalid_limit``). Or ``forget`` or ``up_to`` isn't
-                a list of ids (``invalid_argument``), or names a node this graph doesn't have
+                ``max_items`` isn't a whole number of at least 1 (``invalid_limit``). Or ``inputs`` isn't a
+                mapping, or ``forget`` or ``up_to`` a list of ids (``invalid_argument``), or names a node this graph doesn't have
                 (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every fault in the inputs
                 is listed.
         """
@@ -769,7 +769,7 @@ class Graph(Generic[C]):
         forgotten = NodeIdsValidator(
             self._blueprint.nodes, function="graph.with_inputs", argument="forget"
         )(forget)
-        given = self._inputs_validator({**inputs}, needs=how_far.needs)
+        given = self._inputs_validator(inputs, needs=how_far.needs)
         return make_run(self, given, limits["max_items"], previous, forgotten)
 
     def run(

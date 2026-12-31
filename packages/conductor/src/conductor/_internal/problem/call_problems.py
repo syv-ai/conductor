@@ -866,7 +866,7 @@ def invalid_argument(
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
     ``False``. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
-    ``Graph`` and ``graph.with_inputs`` its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
+    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
     checker finds most of these faults too.
 
     To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
@@ -988,7 +988,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
         waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
         refused(lambda: waiting.with_answers("upper", True))
     """
-    return f"No question waits under the id '{waiting_id}'. The run's status is {status}. Use the id of a question that is waiting."
+    return f"No question waits under the id '{waiting_id}'. The run's status is {status}. Only a question the run is waiting on can be answered."
 
 
 @CALL_PROBLEMS.problem

@@ -30,7 +30,7 @@ from typing import ClassVar, Literal, Self, get_args
 from pydantic import ConfigDict, model_validator
 
 from conductor._internal.base import ConductorModel, ItemIndexes, NodePath
-from conductor._internal.problem import Problem, conductor_error, run_problems
+from conductor._internal.problem import Problem, run_problems, saved_lists_disagree
 
 from .blueprint import outcome_loc
 from .outcome import Unanswered
@@ -155,7 +155,7 @@ class EndedEarly(ConductorModel):
             wrong = f"a {self.status} run can't have this cause"
         else:
             return self
-        raise conductor_error("saved_lists_disagree", wrong)
+        raise saved_lists_disagree(wrong)
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a

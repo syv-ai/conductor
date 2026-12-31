@@ -1053,10 +1053,11 @@ def test_a_registry_names_the_argument_it_cant_take(give: Any, takes: str, fault
     assert len(registry) == 0
 
 
-def test_a_second_node_with_an_id_is_told_how_a_newer_version_is_added():
+def test_a_second_node_with_an_id_is_told_each_way_there_is():
     with pytest.raises(NodeDeclarationError) as raised:
         NodeRegistry().add(_node("echo"), _node("echo"))
 
-    assert "Add only the newest version of a node, with replaces= naming the one before it." in str(
-        raised.value
-    )
+    message = str(raised.value)
+    assert "Add a newer version alone, with replaces= naming the older one." in message
+    assert "Swap one node for another with registry.replace(...)." in message
+    assert "Give any other node an id of its own." in message

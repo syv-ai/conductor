@@ -24,7 +24,7 @@ with an example of each, is on the problems page: ``python -m conductor.about pr
 from . import call_problems, compile_problems, declaration_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
-from .error_codes import OWN_ERRORS, error_keys, known_error_codes
+from .error_codes import OWN_ERRORS, ConstantMessage, error_keys, known_error_codes
 from .errors import (
     LOGGER,
     CellFault,
@@ -46,6 +46,7 @@ from .errors import (
     no_json_form,
     number_is_not_a_date,
     raised_again,
+    saved_lists_disagree,
     seconds_to_wait,
     set_has_no_order,
     shape_error,
@@ -62,6 +63,7 @@ __all__ = [
     "NodeDeclarationError",
     "NodeError",
     "OWN_ERRORS",
+    "ConstantMessage",
     "PROBLEMS",
     "Problem",
     "ProblemCatalogue",
@@ -85,6 +87,7 @@ __all__ = [
     "no_json_form",
     "number_is_not_a_date",
     "raised_again",
+    "saved_lists_disagree",
     "set_has_no_order",
     "argument_errors",
     "arguments_reason",

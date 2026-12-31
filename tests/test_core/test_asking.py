@@ -2876,6 +2876,7 @@ def test_an_answer_to_a_run_with_nothing_waiting_says_the_runs_status():
         "not_waiting",
         "complete",
     ) and "The run's status is complete" in problem.msg
+    assert problem.msg.endswith("Only a question the run is waiting on can be answered.")
 
 
 def test_a_model_that_isnt_a_choice_is_a_value_to_param_and_to_ask_alike() -> None:

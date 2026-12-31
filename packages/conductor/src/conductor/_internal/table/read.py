@@ -45,6 +45,7 @@ from pydantic_core import (
 
 from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
 from conductor._internal.problem import (
+    ConstantMessage,
     NodeDeclarationError,
     cell_not_kept,
     cell_type_not_kept,
@@ -110,7 +111,7 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
     except PolarsError:
         raise conductor_error(
             "not_a_table",
-            "the columns don't make a table: a name may be used twice, or the columns may differ in length",
+            ConstantMessage.COLUMNS_MAKE_NO_TABLE,
         ) from None
 
 
@@ -1011,9 +1012,7 @@ def _table_schemas(
     )
 
     rows = core_schema.list_schema(one_row)
-    no_table = conductor_error(
-        "not_a_table", "a table must be a frame, or a list with one object per row"
-    )
+    no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
         written = core_schema.no_info_after_validator_function(

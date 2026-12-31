@@ -5,8 +5,8 @@ There are four:
 - ``InputsValidator`` checks the graph inputs a caller gives to start a run.
 - ``LimitsValidator`` checks a run's limits, and ``check_limits`` is how a host calls it with no run.
 - ``ConstantValidator`` checks a constant, or a graph input's default, written in the graph record.
-- ``InstanceValidator`` checks an argument that is one of conductor's own objects, such as the registry a graph is
-  compiled against.
+- ``InstanceValidator`` checks an argument that is an object of one class, such as the registry a graph is compiled
+  against, or the mapping the graph inputs are given in (``INPUTS_MAPPING``).
 
 Inputs. Take ``make_graph(shout, defaults={"shout.mark": "!"})``, a graph of one node. It has the graph inputs
 ``line``, which is required, and ``mark``, which defaults to ``"!"``. ``graph.run({"line": "b"})`` gives the validator ``{"line": "b"}``, and it returns
@@ -67,7 +67,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
     A frame is read as it is where the type has a table, and is refused anywhere else, as the reader says.
 
     Raises (when called):
-        InvalidCallError: Lists every fault, in this order. First, each name the caller gave that the graph doesn't
+        InvalidCallError: ``invalid_argument`` for anything but a mapping. Else every fault, in this order. First, each name the caller gave that the graph doesn't
             offer (``unknown_graph_input``), in the order given. Then each graph input, in the graph's order, that's
             missing (``missing_input``) or whose value its type refuses (``invalid_input``), or
             ``invalid_input_list_for_one_value`` for a list given to an input whose type takes no list.
@@ -105,6 +105,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         Raises:
             InvalidCallError: See the class.
         """
+        INPUTS_MAPPING(given)
         problems = [
             call_problems.unknown_graph_input("inputs", name, name=str(name))
             for name in given
@@ -151,7 +152,7 @@ def _refused(port: Port, value: Any, error: ValidationError) -> Problem:
 
 
 class InstanceValidator(Validator[Any, Any]):
-    """The validator for an argument that is one of conductor's own objects, such as a ``Graph``.
+    """The validator for an argument that is an object of one class, such as a ``Graph`` or a mapping.
 
     Raises (when called):
         InvalidCallError: One ``invalid_argument``, with pydantic's ``is_instance_of`` in ``ctx.errors``.
@@ -184,6 +185,12 @@ class InstanceValidator(Validator[Any, Any]):
                 )
             ]
         )
+
+
+#: Checks what the graph inputs are given in, before any name in it is read.
+INPUTS_MAPPING = InstanceValidator(
+    Mapping, named="Mapping", function="graph.with_inputs", argument="inputs"
+)
 
 
 class Limits(TypedDict, total=False):

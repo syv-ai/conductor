@@ -580,7 +580,7 @@ def default_invalid(
 
         declaration_refused(lambda: node("counted", title="Counted", description="Passes the number on as it is.")(counted))
     """
-    return f"the default {default} isn't a value of {type} that can be written as JSON: {reason.rstrip('.')}. Give a default that is. A Param goes in the hint, as in Annotated[int, Param(ge=0)]."
+    return f"the default {default} isn't a value of {type} that can be written as JSON: {reason.rstrip('.')}. Give a default that is."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -641,7 +641,7 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
         twice.add(upper)
         declaration_refused(lambda: twice.node("upper", title="Uppercase", description="Turns a text into capital letters.")(upper_again))
     """
-    return f"two nodes have the id '{id}': {first} and {second}. Add only the newest version of a node, with replaces= naming the one before it. Give any other node an id of its own."
+    return f"two nodes have the id '{id}': {first} and {second}. Add a newer version alone, with replaces= naming the older one. Swap one node for another with registry.replace(...). Give any other node an id of its own."
 
 
 @DECLARATION_PROBLEMS.problem

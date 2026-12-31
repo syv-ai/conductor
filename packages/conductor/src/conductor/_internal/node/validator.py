@@ -195,10 +195,8 @@ def _first_fault(
         return _refused_shape(skipped, str(skipped["loc"][0]))
     first = next((fault for fault in faults if not fault["loc"] or about_a_name(fault)), faults[0])
     if not first["loc"]:
-        ctx = first.get("ctx", {})
-        return _refused_shape(
-            first, ctx["given"][1] if first["type"] == "several_branches_given" else None
-        )
+        several = first["type"] == "several_branches_given"
+        return _refused_shape(first, shape_error(first)["ctx"]["given"][1] if several else None)
     name = str(first["loc"][0])
     if reason := about_a_name(first):
         # a key that is no output may be built from data, so it is named only as a key, as a key that isn't text is

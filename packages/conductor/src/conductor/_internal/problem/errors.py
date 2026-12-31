@@ -58,7 +58,7 @@ from pydantic_core.core_schema import ErrorType
 from conductor._internal.base import place_text, plain_json, writable_text
 from conductor._internal.utils import comma_separated
 
-from .error_codes import OWN_ERRORS, QUOTING_KEYS
+from .error_codes import OWN_ERRORS, QUOTING_KEYS, ConstantMessage
 from .run_problems import external_failed, node_error
 from .type import Problem
 
@@ -76,7 +76,8 @@ class OwnText(str):
 
     Pydantic hands an error on as its code, its message and its ``ctx``, and doesn't say who raised it. A host's own
     check may raise any code, one of conductor's too, with a message that quotes the value. So conductor tells its own
-    errors by the class of the texts in their ``ctx``, which pydantic keeps. To anyone else it is plain text.
+    errors by the class of the texts in their ``ctx``, which pydantic keeps. A problem never holds one: its errors are
+    written as plain JSON (``_written_error``), and what it names is read from there.
     """
 
     __slots__ = ()
@@ -117,7 +118,9 @@ def in_conductors_words(
     It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
     faults are made by ``conductor_error``.
     """
-    return PydanticCustomError(code, message, {key: _as_own(value) for key, value in ctx.items()})
+    return PydanticCustomError(
+        code, str(message), {key: _as_own(value) for key, value in ctx.items()} or None
+    )
 
 
 def _as_own(value: Any) -> Any:
@@ -134,12 +137,11 @@ def is_conductor_error(fault: ErrorDetails) -> bool:
     them: its message is kept, and a ``column`` in its ``ctx`` names a table's column.
 
     The code alone doesn't say it, since a host's own check may raise ``not_a_choice`` too. An error of conductor's
-    has an ``OwnText`` in its ``ctx``. One with nothing to name has an empty ``ctx``, where an error raised with none
-    has no ``ctx`` at all, and its code is one of ``OWN_ERRORS``.
+    has an ``OwnText`` in its ``ctx``. One that names nothing has no ``ctx``, and a ``ConstantMessage``.
     """
     ctx = fault.get("ctx")
     if not ctx:
-        return ctx is not None and fault["type"] in OWN_ERRORS
+        return fault["msg"] in ConstantMessage
     return any(
         isinstance(text, OwnText)
         for value in ctx.values()
@@ -163,7 +165,7 @@ def raised_again(fault: ErrorDetails, loc: tuple[int | str, ...] | None = None) 
     return {"type": error, "loc": fault["loc"] if loc is None else loc, "input": fault["input"]}
 
 
-def no_json_form(reason: str = "the value can't be written as JSON") -> PydanticCustomError:
+def no_json_form(reason: ConstantMessage = ConstantMessage.NO_JSON_FORM) -> PydanticCustomError:
     """The refusal of a value that can't be written as JSON, such as a ``str`` with a lone surrogate, or an object
     held in memory that pydantic only checks with ``isinstance``.
 
@@ -172,6 +174,15 @@ def no_json_form(reason: str = "the value can't be written as JSON") -> Pydantic
             choices says that one of them can't be written.
     """
     return conductor_error("no_json_form", reason)
+
+
+def saved_lists_disagree(fault: str) -> PydanticCustomError:
+    """The refusal of a saved run whose lists don't agree with each other or with the graph.
+
+    Args:
+        fault: What disagrees, naming only outputs, call numbers and counts. The message is this text alone.
+    """
+    return conductor_error("saved_lists_disagree", "{fault}", {"fault": fault})
 
 
 class CellFault(NamedTuple):
@@ -259,7 +270,7 @@ def bool_is_not_a_number() -> PydanticCustomError:
     it. A pydantic error conductor doesn't write into a problem keeps pydantic's code, such as the one
     ``Policy(retries=True)`` raises.
     """
-    return conductor_error("bool_is_not_a_number", "a yes or no is not a number")
+    return conductor_error("bool_is_not_a_number", ConstantMessage.A_BOOL_IS_NOT_A_NUMBER)
 
 
 def number_is_not_a_date() -> PydanticCustomError:
@@ -268,7 +279,7 @@ def number_is_not_a_date() -> PydanticCustomError:
     Pydantic takes such a text as a count of seconds or milliseconds since 1970, so ``"20260102"`` would be
     1970-08-23. The rules a type's check is built with refuse it (``with_rules``).
     """
-    return conductor_error("number_is_not_a_date", "a number written as text is not a date")
+    return conductor_error("number_is_not_a_date", ConstantMessage.A_NUMBER_IS_NOT_A_DATE)
 
 
 def set_has_no_order() -> PydanticCustomError:
@@ -278,10 +289,7 @@ def set_has_no_order() -> PydanticCustomError:
     A set's order changes from one process to the next, so its items would come in a different order each time,
     and the same set would be written as a different JSON text.
     """
-    return conductor_error(
-        "set_has_no_order",
-        "a set has no order, so its items could come in a different order each time",
-    )
+    return conductor_error("set_has_no_order", ConstantMessage.SET_HAS_NO_ORDER)
 
 
 def value_free_errors(faults: Iterable[ErrorDetails]) -> list[dict[str, Any]]:
