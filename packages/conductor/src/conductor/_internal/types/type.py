@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
@@ -126,6 +127,9 @@ _KINDS: dict[Any, type[Type]] = {}
 #: ``Any`` for a bare ``Table``. ``Type.takes_any`` reads a table by its row, since the schema that reads a table's
 #: JSON form takes any value in places of its own.
 TABLE_ROW = "conductor_table_row"
+
+#: Numbers the type aliases ``Type._built`` makes, so no two have one name.
+_ALIASES = itertools.count()
 
 
 def made_key(hint: Any) -> tuple[Any, ...]:
@@ -651,10 +655,13 @@ class Type:
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
+        # Pydantic knows an alias by its name and address, and keeps that on a class that refers to itself for as long
+        # as the class lives. A later alias may get the address of one that is gone, and by the same name pydantic
+        # would take the class for a part of itself. So each alias has a name of its own.
         forget_built_hints()  # pydantic builds a field of a host's class written as text
         try:
             given: Any = (
-                TypeAliasType("Fields", read)
+                TypeAliasType(f"Fields{next(_ALIASES)}", read)
                 if len(options) == 1 and declares_fields(options[0])
                 else read
             )

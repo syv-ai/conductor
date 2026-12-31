@@ -9,6 +9,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `False`, which such a type refused already as `literal_error` or `enum`, is `bool_is_not_a_number` now, as for any number.
 - **A port's `json_schema` has no stray definition named `Fields` (fix).** Where a type holds a class that refers to itself, as `list[Person]` does, the schema could have `"Fields": {"$ref": "#/$defs/Person"}`, and a `$ref` to it where `Person` belongs. Now it refers to `Person`. A type alias of such a class, `type Boss = Person`, is written as `Person` too. A schema that had neither is as it was, and so is every fingerprint and saved run. A host that compares stored schemas sees these change once.
   - `graph.schemas` keeps a definition a host wrote itself that only names another. It left it out.
+- **A class that refers to itself can be the type of any number of ports made and dropped (fix).** Now and then `@node` or compiling raised pydantic's bare `PydanticUserError`, "Fields:... contains a circular reference to itself", in a process that declares nodes on such a class again and again.
+- **The reference says when `concurrency` deadlocks on nesting (docs).** One level of nesting is enough, when as many outer calls run at once as `concurrency` allows. It said that the nesting had to be as deep as `concurrency`.
 
 ## [4.6.0]
 

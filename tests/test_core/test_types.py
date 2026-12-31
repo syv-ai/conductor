@@ -1547,3 +1547,21 @@ def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_litera
         )
         assert child.returncode == 0, child.stderr
         assert child.stdout == printed
+
+
+@host_type("employee", title="Employee")
+class _Employee(BaseModel, frozen=True):
+    """A host's class that refers to itself."""
+
+    name: str
+    boss: "_Employee | None" = None
+
+
+def test_a_class_that_refers_to_itself_is_the_type_of_one_dropped_node_after_another():
+    """Pydantic keeps the last type alias on such a class by its name and address, and the next may get the address."""
+
+    def boss_of(employee: _Employee) -> _Employee:
+        return employee.boss or employee
+
+    for _ in range(200):
+        node("boss-of", title="Boss", description="For a test.")(boss_of)

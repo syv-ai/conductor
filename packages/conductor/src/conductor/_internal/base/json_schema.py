@@ -138,7 +138,7 @@ class JsonSchemaOfParts(GenerateJsonSchema):
     host's schema, so it is right where that is the whole, and a reader can't follow it deeper inside another type.
 
     A type alias of a class that refers to itself is written as the class, not as a definition of its own. Pydantic
-    keeps such an alias on the class, conductor's own ``Fields`` (``Type``) among them, so the schema of
+    keeps such an alias on the class, conductor's own (``Type._built``) among them, so the schema of
     ``list[Person]`` would have the definition or not by which types were built before it.
     """
 
