@@ -11,13 +11,15 @@ from conductor.widgets import Textarea
 registry = NodeRegistry(category="text")
 
 
-@registry.node("text-split", title="Split", description="Splits a text at a separator.")
+@registry.node("text-split", title="Split")
 def split(text: str, separator: str = ",") -> Series[str]:
+    """Splits a text at a separator."""
     return text.split(separator)
 
 
-@registry.node("text-uppercase", title="Uppercase", description="Turns a text into capital letters.")
+@registry.node("text-uppercase", title="Uppercase")
 def uppercase(text: str) -> str:
+    """Turns a text into capital letters."""
     return text.upper()
 
 
@@ -26,8 +28,9 @@ broken = Graph.compile({"nodes": {"loud": {"node": "text-uppercase", "inputs": {
 assert [p.type for p in broken.problems] == ["edge_names_missing_node"]
 
 
-@node("approve", title="Approve", description="Asks a person to approve a proposal.", category="review", asks=True)
+@node("approve", category="review", asks=True)
 def approve(proposal: Annotated[str, Param(title="Proposal", widget=Textarea())]) -> Annotated[str, Param(title="Decision", widget=Textarea())]:
+    """Asks a person to approve a proposal."""
     raise Ask("Approve this?", default=proposal)
 
 

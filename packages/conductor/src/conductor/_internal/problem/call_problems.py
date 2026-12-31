@@ -344,7 +344,7 @@ def invalid_answer_to_question(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Plan:
             hours: int
             note: str
@@ -601,7 +601,7 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
         question: The question left out: the output's name.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Report:
             hours: int
             note: str
@@ -704,6 +704,9 @@ def not_a_chain(node_id: str, /, *, before: str, inputs: list[str], outputs: lis
     are the graph inputs and outputs its record declares. When a node doesn't have exactly one such input, or the node
     before it doesn't have exactly one output, it can't.
 
+    A function that returns a dataclass has one output per field, also when it only passes the dataclass on.
+    ``@host_type`` on the dataclass makes it one value, the output ``result``.
+
     To fix it, pass the edges, like ``make_graph(upper, greet, edges=[("upper.result", "greet.name")])``.
 
     Args:
@@ -718,7 +721,8 @@ def not_a_chain(node_id: str, /, *, before: str, inputs: list[str], outputs: lis
     return (
         f"make_graph can't wire '{node_id}' after '{before}' by itself. That needs exactly one required input on '{node_id}' "
         f"that constants=, defaults= and inputs= don't name (it has {comma_separated(inputs)}) and one output on '{before}' "
-        f"(it has {comma_separated(outputs)}). Pass edges= to make_graph."
+        f"(it has {comma_separated(outputs)}). Pass edges= to make_graph. A node that returns a dataclass has one output per field, "
+        "and @host_type on the dataclass makes it one output, 'result'."
     )
 
 
@@ -950,7 +954,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
         question: The name that isn't a question.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Booking:
             room: str
             seats: int

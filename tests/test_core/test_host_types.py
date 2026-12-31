@@ -13,7 +13,7 @@ from http import HTTPStatus
 from ipaddress import IPv4Address
 from pathlib import Path
 from re import Pattern
-from typing import Annotated, Any, Generic, Literal, NotRequired, TypedDict, TypeVar
+from typing import Annotated, Any, Generic, Literal, NamedTuple, NotRequired, TypedDict, TypeVar
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -21,7 +21,9 @@ import pytest
 from conductor import (
     Ask,
     Graph,
+    InvalidCallError,
     NodeDeclarationError,
+    Param,
     Run,
     Series,
     Table,
@@ -206,6 +208,8 @@ def _faults(build: Any) -> list[tuple[str, list[str | int]]]:
         ("list[int]", "type_id_not_one_word"),
         ("a b", "type_id_not_one_word"),
         ("a\n", "type_id_not_one_word"),
+        ("row", "conductors_own_type_id"),
+        ("Literal", "conductors_own_type_id"),
         ("a|b", "type_id_not_one_word"),
         ("", "type_id_not_one_word"),
     ],
@@ -288,70 +292,206 @@ def test_a_class_python_lets_nobody_write_on_is_refused_with_the_way_out() -> No
     ].type == "type_declaration_not_writable" and "a class of your own" in str(refused)
 
 
-def test_a_class_that_is_not_declared_fails_at_node_naming_the_class_and_the_line_to_write() -> (
-    None
-):
-    @dataclasses.dataclass
-    class Plain:
-        x: float
+class Person(BaseModel, frozen=True):
+    name: str
 
-    def f(values: list[Plain]) -> str:
-        return ""
 
-    refused = _refused(lambda: declared(f))
-    assert (
-        refused.problems[0].type == "type_not_named"
-        and "Plain" in str(refused)
-        and '@host_type("plain", title="Plain")' in str(refused)
-    )
+@dataclasses.dataclass(frozen=True)
+class DeliveryAddress:
+    city: str
+
+
+@pydantic_dataclass(frozen=True)
+class Parcel:
+    grams: int
+
+
+class Size(Enum):
+    SMALL = "s"
+    LARGE = "l"
+
+
+class Kørsel(BaseModel, frozen=True):
+    km: int
+
+
+class Pair(BaseModel, Generic[T], frozen=True):
+    one: T
+    other: T
+
+
+class Rich(Money):
+    """A frozen model whose parent is declared with ``@host_type``."""
+
+    note: str = ""
 
 
 @pytest.mark.parametrize(
-    ("name", "line"),
+    ("hint", "type_id", "title"),
     [
-        ("InvoiceLine", '@host_type("invoice-line", title="Invoice line")'),
-        ("IPAddress", '@host_type("ip-address", title="IP address")'),
-        ("Date", '@host_type("date-type", title="Date")'),
+        (Person, "Person", "Person"),
+        (DeliveryAddress, "DeliveryAddress", "Delivery address"),
+        (Parcel, "Parcel", "Parcel"),
+        (Size, "Size", "Size"),
+        (Kørsel, "Kørsel", "Kørsel"),
+        (Pair[int], "Pair[int]", "Pair"),
+        (Pair[Person], "Pair[Person]", "Pair"),
+        (Rich, "Rich", "Rich"),
     ],
 )
-def test_the_line_a_class_that_is_not_declared_is_told_to_write_declares_it(
-    name: str, line: str
+def test_a_model_a_dataclass_and_an_enum_are_types_by_their_class_names(
+    hint: Any, type_id: str, title: str
 ) -> None:
-    """The refusal suggests an id and a title made from the class's name, and pasting them declares the class.
+    @node("pass")
+    def passes(value: hint, more: list[hint]) -> hint | None:  # type: ignore[valid-type]
+        return value
 
-    ``Date`` would give ``"date"``, which is one of conductor's own ids, so it gets ``-type`` after it.
-    """
-    undeclared = dataclasses.make_dataclass(name, [("x", float)], frozen=True)
+    registry = registry_of(passes)
+    (value, more), (result,) = passes.describe().inputs, passes.describe().outputs
 
-    def f(value: undeclared) -> str:  # type: ignore[valid-type]
+    assert (value.type, more.type, result.type) == (type_id, f"list[{type_id}]", type_id)
+    assert {each.id: each.title for each in registry.describe().types}[type_id] == title
+
+
+def test_a_value_of_an_undeclared_class_travels_and_a_saved_run_reads_it_back() -> None:
+    @node("deliver")
+    def deliver(person: Person, to: list[DeliveryAddress], size: Size) -> Pair[Person]:
+        return Pair[Person](one=person, other=Person(name=f"{to[0].city} {size.value}"))
+
+    registry = registry_of(deliver)
+    record = {
+        "inputs": {
+            "person": {"type": "Person"},
+            "to": {"type": "list[DeliveryAddress]"},
+            "size": {"type": "Size"},
+        },
+        "nodes": {
+            "deliver": {
+                "node": "deliver",
+                "inputs": {name: {"graph_input": name} for name in ("person", "to", "size")},
+            }
+        },
+        "outputs": {"pair": {"node": "deliver", "output": "result"}},
+    }
+    graph = Graph.compile(record, registry)
+    run = graph.run({"person": {"name": "Ida"}, "to": [{"city": "Aarhus"}], "size": "s"})
+
+    assert graph.problems == []
+    assert run.outputs == {"pair": Pair(one=Person(name="Ida"), other=Person(name="Aarhus s"))}
+    assert Run.from_json(run.to_json(), graph).outputs == run.outputs
+
+
+def test_a_subclass_lands_on_its_parent_and_a_parents_declaration_isnt_inherited() -> None:
+    @node("earn")
+    def earn(amount: float) -> Rich:
+        return Rich(amount=amount, note="paid")
+
+    @node("spend")
+    def spend(money: Money) -> float:
+        return money.amount
+
+    graph = Graph.compile(make_graph(earn, spend), registry_of(earn, spend))
+
+    assert (earn.describe().outputs[0].type, spend.describe().inputs[0].type) == ("Rich", "money")
+    assert graph.run({"amount": 2.5}).outputs == {"result": 2.5}
+
+
+def test_two_classes_of_one_name_in_a_registry_are_refused_and_told_to_take_an_id() -> None:
+    def another() -> type:
+        class Person(BaseModel, frozen=True):
+            email: str
+
+        return Person
+
+    other = another()
+
+    @node("one")
+    def one(person: Person) -> str:
         return ""
 
-    refused = _refused(lambda: declared(f))
-    assert line in str(refused)
-    problem = refused.problems[0]
-    host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(undeclared)
-    assert declared(f).describe().inputs[0].type == problem.ctx["suggested_id"]
+    @node("two")
+    def two(person: other) -> str:  # type: ignore[valid-type]
+        return ""
+
+    (problem,) = _refused(lambda: registry_of(one, two)).problems
+
+    assert (problem.type, problem.ctx["id"]) == ("duplicate_type_id", "Person")
+    assert "with @host_type" in problem.msg
 
 
-def test_a_subclass_does_not_inherit_its_parents_declaration() -> None:
-    class Rich(Money):
-        note: str = ""
+@pytest.mark.parametrize(
+    ("name", "code", "line"),
+    [
+        ("Table", "conductors_own_type_id", '@host_type("Table-type", title="Table")'),
+        ("Path", "conductors_own_type_id", '@host_type("Path-type", title="Path")'),
+        ("Row of 2", "type_id_not_one_word", '@host_type("Row-of", title="Row of 2")'),
+    ],
+)
+def test_a_class_whose_name_cant_be_an_id_is_told_the_declaration_to_write(
+    name: str, code: str, line: str
+) -> None:
+    named = dataclasses.make_dataclass("Named", [("x", float)], frozen=True)
+    named.__name__ = name
 
-    def f(value: Rich) -> str:
+    def f(value: named) -> str:  # type: ignore[valid-type]
         return ""
 
     (problem,) = _refused(lambda: declared(f)).problems
-    assert problem.type == "type_not_named" and "a subclass doesn't inherit it" in problem.msg
+    assert (problem.type, [e["type"] for e in problem.ctx["errors"]]) == (
+        "type_name_not_an_id",
+        [code],
+    )
+    assert line in problem.msg
+    host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(named)
+    assert declared(f).describe().inputs[0].type == problem.ctx["suggested_id"]
+
+
+class InvoiceNumber(str):
+    pass
+
+
+class IPRange:
+    """A class that says only to pydantic how it is checked."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> core_schema.CoreSchema:
+        return core_schema.is_instance_schema(cls)
+
+
+class Spot(NamedTuple):
+    x: int
+
+
+@pytest.mark.parametrize(
+    ("undeclared", "line"),
+    [
+        (InvoiceNumber, '@host_type("InvoiceNumber", title="Invoice number")'),
+        (IPRange, '@host_type("IPRange", title="IP range")'),
+        (Spot, '@host_type("Spot", title="Spot")'),
+    ],
+)
+def test_any_other_class_is_told_the_declaration_to_write(undeclared: Any, line: str) -> None:
+    def f(values: list[undeclared]) -> str:  # type: ignore[valid-type]
+        return ""
+
+    (problem,) = _refused(lambda: declared(f)).problems
+    assert problem.type == "type_not_named" and line in problem.msg
     assert problem.ctx.keys() == {"cls", "suggested_id", "suggested_title"}
 
 
-def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
-    @dataclasses.dataclass
-    class Plain:
-        x: float
+def test_an_enum_with_no_members_has_no_values_to_take() -> None:
+    def f(value: Enum) -> str:
+        return ""
 
+    assert _refused(lambda: declared(f)).problems[0].type == "choices_invalid"
+
+
+def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
     @node(
-        "made", title="Made", description="For a test.", compute_outputs=lambda: {"result": Plain}
+        "made",
+        title="Made",
+        description="For a test.",
+        compute_outputs=lambda: {"result": InvoiceNumber},
     )
     def made() -> dict[str, Any]:
         return {}
@@ -484,80 +624,99 @@ def test_host_type_on_a_class_conductor_names_is_refused_and_says_to_declare_a_s
     assert "the type the signature says" not in str(refused)
 
 
-class _OpenModel(BaseModel):
-    x: int
-
-
-class _ThawedModel(BaseModel, frozen=False):
-    x: int
+class _Meter(BaseModel):
+    readings: list[int]
 
 
 @dataclasses.dataclass
-class _OpenDataclass:
-    x: int
+class _Counter:
+    readings: list[int]
 
 
 @pydantic_dataclass
-class _OpenPydanticDataclass:
-    x: int
+class _Gauge:
+    readings: list[int]
 
 
-@pytest.mark.parametrize(
-    "open_class", [_OpenModel, _ThawedModel, _OpenDataclass, _OpenPydanticDataclass]
-)
-def test_host_type_on_a_dataclass_or_model_that_isnt_frozen_is_refused_and_says_how_to_freeze_it(
-    open_class: type,
-) -> None:
-    """Every node that reads a value gets the same object, so a node never changes a value it is given, and a class
-    that lets a node set its fields is refused where it is declared."""
-    refused = _refused(lambda: host_type("open", title="Open")(open_class))
-
-    assert refused.problems[0].type == "invalid_declaration_argument"
-    assert [(e["type"], e["loc"]) for e in refused.problems[0].ctx["errors"]] == [
-        ("type_not_frozen", ["cls"])
-    ]
-    assert f"cls: {open_class.__qualname__} isn't frozen" in str(refused)
-    assert "@dataclass(frozen=True)" in str(refused)
-    assert "ConfigDict(frozen=True)" in str(refused)
-    assert "model_copy(update=...)" in str(refused)
+class _FrozenMeter(BaseModel, frozen=True):
+    readings: list[int]
 
 
-class _FrozenModel(BaseModel, frozen=True):
-    x: int
-
-
-class _FrozenModelsChild(_FrozenModel):
-    y: int
-
-
-@dataclasses.dataclass(frozen=True)
-class _FrozenDataclass:
-    x: int
-
-
-class _FrozenDataclassesChild(_FrozenDataclass):
+class _FrozenMetersChild(_FrozenMeter):
     pass
 
 
-@pydantic_dataclass(frozen=True)
-class _FrozenPydanticDataclass:
-    x: int
+_CLASSES_WITH_FIELDS = [_Meter, _Counter, _Gauge, _FrozenMeter, _FrozenMetersChild]
 
 
-@pytest.mark.parametrize(
-    "frozen_class",
-    [
-        _FrozenModel,
-        _FrozenModelsChild,
-        _FrozenDataclass,
-        _FrozenDataclassesChild,
-        _FrozenPydanticDataclass,
-    ],
-)
-def test_host_type_takes_a_frozen_dataclass_or_model_and_a_subclass_that_inherits_it(
-    frozen_class: type,
-) -> None:
-    assert host_type("frozen", title="Frozen")(frozen_class) is frozen_class
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_model_or_a_dataclass_is_a_type_frozen_or_not(cls: type) -> None:
+    def read(meter: cls) -> list[cls]:  # type: ignore[valid-type]
+        return [meter]
+
+    described = declared(read).describe()
+
+    assert described.inputs[0].type == cls.__name__
+    assert described.outputs[0].type == f"list[{cls.__name__}]"
+
+
+def test_host_type_takes_a_class_that_isnt_frozen() -> None:
+    @host_type("meter", title="Meter")
+    class Meter(BaseModel):
+        readings: list[int]
+
+    assert declared(_an_input(Meter)).describe().inputs[0].type == "meter"
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_node_that_changes_a_constant_or_a_default_changes_no_later_run(cls: Any) -> None:
+    """As with a list, each run has its own copy of what its graph holds."""
+
+    def read(
+        constant: cls,  # type: ignore[valid-type]
+        given: cls,  # type: ignore[valid-type]
+        default: cls = cls(readings=[1]),  # type: ignore[valid-type]  # noqa: B008
+    ) -> str:
+        for meter in (constant, given, default):
+            meter.readings.append(2)
+        return f"{constant.readings} {given.readings} {default.readings}"
+
+    graph = Graph.compile(
+        {
+            "inputs": {"given": {"default": {"readings": [1]}}},
+            "nodes": {
+                "a": {
+                    "node": "x",
+                    "inputs": {
+                        "constant": {"constant": {"readings": [1]}},
+                        "given": {"graph_input": "given"},
+                    },
+                }
+            },
+            "outputs": {"text": {"node": "a", "output": "result"}},
+        },
+        registry_of(declared(read)),
+    )
+
+    for _ in range(2):
+        assert graph.run().outputs == {"text": "[1, 2] [1, 2] [1, 2]"}
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_run_with_a_value_of_a_class_that_isnt_frozen_is_saved_and_reused(cls: Any) -> None:
+    calls = []
+
+    def make() -> list[cls]:  # type: ignore[valid-type]
+        calls.append(1)
+        return [cls(readings=[1])]
+
+    graph = Graph.compile(make_graph(declared(make)), registry_of(declared(make)))
+
+    run = graph.run()
+    again = Run.from_json(run.to_json(), graph).again()
+
+    assert again.outputs == {"result": [cls(readings=[1])]}
+    assert calls == [1]
 
 
 def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:
@@ -645,32 +804,29 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
     assert outer.run({"name": "home"}).outputs == {"result": "1.5,2.5"}
 
 
-def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_as_on_an_input() -> (
-    None
-):
-    """A subclass doesn't inherit its parent's declaration, and a dataclass with a declaration anywhere among its
-    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named``, as taking one is."""
+def test_a_dataclass_lists_outputs_only_as_the_return_type_itself() -> None:
+    """The return type is where a node says its outputs, and a dataclass there says several. Around it, as in
+    ``| None`` or ``list``, and everywhere else, it is a type. ``@host_type`` makes it one value there too, and is for
+    the class it is written on, so an undeclared subclass of a declared dataclass lists its fields."""
 
     @dataclasses.dataclass(frozen=True)
     class Point3(Point):
         z: float = 0.0
 
-    def returning() -> None:
-        @node("locate", title="Locate", description="For a test.")
-        def locate(name: str) -> Point3:
-            return Point3(1.0, 2.0)
+    def outputs(hint: Any) -> list[tuple[str, str]]:
+        def f(value: Any) -> str:
+            return ""
 
-    def taking() -> None:
-        @node("plot", title="Plot", description="For a test.")
-        def plot(point: Point3) -> str:
-            return "here"
+        f.__annotations__["return"] = hint
+        return [(port.name, port.type) for port in declared(f).describe().outputs]
 
-    returned, taken = _refused(returning), _refused(taking)
-
-    for refused in (returned, taken):
-        assert [(each.type, each.ctx["suggested_id"]) for each in refused.problems] == [
-            ("type_not_named", "point-3")
-        ]
+    assert outputs(DeliveryAddress) == [("city", "str")]
+    assert outputs(DeliveryAddress | None) == [("result", "DeliveryAddress")]
+    assert outputs(list[DeliveryAddress]) == [("result", "list[DeliveryAddress]")]
+    assert outputs(Series[DeliveryAddress]) == [("result", "DeliveryAddress")]
+    assert outputs(Person) == [("result", "Person")]
+    assert outputs(Point) == [("result", "point")]
+    assert outputs(Point3) == [("x", "float"), ("y", "float"), ("z", "float")]
 
 
 def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> None:
@@ -1612,3 +1768,182 @@ def test_a_return_whose_two_outputs_hold_one_plain_dataclass_under_two_configs_i
     graph = Graph.compile(make_graph(two_labels), registry)
 
     assert graph.run({}).outputs == {"stripped": stripped, "kept": kept}
+
+
+def _late_model() -> type:
+    class Address(BaseModel, frozen=True):
+        city: str
+
+    return Address
+
+
+def _late_dataclass() -> type:
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        city: str
+
+    return Address
+
+
+def _an_input(cls: type) -> Any:
+    def f(value: cls) -> str:  # type: ignore[valid-type]
+        return ""
+
+    return f
+
+
+def _an_item_of_a_return(cls: type) -> Any:
+    def f() -> list[cls]:  # type: ignore[valid-type]
+        return []
+
+    return f
+
+
+def _the_return(cls: type) -> Any:
+    def f() -> cls:  # type: ignore[valid-type]
+        return cls("Aarhus")
+
+    return f
+
+
+def _a_column(cls: type) -> Any:
+    def f(value: Table[TypedDict("Row", {"at": cls})]) -> str:  # type: ignore[misc]
+        return ""
+
+    return f
+
+
+@pytest.mark.parametrize(
+    ("made", "used"),
+    [
+        (_late_model, _an_input),
+        (_late_model, _an_item_of_a_return),
+        (_late_model, _a_column),
+        (_late_model, _the_return),
+        (_late_dataclass, _an_input),
+        # its fields are the outputs, and a declaration would make it one value
+        (_late_dataclass, _the_return),
+    ],
+)
+def test_host_type_after_a_node_took_the_class_as_it_is_is_refused(made: Any, used: Any) -> None:
+    """Else the class's id would hang on which module is imported first."""
+    cls = made()
+    declared(used(cls))
+
+    (problem,) = _refused(lambda: host_type("address", title="Address")(cls)).problems
+
+    assert (problem.type, problem.loc) == ("type_declared_too_late", ())
+    assert problem.ctx == {"id": "address", "cls": cls.__qualname__}
+    assert "before the first node or type that uses it" in problem.msg
+
+
+def test_another_host_type_after_a_node_took_the_class_is_refused() -> None:
+    @host_type("address", title="Address")
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        street: str
+
+    declared(_an_input(Address))
+
+    for id, title in [("place", "Address"), ("address", "Place")]:
+        (problem,) = _refused(lambda: host_type(id, title=title)(Address)).problems  # noqa: B023
+        assert problem.type == "type_declared_too_late"
+    assert declared(_the_return(Address)).describe().outputs[0].type == "address"
+
+
+def test_the_same_host_type_again_is_taken_after_a_node_took_the_class() -> None:
+    """A module that declares a library's class may be loaded again."""
+    cls = _late_model()
+    for _ in range(2):
+        host_type("address", title="Address", accepts=[str])(cls)
+        assert declared(_an_input(cls)).describe().inputs[0].type == "address"
+
+
+def test_a_host_type_that_says_what_the_class_went_by_is_refused_if_it_listed_outputs() -> None:
+    cls = _late_dataclass()
+    declared(_the_return(cls))
+    declared(_an_input(cls))
+
+    (problem,) = _refused(lambda: host_type("Address", title="Address")(cls)).problems
+
+    assert problem.type == "type_declared_too_late"
+
+
+class _Marker(BaseModel):
+    pass
+
+
+class _OpenMarker(BaseModel, extra="allow"):
+    pass
+
+
+@dataclasses.dataclass
+class _MarkerDataclass:
+    pass
+
+
+@pytest.mark.parametrize("cls", [BaseModel, _Marker, _OpenMarker, _MarkerDataclass])
+@pytest.mark.parametrize("used", [_an_input, _an_item_of_a_return])
+def test_a_class_with_no_fields_doesnt_say_what_its_values_are(cls: Any, used: Any) -> None:
+    """A subclass returned as one would be saved as ``{}``."""
+    (problem,) = _refused(lambda: declared(used(cls))).problems
+
+    assert problem.type == "type_not_named"
+    assert "has a field" in problem.msg
+
+
+def test_a_class_with_no_fields_is_a_type_when_host_type_declares_it() -> None:
+    @host_type("done", title="Done")
+    class Finished(BaseModel):
+        pass
+
+    assert declared(_an_input(Finished)).describe().inputs[0].type == "done"
+
+
+def test_a_dataclass_with_no_fields_as_the_return_type_lists_no_outputs() -> None:
+    assert declared(_the_return(_MarkerDataclass)).describe().outputs == []
+
+
+def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
+    class Email(str):
+        pass
+
+    _refused(lambda: declared(_an_input(Email)))
+    host_type("email", title="Email")(Email)
+    assert declared(_an_input(Email)).describe().inputs[0].type == "email"
+
+
+def test_metadata_for_annotated_used_as_a_type_is_no_type() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Checked:
+        """A host's own metadata, whose hook pydantic calls on an instance of it."""
+
+        def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+            return handler(source)
+
+    for hint in (Param, list[Param], Param | None, Checked):
+        (problem,) = _refused(lambda hint=hint: declared(_an_input(hint))).problems
+        assert problem.type == "type_not_supported", hint
+        assert "Annotated" in problem.msg
+
+
+def test_a_chain_from_a_node_that_passes_a_dataclass_on_says_how_to_make_it_one_output() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Area:
+        w: int
+        h: int
+
+    @node("pass-on")
+    def pass_on(area: Area) -> Area:
+        return area
+
+    @node("measure")
+    def measure(area: Area) -> int:
+        return area.w * area.h
+
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(pass_on, measure)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "not_a_chain" and problem.ctx["outputs"] == ["w", "h"]
+    assert "one output per field" in problem.msg and "@host_type" in problem.msg

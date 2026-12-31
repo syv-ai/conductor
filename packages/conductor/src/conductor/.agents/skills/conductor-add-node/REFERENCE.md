@@ -11,19 +11,21 @@ from conductor import SKIPPED, Ask, Choice, Context, Deprecation, ExternalError,
 from conductor.widgets import Textarea
 
 
-@dataclass(frozen=True)
+@dataclass
 class Branches:                       # one output per field; the default SKIPPED makes each a branch, and a call gives a value to at most one
     yes: Annotated[str, Param(title="If yes")] = SKIPPED
     no: Annotated[str, Param(title="If no")] = SKIPPED
 
 
-@node("route", title="Route", description="Sends the text one way or the other.", category="logic")
+@node("route", category="logic")
 def route(text: Annotated[str, Param(title="Text", widget=Textarea())], go: Annotated[bool, Param(title="Yes?")]) -> Branches:
+    """Sends the text one way or the other."""
     return Branches(yes=text) if go else Branches(no=text)
 
 
-@node("words", title="Words", description="The words of a text.", category="text")
+@node("words", category="text")
 def words(text: Annotated[str, Param(title="Text", widget=Textarea())]) -> Annotated[Series[str], Param(title="Words")]:
+    """The words of a text."""
     return [word for word in text.split()]      # a list on a Series output: what reads one word runs once per word
 
 
@@ -32,13 +34,14 @@ class HostContext:                    # the run's context: one object the host p
     caller_name: str
 
 
-@node("approve", title="Approve", description="Asks a person to approve or rewrite the proposal.", category="review", asks=True)
+@node("approve", category="review", asks=True)
 def approve(ctx: Context[HostContext], proposal: Annotated[str, Param(title="Proposal", widget=Textarea())]) -> Annotated[str, Param(title="Decision", widget=Textarea())]:
+    """Asks a person to approve or rewrite the proposal."""
     # the context is the first parameter; what is asked is what the node returns, and how it looks is its Param
     raise Ask(f"{ctx.caller_name}, approve?", default=proposal)
 
 
-@dataclass(frozen=True)
+@dataclass
 class Review:                         # a form: one question per field; a field's default is proposed
     approved: bool
     urgency: Annotated[str, Param(choices=[Choice("low", "Can wait"), Choice("high", "Today")])]   # fixed choices are the type, each value once
@@ -46,8 +49,9 @@ class Review:                         # a form: one question per field; a field'
     note: Annotated[str | None, Param(widget=Textarea())] = None
 
 
-@node("review", title="Review", description="Asks a person to review a proposal.", category="review", asks=True)
+@node("review", category="review", asks=True)
 def review(proposal: str, team: list[str]) -> Review:
+    """Asks a person to review a proposal."""
     # choices that are data come in on an input; on several outputs, they go by output name
     raise Ask(f"Review {proposal}", choices={"owner": team})
 
@@ -55,8 +59,9 @@ def review(proposal: str, team: list[str]) -> Review:
 def fetch_v1(url: Annotated[str, Param(title="URL")]) -> Annotated[str, Param(title="Body")]:
     return f"<html>{url}</html>"
 
-@node("fetch", title="Fetch", description="Fetches a web page.", category="http", policy=Policy(retries=3, retry_delay=0.5, attempt_timeout=10.0, concurrency=4, retry_on=(TimeoutError,)), replaces=node("fetch", title="Fetch v1", description="Fetches a web page.", deprecation=Deprecation(header="Use version 2"))(fetch_v1), upgrade=Upgrade(renamed_inputs={"url": "address"}))
+@node("fetch", category="http", policy=Policy(retries=3, retry_delay=0.5, attempt_timeout=10.0, concurrency=4, retry_on=(TimeoutError,)), replaces=node("fetch", title="Fetch v1", description="Fetches a web page.", deprecation=Deprecation(header="Use version 2"))(fetch_v1), upgrade=Upgrade(renamed_inputs={"url": "address"}))
 def fetch(address: Annotated[str, Param(title="Address")]) -> Annotated[str, Param(title="Body")]:
+    """Fetches a web page."""
     if not address:
         raise ExternalError("no address")          # retried, like any retry_on class
     return f"<html>{address}</html>"
@@ -67,19 +72,21 @@ def columns_outputs(names: str) -> dict[str, object]:
         raise ValueError("Type at least one column name.")   # a problem on the node when a graph is compiled; make_graph raises it in a chain, or after a subgraph
     return {name: str for name in names.split(",")}
 
-@node("columns", title="Columns", description="One output for each column name.", category="table", compute_outputs=columns_outputs)
+@node("columns", category="table", compute_outputs=columns_outputs)
 def columns(names: Annotated[str, Param(title="Column names")]) -> Mapping[str, Any]:
+    """One output for each column name."""
     return {name: name.upper() for name in names.split(",")}
 
 
-@dataclass(frozen=True)
+@dataclass
 class Checked[T]:                     # generic outputs: each takes the type that arrives
     passed: T = SKIPPED
     failed: T = SKIPPED
 
 
-@node("check", title="Check", description="Sends a value one way if it passed and the other if it failed.", category="logic")
+@node("check", category="logic")
 def check[T](value: T, ok: bool) -> Checked[T]:        # a node for any type: T is the type that arrives, once a graph is compiled
+    """Sends a value one way if it passed and the other if it failed."""
     return Checked(passed=value) if ok else Checked(failed=value)
 
 

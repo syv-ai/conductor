@@ -793,6 +793,8 @@ def _table_schemas(
     columns = {name: Type(hint) for name, hint in hints.items()}
     fields = handler.resolve_ref_schema(handler.generate_schema(row))["fields"] if declared else {}
     cells = {name: fields[name]["schema"] for name in columns}
+    # what a Field on the column says of it for a person is on the field, not on the schema that checks a cell
+    described = {name: fields[name] for name in columns}
     cell_types = {name: cell_type(column.hint) for name, column in columns.items()}
     # the polars type of each column a frame of R's own values has, where its type says it
     kept_schema = {name: cell.dtype for name, cell in cell_types.items()}
@@ -974,8 +976,8 @@ def _table_schemas(
         return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
-        # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
-        # of its choices; calling ``write`` itself would write only the bare type
+        # pydantic's generator writes a cell as it writes any schema, with what a Param or a Field adds to it, like the
+        # enum of its choices; calling ``write`` itself would write only the bare type
         generator = write.generate_json_schema  # type: ignore[attr-defined]
         if not declared:
             any_column = [
@@ -990,9 +992,9 @@ def _table_schemas(
                 {"enum": list(WRITTEN_CELLS)}
                 if (dtype := kept_schema[name]) is None
                 else {"const": word_of(dtype)},
-                generator.generate_inner(cell),
+                generator.generate_inner(field),
             )
-            for name, cell in cells.items()
+            for name, field in described.items()
         ]
         count = len(its_columns)
         columns = {"type": "array", "minItems": count, "maxItems": count}
