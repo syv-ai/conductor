@@ -69,6 +69,7 @@ from .place import (
     write_waiting_id,
 )
 from .pydantic_private import (
+    checks_named_by,
     checks_only_a_limit,
     field_checks,
     guessed_limit,
@@ -107,6 +108,7 @@ __all__ = [
     "checks_only_a_limit",
     "enum_members",
     "fields_of",
+    "checks_named_by",
     "field_checks",
     "finite_json_text",
     "forget_built_hints",

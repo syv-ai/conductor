@@ -21,7 +21,9 @@ import pytest
 from conductor import (
     Ask,
     Graph,
+    InvalidCallError,
     NodeDeclarationError,
+    Param,
     Run,
     Series,
     Table,
@@ -206,6 +208,8 @@ def _faults(build: Any) -> list[tuple[str, list[str | int]]]:
         ("list[int]", "type_id_not_one_word"),
         ("a b", "type_id_not_one_word"),
         ("a\n", "type_id_not_one_word"),
+        ("row", "conductors_own_type_id"),
+        ("Literal", "conductors_own_type_id"),
         ("a|b", "type_id_not_one_word"),
         ("", "type_id_not_one_word"),
     ],
@@ -413,7 +417,6 @@ def test_two_classes_of_one_name_in_a_registry_are_refused_and_told_to_take_an_i
 
     assert (problem.type, problem.ctx["id"]) == ("duplicate_type_id", "Person")
     assert "with @host_type" in problem.msg
-    host_type("contact", title="Contact")(other)
 
 
 @pytest.mark.parametrize(
@@ -1749,3 +1752,115 @@ def test_a_return_whose_two_outputs_hold_one_plain_dataclass_under_two_configs_i
     graph = Graph.compile(make_graph(two_labels), registry)
 
     assert graph.run({}).outputs == {"stripped": stripped, "kept": kept}
+
+
+def _late_model() -> type:
+    class Address(BaseModel, frozen=True):
+        city: str
+
+    return Address
+
+
+def _late_dataclass() -> type:
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        city: str
+
+    return Address
+
+
+def _an_input(cls: type) -> Any:
+    def f(value: cls) -> str:  # type: ignore[valid-type]
+        return ""
+
+    return f
+
+
+def _an_item_of_a_return(cls: type) -> Any:
+    def f() -> list[cls]:  # type: ignore[valid-type]
+        return []
+
+    return f
+
+
+def _the_return(cls: type) -> Any:
+    def f() -> cls:  # type: ignore[valid-type]
+        return cls("Aarhus")
+
+    return f
+
+
+def _a_column(cls: type) -> Any:
+    def f(value: Table[TypedDict("Row", {"at": cls})]) -> str:  # type: ignore[misc]
+        return ""
+
+    return f
+
+
+@pytest.mark.parametrize(
+    ("made", "used"),
+    [
+        (_late_model, _an_input),
+        (_late_model, _an_item_of_a_return),
+        (_late_model, _a_column),
+        (_late_model, _the_return),
+        (_late_dataclass, _an_input),
+        # its fields are the outputs, and a declaration would make it one value
+        (_late_dataclass, _the_return),
+    ],
+)
+def test_host_type_after_a_node_took_the_class_as_it_is_is_refused(made: Any, used: Any) -> None:
+    """Else the class's id would hang on which module is imported first."""
+    cls = made()
+    declared(used(cls))
+
+    (problem,) = _refused(lambda: host_type("address", title="Address")(cls)).problems
+
+    assert (problem.type, problem.loc) == ("type_declared_too_late", ())
+    assert problem.ctx == {"id": "address", "cls": cls.__qualname__}
+    assert "before the first node or type that uses it" in problem.msg
+
+
+def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
+    class Email(str):
+        pass
+
+    _refused(lambda: declared(_an_input(Email)))
+    host_type("email", title="Email")(Email)
+    assert declared(_an_input(Email)).describe().inputs[0].type == "email"
+
+
+def test_metadata_for_annotated_used_as_a_type_is_no_type() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Checked:
+        """A host's own metadata, whose hook pydantic calls on an instance of it."""
+
+        def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+            return handler(source)
+
+    for hint in (Param, list[Param], Param | None, Checked):
+        (problem,) = _refused(lambda hint=hint: declared(_an_input(hint))).problems
+        assert problem.type == "type_not_supported", hint
+        assert "Annotated" in problem.msg
+
+
+def test_a_chain_from_a_node_that_passes_a_dataclass_on_says_how_to_make_it_one_output() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Area:
+        w: int
+        h: int
+
+    @node("pass-on")
+    def pass_on(area: Area) -> Area:
+        return area
+
+    @node("measure")
+    def measure(area: Area) -> int:
+        return area.w * area.h
+
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(pass_on, measure)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "not_a_chain" and problem.ctx["outputs"] == ["w", "h"]
+    assert "one output per field" in problem.msg and "@host_type" in problem.msg

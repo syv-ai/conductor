@@ -29,7 +29,7 @@ print(shout("hello"))  # HELLO!
 
 The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
 
-In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the docstring. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers:
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the docstring. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
 
 ```python
 @registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")
@@ -146,7 +146,7 @@ for problem in graph.problems:
 
 Compiling doesn't raise for a fault like this. It reports it in `graph.problems`, which is where every fault in a graph is found. `make_graph(repeat, constants={"repeat.times": 20})` gives the same problem.
 
-Pydantic's `Field` works here too: `Annotated[int, Field(title="Times", ge=1, le=10)]` is the same as the `Param` above. `Param` has what `Field` lacks: `widget`, `choices` and `constant_only`. Write either one in the hint, never as the default: `times: int = Field(ge=1)` is refused, since a call of your function without `times` would get the `Field`. An argument about a model's field, such as `alias`, is refused too. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
+Pydantic's `Field` works here too: `Annotated[int, Field(title="Times", ge=1, le=10)]` is the same as the `Param` above. `Param` has what `Field` lacks: `widget`, `choices` and `constant_only`. Write either one in the hint, never as the default: `times: int = Field(ge=1)` is refused, since a call of your function without `times` would get the `Field`. An argument an input doesn't take, such as `alias` or `examples`, is refused too. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
 
 ### Settings fixed when the graph is drawn
 
@@ -265,7 +265,7 @@ def amount_of(invoice: SupplierInvoice) -> int:
 print(amount_of.describe().inputs[0].type)  # invoice
 ```
 
-Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
 
 Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 

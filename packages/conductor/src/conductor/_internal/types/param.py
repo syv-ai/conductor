@@ -56,6 +56,8 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     annotated,
     canonical_json,
+    checks_named_by,
+    checks_only_a_limit,
     field_checks,
     limit_pydantic_compares,
     plain_json,
@@ -438,19 +440,27 @@ def _as_params(metadata: Iterable[Any]) -> Iterator[Any]:
     """
     for one in metadata:
         if isinstance(one, FieldInfo):
-            yield Param(title=one.title, description=one.description)
-            yield from _as_params(field_checks(one))
+            try:
+                read = [
+                    Param(title=one.title, description=one.description),
+                    *_as_params(field_checks(one)),
+                ]
+            except (
+                NodeDeclarationError
+            ) as error:  # an argument a Param can't take, which a Field was given
+                (refused,) = error.problems
+                given_to_field: dict[str, Any] = {**refused.ctx, "declared_with": "Field"}
+                raise NodeDeclarationError(
+                    declaration_problems.invalid_declaration_argument(**given_to_field)
+                ) from None
+            yield from read
             if one.discriminator is not None:
                 told_by = one.discriminator
                 yield Discriminator(told_by) if isinstance(told_by, str) else told_by
             if model_only_arguments(one):
                 yield one
         elif isinstance(one, StringConstraints):
-            given = {
-                f.name: value
-                for f in dataclasses.fields(one)
-                if (value := getattr(one, f.name)) is not None
-            }
+            given = checks_named_by(one)
             limits = {
                 name: given.pop(name)
                 for name in ("min_length", "max_length", "pattern")
@@ -494,12 +504,13 @@ def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
     in a function that compares each value with the limit. That comparison is taken over a host's own function,
     since only the host knows whether its values compare, and over a schema that says its values are sized, as a
     table's does, for a length. Over one of pydantic's own kinds, such as ``str`` or ``bool``, it would fail on every
-    value or take ``True`` as a number, so the limit is not taken. A limit that is nowhere in the schema, as when a
-    ``PlainValidator`` replaced the schema it was put on, is not taken either.
+    value or take ``True`` as a number, so the limit is not taken. A union keeps its ``union_mode`` as
+    ``mode``. A limit that is nowhere in the schema, as when a ``PlainValidator`` replaced the schema it was put on, is
+    not taken either.
 
     Args:
         limited: The schema pydantic built for a type with these limits.
-        names: The limits, by the ``Param`` keyword of each.
+        names: The limits, by the keyword of each on ``Param`` or ``Field``.
 
     Returns:
         The limits not taken, sorted.
@@ -507,7 +518,12 @@ def not_taken(limited: CoreSchema, names: Iterable[str]) -> list[str]:
     limits, taken, layer = set(names), set[str](), limited
     while True:
         taken |= limits & layer.keys()
-        if (compared := limit_pydantic_compares(layer)) is not None:
+        if "mode" in layer and layer["type"] == "union":
+            taken.add("union_mode")
+        compared = limit_pydantic_compares(layer)
+        if compared is None and checks_only_a_limit(layer):
+            compared = "allow_inf_nan"  # the one check of a limit that isn't given it by name
+        if compared is not None:
             inner = layer["schema"]  # type: ignore[typeddict-item]  # a function after keeps the one it wraps here
             while limit_pydantic_compares(inner) is not None:
                 inner = inner["schema"]

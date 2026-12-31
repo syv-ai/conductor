@@ -16,6 +16,7 @@ from annotated_types import Ge, MaxLen
 
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    checks_named_by,
     checks_only_a_limit,
     field_checks,
     guessed_limit,
@@ -160,3 +161,12 @@ def test_a_fields_checks_are_given_as_a_person_would_write_them_beside_it() -> N
     assert {*map(repr, field_checks(field))} == {
         *map(repr, [Ge(1), Strict(), StringConstraints(pattern="^a"), *alone])
     }
+
+
+def test_the_checks_a_piece_of_pydantics_metadata_sets_are_given_by_name() -> None:
+    """Pydantic's markers share a private class that keeps what they set in their ``__dict__``."""
+    assert checks_named_by(Strict()) == {"strict": True}
+    assert checks_named_by(AllowInfNan(False)) == {"allow_inf_nan": False}
+    assert checks_named_by(Field(max_digits=3).metadata[0]) == {"max_digits": 3}
+    assert checks_named_by(StringConstraints(to_lower=True)) == {"to_lower": True}
+    assert checks_named_by(AfterValidator(abs)) == {}

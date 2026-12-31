@@ -680,7 +680,7 @@ True</pre>
   </div>
 
   <div class="prose" style="margin-top:1.5rem">
-    <p class="muted">Pydantic's <code>Field(title="Times", ge=0)</code> in a hint is read as the same <code>Param</code>, and so is a limit like <code>annotated_types.Ge(0)</code>. An argument that is about a model's field, such as <code>alias</code>, is refused (<code>field_argument_not_supported</code>).</p>
+    <p class="muted">Pydantic's <code>Field(title="Times", ge=0)</code> in a hint is read as the same <code>Param</code>, and so is a limit like <code>annotated_types.Ge(0)</code>. An argument an input doesn't take, such as <code>alias</code>, is refused (<code>field_argument_not_supported</code>).</p>
   </div>
 </section>
 
@@ -1280,7 +1280,7 @@ except NodeDeclarationError as error:
     print(error)</pre>
       <p class="label">raised at import</p>
       <pre class="out">field_argument_not_supported
-stretch (version 1).times: the hint's Field takes alias only on a field of a model. Take it off. An input or output is named by its parameter or field, and a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3.</pre>
+stretch (version 1).times: the hint's Field is given alias, which an input or output doesn't take. Take it off. An input or output is named by its parameter or field, a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3, and an example goes in the description.</pre>
     </div>
     <div class="fault-view" id="fault-view-6" hidden data-label="a widget beside the type">
       <pre data-lang="py">try:

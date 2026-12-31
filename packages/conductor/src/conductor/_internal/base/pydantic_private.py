@@ -13,18 +13,21 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
-- ``field_checks`` reads the object of a private class that a ``Field`` keeps its pattern and its rarer checks in.
+- ``field_checks`` and ``checks_named_by`` read the metadata of pydantic's private ``PydanticMetadata``, such as the object a
+  ``Field`` keeps its pattern and its rarer checks in.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar
 
-from pydantic import Field, StringConstraints
+from pydantic import Discriminator, Field, StringConstraints
 from pydantic._internal import _validators
+from pydantic._internal._fields import PydanticMetadata
 from pydantic.fields import FieldInfo
 from pydantic_core import _pydantic_core
 
@@ -141,6 +144,23 @@ def field_checks(field: FieldInfo) -> Iterator[Any]:
         yield StringConstraints(pattern=pattern)
         others: dict[str, Any] = {k: v for k, v in vars(check).items() if k != "pattern"}
         yield from Field(**others).metadata
+
+
+def checks_named_by(metadata: object) -> dict[str, Any]:
+    """Returns the checks a piece of pydantic's own ``Annotated`` metadata sets, each by its name in ``Field``.
+
+    ``Strict()`` gives ``{"strict": True}``, ``AllowInfNan(False)`` gives ``{"allow_inf_nan": False}``, and a
+    ``StringConstraints`` those it sets. It is empty for any other metadata, such as a validator.
+    """
+    if isinstance(metadata, StringConstraints):
+        return {
+            field.name: value
+            for field in dataclasses.fields(metadata)
+            if (value := getattr(metadata, field.name)) is not None
+        }
+    if isinstance(metadata, Discriminator):
+        return {"discriminator": metadata.discriminator}
+    return dict(vars(metadata)) if isinstance(metadata, PydanticMetadata) else {}
 
 
 @functools.cache

@@ -42,6 +42,7 @@ from pathlib import Path
 from re import Pattern
 from typing import Annotated, Any
 from uuid import UUID
+from weakref import WeakSet
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -165,6 +166,13 @@ NO_CLASS: tuple[Any, ...] = (Any, type(None))
 #: ``Table`` here when their packages are imported.
 OWN_TYPES: dict[str, Any] = {own_id: named for named, (own_id, _) in NAMES.items()}
 
+#: What conductor itself writes in the ids of types that aren't classes, so no class can have it as its id either.
+_WRITTEN_IN_IDS = frozenset({"row", "Literal"})
+
+#: The classes a node or a type was built with while they had no ``@host_type``: as a type by the class's name, or as a
+#: dataclass of outputs. A declaration that came later would hold for the nodes after it alone, so it is refused.
+_TAKEN_AS_IT_IS: WeakSet[type] = WeakSet()
+
 #: The attribute ``@host_type`` stores a class's ``TypeDeclaration`` in, read only by ``_own_declaration``.
 _DECLARATION = "__conductor_type__"
 
@@ -205,7 +213,7 @@ def _a_type_id(text: str) -> str:
             "type's id is, since it is written inside other ids",
             {"text": text},
         )
-    if text in OWN_TYPES:
+    if text in OWN_TYPES or text in _WRITTEN_IN_IDS:
         raise conductor_error(
             "conductors_own_type_id",
             "'{text}' is the id of one of conductor's own types",
@@ -277,6 +285,7 @@ def host_type[C: type](
             (``conductors_own_type_id``), the title is blank (``blank_text``), either isn't text, or ``accepts`` has something that isn't a
             class. Then, once the class is given, ``invalid_declaration_argument`` if it is one conductor names
             itself (``conductors_own_type``), ``type_not_frozen`` if it is a dataclass or a pydantic model that isn't,
+            ``type_declared_too_late`` if a node or a type was built with it already,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
             pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
@@ -316,6 +325,10 @@ def host_type[C: type](
                 )
             )
         _check_frozen(cls)
+        if cls in _TAKEN_AS_IT_IS:
+            raise NodeDeclarationError(
+                declaration_problems.type_declared_too_late(id=id, cls=cls.__qualname__)
+            )
         forget_built_hints()  # pydantic builds a field of the class written as text
         try:
             TypeAdapter(cls)
@@ -393,7 +406,7 @@ def declaration_of(cls: type) -> TypeDeclaration:
         )
     _check_frozen(cls)
     try:
-        return TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
+        named = TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
     except ValidationError as error:
         faults = [shape_error(fault, fault["loc"]) for fault in error.errors()]
         suggested_id, suggested_title = _suggested_declaration(cls)
@@ -406,6 +419,8 @@ def declaration_of(cls: type) -> TypeDeclaration:
                 suggested_title=suggested_title,
             )
         ) from None
+    _TAKEN_AS_IT_IS.add(cls)
+    return named
 
 
 def is_declared(cls: type) -> bool:
@@ -414,7 +429,10 @@ def is_declared(cls: type) -> bool:
     ``@node`` asks it of a dataclass written as the return type: one with no declaration lists the node's outputs, and
     a declared one is one value.
     """
-    return _own_declaration(cls) is not None
+    if _own_declaration(cls) is not None:
+        return True
+    _TAKEN_AS_IT_IS.add(cls)
+    return False
 
 
 def _own_declaration(cls: type) -> TypeDeclaration | None:
@@ -431,7 +449,7 @@ def _suggested_declaration(cls: type) -> tuple[str, str]:
     name that is no word, as a class made at run time may have, the words in it are joined by ``-``.
     """
     suggested_id = "-".join(TYPE_ID.findall(cls.__name__))
-    if suggested_id in OWN_TYPES or not suggested_id:
+    if suggested_id in OWN_TYPES or suggested_id in _WRITTEN_IN_IDS or not suggested_id:
         suggested_id = f"{suggested_id}-type".lstrip("-")
     return suggested_id, written_out(cls.__name__)
 

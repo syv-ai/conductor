@@ -7,6 +7,7 @@ test picks one place where a hint could be read two ways, and checks that it is 
 import datetime
 import math
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
@@ -16,7 +17,7 @@ from uuid import UUID
 
 import polars as pl
 import pytest
-from annotated_types import LowerCase, Predicate, Timezone, Unit
+from annotated_types import Ge, LowerCase, Predicate, Timezone, Unit
 from conductor import (
     Ask,
     Graph,
@@ -33,12 +34,16 @@ from conductor import (
 from conductor.widgets import Textarea, Widget
 from pydantic import (
     AfterValidator,
+    AllowInfNan,
     BaseModel,
     ConfigDict,
     Discriminator,
+    FailFast,
     Field,
     GetCoreSchemaHandler,
     JsonValue,
+    Strict,
+    StringConstraints,
     model_validator,
     with_config,
 )
@@ -342,6 +347,14 @@ class _ParamRow(TypedDict):
             Annotated[str, Param(min_length=1, max_length=3, pattern="^a")],
         ),
         (Annotated[int, Field(multiple_of=5)], Annotated[int, Param(multiple_of=5)]),
+        (
+            Table[TypedDict("Row", {"a": Annotated[int, Field(title="A", description="B")]})],
+            Table[TypedDict("Row", {"a": Annotated[int, Param(title="A", description="B")]})],
+        ),
+        (
+            Table[TypedDict("Row", {"a": Annotated[date, Field(title="A", ge=date(2026, 1, 1))]})],
+            Table[TypedDict("Row", {"a": Annotated[date, Param(title="A", ge=date(2026, 1, 1))]})],
+        ),
     ],
     ids=[
         "alone",
@@ -356,6 +369,8 @@ class _ParamRow(TypedDict):
         "with-texts",
         "of-a-text",
         "a-step",
+        "texts-on-a-column",
+        "a-bound-on-a-column",
     ],
 )
 def test_pydantics_field_in_a_hint_is_read_as_the_param_with_the_same_arguments(
@@ -404,9 +419,9 @@ def test_of_a_field_and_a_param_on_one_hint_the_last_wins_argument_by_argument()
     [
         (Annotated[float, Field(allow_inf_nan=False)], math.inf),
         (Annotated[Decimal, Field(max_digits=3, decimal_places=1)], "1.25"),
-        (Annotated[str, Field(pattern="^a", coerce_numbers_to_str=True)], "b"),
+        (Annotated[Decimal, Field(max_digits=2, ge=1)], "125"),
     ],
-    ids=["finite", "digits", "beside-a-pattern"],
+    ids=["finite", "digits", "beside-a-limit"],
 )
 def test_what_else_a_field_checks_is_pydantics_as_other_metadata_is(
     hint: Any, refused: Any
@@ -464,7 +479,90 @@ def test_an_argument_of_a_field_that_is_for_a_models_field_is_refused_by_name(
             "field_argument_not_supported",
             {"arguments": arguments},
         )
-        assert f"Field takes {', '.join(arguments)}" in problem.msg
+        assert f"Field is given {', '.join(arguments)}," in problem.msg
+
+
+@host_type("degrees", title="Degrees")
+class _Degrees(float):
+    pass
+
+
+def _in_a_row(hint: Any) -> Any:
+    return TypedDict("Row", {"part": hint})  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, _in_a_row, lambda h: Table[_in_a_row(h)]])
+@pytest.mark.parametrize(
+    ("hint", "check"),
+    [
+        (Annotated[int, Field(max_digits=2)], "max_digits"),
+        (Annotated[float, Field(decimal_places=2)], "decimal_places"),
+        (Annotated[str, Field(allow_inf_nan=False)], "allow_inf_nan"),
+        (Annotated[int, Field(allow_inf_nan=True)], "allow_inf_nan"),
+        (Annotated[int, Field(fail_fast=True)], "fail_fast"),
+        (Annotated[int, Field(union_mode="smart")], "union_mode"),
+        (Annotated[str, Field(discriminator="kind")], "discriminator"),
+        (Annotated[int, Field(max_digits=2, pattern="^1")], "max_digits"),
+        (Annotated[str, AllowInfNan(False)], "allow_inf_nan"),
+        (Annotated[int, FailFast()], "fail_fast"),
+        (Annotated[str, Discriminator("kind")], "discriminator"),
+        (Annotated[str, Ge(0)], "ge"),
+    ],
+)
+def test_a_check_of_pydantics_that_doesnt_fit_its_type_is_refused_where_the_node_is_declared(
+    hint: Any, check: str, held: Any
+) -> None:
+    """Pydantic builds some of these and then refuses every value, and raises a bare error for the others."""
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert problem.type == "param_limit_not_supported"
+    assert check in problem.ctx["unknown_limits"]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[int | str, Field(union_mode="left_to_right")],
+        Annotated[list[int], Field(fail_fast=True)],
+        Annotated[Decimal, Field(max_digits=3)],
+        Annotated[float, AfterValidator(abs), AllowInfNan(False)],
+        Annotated[_Degrees, AllowInfNan(False)],
+        Annotated[int, Strict()],
+        Annotated[int, Field(strict=True)] | None,
+        list[JsonValue],
+    ],
+)
+def test_a_check_of_pydantics_that_fits_its_type_is_taken(hint: Any) -> None:
+    node("count")(_returning_its_input(hint))
+    node("count")(_returning_its_input(_in_a_row(hint)))
+
+
+@pytest.mark.parametrize("held", [lambda h: h, lambda h: list[h], _in_a_row])
+@pytest.mark.parametrize(
+    ("hint", "argument"),
+    [
+        (Annotated[int, Field(strict=False)], "strict=False"),
+        (Annotated[int, Strict(False)], "strict=False"),
+        (Annotated[str, StringConstraints(strict=False)], "strict=False"),
+        (Annotated[str, Field(coerce_numbers_to_str=True)], "coerce_numbers_to_str=True"),
+        (Annotated[int, Field(coerce_numbers_to_str=True)], "coerce_numbers_to_str=True"),
+    ],
+)
+def test_a_hint_that_asks_for_a_value_to_be_converted_is_refused(
+    hint: Any, argument: str, held: Any
+) -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx) == ("lax_reading_in_hint", {"argument": argument})
+
+
+def test_a_wrong_argument_of_a_field_names_the_field() -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(Annotated[int, Field(title=" ", ge="a")]))
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["declared_with"]) == ("invalid_declaration_argument", "Field")
 
 
 @pytest.mark.parametrize("written", [Field(gt=0), Field(default=3, gt=0), Param(gt=0)], ids=repr)

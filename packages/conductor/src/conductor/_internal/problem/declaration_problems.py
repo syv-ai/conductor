@@ -89,14 +89,15 @@ def async_run() -> str:
 
 @DECLARATION_PROBLEMS.problem
 def param_limit_not_supported(*, unknown_limits: list[str], type: str) -> str:
-    """A ``Param``, or an annotated-types limit such as ``MaxLen(3)``, sets a limit that pydantic has no rule for on
-    the input's type.
+    """A ``Param``, or a check of pydantic's such as ``MaxLen(3)`` or ``Field(max_digits=2)``, sets a limit that pydantic
+    has no rule for on the input's type.
 
     Pydantic would build the type, then fail on every value it is given, or take ``True`` as a number. An
     annotated-types limit is read as the ``Param`` limit of the same name (``Ge(0)`` and ``Field(ge=0)`` as ``ge=0``, ``Len(1, 3)`` as
     ``min_length=1, max_length=3``, ``StringConstraints(min_length=1, pattern="x")`` and ``constr(...)`` as
-    ``min_length=1, pattern="x"``), so the rule is the same for both. The rest of a ``StringConstraints``, such as
-    ``to_lower``, is held to it too.
+    ``min_length=1, pattern="x"``), so the rule is the same for both. Pydantic's other checks are held to it too:
+    ``to_lower`` of a ``StringConstraints``, and ``max_digits``, ``allow_inf_nan``, ``fail_fast``, ``union_mode`` and
+    ``discriminator``, of a ``Field`` or written alone as ``AllowInfNan(False)``.
 
     A type takes a limit where pydantic has a rule for it: ``ge`` on a number, a date or a duration, ``min_length``
     on a text, a list or a table, ``pattern`` on a text. A host's own type takes it when its schema converts a value
@@ -962,17 +963,18 @@ def parameter_not_by_name() -> str:
 
 @DECLARATION_PROBLEMS.problem
 def field_argument_not_supported(*, arguments: list[str]) -> str:
-    """Pydantic's ``Field(...)`` on an input or output has an argument that says something only about a field of a model.
+    """Pydantic's ``Field(...)`` on an input or output has an argument an input or output doesn't take.
 
     ``Annotated[int, Field(title="Times", ge=0)]`` is read as ``Annotated[int, Param(title="Times", ge=0)]``, and what
-    else a ``Field`` checks, such as ``max_digits`` or ``discriminator``, is checked as in pydantic. The rest is about a
-    model's field: an alias, a default, ``exclude``, ``examples``, ``frozen`` and the like. It would be left out
-    unsaid, so it is refused, at any depth of the hint. A ``Field(...)`` on a field of your own model or dataclass takes
-    everything, since it belongs to that class.
+    else a ``Field`` checks, such as ``max_digits`` or ``discriminator``, is checked as in pydantic. The rest is refused,
+    at any depth of the hint. An alias, a default, ``exclude``, ``frozen`` and the like are about a field of a model.
+    ``examples``, ``json_schema_extra`` and ``deprecated`` would only be written into the JSON schema. That schema is part
+    of the type, so two inputs with different examples couldn't take one graph input. A ``Field(...)`` on a field of
+    your own model or dataclass takes everything, since it belongs to that class.
 
     To fix it, take the argument off. An input or output is named by its parameter or field, so it has no alias. A
     default is written after the type, as in ``times: Annotated[int, Field(ge=0)] = 1``. An example goes in the
-    ``description``.
+    ``description``, and what the host's editor reads goes in the ``@node``'s ``extra``.
 
     Args:
         arguments: The arguments, by name.
@@ -988,8 +990,9 @@ def field_argument_not_supported(*, arguments: list[str]) -> str:
         declaration_refused(lambda: node("repeat")(repeat_by_alias))
     """
     return (
-        f"the hint's Field takes {comma_separated(arguments)} only on a field of a model. Take it off. An input or output is "
-        "named by its parameter or field, and a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3."
+        f"the hint's Field is given {comma_separated(arguments)}, which an input or output doesn't take. Take it off. An input or "
+        "output is named by its parameter or field, a default is written after the type, as in "
+        "n: Annotated[int, Field(gt=0)] = 3, and an example goes in the description."
     )
 
 
@@ -1037,6 +1040,32 @@ def unit_in_hint() -> str:
         declaration_refused(lambda: node("distance", title="Distance", description="Passes a distance on.")(distance))
     """
     return "pydantic ignores a Unit, so it checks nothing and no one sees it. Put the unit in the port's title instead."
+
+
+@DECLARATION_PROBLEMS.problem
+def lax_reading_in_hint(*, argument: str) -> str:
+    """An input's or output's hint asks pydantic to convert a value of another type, with ``strict=False`` or
+    ``coerce_numbers_to_str=True``.
+
+    What a caller, a graph record or a person gives, and what a node returns, is read strictly: ``"3"`` is no ``int``,
+    and ``3`` is no text. So the argument would do nothing.
+
+    To fix it, take it off. To take a number or a text, write ``int | str``, and convert it in the node.
+
+    Args:
+        argument: The argument, as Python writes it.
+
+    Example:
+        from pydantic import Field
+
+
+        def any_label(text: Annotated[str, Field(coerce_numbers_to_str=True)]) -> str:
+            return text
+
+
+        declaration_refused(lambda: node("any-label")(any_label))
+    """
+    return f"the hint has {argument}, which asks for a value to be converted, and values are read strictly. Take it off."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -1671,6 +1700,40 @@ def type_name_not_an_id(
     return (
         f"{cls} is the type of a port, and its name can't be its id: {reason.rstrip('.')}. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.'
+    )
+
+
+@DECLARATION_PROBLEMS.problem
+def type_declared_too_late(*, id: str, cls: str) -> str:
+    """``@host_type`` is put on a class that a node or a type was already built with.
+
+    A frozen model, a frozen dataclass or an enum with no ``@host_type`` goes by its name, and a dataclass as a return
+    type lists the outputs. A declaration that came after would give the class another id for the nodes declared later
+    alone, so it would depend on which module is imported first.
+
+    To fix it, declare the class before the first node or type that uses it. Write ``@host_type`` right above the class.
+    For a library's class, call ``host_type(...)(TheClass)`` in one module, and import the class from there.
+
+    Args:
+        id: The id given to ``@host_type``.
+        cls: The class.
+
+    Example:
+        @dataclass(frozen=True)
+        class Shoe:
+            size: int
+
+
+        def polished(shoe: Shoe) -> int:
+            return shoe.size
+
+
+        node("polished")(polished)
+        declaration_refused(lambda: host_type("shoe", title="Shoe")(Shoe))
+    """
+    return (
+        f"@host_type('{id}') comes too late for {cls}: a node or a type was already built with it as it is. "
+        "Declare the class before the first node or type that uses it."
     )
 
 

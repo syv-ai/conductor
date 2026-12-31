@@ -1170,6 +1170,10 @@ def unknown_output(node_id: str, input: str, /, *, source: str) -> str:
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
+    A function that returns a dataclass has one output per field, and none called ``result``: ``-> Size`` gives ``w``
+    and ``h``. That goes for a dataclass passed on, too. ``@host_type`` on the dataclass makes it one value, the output
+    ``result``.
+
     To fix it, wire from one of the node's outputs, or remove the edge. ``graph.describe()`` lists them, for the graph
     the edge is in: inside a subgraph, that is the subgraph's own graph.
 

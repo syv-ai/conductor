@@ -47,7 +47,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 - A default makes an input optional, and the palette shows it as `default` (`null` means the value `None`). An input without a default is `required` and has no `default` key.
 - `Param(constant_only=True)` makes an input a setting that's fixed when the graph is drawn. An edge never wires it, and a caller never gives it.
 - `Param(ge=0, max_length=31, ...)` sets pydantic's limits on a value. `@node` refuses a limit that can't apply to the type.
-- Pydantic's `Annotated[int, Field(title="Times", ge=0)]` is read as the same `Param`. `widget`, `choices` and `constant_only` are on `Param` alone. An argument for a model's field, such as `alias` or `default`, is refused (`field_argument_not_supported`), and so is `n: int = Field(gt=0)` (`default_not_a_value`): write `n: Annotated[int, Field(gt=0)] = 3`.
+- Pydantic's `Annotated[int, Field(title="Times", ge=0)]` is read as the same `Param`. `widget`, `choices` and `constant_only` are on `Param` alone. An argument an input doesn't take, such as `alias`, `default` or `examples`, is refused (`field_argument_not_supported`), and so is `n: int = Field(gt=0)` (`default_not_a_value`): write `n: Annotated[int, Field(gt=0)] = 3`.
 - `Any` means a value passed on without being read.
 
 **Outputs.**
@@ -78,7 +78,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | Inputs or outputs named by a constant | `compute_added_inputs=` / `compute_outputs=`: plain functions whose parameters name the inputs they read, and that return `{name: type hint}`. Added inputs arrive in `**values`. A parameter annotated `type` gets the arriving type; `type_fields(t)` gives its fields. A class of your own that only a hook names isn't in `registry.types`: name it with `NodeRegistry(types=[...])` |
 | An email, a web address, a path, an IP address | pydantic's own types and the standard library's need no declaration: `EmailStr`, `HttpUrl`, `AwareDatetime`, `pathlib.Path`, `ipaddress.IPv4Address` |
 | A model, dataclass or enum of your own | nothing but the class: `class Address(BaseModel, frozen=True)` or `@dataclass(frozen=True)`. Its id is the class's name. One that isn't frozen is refused (`type_not_frozen`): a node never changes a value it is given, and makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
-| Another id or title for a class, or classes it accepts on an edge | `@host_type("address", title="Address", accepts=[...])` above the class. A subclass doesn't inherit it |
+| Another id or title for a class, or classes it accepts on an edge | `@host_type("address", title="Address", accepts=[...])` above the class, before the first node that uses it. A subclass doesn't inherit it |
 | A text or number class of your own | always `@host_type("invoice-number", title="Invoice number")` above `class InvoiceNumber(str)` |
 
 ### Asking a person
