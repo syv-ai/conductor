@@ -15,6 +15,7 @@ import os
 import signal
 import threading
 import time
+import weakref
 from asyncio import (
     AbstractEventLoop,
     CancelledError,
@@ -1045,3 +1046,39 @@ async def test_an_estimate_calls_async_nodes_that_cost_nothing_and_has_a_plain_t
     assert progress.nodes["translate"].total == 2
     assert await asyncio.to_thread(ready.estimate_sync) == progress
     assert seen[0] is asyncio.get_running_loop() is not seen[1]
+
+
+# asyncio's own Runner keeps a SystemExit that is raised through it
+@pytest.mark.parametrize(
+    ("raised", "plainly"), [(ValueError, True), (ValueError, False), (SystemExit, True)]
+)
+def test_a_call_that_raised_keeps_no_context_until_the_cycle_collector_runs(
+    raised: Any, plainly: bool, monkeypatch: MonkeyPatch
+):
+    # pytest keeps every log record, each with its traceback
+    monkeypatch.setattr(logging.getLogger("conductor"), "disabled", True)
+
+    @node("fail")
+    async def fail(ctx: Context[Seen], text: str) -> str:
+        raise raised("no")
+
+    graph = _graph(fail)
+
+    def failed() -> weakref.ref[Seen]:
+        context = Seen()
+        with contextlib.suppress(raised):
+            if plainly:
+                graph.run_sync({"text": "a"}, context=context)
+            else:
+                asyncio.run(graph.run({"text": "a"}, context=context))
+        for thread in threading.enumerate():
+            if thread.name.startswith("conductor-"):
+                thread.join(_FOR_EVER)
+        return weakref.ref(context)
+
+    gc.collect()
+    gc.disable()
+    try:
+        assert failed()() is None
+    finally:
+        gc.enable()

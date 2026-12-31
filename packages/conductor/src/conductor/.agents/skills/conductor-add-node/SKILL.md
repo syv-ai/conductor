@@ -76,7 +76,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | To take `None` | `email: str \| None`. Otherwise the node isn't called for that item, and its outputs are `None` there |
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
 | A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume_sync(context=HostContext(...))` |
-| To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; a run without a stream and a direct call drop it. Emit milestones, not tokens |
+| To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; a run nobody streams checks it and drops it, and a direct call drops it. Emit milestones, not tokens |
 | Retries, a timeout, a concurrency limit | `@node("x", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
 | One failed item mustn't end the run | `policy=Policy(on_failure="skip")`; the host reads `run.failed_calls`, since the run is `complete` though calls failed |
 | A second version | `replaces=node("x")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |

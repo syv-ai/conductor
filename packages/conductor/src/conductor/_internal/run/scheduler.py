@@ -139,7 +139,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
    an attempt took some time, an outcome is recorded, a call is retried or fails, a call is waited for, or nothing is
    ready. ``NodeEvents`` makes the events from that (``node_events.py``).
 
-   When the registry names an ``event_type``, each attempt in a stream also gets a ``CallScope``, where the values
+   When the registry names an ``event_type``, each attempt also gets a ``CallScope``, where the values
    its function hands to ``emit`` go (``emitted.py``). They go straight to the listener, from whatever thread the
    function runs on. The scope closes when the function returns or raises. The scheduler closes that of an attempt it
    gave up on when the next attempt begins, or before the call's ``NodeFailed`` when there is none, so the thread adds
@@ -153,7 +153,6 @@ The scheduler has five jobs, described below. Its methods come in the same order
 
 from __future__ import annotations
 
-import asyncio
 import contextvars
 import functools
 import heapq
@@ -244,8 +243,7 @@ class _Attempt:
             began, and later when it was given up. ``None`` before it begins.
         returned_at: The ``time.monotonic()`` at which its function returned or raised. The scheduler may see the
             attempt back later than that, while it makes a call of its own.
-        scope: Where the values its function emits go, from when the attempt starts. ``None`` before that, and
-            when nobody listens for them.
+        scope: Where the values its function emits go, from when the attempt starts. ``None`` before that.
         after: For a retry that hasn't begun, the attempt before it, if that one was given up at its
             ``attempt_timeout`` and may still give the call its outcome. ``None`` otherwise.
         ignored: Whether what its function returns no longer counts. That is so once the next attempt has begun, or
@@ -493,11 +491,9 @@ class Scheduler:
         # 5. Telling a listener.
         #: Makes the events about each node. ``None`` when nobody listens.
         self.node_events = node_events
-        #: Checks what a node emits, when the registry names an ``event_type`` and a stream listens. ``None``
-        #: otherwise, and then no attempt gets a ``CallScope``. In a stream each gets ``dropped_events`` instead.
-        self.event_validator = (
-            outcomes.blueprint.event_validator if node_events is not None else None
-        )
+        #: Checks what a node emits, when the registry names an ``event_type``. ``None`` otherwise, and then each
+        #: attempt gets ``dropped_events`` in place of a ``CallScope``.
+        self.event_validator = outcomes.blueprint.event_validator
         #: The ``NodeEmitted`` of the registry's ``event_type``, so a value is written as its own type says. Pydantic
         #: makes the class once per type, and keeps it.
         self.emitted_as: type[NodeEmitted[Any]] | None = None
@@ -938,18 +934,7 @@ class Scheduler:
                     attempt.after = None
                 if self.node_events is not None:
                     self.node_events.call_starts(node)
-                    if self.event_validator is not None and self.emitted_as is not None:
-                        attempt.scope = CallScope(
-                            self.event_validator,
-                            functools.partial(
-                                self.node_events.call_emitted,
-                                self.emitted_as,
-                                node,
-                                outcome_loc(node, attempt.item_indexes),
-                            ),
-                        )
-                    else:
-                        attempt.scope = self.dropped_events
+                attempt.scope = self._scope_of(attempt)
                 if node.is_async:
                     self._start_on_loop(attempt)
                     if not node.threaded:
@@ -974,6 +959,23 @@ class Scheduler:
             if policy.attempt_timeout is not None:
                 attempt.deadline = self._set_timer(policy.attempt_timeout, "deadline", attempt)
         return False
+
+    def _scope_of(self, attempt: _Attempt) -> CallScope | DroppedEvents:
+        """Returns where the values go that the function of ``attempt`` emits: each is checked, and then handed to the
+        listener, if there is one."""
+        if self.event_validator is None or self.emitted_as is None:
+            return self.dropped_events
+        if self.node_events is None:
+            return CallScope(self.event_validator, lambda event: None)
+        return CallScope(
+            self.event_validator,
+            functools.partial(
+                self.node_events.call_emitted,
+                self.emitted_as,
+                attempt.node,
+                outcome_loc(attempt.node, attempt.item_indexes),
+            ),
+        )
 
     def _end_if_waiting_too_long(self) -> None:
         """Ends the run as ``failed`` if a call has waited too long for a place (``_waits_until``).
@@ -1035,22 +1037,19 @@ class Scheduler:
         host's loop, so it is raised on the scheduler's thread instead.
 
         Raises:
-            CancelledError: The task was cancelled. One the node raised itself, by waiting for something else that was
-                cancelled, is its failure, like any other exception.
+            CancelledError: The task was cancelled (``async_call``).
         """
         attempt.counted_to = time.monotonic()
+        # What came back isn't kept in a local, for the reason ``_on_thread`` gives.
         try:
-            outputs, error = await async_call(
-                attempt.node, attempt.arguments, self.context, attempt.scope
+            return (
+                attempt,
+                *await async_call(attempt.node, attempt.arguments, self.context, attempt.scope),
             )
-        except GeneratorExit:  # the loop is gone, and Python throws the coroutine away
+        except (CancelledError, GeneratorExit):
             raise
         except BaseException as raised:  # noqa: BLE001  the scheduler raises it
             return raised
-        task = asyncio.current_task()
-        if isinstance(error, CancelledError) and task is not None and task.cancelling():
-            raise error
-        return attempt, outputs, error
 
     def _task_over(self, attempt: _Attempt, task: Task[Any] | None) -> None:
         """Runs on the event loop. The task of ``attempt`` is done, or with ``None``, it was cancelled and takes too long
@@ -1304,7 +1303,10 @@ class Scheduler:
         except Empty:
             pass
         else:
-            self._returned(returned)
+            try:
+                self._returned(returned)
+            finally:
+                del returned  # an exception raised there keeps this frame
         self._take_news()
         if self.on_loop:
             self._look_after_tasks()
@@ -1339,7 +1341,10 @@ class Scheduler:
         for node in list(self.waiting_to_start):
             self._count_of(node).turned_away(self)
         if isinstance(returned, BaseException):
-            raise returned
+            try:
+                raise returned
+            finally:
+                del returned  # the exception keeps this frame
         self._call_returned(returned)
 
     def _call_returned(

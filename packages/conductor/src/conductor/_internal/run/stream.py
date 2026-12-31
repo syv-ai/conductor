@@ -98,7 +98,7 @@ async def stream(
             if isinstance(event, RunCheckpoint):
                 checkpoint_taken_at = time.monotonic()
         if failed:
-            raise failed[0]
+            raise failed.pop()  # it keeps this frame, so the list must not keep it
     finally:
         cancelled.set()
         await loop_calls.close()

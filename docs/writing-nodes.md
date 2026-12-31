@@ -1239,7 +1239,7 @@ with emitted(reading) as events:
 print(len(events))  # 3
 ```
 
-A value counts only while the call is going, in a stream. Each comes as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. `run.resume_sync()` and a direct call drop it, so a unit test collects it with `emitted`, as here. A stream whose registry names no `event_type` drops it too, and says so in one `INFO` line on the `conductor` logger. A call reused from an earlier run isn't made, so it emits nothing: read what it gave in [`run.results`](subgraphs.md#finding-what-happened-inside). Emit from the call's own thread, or from one that copies its context, as `asyncio.to_thread` does: a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value of another type than `event_type` fails the call with `invalid_event`. Emit for milestones, such as a page read, not for each token: in a served run each value is a stored row. The rules are in `python -m conductor.about events`.
+A value counts only while the call is going. Each comes on the stream as a `NodeEmitted`, after the node's `NodeStart` and before the call's outcome, with the call it came from. A run that nobody streams checks it and drops it. A direct call of the node drops it too, so a unit test collects it with `emitted`, as here. A run whose registry names no `event_type` drops it unchecked, and says so in one `INFO` line on the `conductor` logger. A call reused from an earlier run isn't made, so it emits nothing: read what it gave in [`run.results`](subgraphs.md#finding-what-happened-inside). Emit from the call's own thread, or from one that copies its context, as `asyncio.to_thread` does: a plain `threading.Thread` or `ThreadPoolExecutor` doesn't, and its values are dropped. A value of another type than `event_type` fails the call with `invalid_event`, whether or not anyone streams the run. Emit for milestones, such as a page read, not for each token: in a served run each value is a stored row. The rules are in `python -m conductor.about events`.
 
 ## Calling an async client
 
@@ -1288,7 +1288,9 @@ The last line is the node's unit test. In all else it is a node like any other: 
 print(one_page.run_sync({"page": "hello"}, context=Services(Translator())).outputs)  # {'result': 'HELLO'}
 ```
 
-It awaits the run on an event loop conductor makes for that one call, so `def` nodes are called on threads here too. What the context holds can't be tied to another loop, as an `httpx.AsyncClient` is once it has made a call. To use one client in several runs, await them on one loop.
+It awaits the run on an event loop conductor makes for that one call. So the graph's `def` nodes are called on a thread of the run's own, where `run_sync` of a graph with `def` nodes alone calls them on yours. Something that is tied to the thread it was made on, such as a `sqlite3` connection in the context, fails there: open it in the node, or with `check_same_thread=False`. A context variable a `def` node sets doesn't reach the code that called `run_sync` either.
+
+What the context holds can't be tied to another loop, as an `httpx.AsyncClient` is once it has made a call. To use one client in several runs, await them on one loop.
 
 **One call at a time, unless you say more.** A loop over 100 pages translates one page after another, as for a `def` node. `Policy(concurrency=8)` makes it eight at once ([several calls at once](#several-calls-at-once)).
 

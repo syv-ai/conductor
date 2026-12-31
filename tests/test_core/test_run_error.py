@@ -14,6 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from threading import Barrier
 from threading import Event as ThreadEvent
+from threading import enumerate as threads_now
 from traceback import format_exception
 from typing import Any
 from weakref import ref
@@ -224,8 +225,9 @@ def _in_a_future(error: Exception) -> Exception:
     ],
     ids=["alone", "in a group", "in its args", "in a future"],
 )
+@pytest.mark.parametrize("how", ["def", "async, plainly", "async, awaited"])
 def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_from(
-    wrapped: Callable[[Exception], Exception], monkeypatch: MonkeyPatch
+    wrapped: Callable[[Exception], Exception], how: str, monkeypatch: MonkeyPatch
 ) -> None:
     """A host tries a failed run again until it works. The run it has then holds no run, context or variable of the
     tries before, nor of the function that resumed it, however the exception holds others."""
@@ -241,12 +243,25 @@ def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_fro
             caught = error
         raise wrapped(caught)
 
-    graph = Graph.compile(make_graph(fail), nodes)
+    @nodes.node("fail-async")
+    async def fail_async(ctx: Context[_Held], text: str) -> str:
+        return fail(ctx, text)
+
+    graph = Graph.compile(make_graph(fail if how == "def" else fail_async), nodes)
     freed: list[ref[Any]] = []
 
     def tried(run: Run[_Held]) -> Run[_Held]:
         context, of_the_caller = _Held(), _Held()
-        after = run.resume_sync(context=context)
+        after = (
+            run_async(run.resume(context=context))
+            if how == "async, awaited"
+            else run.resume_sync(context=context)
+        )
+        for thread in threads_now():
+            if thread.name.startswith(
+                "conductor-"
+            ):  # the run is handed over just before its threads end
+                thread.join(10)
         freed.extend([ref(run), ref(context), ref(of_the_caller)])
         return after
 

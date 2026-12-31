@@ -362,7 +362,7 @@ def invalid_event(
 
     A registry made with ``NodeRegistry(event_type=X)`` checks each value a node hands to ``emit`` against ``X``,
     strictly, as it checks what a node returns. So a reader of the run's events can count on every emitted value
-    being an ``X``. The value is checked only where it counts, in a stream: elsewhere ``emit`` drops it unchecked.
+    being an ``X``. The value is checked in every run, also in one that nobody streams, where ``emit`` then drops it.
     The call fails even if the node catches the error ``emit`` raises, and it isn't retried.
 
     To fix it, make the node emit an ``X``. To emit values of several classes, make ``event_type`` their union.

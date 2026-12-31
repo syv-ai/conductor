@@ -13,7 +13,9 @@ There is one for each kind of function: ``call`` for a plain ``def``, and ``asyn
 
 from __future__ import annotations
 
+import asyncio
 import functools
+from asyncio import CancelledError
 from collections.abc import Callable
 from typing import Any
 
@@ -103,9 +105,12 @@ async def async_call(
 ) -> tuple[Any, BaseException | Problem | None]:
     """Does what ``call`` does for a node whose function is an ``async def``, and awaits the function.
 
-    It runs as a task with context variables of its own, so the scope it sets there is never set back. A
-    ``CancelledError`` is returned like any exception of the function's: the caller knows whether its task was cancelled.
-    ``GeneratorExit`` is raised too, which a coroutine gets when it is thrown away with its loop.
+    It runs as a task with context variables of its own, so the scope it sets there is never set back.
+
+    Raises:
+        CancelledError: The task was cancelled. One the function raised itself, by waiting for something else that was
+            cancelled, is returned, like any other exception.
+        GeneratorExit: The loop is gone, and Python throws the coroutine away.
     """
     arguments, refused = _checked_arguments(node, arguments)
     if refused is not None:
@@ -116,11 +121,23 @@ async def async_call(
     except (KeyboardInterrupt, SystemExit, GeneratorExit):
         raise
     except BaseException as error:  # noqa: BLE001  as in call
+        if isinstance(error, CancelledError) and _task_is_cancelled():
+            raise
         return None, _failed_with(error, scope)
     finally:
         if scope is not None:
             scope.close()
     return _checked_outputs(node, returned, scope)
+
+
+def _task_is_cancelled() -> bool:
+    """Whether somebody cancelled the task that runs now.
+
+    It is a function of its own so that ``async_call`` has no local for the task. An exception keeps the frames it went
+    through, and the task keeps the exception it returns, so each would keep the other.
+    """
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 def _start(node: BlueprintFunctionNode, arguments: dict[str, Any], context: Any) -> Any:

@@ -19,15 +19,20 @@ from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
+from queue import Empty, Queue
 from threading import Thread
-from typing import Any
+from typing import Any, cast
 
 #: How long a cancelled call may take to clean up, in seconds. After that the run goes on without it.
 SECONDS_TO_CLEAN_UP = 5.0
 
 
 class LoopCall:
-    """One call that runs as a task on the loop. ``LoopCalls.start`` makes it, and any thread may ``cancel`` it."""
+    """One call that runs as a task on the loop. ``LoopCalls.start`` makes it, and any thread may ``cancel`` it.
+
+    Whoever starts a call keeps this, and ``make`` and ``over`` keep whoever starts it. So each is let go once it was
+    called, and nothing is kept until the garbage collector runs.
+    """
 
     def __init__(
         self,
@@ -36,7 +41,6 @@ class LoopCall:
         over: Callable[[Task[Any] | None], None],
     ) -> None:
         self._calls, self._make, self._over = calls, make, over
-        self._task: Task[Any] | None = None
         #: When to stop waiting for a cancelled task to clean up. ``None`` until it is cancelled.
         self._too_long: TimerHandle | None = None
 
@@ -46,9 +50,10 @@ class LoopCall:
 
     def start_task(self) -> None:
         """Starts the task. It runs on the loop."""
-        self._task = asyncio.create_task(self._make())
-        self._calls.going[self] = self._task
-        self._task.add_done_callback(self._task_done)
+        task = asyncio.create_task(self._make())
+        del self._make
+        self._calls.going[self] = task
+        task.add_done_callback(self._task_done)
         if self._calls.closed:
             self.cancel_task()
 
@@ -73,7 +78,9 @@ class LoopCall:
         if self._too_long is not None:
             self._too_long.cancel()
         self._calls.leave(self)
-        self._over(task)
+        over = self._over
+        del self._over
+        over(task)
 
 
 class LoopCalls:
@@ -137,9 +144,10 @@ class LoopCalls:
 def run_on_own_loop[T](main: Callable[[], Coroutine[Any, Any, T]]) -> T:
     """Runs a coroutine on an event loop made for it, on a thread of its own, and returns or raises what it does.
 
-    It returns as soon as the coroutine is over. What the nodes left behind on the loop, such as a task nobody awaited or
-    work in the loop's thread pool, isn't waited for: the loop's thread ends it as ``asyncio.run`` does, and then closes the
-    loop. It is a daemon thread, so a task that never ends doesn't keep the process from exiting.
+    It returns as soon as the coroutine is over, and waits for nothing the nodes left behind on the loop, such as a task
+    nobody awaited or work in the loop's thread pool. The loop's thread then cancels such a task, lets it clean up and
+    closes the loop, for as long as the process goes on. It is a daemon thread, so a process that ends meanwhile, as a script
+    whose last line is ``run_sync``, cuts the task off in the middle of its clean-up, or before it.
 
     When this thread is interrupted, on a Ctrl-C, the coroutine is cancelled first, and has ``SECONDS_TO_CLEAN_UP``.
 
@@ -147,34 +155,44 @@ def run_on_own_loop[T](main: Callable[[], Coroutine[Any, Any, T]]) -> T:
         main: Makes the coroutine. It is called on the loop, and sees a copy of this thread's context variables.
     """
     started: Future[Task[None]] = Future()
-    over: Future[T] = Future()
+    # What the coroutine returned or raised. An exception keeps every frame it went through, and those frames keep this
+    # queue. Taken out of it, the exception isn't kept by itself.
+    over: Queue[tuple[T | None, BaseException | None]] = Queue()
 
     async def run_main() -> None:
         task = asyncio.current_task()
         assert task is not None
         started.set_result(task)
         try:
-            over.set_result(await main())
+            over.put((await main(), None))
         except BaseException as error:  # noqa: BLE001  raised on the thread that called
-            over.set_exception(error)
+            over.put((None, error))
 
     def run_loop() -> None:
         try:
             with Runner() as runner:
                 runner.run(run_main())
         except BaseException as error:  # noqa: BLE001  such as a loop that can't be made
-            for future in (started, over):
-                if not future.done():
-                    future.set_exception(error)
+            over.put((None, error))
 
     Thread(target=copy_context().run, args=(run_loop,), name="conductor-loop", daemon=True).start()
+    ended = None
     try:
         # a thread that waits without an end can't always be interrupted: on Windows, or when another gets the signal
-        while not wait([over], 1.0).done:
-            pass
-        return over.result()
-    finally:
-        if not over.done():
+        while ended is None:
+            with contextlib.suppress(Empty):
+                ended = over.get(timeout=1.0)
+    except BaseException:
+        if wait([started], SECONDS_TO_CLEAN_UP).done:
             task = started.result()
-            task.get_loop().call_soon_threadsafe(task.cancel)
-            wait([over], SECONDS_TO_CLEAN_UP)
+            with contextlib.suppress(RuntimeError, Empty):  # the loop has closed, or takes too long
+                task.get_loop().call_soon_threadsafe(task.cancel)
+                over.get(timeout=SECONDS_TO_CLEAN_UP)
+        raise
+    result, error = ended
+    if error is not None:
+        try:
+            raise error
+        finally:
+            del ended, error  # kept by the exception, as a local of this frame
+    return cast("T", result)

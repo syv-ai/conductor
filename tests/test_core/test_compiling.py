@@ -7,7 +7,9 @@ wrong and where. A graph with problems refuses to run. A caller gives the graph 
 checks them all at once.
 """
 
+import asyncio
 import json
+import threading
 from dataclasses import InitVar, dataclass, field
 from io import StringIO
 from typing import Annotated, Any, Literal, TypedDict, TypeVar
@@ -2954,8 +2956,18 @@ def test_a_graph_is_compiled_once_and_freed_without_the_cycle_collector() -> Non
         gc.enable()
 
 
+def _wait_for_conductors_threads() -> None:
+    """A run is handed over just before its threads end, and they hold it until then."""
+    for thread in threading.enumerate():
+        if thread.name.startswith("conductor-"):
+            thread.join(10)
+
+
+@pytest.mark.parametrize("how", ["def", "async, plainly", "async, awaited"])
 @pytest.mark.parametrize("ran", ["once", "per item", "again per item"])
-def test_a_run_keeps_its_graph_and_both_are_freed_without_the_cycle_collector(ran: str) -> None:
+def test_a_run_keeps_its_graph_and_both_are_freed_without_the_cycle_collector(
+    ran: str, how: str
+) -> None:
     import gc
     import weakref
 
@@ -2971,21 +2983,31 @@ def test_a_run_keeps_its_graph_and_both_are_freed_without_the_cycle_collector(ra
     def join(texts: Series[str]) -> str:
         return "+".join(texts)
 
-    registry = registry_of(words, upper, join)
+    @node("upper")
+    async def async_upper(text: str) -> str:
+        return text.upper()
+
+    called = upper if how == "def" else async_upper
+    registry = registry_of(words, called, join)
     gc.collect()
     gc.disable()
     try:
-        if ran == "once":
-            graph = Graph.compile(make_graph(upper), registry)
-            run = graph.run_sync({"text": "a"})
-        else:
-            graph = Graph.compile(make_graph(words, upper, join), registry)
+        graph = Graph.compile(
+            make_graph(called) if ran == "once" else make_graph(words, called, join), registry
+        )
+        run = (
+            asyncio.run(graph.run({"text": "a b"}))
+            if how == "async, awaited"
+            else graph.run_sync({"text": "a b"})
+        )
+        if ran == "again per item":
             run = (
-                graph.run_sync({"text": "a b"})
-                if ran == "per item"
-                else graph.run_sync({"text": "a b"}).again_sync({"text": "c"})
+                asyncio.run(run.again({"text": "c"}))
+                if how == "async, awaited"
+                else run.again_sync({"text": "c"})
             )
         assert run.graph is graph
+        _wait_for_conductors_threads()
         refs = [weakref.ref(graph), weakref.ref(run)]
         del graph, run
         assert [ref() for ref in refs] == [None, None]

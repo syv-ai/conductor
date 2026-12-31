@@ -1,11 +1,12 @@
 """What a node hands to ``emit``: where it goes, when it counts, and how it is checked.
 
-One rule decides it: a value counts only while its call is open, in a stream whose registry names an
+A value is checked wherever a run makes the call, and handed on only where a stream listens, in a registry that names an
 ``event_type``. Each test streams a small graph, or calls a node outside a stream, and checks what came of the
 values its nodes emitted.
 """
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import warnings
@@ -303,6 +304,35 @@ def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_reg
     assert refused.value.problems[0].type == "type_not_supported"
 
 
+@pytest.mark.parametrize("beside", ["def nodes alone", "an async node"])
+@pytest.mark.parametrize("how", ["stream", "awaited", "plainly"])
+def test_a_value_the_type_refuses_fails_the_call_however_the_run_is_started(how: str, beside: str):
+    registry = NodeRegistry(event_type=ReadEvent)
+
+    @registry.node("wrong")
+    def wrong(text: str) -> str:
+        with contextlib.suppress(InvalidCallError):
+            emit("a text")
+        return text
+
+    @registry.node("later")
+    def later(text: str) -> str:
+        return text
+
+    @registry.node("later-async")
+    async def later_async(text: str) -> str:
+        return text
+
+    last = later if beside == "def nodes alone" else later_async
+    ready = Graph.compile(make_graph(wrong, last), registry).with_inputs({"text": "a"})
+    if how == "stream":
+        ended = _streamed(ready)[1]
+    else:
+        ended = asyncio.run(ready.resume()) if how == "awaited" else ready.resume_sync()
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type) == ("failed", "invalid_event")
+
+
 def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
     registry, lines, read = _reading()
 
@@ -313,21 +343,23 @@ def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
 
 
 @pytest.mark.parametrize("policy", [Policy(), Policy(concurrency=4)])
-def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs_it_once(
+def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_run_logs_it_once(
     policy: Policy, caplog: LogCaptureFixture
 ):
-    """Each stream logs one line, however many calls emit. ``run.resume()`` has no stream, so it logs none."""
+    """Each time a run goes on it logs one line, however many calls emit, and whether or not a stream listens."""
     caplog.set_level(logging.INFO, "conductor")
     registry, lines, read = _reading(policy, event_type=None)
     run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab cd ef"})
-    assert run.resume_sync().status == "complete" and caplog.records == []
+    assert run.resume_sync().status == "complete"
 
-    for streams in (1, 2):
+    for before in (1, 2):
         events, ended = _streamed(run)
 
         assert ended.status == "complete"
         assert [event for event in events if isinstance(event, NodeEmitted)] == []
-        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * streams
+        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * (
+            before + 1
+        )
     assert "PageRead" in caplog.text and "event_type" in caplog.text
 
 
