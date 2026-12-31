@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
+    SKIPPED,
     Ask,
     Choice,
     Column,
@@ -1265,3 +1266,144 @@ def test_what_collects_from_a_subgraph_switched_off_is_skipped() -> None:
 
     assert run.status == "complete"
     assert run.outputs == {"result": None}
+
+
+@pytest.mark.parametrize("way", ["caller", "constant", "edge"])
+def test_a_subgraph_called_per_item_pairs_a_whole_list_with_what_was_made_of_it(way: str) -> None:
+    @node("names", title="Names", description="For a test.")
+    def names() -> Series[str]:
+        return ["ann", "bo"]
+
+    @node("scores", title="Scores", description="For a test.")
+    def scores() -> Series[int | None]:
+        return [1, None, 3]
+
+    @node("greet", title="Greet", description="For a test.")
+    def greet(name: str, score: int) -> str:
+        return f"{name}{score}"
+
+    @node("paired", title="Paired", description="For a test.")
+    def paired(scores: Series[int], texts: Series[str]) -> str:
+        return " ".join(f"{score}:{text}" for score, text in zip(scores, texts, strict=True))
+
+    inner = subgraph("each", title="Each", description="For a test.")(
+        {
+            "inputs": {"name": {}, "scores": {"type": "Series[int | None]"}},
+            "nodes": {
+                "greet": {
+                    "node": "greet",
+                    "inputs": {"name": {"graph_input": "name"}, "score": {"graph_input": "scores"}},
+                },
+                "paired": {
+                    "node": "paired",
+                    "inputs": {
+                        "scores": {"graph_input": "scores"},
+                        "texts": {"sources": [{"node": "greet", "output": "result"}]},
+                    },
+                },
+            },
+            "outputs": {"paired": {"node": "paired", "output": "result"}},
+        }
+    )
+    given: dict[str, Any] = {
+        "caller": {"graph_input": "scores"},
+        "constant": {"constant": [1, None, 3]},
+        "edge": {"sources": [{"node": "scores", "output": "result"}]},
+    }
+    graph = Graph.compile(
+        {
+            "inputs": {"scores": {"type": "Series[int | None]"}},
+            "nodes": {
+                "names": {"node": "names"},
+                "scores": {"node": "scores"},
+                "each": {
+                    "node": "each",
+                    "inputs": {
+                        "name": {"sources": [{"node": "names", "output": "result"}]},
+                        "scores": given[way],
+                    },
+                },
+            },
+            "outputs": {"paired": {"node": "each", "output": "paired"}},
+        },
+        registry_of(names, scores, greet, paired, inner),
+    )
+
+    assert graph.problems == []
+    run = graph.run({"scores": [1, None, 3]})
+    assert run.outputs == {"paired": ["1:ann1 3:ann3", "1:bo1 3:bo3"]}
+
+
+def test_a_branch_inside_a_subgraph_that_reads_a_list_that_may_be_none_is_not_required() -> None:
+    @node("maybe", title="Maybe", description="For a test.")
+    def maybe() -> Series[int] | None:
+        return None
+
+    @node("numbers", title="Numbers", description="For a test.")
+    def numbers() -> Series[int]:
+        return [1, 2]
+
+    @node(
+        "way",
+        title="Way",
+        description="For a test.",
+        compute_outputs=lambda: {"p": (int, SKIPPED), "q": (int, SKIPPED)},
+    )
+    def way(value: Series[int | None]) -> dict[str, Any]:
+        return {"p": 1}
+
+    inner = subgraph("inner", title="Inner", description="For a test.")(
+        {
+            "inputs": {"one": {}, "list": {}},
+            "nodes": {
+                "whole": {"node": "whole", "inputs": {"value": {"graph_input": "one"}}},
+                "way": {"node": "way", "inputs": {"value": {"graph_input": "list"}}},
+            },
+            "outputs": {
+                "whole": {"node": "whole", "output": "result"},
+                "p": {"node": "way", "output": "p"},
+            },
+        }
+    )
+    graph = Graph.compile(
+        make_graph(
+            maybe,
+            numbers,
+            inner,
+            edges=[("numbers.result", "inner.one"), ("maybe.result", "inner.list")],
+        ),
+        registry_of(maybe, numbers, whole, way, inner),
+    )
+
+    assert graph.problems == []
+    assert not graph.outputs["p"].required
+    assert graph.run().outputs["p"] is None
+
+
+@pytest.mark.parametrize("from_a_node", [False, True])
+def test_a_list_whose_items_only_a_switched_off_node_reads_is_not_limited(
+    from_a_node: bool,
+) -> None:
+    @node("list", title="List", description="For a test.")
+    def returned(value: Series[int]) -> Series[int]:
+        return value
+
+    source = (
+        {"sources": [{"node": "list", "output": "result"}]} if from_a_node else {"graph_input": "x"}
+    )
+    graph = Graph.compile(
+        {
+            "inputs": {"x": {"type": "Series[int]"}},
+            "nodes": {
+                "list": {"node": "list", "inputs": {"value": {"graph_input": "x"}}},
+                "off": {"node": "whole", "inputs": {"value": source}, "off": True},
+                "after": {
+                    "node": "whole",
+                    "inputs": {"value": {"sources": [{"node": "off", "output": "result"}]}},
+                },
+            },
+        },
+        registry_of(returned, whole),
+    )
+
+    assert graph.run({"x": [1, 2, 3]}, max_items=2).status == "complete"

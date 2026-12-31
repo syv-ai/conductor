@@ -457,8 +457,8 @@ class Scheduler:
                 self.limited_series.update(
                     (node.node_path, output) for output in node.looped_outputs
                 )
-                if not node.off:  # a node switched off is called for no item
-                    self.limited_series.update(map(outcomes.blueprint.list_named, node.loops))
+                self.limited_series.update(map(outcomes.blueprint.list_named, node.loops))
+        self.limited_series &= outcomes.blueprint.lists_read_by_item
         #: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
         self.checkpoints = checkpoints
 

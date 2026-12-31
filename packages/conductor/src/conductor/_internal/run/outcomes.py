@@ -270,8 +270,8 @@ class RunOutcomes:
         is always ``([()], True)``, one call.
 
         Args:
-            loops: The loops the node is inside, outermost first. Each is the path of the node that returns the
-                series, and that output's name.
+            loops: The loops the node is inside, outermost first, each named as a blueprint node names it
+                (``_BlueprintNodeBase.loops``).
             prefix: Only return the item indexes that start with these. ``()`` returns all of them. With two nested
                 loops, ``(1,)`` returns the calls for item 1 of the outer loop: ``(1, 0)``, ``(1, 1)``, and so on.
 
@@ -388,7 +388,10 @@ class RunOutcomes:
         if none_inputs:
             first = next(name for name in arguments if name in none_inputs)
             return NoneInput(node.compiled_node.outputs_when_none_input, first)
-        return self.align_lists(node, arguments) if node.lists_from_same_loop else arguments
+        # asked about any item, there may be no list yet to line up
+        if node.lists_from_same_loop and len(item_indexes) == len(node.loops):
+            return self.align_lists(node, arguments)
+        return arguments
 
     def read_input(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
         """Returns what one of a node's ``edge_inputs`` gets for the call at ``item_indexes``.

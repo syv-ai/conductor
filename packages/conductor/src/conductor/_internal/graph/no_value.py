@@ -248,8 +248,10 @@ class NoValues:
                 every_item = self._joined(
                     [self._edge(edge, min(depth, len(loops))) for edge in edges]
                 )
-                # further out, the run asks only what every item gets
-                collected = self.output(*series, depth) if depth >= len(loops) else WhyNoValue()
+                # Further out, the run asks only what every item gets. A graph input is in no loop of this graph, so
+                # what its list lacks is known at any depth.
+                known = depth >= len(loops) or series[0] == GRAPH
+                collected = self.output(*series, depth) if known else WhyNoValue()
                 none = collected.none if port.keeps_none_items else collected.none | every_item.none
                 return WhyNoValue(none, collected.skipped | every_item.skipped)
             case _:

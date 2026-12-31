@@ -602,7 +602,7 @@ Branches and a subgraph.
 - An output that needs a branch inside may still be skipped, so it is described as one that may be skipped: `"required": false`, with no `default`. One that may be `None` for what happens inside is described so too (see "Compiling"). A skipped branch inside reaches the nodes after the subgraph node as a skip, and they are skipped.
 - Two `Series` inputs collected from two outputs of a subgraph node that come from different branches of one node inside are `series_from_different_branches`, as they are drawn flat.
 - Each of its inputs is a graph input of its graph, with one type ("The graph record"). What arrives there is read by that type first: checked, converted, made a table, a `Series`' `None` items kept or left out. Then each inner input wired to it reads the value that gives by its own type, as from any graph input. So a node inside acts as it would drawn in the outer graph, with the values the subgraph's inputs take.
-- A `None` item that an input's `Series[X]` leaves out keeps its place inside: a `Series` input there gets the list without it, and a node that runs per item isn't called for it, as for any `None` input. So two lists made of one series stay paired inside a subgraph too ("What collecting leaves out").
+- A `None` item that an input's `Series[X]` leaves out keeps its place inside: a `Series` input there gets the list without it, and a node that runs per item isn't called for it, as for any `None` input. So two lists made of one series stay paired inside a subgraph too. Where no item can have a value, the list itself is `None` there or skipped, as for any input that collects ("What collecting leaves out"), so no node inside is called for an item.
 - A `None` arriving at an input whose type doesn't take it is a `None` input of every inner node wired to it, which `run.none_input_calls` lists, one that takes `None` by its own type too: `fill(n: int | None)` and `req(n: int)` share an `int`, and neither is called. A skipped branch arriving there skips them.
 
 A subgraph is compiled on its own, apart from the graph it is used in, and once in each `Graph.compile`, however many nodes use it, at any depth. So what is wired to it outside never binds a type variable inside, and one that nothing inside binds reads as its bound, else `Any`.
@@ -887,7 +887,7 @@ A `Table` input collects rows the same way.
 **The item limit.** `graph.run(max_items=1000)` limits how many items any one series a loop runs over may have.
 
 - It is checked when the series is returned, before any call for its items. A list the caller gives, or a constant on a subgraph node, is checked when the run starts.
-- A series that is only collected or passed whole is not counted, and nor is one that only nodes switched off run over.
+- A series that is only collected or passed whole is not counted, and nor is one whose items are read only by nodes switched off.
 - Over the limit, the run stops (`status` `stopped`) with the problem `item_limit` (`series`, `items`, `max_items`). Its `loc` is the call that returned the series, the loc a failure of that call has: `("lines", 1)` for the second call of `lines`. For a list the caller gives it is `("inputs", name)`, and for a constant on a subgraph node `(node_id, input)`.
 - `run.with_max_items(...).resume()` goes on under a higher limit, calling nothing again.
 

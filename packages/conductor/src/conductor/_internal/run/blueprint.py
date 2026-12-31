@@ -147,10 +147,11 @@ class _BlueprintNodeBase:
         parent: The subgraph node this node is directly inside. ``None`` for a node of the outer graph.
         node_path: The ids of the subgraph nodes this node is inside, outermost first, then its own id, such as
             ``("loud", "shout")``. A run stores the node's outcomes under it.
-        loops: The loops the node is inside, outermost first: those of its subgraph node, then its own. Each loop
-            is the path of the function node that returns the list looped over, and that output's name. In the
-            example, ``loud/shout`` has ``((("lines",), "result"),)``. The function node of the loop at index ``n``
-            is itself inside the first ``n`` loops.
+        loops: The loops the node is inside, outermost first: those of its subgraph node, then its own. Each is named by
+            the list it runs over: the path of what gives it, and its name there. That is a function node and its
+            output, ``GRAPH`` and a graph input, or a subgraph node and its input, for a loop inside the subgraph over the
+            list that input gets. In the example, ``loud/shout`` has ``((("lines",), "result"),)``. The list of the loop
+            at index ``n`` is in the first ``n`` loops itself, or in fewer.
         off: Whether the node is switched off, by its own record or by a subgraph node it is inside
             (``NodeRecord.off``). A run skips each call of a function node switched off, and reads none of its
             inputs.
@@ -430,6 +431,28 @@ class RunBlueprint:
             for path, node in self.nodes.items()
             if not isinstance(node, UncallableNode)
         }
+
+    @functools.cached_property
+    def lists_read_by_item(self) -> frozenset[tuple[NodePath, str]]:
+        """The lists that some input reads one item of per call, by what made them. Only these count for ``max_items``.
+
+        A node switched off reads no input, so a list that only such nodes run over isn't here.
+        """
+        inputs = [
+            each
+            for node in self.nodes.values()
+            if not isinstance(node, UncallableNode)
+            for each in (
+                node.inputs if isinstance(node, BlueprintSubgraphNode) else node.edge_inputs
+            ).values()
+        ]
+        return frozenset(
+            self.list_named((edge.node, edge.output))
+            for each in inputs
+            if isinstance(each.origin, EdgeInput)
+            for edge in each.origin.sources
+            if edge.per_item
+        )
 
     def keeps(self, path: NodePath) -> bool:
         """Returns whether a run keeps what the function node at ``path`` gave until the node can be called again.
