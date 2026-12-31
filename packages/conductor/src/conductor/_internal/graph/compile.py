@@ -185,6 +185,7 @@ class Compiler:
         edges_into = {node_id: _edges_into(self.record.nodes[node_id]) for node_id in self.position}
         self.order, cycles = node_order(self.position, edges_into)
         self.problems += cycles
+        self.known = self._known_types()
         for node_id in self.order:
             node_record = self.record.nodes[node_id]
             match self.resolved.get(node_id):
@@ -208,6 +209,33 @@ class Compiler:
             {node_id: self.resolved.get(node_id) for node_id in self.order},
         )
 
+    def _known_types(self) -> dict[str, Type]:
+        """Prototype: the type of each graph input that the types its takers declare say, before any edge binds."""
+        asked: dict[str, list[Type]] = {}
+        for node_id in self.order:
+            node_record = self.record.nodes[node_id]
+            match self.resolved.get(node_id):
+                case FunctionDefinition() as function:
+                    ports = dict(input_ports(function))
+                    if function.compute_added_inputs is not None:
+                        kept = len(self.problems)
+                        constants = self._constant_inputs(node_id, node_record, ports)
+                        ports |= self._hook(node_id, function.compute_added_inputs, ports, constants) or {}
+                        del self.problems[kept:]
+                case SubgraphDefinition() as subgraph if (subgraph.id, subgraph.version) in self.compiled_subgraphs:
+                    ports = dict(self.compiled_subgraphs[subgraph.id, subgraph.version]._inputs)
+                case _:
+                    continue
+            for name, entry in node_record.inputs.items():
+                if isinstance(entry, GraphInputEntry) and name in ports and not ports[name].param.constant_only:
+                    asked.setdefault(entry.graph_input, []).append(ports[name].whole)
+        known = {}
+        for name, types in asked.items():
+            found = narrowest(types)
+            if found is not None and not any(t.variables and t.closed == found.closed for t in types):
+                known[name] = found
+        return known
+
     def _graph_inputs(self) -> dict[str, Port]:
         """Returns each graph input the nodes take, by name, in the order found, as the port a caller gives.
 
@@ -222,6 +250,13 @@ class Compiler:
         ports: dict[str, Port] = {}
         offered = self.record.inputs_offered
         for name, takers in self.taken_by.items():
+            found = narrowest([port.whole for _, port in takers])
+            if found is None:
+                self.used_two_ways.add(name)
+                refused_at = next((t for t in takers[1:] if narrowest([takers[0][1].whole, t[1].whole]) is None), takers[-1])
+                self.problems.append(compile_problems.graph_input_used_two_ways(refused_at[0], refused_at[1].name, graph_input=name))
+            else:
+                takers = sorted(takers, key=lambda t: t[1].whole.hint != found.hint)
             node_id, port = takers[0]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and name not in self.used_two_ways:
@@ -364,7 +399,7 @@ class Compiler:
                 name: union_of(source.type.bare for source in node_input.sources)
                 for name, node_input in planned.inputs.items()
                 if node_input.sources
-            }
+            } | {name: given.bare for name, given in self._given(node_record).items()}
             # compute_outputs runs once the edges have bound the type variables, so it reads what the node gets
             outputs = self._hook(
                 node_id, definition.compute_outputs, ports, planned.inputs, arriving, tuple(added)
@@ -505,7 +540,7 @@ class Compiler:
         if any(
             port.whole.variables for port in ports.values()
         ):  # bind the type variables, so the compiled node's ports have none left
-            bound = bound_by_edges(ports, sources)
+            bound = bound_by_edges(ports, sources, self._given(node_record))
             self.problems += alike_unions(node_id, bound)
             ports, refused = bind_ports(node_id, ports, bound)
             refused_defaults = {
@@ -609,14 +644,15 @@ class Compiler:
             )
             return MissingInput(port)
         takers = self.taken_by.setdefault(name, [])
-        if takers and not _same_graph_input(takers[0][1], port):
-            self.problems.append(
-                compile_problems.graph_input_used_two_ways(node_id, port.name, graph_input=name)
-            )
-            self.used_two_ways.add(name)
-            return MissingInput(port)
         takers.append((node_id, port))
         return GraphInput(port, name)
+
+    def _given(self, node_record: NodeRecord) -> dict[str, Type]:
+        return {
+            name: self.known[entry.graph_input]
+            for name, entry in node_record.inputs.items()
+            if isinstance(entry, GraphInputEntry) and entry.graph_input in self.known
+        }
 
     def _constant_inputs(
         self, node_id: str, node_record: NodeRecord, ports: Mapping[str, Port]
@@ -884,6 +920,15 @@ def _graph_port(
         display=declared.display,
         titles=PortTitles(choices=choice_titles),
     )
+
+
+def narrowest(types: Sequence[Type]) -> Type | None:
+    """Prototype: the one of ``types`` whose every value each of the others takes as it is."""
+    distinct = [t for i, t in enumerate(types) if all(t.hint != u.hint for u in types[:i])]
+    for one in distinct:
+        if all(o is one or (o.holds(one) and (o.optional or not one.optional)) for o in distinct):
+            return one
+    return None
 
 
 def _same_graph_input(first: Port, other: Port) -> bool:

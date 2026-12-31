@@ -85,7 +85,7 @@ def first_mismatch(node_id: str, port: Port, expected: Type, sources: list[Edge]
 
 
 def bound_by_edges(
-    ports: Mapping[str, Port], sources: Mapping[str, list[Edge] | None]
+    ports: Mapping[str, Port], sources: Mapping[str, list[Edge] | None], given: Mapping[str, Type]
 ) -> dict[TypeVar, Any]:
     """Returns the type each type variable of a node's inputs gets from the edges into them.
 
@@ -97,6 +97,9 @@ def bound_by_edges(
     """
     arriving: dict[TypeVar, list[Any]] = {}
     for name, port in ports.items():
+        if port.whole.variables and name in given:
+            for variable, hint in (port.whole.fits(given[name]) or {}).items():
+                arriving.setdefault(variable, []).append(hint)
         edge_sources = sources.get(name)
         if not port.whole.variables or not edge_sources:
             continue
