@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **`Column[R]` is the name of a column of `Table[R]`, as a type (additive, provisional).** `def sort[R](table: Table[R], by: Column[R]) -> Table[R]` says that `by` is one of the columns of the table that arrives, as `keyof R` does in TypeScript. It means the `Literal` of the names, so a wrong one is `invalid_value` when the graph compiles, and an editor gets the columns as the input's `choices`. The function gets a plain `str`. Where the columns aren't known, as from a bare `Table`, it is text, and a wrong name fails in the node's own call as before.
+
 ## [4.6.1]
 
 - **`True` is refused for a type that names a number beside other values (fix).** An input typed `Literal[1, "a", None]` took `True` and made it `1`, as `Literal[1, 2]` never did. So did an enum with a number among its values that isn't an `IntEnum` or a `float` enum, and the number keys of a `dict` on an edge from `Any`. Now each refuses it with `bool_is_not_a_number`, from a caller, in a record, as a default, in an answer, in a return and on an edge. A yes or no the type names itself, as `Literal[1, False]` does `False`, is taken as before.

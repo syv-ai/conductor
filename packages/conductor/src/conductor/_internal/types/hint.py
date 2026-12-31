@@ -51,7 +51,7 @@ from pydantic import (
     PastDate,
     PastDatetime,
 )
-from typing_extensions import ReadOnly
+from typing_extensions import Format, ReadOnly
 
 from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
@@ -180,10 +180,56 @@ def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:
     )
 
 
+def field_names(hint: Any) -> tuple[str, ...]:
+    """Returns the name of each field ``hint`` declares, in order, without reading any field's type.
+
+    So a field may be typed by a class that isn't defined yet, or by the names of its own class. It is empty for a
+    hint that declares no fields.
+
+    Only what the class declares as a field is one: a model's ``model_fields``, a dataclass's ``dataclasses.fields``
+    and every key of a ``TypedDict``. So a model's private attribute, a dataclass's ``InitVar`` and a ``ClassVar``
+    are left out, and a dataclass's ``field(init=False)``, which every value has, is kept.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported`` for a pydantic model that is still being built, as when one of
+            its own fields is a ``Column`` of it.
+    """
+    origin = get_origin(hint) or hint
+    if not declares_fields(origin):
+        return ()
+    if issubclass(origin, BaseModel):
+        # until pydantic has built the model, model_fields is its parent's, or empty
+        if "__pydantic_fields__" not in vars(origin):
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(
+                    type=origin.__qualname__,
+                    reason="one of its own fields needs their names, before pydantic has given it its fields",
+                )
+            )
+        return tuple(origin.model_fields)
+    if getattr(
+        origin, "__no_type_check__", False
+    ):  # typing.get_type_hints gives none for such a class
+        return ()
+    # a class's annotations in the order typing.get_type_hints gives them. FORWARDREF lets a name that isn't defined yet
+    # stand; STRING would run each annotation with stand-ins for its values, which Param(**limits) refuses
+    written = dict.fromkeys(
+        name
+        for cls in reversed(origin.__mro__)
+        for name in typing_extensions.get_annotations(cls, format=Format.FORWARDREF)
+    )
+    if not dataclasses.is_dataclass(origin):
+        return tuple(written)
+    # a dataclass's annotations hold its InitVars and ClassVars too; its fields say which names are fields
+    declared = {field.name for field in dataclasses.fields(origin)}
+    return tuple(name for name in written if name in declared)
+
+
 def field_hints(hint: Any) -> dict[str, Any]:
     """Returns the type hint of each field ``hint`` declares, by name. It is empty for a hint that declares none.
 
-    A pydantic model, a dataclass and a ``TypedDict`` declare their fields. This is the one place they are read.
+    A pydantic model, a dataclass and a ``TypedDict`` declare their fields. ``field_names`` says which they are, and
+    this is the one place their types are read.
 
     A model's field is what its ``model_fields`` holds: the type pydantic checks it as, with the ``Annotated``
     metadata pydantic keeps. So a generic model has its type arguments filled in: for ``class Box[T](BaseModel)``,
@@ -198,10 +244,6 @@ def field_hints(hint: Any) -> dict[str, Any]:
     out, written ``NotRequired`` or in a ``TypedDict`` declared ``total=False``, is always given as
     ``NotRequired[...]``, so one test finds it (``types_and_left_out``). A type variable left open becomes its
     bound, or ``Any``.
-
-    Only what the class declares as a field is one: a model's ``model_fields``, a dataclass's ``dataclasses.fields``
-    and every key of a ``TypedDict``. So a model's private attribute, a dataclass's ``InitVar`` and a ``ClassVar``
-    are left out, and a dataclass's ``field(init=False)``, which every value has, is kept.
 
     Raises:
         NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
@@ -222,7 +264,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
         # pydantic keeps a field's Annotated metadata apart from its type, and its discriminator apart from both,
         # so they are put back together
         fields = {}
-        for name, field in origin.model_fields.items():
+        for name in field_names(origin):
+            field = origin.model_fields[name]
             metadata = list(field.metadata)
             if isinstance(field.discriminator, str):
                 metadata.append(Discriminator(field.discriminator))
@@ -238,16 +281,9 @@ def field_hints(hint: Any) -> dict[str, Any]:
     # a TypedDict says which of its keys must be there, but not for a qualifier written as text, which only the
     # resolved hint shows
     required_keys = getattr(origin, "__required_keys__", written.keys())
-    # a dataclass's annotations hold its InitVars and ClassVars too; its fields say which names are fields
-    declared = (
-        {f.name for f in dataclasses.fields(origin)}
-        if dataclasses.is_dataclass(origin)
-        else written.keys()
-    )
     fields = {}
-    for name, field in written.items():
-        if name not in declared:
-            continue
+    for name in field_names(origin):
+        field = written[name]
         qualifiers = set()
         while get_origin(field) in _QUALIFIERS:
             qualifiers.add(get_origin(field))

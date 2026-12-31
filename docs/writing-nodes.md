@@ -239,6 +239,7 @@ A few types mean something special:
 - `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call. `graph.outputs` describes a graph output that may be `None` for that reason as an `X | None` one, so a host needn't look upstream.
 - `Series[X]` is many values of `X`. To your function it is a plain list. [One or many](#one-or-many) shows what it does.
 - `Table[R]` is a whole table, as one value.
+- `Column[R]` is the name of a column of `Table[R]`. [The name of a column](#the-name-of-a-column) shows what it does.
 - `list[X]` is one value that happens to be a list.
 
 ### Large values
@@ -570,6 +571,33 @@ print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": Fal
 ```
 
 Only an edge decides what `T` is. Here no edge reaches `value`, so the caller's value is taken as it is. The rules are in `python -m conductor.about a-node-for-any-type`.
+
+### The name of a column
+
+A node that sorts a table takes the table and the name of a column. The name has to be one the table has, so give both the same type variable, and write the name as `Column[R]`:
+
+```python
+from conductor import Column
+
+
+@registry.node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    return table.sort(by)
+
+
+graph = Graph.compile(make_graph(contacts, sort, constants={"sort.by": "name"}), registry)
+print([choice.id for choice in graph.describe().nodes["sort"].inputs[1].port.choices or ()])  # ['name', 'email']
+
+wrong = Graph.compile(make_graph(contacts, sort, constants={"sort.by": "nmae"}), registry)
+print(wrong.problems[0].type)  # invalid_value
+print(wrong.problems[0].msg)   # The graph record gives 'by' a value that isn't valid: Input should be 'name' or 'email'. Give it a value of the input's type.
+```
+
+A `Table[Contact]` arrived, so `R` is `Contact`, and `Column[R]` is `Literal["name", "email"]`. From then on it is that `Literal` and nothing more: an editor gets the columns as choices, and a graph input that gives the name takes only those. Your function gets a plain `str`. For several columns, write `list[Column[R]]`.
+
+Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does a table that a graph input gives or one collected from rows. There `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table.
+
+`Column[R]` takes a title from `Param`, but no limits and no `choices`, since its values are its choices already.
 
 ## Inputs and outputs that a constant decides
 

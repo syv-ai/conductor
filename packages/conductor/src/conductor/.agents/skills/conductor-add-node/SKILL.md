@@ -65,6 +65,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | To run once per item | return `Series[X]`. A node that takes one `X` from it runs once per item, and so does everything after it |
 | Every item in one call | a `Series[X]` input. It collects the items, in order |
 | A whole table in or out | `Table[Contact]` (a `TypedDict` names the columns, and the table has exactly those) or a bare `Table`. It's a `polars.DataFrame` and counts as one value. The node may return it as a list of rows. A cell has at most 20 lists and objects inside one another. A `Table` input wired to records collects them |
+| The name of a column of a table input | `def sort[R](table: Table[R], by: Column[R]) -> Table[R]`, or `list[Column[R]]` for several. It is the `Literal` of the arriving table's columns, so a wrong name doesn't compile, and a plain `str` in the function. Where the columns aren't known, as from a bare `Table`, it is text, and a wrong name fails in the node's own call. Put no limits or `choices` on it |
 | A branch | give each output the default `SKIPPED`, and return a value on at most one of them. Two independent ways to go are two nodes |
 | To take `None` | `email: str \| None`. Otherwise the node isn't called for that item, and its outputs are `None` there |
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
