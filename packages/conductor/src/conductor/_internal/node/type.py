@@ -18,7 +18,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, Self
+from typing import TYPE_CHECKING, ClassVar, Generic, Literal, ParamSpec, Protocol, Self, TypeVar
 
 from pydantic import MISSING, ConfigDict, JsonValue
 
@@ -154,8 +154,18 @@ class _Version:
         return MappingProxyType({self.version: self, **older})
 
 
+#: The parameters of a node's function, which ``FunctionDefinition`` is generic over.
+P = ParamSpec("P")
+
+#: What a node's function returns. A definition is frozen, so one that returns a ``str`` is also one that returns an
+#: ``object``, as ``NodeDefinition`` takes it. That is declared here, since ``class FunctionDefinition[**P, R]`` leaves
+#: it to the type checker to work out. From Python 3.13 a dataclass has a ``__replace__`` that takes its fields, and
+#: pyright then finds that the two differ and refuses every node given to ``make_graph``.
+R_co = TypeVar("R_co", covariant=True)
+
+
 @dataclass(frozen=True, eq=False, kw_only=True, repr=False)  # the version's own __repr__
-class FunctionDefinition[**P, R](_Version):
+class FunctionDefinition(_Version, Generic[P, R_co]):
     """A version of a node that is a Python function.
 
     ``@node`` on a ``def`` or an ``async def`` makes one. It is frozen, and it can be called with the function's own
@@ -171,7 +181,7 @@ class FunctionDefinition[**P, R](_Version):
             (``python -m conductor.about asking-a-person``).
     """
 
-    function: NodeFunction[P, R]
+    function: NodeFunction[P, R_co]
     #: Each input by name, as the signature declares it (``input_ports``).
     _inputs: Mapping[str, Port]
     #: Each output by name, as the return type declares it (``output_ports``).
@@ -190,7 +200,7 @@ class FunctionDefinition[**P, R](_Version):
     #: registry makes of the definition shares it.
     _running_calls: RunningCalls = dataclasses.field(default_factory=RunningCalls)
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R_co:
         """Calls the function, as a test or a host would."""
         return self.function(*args, **kwargs)
 
