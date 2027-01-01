@@ -11,7 +11,7 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeDeclarationError, NodeError, NodeRegistry, Run, Table
+from conductor import Graph, NodeError, NodeRegistry, Run, Table
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -516,14 +516,14 @@ def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
             },
             "choose": {
                 "node": "control-choose",
                 "inputs": {
                     "when": {"constant": True},
-                    "if_true": {"sources": [{"node": "decide", "output": "if_true"}]},
+                    "if_true": {"sources": [{"node": "decide", "output": "then"}]},
                     "if_false": {"constant": "y"},
                 },
             },
@@ -540,13 +540,13 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
             },
             "compare": {
                 "node": "logic-compare",
                 "inputs": {
-                    "value": {"sources": [{"node": "decide", "output": "if_true"}]},
+                    "value": {"sources": [{"node": "decide", "output": "then"}]},
                     "relation": {"constant": "is_empty"},
                 },
             },
@@ -578,10 +578,10 @@ IF_ELSE = {
             },
         },
         "decide": {
-            "node": "control-decide",
+            "node": "control-if",
             "inputs": {
                 "value": {"graph_input": "title"},
-                "when": {"sources": [{"node": "large", "output": "result"}]},
+                "then": {"sources": [{"node": "large", "output": "result"}]},
             },
         },
         "label": {
@@ -594,11 +594,11 @@ IF_ELSE = {
         },
         "up": {
             "node": "text-uppercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_true"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "then"}]}},
         },
         "down": {
             "node": "text-lowercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_false"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "else"}]}},
         },
         "labelled": {
             "node": "text-concat",
@@ -665,14 +665,14 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
                 },
             },
             "decide": {
-                "node": "control-decide",
+                "node": "control-if",
                 "inputs": {
                     "value": {"sources": [{"node": "text", "output": "result"}]},
-                    "when": {"sources": [{"node": "both", "output": "result"}]},
+                    "then": {"sources": [{"node": "both", "output": "result"}]},
                 },
             },
         },
-        "outputs": {"result": {"node": "decide", "output": "if_true"}},
+        "outputs": {"result": {"node": "decide", "output": "then"}},
     }
     graph = Graph.compile(record, REGISTRY)
 
@@ -745,14 +745,52 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
     assert next(port for port in untitled.inputs if port.name == "relation").title == "Relation"
 
 
-@pytest.mark.parametrize("node_id", ["logic-all", "logic-any"])
-def test_the_inputs_a_hook_adds_to_logic_all_and_any_cant_be_titled(node_id):
-    """``value_1`` and the rest are made by the node's hook when a graph is compiled, so no title can name them."""
-    with pytest.raises(NodeDeclarationError) as refused:
-        conductor_nodes.registry.with_titles(
-            nodes={node_id: {"inputs": {"value_1": {"title": "Første"}}}}
-        )
+def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
+    """Only the words change: a case the graph's author titled keeps that title."""
+    danish = conductor_nodes.registry.with_titles(
+        nodes={
+            "control-if": {
+                "inputs": {"then": {"title": "Hvis"}},
+                "outputs": {"then": {"title": "Så"}, "else": {"title": "Ellers"}},
+            },
+            "logic-all": {"inputs": {"value_1": {"title": "Første"}}},
+        }
+    )
 
-    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
-        ("not_in_registry", ["nodes", node_id, "inputs", "value_1", "[key]"])
+    def titles(cases: list[dict[str, str]] | None) -> list[tuple[str, str | None]]:
+        given = {} if cases is None else {"cases": {"constant": cases}}
+        record = {
+            "nodes": {
+                "both": {
+                    "node": "logic-all",
+                    "inputs": {"value_1": {"constant": True}, "value_2": {"constant": True}},
+                },
+                "if": {
+                    "node": "control-if",
+                    "inputs": {
+                        "value": {"constant": "x"},
+                        "then": {"sources": [{"node": "both", "output": "result"}]},
+                        **given,
+                    },
+                },
+            }
+        }
+        graph = Graph.compile(record, danish)
+        assert graph.problems == []
+        nodes = graph.describe().nodes
+        ports = [
+            *(each.port for name in ("both", "if") for each in nodes[name].inputs),
+            *nodes["if"].outputs,
+        ]
+        return [
+            (p.name, p.title) for p in ports if p.name in ("value_1", "value_2", "then", "else")
+        ]
+
+    values = [("value_1", "Første"), ("value_2", None)]
+    assert titles(None) == [*values, ("then", "Hvis"), ("then", "Så"), ("else", "Ellers")]
+    assert titles([{"name": "then", "title": "Over 1.000"}]) == [
+        *values,
+        ("then", "Over 1.000"),
+        ("then", "Over 1.000"),
+        ("else", "Ellers"),
     ]

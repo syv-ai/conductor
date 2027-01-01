@@ -16,7 +16,7 @@ The package has four parts:
   compiled.
 """
 
-from .describe import PortDescription, PortTitles
+from .describe import PortDescription, PortTitles, merged_titles
 from .outputs import ReturnShape, answer_by_output, outputs_schema, without_skipped
 from .type import Port
 from .validator import BoundDefaultValidator, DeclaredInputValidator, DeclaredOutputValidator
@@ -30,6 +30,7 @@ __all__ = [
     "PortTitles",
     "ReturnShape",
     "answer_by_output",
+    "merged_titles",
     "outputs_schema",
     "without_skipped",
 ]

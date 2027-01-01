@@ -73,14 +73,19 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
 
 #: Each way a node is a problem when its graph is compiled, as the graph record.
 COMPILE_FAILURES: dict[str, GraphRecord] = {
-    "a case named other": make_graph(
+    "a case named else": make_graph(
         control.switch,
-        constants={"control-switch.cases": ["invoice", "other"]},
+        constants={"control-switch.cases": [{"name": "invoice"}, {"name": "else"}]},
         outputs={"a": "control-switch.invoice"},
+    ),
+    "a case with a name no port can have": make_graph(
+        control.switch,
+        constants={"control-switch.cases": [{"name": "3.5"}]},
+        outputs={"a": "control-switch.else"},
     ),
     "a case given twice": make_graph(
         control.switch,
-        constants={"control-switch.cases": ["a", "b", "a"]},
+        constants={"control-switch.cases": [{"name": "a"}, {"name": "b"}, {"name": "a"}]},
         outputs={"a": "control-switch.a"},
     ),
     "a column named twice": make_graph(

@@ -53,10 +53,18 @@ EXAMPLES = {
     "regex-match": [{"text": "a1", "pattern": r"\d"}],
     "regex-replace": [{"text": "a1b2", "pattern": r"\d", "replacement": "-"}],
     "regex-extract": [{"text": "a1b22", "pattern": r"\d+"}],
-    "control-decide": [{"value": "x", "when": False}],
+    "control-if": [
+        {"value": "x", "then": False},
+        {
+            "value": 7,
+            "cases": [{"name": "large", "title": "More than 1.5 million"}, {"name": "seven"}],
+            "large": False,
+            "seven": True,
+        },
+    ],
     "control-switch": [
-        {"value": 1, "case": "b", "cases": ["a", "b"]},
-        {"value": 1, "case": "z", "cases": ["a"]},
+        {"value": 1, "case": "b", "cases": [{"name": "a"}, {"name": "b"}]},
+        {"value": 1, "case": "z", "cases": [{"name": "a"}]},
     ],
     "control-choose": [{"when": True, "if_true": "a", "if_false": "b"}],
     "control-default": [{"value": None, "fallback": "x"}, {"value": "y", "fallback": "x"}],
