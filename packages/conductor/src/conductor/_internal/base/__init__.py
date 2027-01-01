@@ -9,7 +9,8 @@ validator. Every package may use them, so this one imports nothing from conducto
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
-- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote.
+- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote,
+  and ``part_of``, which makes a part of a schema a schema of its own.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
 - ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
   doesn't keep.
@@ -50,7 +51,7 @@ from .json import (
     without_root,
     writable_text,
 )
-from .json_schema import JsonSchemaOfParts, with_keys, without_aliases
+from .json_schema import JsonSchemaOfParts, part_of, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -78,6 +79,7 @@ from .pydantic_private import (
     checks_only_a_limit,
     class_without_a_schema,
     field_checks,
+    fields_of_model,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -138,6 +140,7 @@ __all__ = [
     "parse_loc",
     "parse_node_path",
     "parse_waiting_id",
+    "part_of",
     "parts_of",
     "place_text",
     "writable_text",
@@ -156,10 +159,10 @@ __all__ = [
     "with_schemas_in",
     "pydantic_error_keys",
     "class_without_a_schema",
+    "fields_of_model",
     "refused_by_pydantic",
     "schema_as_read",
     "with_described_classes",
     "with_keys",
-    "without_aliases",
     "without_guessed_key",
 ]

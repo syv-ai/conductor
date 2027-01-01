@@ -20,6 +20,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     checks_only_a_limit,
     class_without_a_schema,
     field_checks,
+    fields_of_model,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -227,3 +228,36 @@ def test_the_class_pydantic_has_no_schema_for_is_found_wherever_it_is() -> None:
 
     assert found(Plain) is found(dict[str, list[Plain]]) is found(Plain[int]) is Plain
     assert found(5) is None
+
+
+class _Order(BaseModel):
+    line: Annotated["_Line", "kept"]
+    count: int = 1
+
+
+class _Lot[T](BaseModel):
+    held: T
+    line: "_Line | None" = None
+
+
+class _Line(BaseModel):
+    text: str
+
+
+def test_the_fields_of_a_model_are_read_and_the_class_is_left_as_it_is() -> None:
+    """A field written as text is read, and the model stays incomplete, as it is until pydantic completes it itself."""
+
+    class Lost(BaseModel):
+        of: "Nowhere"  # type: ignore[name-defined]  # noqa: F821
+
+    fields = fields_of_model(_Order)
+    assert (fields["line"].annotation, fields["line"].metadata) == (_Line, ["kept"])
+    assert (fields["count"].annotation, fields["count"].default) == (int, 1)
+    assert not _Order.__pydantic_complete__
+    assert {name: each.annotation for name, each in fields_of_model(_Lot[int]).items()} == {
+        "held": int,
+        "line": _Line | None,
+    }
+    with pytest.raises(NameError, match="Nowhere"):
+        fields_of_model(Lost)
+    assert fields_of_model(_Line) is _Line.model_fields
