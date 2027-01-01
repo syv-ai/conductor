@@ -11,7 +11,7 @@ from ast import AST, Import, ImportFrom
 from pathlib import Path
 
 HERE = Path(__file__).parent
-COMPANIONS = {"conductor_nodes", "conductor_providers", "conductor_pydantic_ai"}
+COMPANIONS = {"conductor_nodes", "conductor_providers", "conductor_ai"}
 
 
 def _imported(found: AST) -> list[str]:
@@ -35,5 +35,5 @@ def test_no_core_test_imports_a_companion() -> None:
         if module.split(".")[0] in COMPANIONS
     ]
     assert found == [], (
-        "a core test ships without the companions; test them in tests/test_nodes, tests/test_providers or tests/test_pydantic_ai"
+        "a core test ships without the companions; test them in tests/test_nodes, tests/test_providers or tests/test_ai"
     )

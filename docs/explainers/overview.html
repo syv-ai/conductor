@@ -621,7 +621,7 @@ run = run.answer(run.waiting[0], True).resume_sync()</pre>
         <button class="map-tab" type="button" role="tab" id="tab-core" data-pkg="core" aria-controls="board" aria-selected="true" style="--pkg:var(--pkg-core)">conductor</button>
         <button class="map-tab" type="button" role="tab" id="tab-nodes" data-pkg="nodes" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-nodes)">conductor-nodes</button>
         <button class="map-tab" type="button" role="tab" id="tab-providers" data-pkg="providers" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-providers)">conductor-providers</button>
-        <button class="map-tab" type="button" role="tab" id="tab-agents" data-pkg="agents" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-agents)">conductor-pydantic-ai</button>
+        <button class="map-tab" type="button" role="tab" id="tab-agents" data-pkg="agents" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-agents)">conductor-ai</button>
       </div>
       <div class="legend" aria-label="Legend">
         <span><i class="box"></i>public</span>
@@ -905,7 +905,7 @@ print(run.outputs)</pre>
     <a class="pkg" style="--pkg:var(--pkg-core)" href="nodes-and-types.html"><span class="num">syv-conductor</span><span class="pkg-title">The core</span><span class="muted">The engine under <code>packages/conductor</code>, imported as <code>conductor</code>.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-nodes)" href="standard-nodes.html"><span class="num">syv-conductor-nodes</span><span class="pkg-title">The standard nodes</span><span class="muted">Nodes that only compute. Each module has its own registry.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-providers)" href="serving-runs.html"><span class="num">syv-conductor-providers</span><span class="pkg-title">Serving runs</span><span class="muted">The FastAPI router and the worker that serve runs.</span></a>
-    <a class="pkg" style="--pkg:var(--pkg-agents)" href="https://github.com/syv-ai/conductor/blob/main/docs/agents.md"><span class="num">syv-conductor-pydantic-ai</span><span class="pkg-title">Nodes as an agent's tools</span><span class="muted">Nodes you name as the tools of a Pydantic AI agent.</span></a>
+    <a class="pkg" style="--pkg:var(--pkg-agents)" href="https://github.com/syv-ai/conductor/blob/main/docs/agents.md"><span class="num">syv-conductor-ai</span><span class="pkg-title">Nodes as an agent's tools</span><span class="muted">Nodes you name as the tools of a Pydantic AI agent.</span></a>
   </div>
 
   <h3 style="margin-top:3.5rem">The rest of this series</h3>
@@ -979,7 +979,7 @@ print(run.outputs)</pre>
      contract in pyproject.toml, which tests/test_core/test_layers.py checks the code against; the companions'
      columns are their files' own imports. What each module does is said in a few words, or where it is written. */
   const DIST = { core: "var(--pkg-core)", nodes: "var(--pkg-nodes)", providers: "var(--pkg-providers)", agents: "var(--pkg-agents)" };
-  const DIST_NAME = { core: "syv-conductor", nodes: "syv-conductor-nodes", providers: "syv-conductor-providers", agents: "syv-conductor-pydantic-ai" };
+  const DIST_NAME = { core: "syv-conductor", nodes: "syv-conductor-nodes", providers: "syv-conductor-providers", agents: "syv-conductor-ai" };
   const PAGES = {
     "A node and its types": "nodes-and-types.html",
     "The graph record and compiling": "graph-record-and-compiling.html",
@@ -1074,14 +1074,14 @@ print(run.outputs)</pre>
       { head: "conductor", ext: true, mods: [{ id: "conductor" }, { id: "conductor.events" }] },
     ],
   };
-  /* conductor-pydantic-ai: the package's three files; the columns are the files' imports. */
-  const AGENTS_AT = "packages/conductor-pydantic-ai/src/conductor_pydantic_ai/";
+  /* conductor-ai: the package's three files; the columns are the files' imports. */
+  const AGENTS_AT = "packages/conductor-ai/src/conductor_ai/";
   const AGENTS_PAGE = '<a href="https://github.com/syv-ai/conductor/blob/main/docs/agents.md">Nodes as an agent\'s tools</a>';
   const agentMod = (id, what, uses) => ({ id, int: true, where: AGENTS_AT + id + ".py", what, read: AGENTS_PAGE, uses });
   const agents = {
-    source: "A host imports both its names from <code>conductor_pydantic_ai</code>. Drawn from the files' imports.",
+    source: "A host imports both its names from <code>conductor_ai</code>. Drawn from the files' imports.",
     cols: [
-      { head: "package", mods: [{ id: "conductor_pydantic_ai", where: AGENTS_AT + "__init__.py", what: "<code>NodeToolset</code> and <code>tool_result</code>.", read: AGENTS_PAGE, uses: ["toolset", "result"] }] },
+      { head: "package", mods: [{ id: "conductor_ai", where: AGENTS_AT + "__init__.py", what: "<code>NodeToolset</code> and <code>tool_result</code>.", read: AGENTS_PAGE, uses: ["toolset", "result"] }] },
       { head: "", mods: [agentMod("toolset", "<code>NodeToolset</code>: a tool for each node you name.", ["names", "result", "conductor", "conductor.events"])] },
       { head: "", mods: [
         agentMod("names", "The name a model knows a node or an input by.", []),

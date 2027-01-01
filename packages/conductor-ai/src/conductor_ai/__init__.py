@@ -11,7 +11,7 @@ A node that asks a person a question pauses the agent. The run that waits for th
 on with.
 """
 
-from conductor_pydantic_ai.result import tool_result
-from conductor_pydantic_ai.toolset import NodeToolset
+from conductor_ai.result import tool_result
+from conductor_ai.toolset import NodeToolset
 
 __all__ = ["NodeToolset", "tool_result"]

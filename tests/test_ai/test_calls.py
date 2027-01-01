@@ -25,7 +25,7 @@ from conductor import (
     emit,
     make_graph,
 )
-from conductor_pydantic_ai import NodeToolset, tool_result
+from conductor_ai import NodeToolset, tool_result
 from pydantic import BaseModel
 from pydantic_ai import Agent, CustomEvent, RunContext, ToolDefinition, UserError
 from pydantic_ai.exceptions import ToolRetriesExceeded
@@ -33,7 +33,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from tests.test_pydantic_ai.scripted import agent_of, calling, told
+from tests.test_ai.scripted import agent_of, calling, told
 
 SECRET = "S3CRET-4711"
 

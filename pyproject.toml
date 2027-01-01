@@ -13,7 +13,7 @@ members = ["packages/*"]
 syv-conductor = { workspace = true }
 syv-conductor-nodes = { workspace = true }
 syv-conductor-providers = { workspace = true }
-syv-conductor-pydantic-ai = { workspace = true }
+syv-conductor-ai = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -68,7 +68,7 @@ dev = [
     "syv-conductor",
     "syv-conductor-nodes",
     "syv-conductor-providers",
-    "syv-conductor-pydantic-ai",
+    "syv-conductor-ai",
     # a test runs its tools in the harness's CodeMode; the package itself has no need of it
     "pydantic-ai-harness[code-mode]>=1.1",
     # a test reads a schema as draft 07 does
@@ -90,7 +90,7 @@ docs = [
 # The packages of conductor._internal, top to bottom: a package imports only packages below it. Packages on one
 # line with " | " between them import none of each other.
 [tool.importlinter]
-root_packages = ["conductor", "conductor_nodes", "conductor_providers", "conductor_pydantic_ai"]
+root_packages = ["conductor", "conductor_nodes", "conductor_providers", "conductor_ai"]
 
 [[tool.importlinter.contracts]]
 name = "conductor._internal is in layers"
@@ -149,8 +149,8 @@ forbidden_modules = ["conductor._internal"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "conductor_pydantic_ai imports only conductor's public modules"
+name = "conductor_ai imports only conductor's public modules"
 type = "forbidden"
-source_modules = ["conductor_pydantic_ai"]
+source_modules = ["conductor_ai"]
 forbidden_modules = ["conductor._internal"]
 allow_indirect_imports = true

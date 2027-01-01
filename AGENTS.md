@@ -1,6 +1,6 @@
 # Conductor
 
-A general-purpose Python library that runs graphs of typed nodes. It serves any host, so nothing in it is fitted to one application, and its word is graph. The engine is `packages/conductor/` (`syv-conductor`, import `conductor`), with three companions beside it: `conductor-nodes`, ready-made nodes, `conductor-providers`, runs served over FastAPI, and `conductor-pydantic-ai`, nodes as an agent's tools. The project uses `uv` workspaces.
+A general-purpose Python library that runs graphs of typed nodes. It serves any host, so nothing in it is fitted to one application, and its word is graph. The engine is `packages/conductor/` (`syv-conductor`, import `conductor`), with three companions beside it: `conductor-nodes`, ready-made nodes, `conductor-providers`, runs served over FastAPI, and `conductor-ai`, nodes as an agent's tools. The project uses `uv` workspaces.
 
 ## Commands
 

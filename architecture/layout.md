@@ -5,8 +5,8 @@
 - `packages/conductor/` (`syv-conductor`, import `conductor`): the engine.
 - `packages/conductor-nodes/` (`syv-conductor-nodes`, import `conductor_nodes`): nodes that only compute, with a registry per module.
 - `packages/conductor-providers/` (`syv-conductor-providers`, import `conductor_providers`): a `Worker`, which keeps runs in a `RunStore`, `SqliteRunStore` or one a host writes, and resumes them, with no web framework; `conductor_providers.fastapi`, the routes over a worker, which alone needs FastAPI (the extra `fastapi`); and `conductor_providers.testing`, the checks for a host's own store. Each public name is in the `__all__` of one of the three.
-- `packages/conductor-pydantic-ai/` (`syv-conductor-pydantic-ai`, import `conductor_pydantic_ai`): `NodeToolset`, a registry's nodes as the tools of a Pydantic AI agent, and `tool_result`, what a model is told of a run. It brings `pydantic-ai-slim`, so nothing in it goes into the engine, which knows nothing of agents.
-- `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers, `test_pydantic_ai` for the agent's tools, with a scripted model.
+- `packages/conductor-ai/` (`syv-conductor-ai`, import `conductor_ai`): `NodeToolset`, a registry's nodes as the tools of a Pydantic AI agent, and `tool_result`, what a model is told of a run. It brings `pydantic-ai-slim`, so nothing in it goes into the engine, which knows nothing of agents.
+- `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers, `test_ai` for the agent's tools, with a scripted model.
 - `docs/`: the user docs (`architecture/docs.md` says what is where).
 - `conventions/`: how the code is written.
 - `scripts/setup.sh`: sets a checkout up. It checks uv, the environment, the commit hooks and rulecast, and installs what is missing; `--check` only reports.

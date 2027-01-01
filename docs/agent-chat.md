@@ -15,7 +15,7 @@ from typing import Annotated, Any
 
 from conductor import Ask, Context, Graph, NodeRegistry, Run, Waiting, make_graph
 from conductor_providers.fastapi import RefusalRoute
-from conductor_pydantic_ai import NodeToolset, tool_result
+from conductor_ai import NodeToolset, tool_result
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, TypeAdapter

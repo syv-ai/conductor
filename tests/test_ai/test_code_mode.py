@@ -2,11 +2,11 @@
 
 import pytest
 from conductor import Ask, Graph, NodeRegistry, Run, make_graph
-from conductor_pydantic_ai import NodeToolset, tool_result
+from conductor_ai import NodeToolset, tool_result
 from pydantic_ai import DeferredToolRequests
 from pydantic_ai_harness.code_mode import CodeMode
 
-from tests.test_pydantic_ai.scripted import Call, agent_of, told
+from tests.test_ai.scripted import Call, agent_of, told
 
 done: list[str] = []
 registry = NodeRegistry()

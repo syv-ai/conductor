@@ -2105,9 +2105,9 @@ How the worker gives a run the answers and declines sent to it, through the rout
 
 ## Nodes as an Agent's Tools
 
-The core knows nothing of agents. `syv-conductor-pydantic-ai` makes nodes of a registry the tools of a Pydantic AI agent. `docs/agents.md` is its guide, and `docs/agent-chat.md` a whole chat over HTTP. It has two names, `conductor_pydantic_ai.NodeToolset` and `conductor_pydantic_ai.tool_result`.
+The core knows nothing of agents. `syv-conductor-ai` makes nodes of a registry the tools of a Pydantic AI agent. `docs/agents.md` is its guide, and `docs/agent-chat.md` a whole chat over HTTP. It has two names, `conductor_ai.NodeToolset` and `conductor_ai.tool_result`.
 
-**The tools.** `conductor_pydantic_ai.NodeToolset(registry, nodes, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function or subgraph whose id is in `nodes`, as the registry has it when the toolset is made. A registry gives its ids, so `conductor_pydantic_ai.NodeToolset(registry, registry)` offers every node. The model can call each, by itself and with any arguments it takes. The other nodes a subgraph is made of are no tools.
+**The tools.** `conductor_ai.NodeToolset(registry, nodes, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function or subgraph whose id is in `nodes`, as the registry has it when the toolset is made. A registry gives its ids, so `conductor_ai.NodeToolset(registry, registry)` offers every node. The model can call each, by itself and with any arguments it takes. The other nodes a subgraph is made of are no tools.
 
 - A tool is a graph of that one node, with a graph input for each of its inputs that isn't `constant_only`, and runs as any graph does.
 - Its name is the node's id with `_` for each character that isn't an ASCII letter, a digit, `_` or `-`, with a `_` in front where it would start with a digit or `-`, cut at 64 characters. Each input is named by the same rule. Two of the nodes named, or two inputs of one, that come to one name are a `pydantic_ai.UserError` where the toolset is made. The names inside a value are left as they are.

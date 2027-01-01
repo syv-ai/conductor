@@ -1,9 +1,9 @@
 # Nodes as an agent's tools
 
-An agent is a language model that calls tools until it has an answer. `syv-conductor-pydantic-ai` makes your nodes the tools of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent. The model fills in a node's inputs, conductor checks them and runs the node, and the model is told what came of it.
+An agent is a language model that calls tools until it has an answer. `syv-conductor-ai` makes your nodes the tools of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent. The model fills in a node's inputs, conductor checks them and runs the node, and the model is told what came of it.
 
 ```bash
-uv add syv-conductor-pydantic-ai "pydantic-ai-slim[anthropic]"
+uv add syv-conductor-ai "pydantic-ai-slim[anthropic]"
 ```
 
 The package brings Pydantic AI without a model provider. You choose yours, as `anthropic` here.
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from conductor import Ask, Context, NodeRegistry, Param, Run, make_graph
-from conductor_pydantic_ai import NodeToolset, tool_result
+from conductor_ai import NodeToolset, tool_result
 from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai.models.test import TestModel
 
@@ -223,7 +223,7 @@ import asyncio
 from dataclasses import dataclass
 
 from conductor import NodeRegistry, emit
-from conductor_pydantic_ai import NodeToolset
+from conductor_ai import NodeToolset
 from pydantic_ai import Agent, CustomEvent
 from pydantic_ai.models.test import TestModel
 

@@ -9,12 +9,12 @@ from typing import Annotated, Literal, TypedDict
 import conductor_nodes
 import pytest
 from conductor import Choice, NodeRegistry, Param, Series, Table, make_graph
-from conductor_pydantic_ai import NodeToolset
+from conductor_ai import NodeToolset
 from pydantic import BaseModel, Discriminator
 from pydantic_ai import Agent, ToolDefinition, UserError
 from pydantic_ai.models.test import TestModel
 
-from tests.test_pydantic_ai.scripted import agent_of, told
+from tests.test_ai.scripted import agent_of, told
 
 Customer = Annotated[
     str,

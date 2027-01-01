@@ -31,8 +31,8 @@ from pydantic_ai import (
     UserError,
 )
 
-from conductor_pydantic_ai.names import tool_name
-from conductor_pydantic_ai.result import tool_result
+from conductor_ai.names import tool_name
+from conductor_ai.result import tool_result
 
 #: The metadata key by which pydantic-ai-harness keeps a tool out of the code a model writes. A question there would be
 #: an error to that code, and the saved run would be lost.

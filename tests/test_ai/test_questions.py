@@ -19,12 +19,12 @@ from conductor import (
     Upgrade,
     make_graph,
 )
-from conductor_pydantic_ai import NodeToolset, tool_result
+from conductor_ai import NodeToolset, tool_result
 from pydantic import TypeAdapter
 from pydantic_ai import AgentRunResult, DeferredToolRequests
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-from tests.test_pydantic_ai.scripted import Call, agent_of, told
+from tests.test_ai.scripted import Call, agent_of, told
 
 REQUESTS = TypeAdapter(DeferredToolRequests)
 
@@ -227,9 +227,9 @@ ANSWERED_ELSEWHERE = """
 import json, sys
 from pydantic_ai import DeferredToolRequests
 from pydantic_ai.messages import ModelMessagesTypeAdapter
-from conductor_pydantic_ai import tool_result
-from tests.test_pydantic_ai.scripted import agent_of, told
-from tests.test_pydantic_ai.test_questions import REQUESTS, toolset, waiting_run
+from conductor_ai import tool_result
+from tests.test_ai.scripted import agent_of, told
+from tests.test_ai.test_questions import REQUESTS, toolset, waiting_run
 
 stored = json.load(sys.stdin)
 requests = REQUESTS.validate_json(stored["requests"])

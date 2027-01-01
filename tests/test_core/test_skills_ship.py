@@ -74,9 +74,7 @@ def test_the_sdist_holds_every_file_of_the_skills(built: Path) -> None:
     assert held == skill_files()
 
 
-@pytest.mark.parametrize(
-    "companion", ["conductor-nodes", "conductor-providers", "conductor-pydantic-ai"]
-)
+@pytest.mark.parametrize("companion", ["conductor-nodes", "conductor-providers", "conductor-ai"])
 def test_a_companions_wheel_names_the_package_that_has_the_skills(
     companion: str, tmp_path: Path
 ) -> None:

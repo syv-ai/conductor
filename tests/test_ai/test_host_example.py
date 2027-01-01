@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from conductor import Ask, NodeRegistry, make_graph
-from conductor_pydantic_ai import NodeToolset
+from conductor_ai import NodeToolset
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic_ai import CallDeferred, CombinedToolset, FunctionToolset
@@ -21,8 +21,8 @@ from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pytest import MonkeyPatch
 
+from tests.test_ai.scripted import Call, calling
 from tests.test_core.doc_examples import pages
-from tests.test_pydantic_ai.scripted import Call, calling
 
 REFUND: Call = ("refund", {"order": "B2", "amount": 70})
 
