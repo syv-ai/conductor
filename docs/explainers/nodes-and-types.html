@@ -905,8 +905,8 @@ unnamed Unnamed</pre>
   <div class="beside">
   <div class="section-head prose">
     <p class="eyebrow">Fields a graph decides</p>
-    <h2 id="hooks-h">Two hooks are called when a graph is compiled</h2>
-    <p class="muted">Some inputs and outputs can't be written in a signature, because the graph's author decides them. A node that adds up as many numbers as a constant says is one. A hook is a plain function that works them out. <code>compute_added_inputs</code> returns inputs to add, which the function takes as <code>**values</code>. <code>compute_outputs</code> returns every output, and the function then returns a mapping by name.</p>
+    <h2 id="hooks-h">Two hooks work out ports from constants</h2>
+    <p class="muted">Some inputs and outputs can't be written in a signature, because the graph's author decides them. A node that adds up as many numbers as a constant says is one. A hook is a plain function that works them out, called when a graph is compiled or written by <code>make_graph</code>. <code>compute_added_inputs</code> returns inputs to add, which the function takes as <code>**values</code>. <code>compute_outputs</code> returns every output, and the function then returns a mapping by name.</p>
   </div>
 
   <figure>
@@ -1461,7 +1461,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
       <p>Only the node's developer meets a fault in a declaration, so it fails when the module loads, with a message written for them. A fault in a graph is met by whoever drew it, so it is reported on its node and <a href="graph-record-and-compiling.html#compiling">compiling</a> goes on.</p>
     </article>
     <article class="choice">
-      <h3>Hooks run when a graph is compiled.</h3>
+      <h3>Hooks run before a run, never during one.</h3>
       <p>A hook reads constants and the types edges bring, so every node's ports are known before a run, and <a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> shows them.</p>
       <p class="cost"><b>Cost:</b> a node's ports can't follow a value that arrives at run time. A type that follows an edge needs no run-time value, since a <a href="standard-nodes.html#control">type variable</a> or a hook parameter annotated <code>type</code> can say it.</p>
     </article>

@@ -146,7 +146,6 @@ A few things to notice:
 
 - `series-split.result.name` is the `name` field of each row. `greet` takes one name, so it runs once per contact.
 - `columns` names the new columns. Each name becomes an input of `table-collect`, here `greeting`, with one value per row.
-- `table-collect` works out its output when the graph is compiled, so `make_graph` needs to be told the graph returns it, with `outputs=`.
 - For a value that's the same on every row, like the name of the file the contacts came from, use `constant_columns` instead.
 - Each new cell keeps its value. A column a table can't keep, such as `[1, "x"]` or objects of different keys, fails the call with `invalid_output`, which names the column. Use `series-collect` for such values.
 
@@ -291,8 +290,6 @@ graph = Graph.compile(
         text.length,
         control.if_,
         edges=[("text-length.result", "control-if.value")],
-        inputs={"holds": "control-if.then"},
-        outputs={"yes": "control-if.then", "no": "control-if.else"},
     ),
     conductor_nodes.registry,
 )
