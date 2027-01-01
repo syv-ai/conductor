@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import MISSING
 from pydantic.json_schema import JsonSchemaMode
 
-from conductor._internal.base import with_arguments, with_keys, without_aliases
+from conductor._internal.base import with_arguments, with_keys
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.types import Type
 
@@ -82,7 +82,7 @@ def _object_schema(
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
     hints = tuple(_hint(value_type, mode) for value_type in types)
-    together = without_aliases(Type(with_arguments(tuple, hints)).json_schema(mode))
+    together = Type(with_arguments(tuple, hints)).json_schema(mode)
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
         texts = {"title": port.title, "description": port.description}

@@ -18,6 +18,8 @@ installed pydantic, and fails naming the one that changed.
   ``Field`` keeps its pattern and its rarer checks in.
 - ``refused_by_pydantic`` tells the bare errors pydantic's private modules raise for a type from a host's own.
 - ``class_without_a_schema`` finds the class such an error is about, which only the frame that raised it holds.
+- ``fields_of_model`` reads a model's fields written as text with the function pydantic reads them by, from its private
+  ``_fields``, since the public ``model_rebuild`` changes the class.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
@@ -28,9 +30,13 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, TypeVar, get_origin
 
-from pydantic import Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from pydantic._internal import _validators
-from pydantic._internal._fields import PydanticMetadata
+from pydantic._internal._config import ConfigWrapper
+from pydantic._internal._fields import PydanticMetadata, rebuild_model_fields
+from pydantic._internal._generics import get_model_typevars_map
+from pydantic._internal._model_construction import unpack_lenient_weakvaluedict
+from pydantic._internal._namespace_utils import NsResolver
 from pydantic.errors import PydanticSchemaGenerationError, PydanticUserError
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
@@ -166,6 +172,30 @@ def field_checks(field: FieldInfo) -> Iterator[Any]:
         yield StringConstraints(pattern=pattern)
         others: dict[str, Any] = {k: v for k, v in vars(check).items() if k != "pattern"}
         yield from Field(**others).metadata
+
+
+def fields_of_model(model: type[BaseModel]) -> Mapping[str, FieldInfo]:
+    """Returns the fields of ``model`` by name, each with its type, and leaves the class as it is.
+
+    A model with a field written as text, such as ``"Filter"``, is incomplete until pydantic can read the text. Pydantic
+    checks a type with such a model inside without completing it. ``model_rebuild`` would complete it, and then
+    pydantic puts the schema kept on the class into the next type it builds, where a union told apart by a field may
+    have lost that field. So the text is read here as pydantic reads it for a schema: in the model's own module, and
+    where the class was written.
+
+    Raises:
+        NameError: The text names something that isn't defined.
+    """
+    if model.__pydantic_complete__:
+        return model.model_fields
+    written_in = unpack_lenient_weakvaluedict(model.__pydantic_parent_namespace__)
+    fields, _ = rebuild_model_fields(
+        model,
+        config_wrapper=ConfigWrapper(model.model_config, check=False),
+        ns_resolver=NsResolver(parent_namespace=written_in),
+        typevars_map=get_model_typevars_map(model),
+    )
+    return fields
 
 
 def checks_named_by(metadata: object) -> dict[str, Any]:
