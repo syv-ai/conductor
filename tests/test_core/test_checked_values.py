@@ -2633,12 +2633,12 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
         (
             Table[Dated],
             {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
-            [0],
+            ["columns", 0, "values", 0],
         ),
         (
             Table,
             {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
-            [0],
+            ["columns", 0, "values", 0],
         ),
     ],
     ids=str,

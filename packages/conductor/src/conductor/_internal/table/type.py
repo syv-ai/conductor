@@ -8,7 +8,7 @@ rules where a table differs from other values.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
 
 import polars as pl
@@ -16,10 +16,11 @@ from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from conductor._internal.base import annotated, validate_as_json, with_arguments
+from conductor._internal.base import Loc, annotated, validate_as_json, with_arguments
 from conductor._internal.types import (
     UNTYPED,
     Type,
+    Walked,
     is_typed_dict,
     json_by_its_class,
     written_as_json,
@@ -112,9 +113,21 @@ else:
     Table = _Table
 
 
-#: The words pydantic puts in an error's ``loc`` for the form a table was given in. They name no row or column,
-#: so they are left out of the ``loc`` a host is shown.
-_TABLE_FORMS = ("frame", "rows", "written", "columns")
+def _place_in_json(steps: Sequence[int | str]) -> Loc:
+    """Returns the path of a fault in a table's JSON, from the steps pydantic gives for it (``WRITTEN_TABLE``).
+
+    Pydantic puts the column's ``type`` word after its index, which is dropped: ``("columns", 1, "float", "values", 0)``
+    is at ``("columns", 1, "values", 0)``. A key the JSON has no such thing as is part of the value, so the path stops
+    there.
+    """
+    match steps:
+        case ("columns", int(index), _, "name" | "type" | "values" as key, *row):
+            return ("columns", index, key, *row)
+        case ("columns", int(index), *_):
+            return ("columns", index)
+        case ("columns",):
+            return ("columns",)
+    return ()
 
 
 class TableType(Type, of=_Table, value_class=pl.DataFrame):
@@ -171,18 +184,28 @@ class TableType(Type, of=_Table, value_class=pl.DataFrame):
         """
         check_table_row(*get_args(self.hint))
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc`` inside a table.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first steps of a pydantic error's ``loc`` inside a table.
 
-        A word for the form the table was given in, like ``"rows"``, is dropped. A row index is kept and stays on
-        the table. A column name leads to that column's type and is returned as the column. Any other step is not
-        part of the table.
+        The first one names the form the table was given in, such as ``"rows"``, and is dropped. A frame and a list of
+        rows lead to this table. There a row's index stays on it, and a column's name leads to that column's type. A
+        table's JSON is an object of its own, so what is wrong in it is at its path there, as in
+        ``("columns", 1, "values", 0)``.
         """
-        if step in _TABLE_FORMS:
-            return self, False, None
-        if isinstance(step, int):
-            return self, True, None
-        return (Type(self.fields[step]), True, step) if step in self.fields else None
+        match steps:
+            case ("frame" | "rows", *left):
+                return Walked(self, (), None, tuple(left))
+            # a cell its column's type refused: where the column is in the JSON, its name and the cell's row
+            case ("written", "cells", index, str(name), row, *left) if name in self.fields:
+                places = ("columns", index, "values", row)
+                return Walked(Type(self.fields[name]), places, name, tuple(left))
+            case ("written", *in_json):
+                return Walked(UNTYPED, _place_in_json(in_json), None, ())
+            case (int(row), *left):
+                return Walked(self, (row,), None, tuple(left))
+            case (str(name), *left) if name in self.fields:
+                return Walked(Type(self.fields[name]), (name,), name, tuple(left))
+        return None
 
     def _fault_in(
         self, part: str, kind: str, msg: str, in_cell: tuple[int | str, ...]

@@ -20,7 +20,8 @@ From a shell::
     python -m conductor.about one-or-many      # one section, by its slug or a part of it
 
 A section's slug is its heading in lower case, with a hyphen in place of any run of other characters. So the
-heading "One or many" has the slug ``one-or-many``.
+heading "One or many" has the slug ``one-or-many``. A name that is looked up is made a slug too, so a problem is found
+by its type as an error prints it: ``python -m conductor.about unknown_graph_input``.
 
 ``__main__.py`` is the command, and it calls the functions here. A tool that reads the reference from Python, such
 as a docs build, calls them too. ``fill_placeholders`` fills a page of its own, such as one that lists its own
@@ -226,6 +227,11 @@ def fill_placeholders(page: str) -> str:
     return _PROBLEMS.sub(lambda line: _problems(getattr(import_module(line[1]), line[2])), page)
 
 
+def _slug(heading: str) -> str:
+    """Returns the slug of a heading: ``"one-or-many"`` for "One or many"."""
+    return re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
+
+
 def _parse_sections(text: str) -> dict[str, str]:
     """Splits a page into its sections, by slug.
 
@@ -245,9 +251,8 @@ def _parse_sections(text: str) -> dict[str, str]:
             if len(nxt.group(1)) <= level:
                 end = nxt.start()
                 break
-        slug = re.sub(r"[^a-z0-9]+", "-", m.group(2).lower()).strip("-")
         out.setdefault(
-            slug, text[start:end].rstrip() + "\n"
+            _slug(m.group(2)), text[start:end].rstrip() + "\n"
         )  # a type with several kinds, or in two catalogues, is found by its first heading
     return out
 
@@ -281,24 +286,28 @@ def list_sections() -> list[str]:
 
 
 def get_section(name: str) -> str | None:
-    """Finds one section of the reference, by its slug or a part of it.
+    """Finds one section of the reference, by its slug, its heading, a problem's type, or a part of one.
 
-    A section whose slug is exactly ``name`` comes first. Otherwise it is the first section whose slug contains
-    ``name``. The rules page is searched before the problems page. So ``asking`` finds the rules' section on asking a
-    person, and ``cycle`` finds the problem.
+    ``name`` is made a slug first, so ``unknown_graph_input`` is looked up as ``unknown-graph-input``. A section with
+    exactly that slug comes first. Otherwise it is the first section whose slug contains it. The rules page is searched
+    before the problems page. So ``asking`` finds the rules' section on asking a person, and ``cycle`` finds the
+    problem.
 
     For example, ``get_section("one-or")`` returns the section "One or many", heading included.
 
     Returns:
         The section's text, or ``None`` when no slug matches.
     """
+    asked = _slug(name)
+    if not asked:  # no letter or digit, which every slug would contain
+        return None
     pages = _both_pages()
     for sections in pages:
-        if name in sections:
-            return sections[name]
+        if asked in sections:
+            return sections[asked]
     for sections in pages:
         for slug, body in sections.items():
-            if name.lower() in slug:
+            if asked in slug:
                 return body
     return None
 

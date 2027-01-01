@@ -26,6 +26,7 @@ from typing import (
     Any,
     ClassVar,
     Literal,
+    NamedTuple,
     NotRequired,
     TypeAliasType,
     TypedDict,
@@ -68,6 +69,7 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     JsonSchemaOfParts,
+    Loc,
     annotated,
     checks_named_by,
     checks_only_a_limit,
@@ -112,7 +114,7 @@ from .hint import (
     union_members,
     unreadable_type,
 )
-from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of
+from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of, unchecked_type
 from .json_schema import DescribedJsonSchema, takes_null
 from .param import (
     CHOICES,
@@ -229,6 +231,22 @@ class TypeRefusal(TypedDict):
     reason: str
     errors: list[dict[str, Any]]
     column: NotRequired[str]
+
+
+class Walked(NamedTuple):
+    """Where the first steps of a pydantic error's ``loc`` lead inside a type (``Type._walked``).
+
+    Attributes:
+        type: The type they lead to.
+        places: The steps a host is shown for them. A step that only names a form pydantic read a value in gives none.
+        column: The table column they lead to, if they name one.
+        left: The steps that are left.
+    """
+
+    type: Type
+    places: Loc
+    column: str | None
+    left: Loc
 
 
 class Type:
@@ -415,8 +433,8 @@ class Type:
                 a set anywhere (``type_not_supported_set``), a secret (``type_not_supported_secret``), an
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
                 (``type_not_supported_decoding``), a ``Table`` whose row names no columns
-                (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
-                class that needs an ``@host_type`` (``type_not_named``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
+                (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a class it has none for
+                (``type_not_supported_by_pydantic``), a class that needs an ``@host_type`` (``type_not_named``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
                 ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
                 (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
@@ -653,8 +671,8 @@ class Type:
         ``list[int]``, are each built as a ``Type`` of their own first, so conductor's rules reach them too.
 
         Raises:
-            NodeDeclarationError: A ``Param`` that doesn't fit, a misplaced ``Context``, or a type pydantic has no
-                schema for (``type_not_supported``).
+            NodeDeclarationError: A ``Param`` that doesn't fit, a misplaced ``Context``, or something in the type
+                pydantic has no schema for (``unchecked_type``).
         """
         bare, param, others = self._parts
         if isinstance(bare, Mapping):
@@ -716,13 +734,8 @@ class Type:
                     limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
-        except PydanticSchemaGenerationError:
-            raise NodeDeclarationError(
-                declaration_problems.type_not_supported(
-                    type=self.id,
-                    reason="pydantic has no schema for it, as it has for a pydantic model or a dataclass",
-                )
-            ) from None
+        except PydanticSchemaGenerationError as unchecked:
+            raise unchecked_type(self.id, unchecked) from None
         except NameError as undefined:
             raise unreadable_type(self.id, undefined) from None
         except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it
@@ -1030,16 +1043,12 @@ class Type:
             at, kept, column, owner = self, list[int | str](), None, self
             in_cell: tuple[int | str, ...] = ()
             steps = raw["loc"][start:]
-            for number, step in enumerate(steps):
-                walked = at._walked(step)
-                if walked is None:
-                    break
-                inside, is_a_place, part = walked
+            while steps and (walked := at._walked(steps)) is not None:
+                inside, places, part, steps = walked
                 if part is not None:
-                    column, owner, in_cell = part, at, tuple(steps[number + 1 :])
+                    column, owner, in_cell = part, at, steps
                 at = inside
-                if is_a_place:
-                    kept.append(step)
+                kept += places
             value_free_error["loc"] = kept
             if column is not None:
                 columns.append(column)
@@ -1053,7 +1062,9 @@ class Type:
                 and (whole := value_free_error.get("ctx", {}).get("column")) is not None
             ):
                 columns.append(whole)
-                value_free_error["loc"] = [whole]
+                # the place of a table's JSON says where the column is, and a frame's column is known by its name
+                if at.row is not None:
+                    kept.append(whole)
         refusal = TypeRefusal(
             reason=self._own_class_refused(pairs[0][1], value_free[0]["msg"], start)
             or value_free[0]["msg"],
@@ -1089,16 +1100,18 @@ class Type:
             return None
         return f"the type's own check refuses a {refused.__name__}, a value of its own class ({message})"
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc``, a list index or a field name, and returns where it leads.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first step of what is left of a pydantic error's ``loc``, a list index or a field name.
 
-        For ``Type(list[Money])`` and the step ``0``, it leads to ``Type(Money)``.
+        For ``Type(list[Money])`` and the steps ``(0, "amount")``, it leads to ``Type(Money)``, with ``("amount",)`` left.
+
+        Args:
+            steps: The steps that are left, at least one.
 
         Returns:
-            Three things: the type the step leads to, whether the step is kept in the ``loc`` a host is shown, and
-            a column name if the step names a table's column. ``None`` if the step isn't an index or a field of
-            this type, such as a dict's key.
+            Where the step leads, or ``None`` if it isn't an index or a field of this type, such as a dict's key.
         """
+        step, *left = steps
         origin = (
             (get_origin(self.options[0]) or self.options[0]) if len(self.options) == 1 else None
         )
@@ -1108,9 +1121,11 @@ class Type:
             and (issubclass(origin, (list, tuple, set, frozenset)) or origin in _KINDS)
         ):
             args = [arg for arg in get_args(self.options[0]) if arg is not Ellipsis]
-            return Type(args[min(step, len(args) - 1)] if args else Any), True, None
+            return Walked(
+                Type(args[min(step, len(args) - 1)] if args else Any), (step,), None, tuple(left)
+            )
         if isinstance(step, str) and step in self.fields:
-            return Type(self.fields[step]), True, None
+            return Walked(Type(self.fields[step]), (step,), None, tuple(left))
         return None
 
     def _fault_in(
