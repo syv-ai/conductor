@@ -24,7 +24,7 @@ from conductor._internal.problem import (
     InvalidCallError,
     Problem,
     call_problems,
-    conductor_error,
+    saved_lists_disagree,
     shape_error,
     value_free_errors,
 )
@@ -250,7 +250,7 @@ def _lists_disagree(where: str, reason: str) -> Problem:
         where: Where in the saved run, as ``ctx.where`` says it.
         reason: What disagrees, naming only outputs, call numbers and counts.
     """
-    error = shape_error(conductor_error("saved_lists_disagree", reason))
+    error = shape_error(saved_lists_disagree(reason))
     return call_problems.saved_run_unreadable(
         "saved_run", where=where, reason=error["msg"], errors=[error]
     )

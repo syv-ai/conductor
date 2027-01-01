@@ -69,6 +69,7 @@ from pydantic_core import MultiHostUrl, PydanticCustomError, Url, core_schema
 
 from conductor._internal.base import forget_built_hints
 from conductor._internal.problem import (
+    ConstantMessage,
     NodeDeclarationError,
     arguments_reason,
     conductor_error,
@@ -173,9 +174,7 @@ def _not_blank(text: str) -> str:
             whitespace.
     """
     if not text.strip():
-        raise conductor_error(
-            "blank_text", "the text is empty or only whitespace, so a person reads nothing"
-        )
+        raise conductor_error("blank_text", ConstantMessage.BLANK_TEXT)
     return text
 
 
