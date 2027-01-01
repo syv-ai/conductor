@@ -8,6 +8,7 @@ code (``ProblemCatalogue.with_sentences``), and ``error_keys`` says which values
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from enum import StrEnum
 from types import MappingProxyType
 
 from conductor._internal.base import pydantic_error_keys
@@ -50,7 +51,7 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "no_json_form": (),
         "no_sources": (),
         "none_required": (),
-        "not_a_choice": (),
+        "not_a_choice": ("expected",),
         "not_a_field": ("text",),
         "not_a_limit": (),
         "not_a_mapping": ("names", "got"),
@@ -67,7 +68,7 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "repeated_column": ("column",),
         "repeated_key": (),
         "repeated_source": ("source",),
-        "saved_lists_disagree": (),
+        "saved_lists_disagree": ("fault",),
         "set_has_no_order": (),
         "several_branches_given": ("given",),
         "skipped_not_a_branch": ("name",),
@@ -75,6 +76,40 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "type_not_frozen": ("cls",),
     }
 )
+
+
+class ConstantMessage(StrEnum):
+    """The message of each error of conductor's that refuses a value or a record and names nothing.
+
+    Such an error has no ``ctx``, so it is known as conductor's by its whole message (``is_conductor_error``). The
+    message is the same for every value, so it quotes none, whoever raises it. A message that names something is written
+    where its error is made, with what it names in the ``ctx``.
+    """
+
+    A_BOOL_IS_NOT_A_NUMBER = "a yes or no is not a number"
+    A_NUMBER_IS_NOT_A_DATE = "a number written as text is not a date"
+    BLANK_TEXT = "the text is empty or only whitespace, so a person reads nothing"
+    CHOICE_TWICE = "a choice is given twice"
+    COLUMNS_MAKE_NO_TABLE = "the columns don't make a table: a name may be used twice, or the columns may differ in length"
+    COLUMNS_WITHOUT_A_TABLE = "columns are those of a Table, and the graph input's type names none"
+    FRAME_NOT_TAKEN_HERE = (
+        "a frame is read as it is only where a run is given it for a table, or a union with one, and inside another"
+        " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
+        " give its rows as a list with one object per row"
+    )
+    JSON_WOULD_CHANGE = "a check made the table of a value that is neither its rows nor its JSON, and that JSON would change"
+    KEY_TWICE = "a key is written twice in one object"
+    LOOPS_WITHOUT_SERIES = (
+        "a port with loops must be a list (is_series), with one level of list per loop"
+    )
+    NO_JSON_FORM = "the value can't be written as JSON"
+    NO_SOURCES = "an input's sources must list at least one output"
+    NOT_A_TABLE = "a table must be a frame, or a list with one object per row"
+    NOT_ONE_KIND_OF_ENTRY = "an input must get exactly one of a constant, a graph input or sources"
+    OUTPUT_HAS_FIELD = "a graph output names a field, and a graph output can only be a whole output"
+    PICKED_TWICE = "a choice is picked twice"
+    SET_HAS_NO_ORDER = "a set has no order, so its items could come in a different order each time"
+
 
 #: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
 #: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's

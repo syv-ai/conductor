@@ -41,6 +41,7 @@ from conductor._internal.base import (
     validated_field_by_field,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     NodeDeclarationError,
     conductor_error,
     declaration_problems,
@@ -175,7 +176,7 @@ def choice_list(choice: CoreSchema) -> CoreSchema:
 
     def each_once(chosen: list[Choice]) -> tuple[Choice, ...]:
         if len(choice_texts(chosen)) != len(chosen):
-            raise conductor_error("choice_twice", "a choice is given twice")
+            raise conductor_error("choice_twice", ConstantMessage.CHOICE_TWICE)
         return tuple(chosen)
 
     return core_schema.no_info_after_validator_function(
@@ -339,7 +340,11 @@ def check_one_of(choices: Sequence[Choice], picks: list[str]) -> None:
             as ``choices_in_message`` does, and quotes nothing of the value: ``the value is not "ida" or "bo"``.
     """
     if not choice_texts(choices).issuperset(picks):
-        raise conductor_error("not_a_choice", f"the value is not {choices_in_message(choices)}")
+        raise conductor_error(
+            "not_a_choice",
+            "the value is not {expected}",
+            {"expected": choices_in_message(choices)},
+        )
 
 
 def choices_in_message(choices: Sequence[Choice]) -> str:

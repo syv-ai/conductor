@@ -22,7 +22,7 @@ from pydantic import Field as PydanticField
 from pydantic_core import PydanticKnownError
 
 from conductor._internal.base import JSON_CONFIG
-from conductor._internal.problem import Problem, conductor_error
+from conductor._internal.problem import Problem, saved_lists_disagree
 from conductor._internal.series import SeriesItems
 
 from ..outcome import Unanswered
@@ -143,7 +143,7 @@ class SavedOutcomes(BaseModel):
                 outputs, call numbers and keys, and no value.
         """
         if (wrong := self._disagreement()) is not None:
-            raise conductor_error("saved_lists_disagree", wrong)
+            raise saved_lists_disagree(wrong)
         return self
 
     def _disagreement(self) -> str | None:
@@ -183,7 +183,7 @@ class SavedOutcomes(BaseModel):
             PydanticCustomError: ``saved_lists_disagree``, as ``_lists_agree`` raises it.
         """
         if (wrong := self._null_where_none_is_refused(takes_none)) is not None:
-            raise conductor_error("saved_lists_disagree", wrong)
+            raise saved_lists_disagree(wrong)
         return self
 
     def _calls_can_have_them(self) -> bool:
@@ -291,9 +291,7 @@ class SavedReusable(SavedOutcomes):
             PydanticCustomError: ``saved_lists_disagree``.
         """
         if len(self.item_indexes) != len(self.states):
-            raise conductor_error(
-                "saved_lists_disagree", "'item_indexes' is not as long as 'states'"
-            )
+            raise saved_lists_disagree("'item_indexes' is not as long as 'states'")
         return self
 
 

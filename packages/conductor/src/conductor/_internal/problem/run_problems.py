@@ -77,7 +77,7 @@ def answer_declined(*loc: str | int, reason: str | None = None) -> str:
     """
     return (
         "A person declined to answer, so the run ended here. The calls made before keep their results. "
-        "Call run.again() to start a new run that asks again."
+        "Start a new run from it to ask again."
     )
 
 
@@ -483,7 +483,7 @@ def run_cancelled(*, reason: str | None = None) -> str:
     """
     return (
         "The run was cancelled, so it ended here. The calls made before keep their results. "
-        "Call run.again() to start a new run from it."
+        "Start a new run from it to go on."
     )
 
 

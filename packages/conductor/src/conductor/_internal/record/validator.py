@@ -26,6 +26,7 @@ from pydantic_core import ErrorDetails, PydanticCustomError, PydanticKnownError
 
 from conductor._internal.base import Validator, plain_json
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     Problem,
     call_problems,
@@ -52,11 +53,7 @@ def _each_key_once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         if key in read:
             # The object may be a constant's value, so the problem doesn't quote the key.
             raise InvalidCallError(
-                [
-                    refused_record(
-                        conductor_error("repeated_key", "a key is written twice in one object")
-                    )
-                ]
+                [refused_record(conductor_error("repeated_key", ConstantMessage.KEY_TWICE))]
             )
         read[key] = value
     return read
