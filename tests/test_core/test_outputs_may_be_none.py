@@ -537,7 +537,7 @@ def test_an_output_with_choices_that_may_be_none_may_be_missing_too():
 
 
 def _add_subgraph(node_id: str, graph: Graph[None]) -> None:
-    REGISTRY.add(subgraph(node_id, title=node_id, description=node_id)(graph.record))
+    REGISTRY.add(subgraph(node_id, graph.record, title=node_id, description=node_id))
 
 
 _add_subgraph("doubled", compile_wired({"d: double": {"n": "n"}}, "d.result"))
@@ -660,7 +660,7 @@ def test_a_question_asks_for_the_type_itself():
     gives."""
     graph = compile_wired({"f: find": {"n": "x"}, "q: ask-number": {"n": "f.result"}}, "q.result")
     (waiting,) = graph.run({"x": 1}).waiting
-    assert said(waiting.questions[0]) == NEVER
+    assert said(waiting.questions["result"]) == NEVER
     assert said(graph.outputs["q_result"]) == MAY_BE_NONE
 
 
@@ -748,7 +748,7 @@ def test_a_long_graph_is_described_without_many_calls_inside_one_another():
     registry = NodeRegistry()
     registry.add(find, double)
     innermost = make_graph(("f", find), ("d", double), edges=[("f.result", "d.n")])
-    registry.add(subgraph("level-0", title="Level", description="Level")(innermost))
+    registry.add(subgraph("level-0", innermost, title="Level", description="Level"))
     for level in range(1, 49):
         inside = {"node": f"level-{level - 1}", "version": 1}
         record = GraphRecord.model_validate(
@@ -764,7 +764,7 @@ def test_a_long_graph_is_described_without_many_calls_inside_one_another():
                 "outputs": {"result": {"node": "b", "output": "result"}},
             }
         )
-        registry.add(subgraph(f"level-{level}", title="Level", description="Level")(record))
+        registry.add(subgraph(f"level-{level}", record, title="Level", description="Level"))
 
     def called_from(depth: int, work: Callable[[], object]) -> object:
         return called_from(depth - 1, work) if depth else work()

@@ -10,7 +10,6 @@ import asyncio
 import dataclasses
 import json
 import logging
-import re
 import threading
 import time
 from asyncio import Event as AsyncioEvent
@@ -794,7 +793,7 @@ async def test_load_gives_what_each_node_gave_for_a_run_in_any_state() -> None:
     def send(ok: bool, text: str) -> str:
         gate.wait(5)
         if text == "bad":
-            raise NodeError("There is no mail server.", code="no_server")
+            raise NodeError("There is no mail server.", type="no_server")
         return "sent"
 
     fetched = {"result": "the page at a"}
@@ -1069,7 +1068,7 @@ async def test_a_cancel_of_a_run_that_ended_early_ends_it_for_good_so_no_resume_
     @registry.node("pay", title="Pay", description="For a test.")
     def pay(item: str) -> str:
         calls.append(f"pay {item}")
-        raise NodeError("The bank refused it.", code="refused")
+        raise NodeError("The bank refused it.", type="refused")
 
     settings = {"stopped": {"max_items": 1}, "timed_out": {"timeout": 0.01}}.get(status, {})
     never_served = _worker(store, registry)
@@ -1243,7 +1242,7 @@ async def test_a_worker_hears_a_cancel_sent_to_another_at_its_first_lease_renewa
         started.set()
         assert ctx.stop.wait(10)
         heard.append(list(store.renewals))
-        raise NodeError("The call was stopped.", code="stopped")
+        raise NodeError("The call was stopped.", type="stopped")
 
     holder = _worker(store, registry, context=stoppable, lease=0.6)
     other = _worker(store, registry, context=stoppable)
@@ -1606,9 +1605,7 @@ async def test_an_answer_and_a_decline_given_through_the_worker_are_in_the_rows_
     compiled = Graph.compile(graph, registry)
     answered = Run.from_json(store.rows[run_id].run, compiled).asked
     declined = Run.from_json(store.rows[other].run, compiled).asked
-    assert [
-        (a.question.loc, a.question.prompt, a.answer, a.reason) for a in answered + declined
-    ] == [
+    assert [(a.loc, a.prompt, a.answer, a.reason) for a in answered + declined] == [
         (("confirm",), "Go on?", {"result": True}, None),
         (("confirm",), "Go on?", None, "Not now"),
     ]
@@ -3517,7 +3514,7 @@ async def test_a_failure_of_another_run_that_the_hosts_function_read_is_never_th
 
     @others.node("lookup", title="Look up", description="For a test.")
     def lookup() -> str:
-        raise NodeError("Customer 4711 is blocked.", code="blocked", ctx={"customer": 4711})
+        raise NodeError("Customer 4711 is blocked.", type="blocked", ctx={"customer": 4711})
 
     looked_up = Graph.compile(make_graph(lookup), others)
     created = False
@@ -4096,8 +4093,8 @@ def _asks_while_busy(
 
     asks = approve
     if in_subgraph:
-        asks = registry.subgraph("approval", title="Approval", description="For a test.")(
-            make_graph(approve)
+        asks = registry.subgraph(
+            "approval", make_graph(approve), title="Approval", description="For a test."
         )
     graph = make_graph(
         asks, busy, edges=[], outputs={"ok": f"{asks.id}.result", "text": "busy.result"}
@@ -4246,7 +4243,7 @@ async def test_a_run_that_ends_early_before_its_holder_hears_a_cancel_still_ends
         if fails != "context raises":
             hold()
         if fails == "a node raises":
-            raise NodeError("No work.", code="no_work")
+            raise NodeError("No work.", type="no_work")
         return text
 
     @registry.node("after", title="After", description="For a test.")
@@ -5492,7 +5489,7 @@ async def test_a_resume_that_reads_a_decline_an_earlier_resume_call_was_refused_
         def one_call(text: str) -> str:
             calls.append(name)
             if len(calls) == 1:
-                raise NodeError("The service is down.", code="service_down")
+                raise NodeError("The service is down.", type="service_down")
             started[name].set()
             gates[name].wait(5)
             return text
@@ -5637,7 +5634,7 @@ async def test_a_call_that_fails_as_its_worker_shuts_down_is_made_again_by_the_n
         started.set()
         if len(calls) == 1:
             gate.wait(5)
-            raise NodeError("The connection was closed.", code="closed")
+            raise NodeError("The connection was closed.", type="closed")
         return url.upper()
 
     store = MemoryStore()
@@ -5705,7 +5702,7 @@ async def test_of_calls_that_all_stop_for_a_cancel_the_events_tell_of_one_failur
     def wait(ctx: Context[Stoppable], i: int) -> int:
         running.wait(5)
         ctx.stop.wait(5)
-        raise NodeError("Stopped.", code="stopped")
+        raise NodeError("Stopped.", type="stopped")
 
     store = MemoryStore()
     worker: Worker[Any, Any] = Worker(store, nodes_for=lambda metadata: registry, context=stoppable)
@@ -5806,13 +5803,13 @@ class _Traced:
     run_id: str
 
 
-async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_an_estimate_is_given_a_new_one() -> (
+async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_an_estimate_asks_for_no_context() -> (
     None
 ):
     """The host's ``context`` is given the run's id, and ``current_run_id`` gives it there and in every node call,
-    whether the node is called on the run's own thread or on a pool thread. An estimate is no stored run: its context
-    is given a new id, which no stored run has, and ``current_run_id`` is ``None`` there, as it is in the code that
-    calls the worker."""
+    whether the node is called on the run's own thread or on a pool thread. An estimate is no stored run, and calls no node
+    that takes a context: ``context`` isn't called, and ``current_run_id`` is ``None`` in its calls, as it is in the
+    code that calls the worker."""
     registry: NodeRegistry[_Traced] = NodeRegistry(context_type=_Traced)
     seen: list[tuple[str, str | None]] = []
 
@@ -5845,13 +5842,11 @@ async def test_the_context_is_given_the_runs_id_which_every_node_call_sees_and_a
     worker = _worker(store, registry, context=traced)
     async with worker.serving():
         await worker.estimate(graph, {"text": "x", "word": "y"}, ANNA, allows=EVERY_RUN)
-        estimated, seen[:] = dict(seen), []
+        estimated, seen[:] = list(seen), []
         run_id = await _started(worker, graph, {"text": "x", "word": "y"})
         assert (await store.ended(run_id)).status == "complete"
 
-    assert (estimated["in context"], estimated["on threads"]) == (None, None)
-    assert re.fullmatch("[0-9a-f]{32}", str(estimated["context"]))
-    assert estimated["context"] not in store.rows
+    assert estimated == [("on threads", None)]
     assert sorted(seen) == [
         ("context", run_id),
         ("in context", run_id),

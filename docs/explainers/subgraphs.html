@@ -622,9 +622,10 @@ def check(line: str) -> bool:
 <div class="view-code" data-s="a">
 <p class="label">Run it &middot; what it offers comes from <code>loud.graph</code></p>
 <div class="pair">
-<pre data-lang="py">loud = subgraph("loud", title="Loud",
-    description="Trims a line and writes it in capitals.")(
-    make_graph(strip, shout, edges=[("strip.result", "shout.line")])
+<pre data-lang="py">loud = subgraph(
+    "loud",
+    make_graph(strip, shout, edges=[("strip.result", "shout.line")]),
+    title="Loud", description="Trims a line and writes it in capitals.",
 )
 registry.add(loud)
 print(type(loud).__name__, list(loud.graph.inputs_offered),
@@ -691,17 +692,23 @@ print(list(json.loads(run.to_json())["outcomes"]))</pre>
     <div class="stack">
       <p class="label">Run it</p>
 <script type="text/x-python">
-broken = subgraph("broken", title="Broken", description="Names a node that isn't there.")(
+broken = subgraph(
+    "broken",
     '{"inputs": {"line": {}}, "nodes": {"x": {"node": "nothere", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "x", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "x", "output": "result"}}}',
+    title="Broken", description="Names a node that isn't there.",
 )
-loop_b = subgraph("self-b", title="B", description="Uses self-a.")(
+loop_b = subgraph(
+    "self-b",
     '{"inputs": {"line": {}}, "nodes": {"y": {"node": "self-a", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "y", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "y", "output": "result"}}}',
+    title="B", description="Uses self-a.",
 )
-loop_a = subgraph("self-a", title="A", description="Uses self-b.")(
+loop_a = subgraph(
+    "self-a",
     '{"inputs": {"line": {}}, "nodes": {"x": {"node": "self-b", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "x", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "x", "output": "result"}}}',
+    title="A", description="Uses self-b.",
 )
 registry.add(broken, loop_b, loop_a)
 </script>
@@ -747,9 +754,10 @@ subgraph_contains_itself ('self-a',) x</pre>
   <div class="pair">
     <div class="stack">
       <p class="label">The sample</p>
-<pre data-lang="py">review = subgraph("review", title="Review",
-    description="Trims a line and asks a person about it.")(
-    make_graph(strip, check, edges=[("strip.result", "check.line")])
+<pre data-lang="py">review = subgraph(
+    "review",
+    make_graph(strip, check, edges=[("strip.result", "check.line")]),
+    title="Review", description="Trims a line and asks a person about it.",
 )
 registry.add(review)
 graph = Graph.compile(make_graph(lines, review,
@@ -869,8 +877,10 @@ def pair(a: str, b: str) -> str:
     return a + b
 
 
-per_line = subgraph("per-line", title="Per line", description="Every line of every document, in capital letters.")(
-    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")])
+per_line = subgraph(
+    "per-line",
+    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")]),
+    title="Per line", description="Every line of every document, in capital letters.",
 )
 registry.add(per_line)
 </script>
@@ -941,12 +951,18 @@ def known(contacts: Table[Contact]) -> Table[Contact]:
     return contacts
 </script>
 <pre data-lang="py">registry.add(
-    subgraph("shout-names", title="Shout names", description="Writes each name in capitals.")(
-        make_graph(each, upper, edges=[("each.result.name", "upper.text")])),
-    subgraph("shout-contacts", title="Shout contacts", description="Writes each contact's name in capitals.")(
+    subgraph(
+        "shout-names",
+        make_graph(each, upper, edges=[("each.result.name", "upper.text")]),
+        title="Shout names", description="Writes each name in capitals.",
+    ),
+    subgraph(
+        "shout-contacts",
         make_graph(known, each, upper,
         edges=[("known.result", "each.value"),
-               ("each.result.name", "upper.text")])),
+               ("each.result.name", "upper.text")]),
+        title="Shout contacts", description="Writes each contact's name in capitals.",
+    ),
 )
 palette = {d.id: d for d in registry.describe().nodes}
 print(palette["shout-names"].inputs[0].type)
@@ -1054,7 +1070,7 @@ True False False</pre>
     a: {
       title: "In the outer graph, loud is one node",
       text: [
-        C("subgraph(...)(record)") + " returns a " + C("SubgraphDefinition") + ". Its inputs and outputs are the " + '<a href="graph-record-and-compiling.html#record">graph inputs and outputs</a>' + " its record declares.",
+        C("subgraph(id, record)") + " returns a " + C("SubgraphDefinition") + ". Its inputs and outputs are the " + '<a href="graph-record-and-compiling.html#record">graph inputs and outputs</a>' + " its record declares.",
         "In the outer graph, " + C("loud") + " is wired like any node. " + C("lines") + " returns a " + '<a href="series-and-tables.html#loop"><code>Series[str]</code></a>' + " and " + C("loud") + " takes one line, so " + C("loud") + "'s nodes are called once per line, and " + C("join") + " collects what they return.",
       ],
     },

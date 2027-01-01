@@ -361,8 +361,8 @@ def test_a_subgraph_given_one_file_per_outer_item_runs_per_item_and_one_that_col
         outputs={"result": "overall.result"},
     )
     reg.add(
-        subgraph("per", title="Per", description="For a test.")(per),
-        subgraph("together", title="Together", description="For a test.")(together),
+        subgraph("per", per, title="Per", description="For a test."),
+        subgraph("together", together, title="Together", description="For a test."),
     )
     outer = {
         inner: record_of(

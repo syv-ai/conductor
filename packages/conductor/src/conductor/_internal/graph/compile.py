@@ -238,7 +238,7 @@ class Compiler:
         be worked out goes in ``nodes``. A node whose definition isn't found, or whose hook failed, is left out.
         """
         edges_into = {node_id: _edges_into(self.record.nodes[node_id]) for node_id in self.position}
-        self.order, cycles = node_order(self.position, edges_into)
+        self.order, cycles = node_order(self.record.nodes)
         declared = {
             node_id: inputs
             for node_id in self.order

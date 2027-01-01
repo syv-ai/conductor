@@ -112,7 +112,7 @@ def cannot_move_to_version_rewrite_failed(
 ) -> str:
     """``registry.upgrade`` ran the ``rewrite`` of a version's ``Upgrade``, and it raised a ``NodeError``.
 
-    A ``NodeError`` keeps its message, since the node's developer wrote it for people. ``ctx.error`` is its ``code``
+    A ``NodeError`` keeps its message, since the node's developer wrote it for people. ``ctx.error`` is its ``type``
     and ``ctx.error_ctx`` its ``ctx``. A rewrite that raises any other exception is
     ``cannot_move_to_version_raised``, and one that returns no dict of input names is
     ``cannot_move_to_version_rewrite_returned_invalid``.
@@ -129,7 +129,7 @@ def cannot_move_to_version_rewrite_failed(
         version: The version the step moves from.
         target: The version the step moves to.
         reason: The ``NodeError``'s message.
-        error: The ``code`` of the rewrite's ``NodeError``.
+        error: The ``type`` of the rewrite's ``NodeError``.
         error_ctx: The ``ctx`` of the rewrite's ``NodeError``, if it has one.
 
     Example:
@@ -140,7 +140,7 @@ def cannot_move_to_version_rewrite_failed(
 
         def first_name(values: dict) -> dict:
             if " " in values["name"]:
-                raise NodeError("A full name can't be moved to a first name.", code="full_name")
+                raise NodeError("A full name can't be moved to a first name.", type="full_name")
             return {"first": values["name"]}
 
 
@@ -296,7 +296,7 @@ def invalid_answer(
     questions is wrong as a whole when it is no mapping, or answers two branches. A fault in the answer to one of
     several questions is ``invalid_answer_to_question``, ``missing_answer`` or ``unknown_question``, and every fault is
     reported at once. ``ctx.errors`` has each
-    fault with pydantic's code or conductor's, such as ``bool_type``, ``not_a_choice``, ``dict_type`` for no mapping
+    fault with pydantic's type or conductor's, such as ``bool_type``, ``not_a_choice``, ``dict_type`` for no mapping
     or ``several_branches_given``, and a ``loc`` inside the value.
 
     To fix it, answer one question with a value of its type, and several with a mapping by output name.
@@ -327,7 +327,7 @@ def invalid_answer_to_question(
     """The answer to one question of a node that asks several isn't one it takes.
 
     A node of several outputs asks one question per output, and is answered with a mapping by output name. There is
-    one problem per question that is wrong. ``ctx.errors`` has each fault in it with pydantic's code or conductor's,
+    one problem per question that is wrong. ``ctx.errors`` has each fault in it with pydantic's type or conductor's,
     such as ``bool_type``, ``not_a_choice``, or ``skipped_not_a_branch`` for ``SKIPPED`` on an output that isn't a
     branch, and a ``loc`` inside the question's value. A question left out is ``missing_answer``, and a name that isn't
     a question is ``unknown_question``. A fault in the answer as a whole is ``invalid_answer``.
@@ -487,7 +487,7 @@ def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[s
     ``graph.problems``. This problem is only for JSON that isn't shaped like a record at all. In the example, the node
     says ``type`` where a graph record says ``node``.
 
-    A record conductor wrote from what Python code gave it has a code of its own:
+    A record conductor wrote from what Python code gave it has a type of its own:
     ``invalid_record_from_make_graph`` or ``invalid_record_from_upgrade``.
 
     To fix it, fix the JSON. ``ctx.where`` says where it stops being a graph record. There is one problem per fault,
@@ -685,7 +685,7 @@ def hook_outputs_not_named(node_id: str, /) -> str:
             return {"name": "Ida", "email": "ida@a.dk"}
 
 
-        found = subgraph("found", title="Found", description="Finds a contact.")(make_graph(contact))
+        found = subgraph("found", make_graph(contact), title="Found", description="Finds a contact.")
         refused(lambda: make_graph(found, fields, edges=[("found.result", "fields.row")]))
     """
     return (
@@ -868,25 +868,24 @@ def invalid_argument(
     a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
-    take node ids as a list, a tuple or a set, so one id alone is refused, and ``only_costs_nothing`` is ``True`` or
-    ``False``. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
-    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``: anything else is ``is_instance_of``. A type
+    take node ids as a list, a tuple or a set, so one id alone is refused. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
+    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``, and ``registry.upgrade`` its ``node_id`` as a ``str`` and its ``to`` as an ``int``: anything else is ``is_instance_of``. A type
     checker finds most of these faults too.
 
     To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
-    with pydantic's code, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
+    with pydantic's type, or ``not_a_node`` for a node, and its ``loc`` inside the argument: an index, or a key of a
     mapping. A key that isn't text is not quoted: the ``loc`` stops before it, at ``"[key]"``, and a fault in the value
     under it is left out.
 
     Args:
         argument: The argument, as the function's signature names it: ``nodes``, ``edges``, ``constants``,
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
-            waiting ids, a ``reason``, ``forget``, ``up_to``, ``only_costs_nothing``, ``registry``, ``graph`` or
+            waiting ids, a ``reason``, ``forget``, ``up_to``, ``registry``, ``graph`` or
             ``previous``.
         function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
             ``run.with_cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
             ``graph.with_inputs``, also when they were given to ``run.with_inputs``, ``run.again`` or ``graph.run``.
-            For ``only_costs_nothing``, and for ``up_to`` given to one of them, it is ``run.resume`` or ``run.stream``.
+            For ``up_to`` given to one of them, it is ``run.resume``, ``run.stream`` or ``run.estimate``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
         waiting_id: For the ``reason`` of a decline, the id the decline was given for.

@@ -28,7 +28,7 @@ def _letters(gate: ThreadEvent, calls: list[str]) -> tuple[NodeRegistry[Any], Gr
     def work(letter: str) -> str:
         calls.append(letter)
         if letter == "b":
-            raise NodeError("No such letter.", code="no_letter")
+            raise NodeError("No such letter.", type="no_letter")
         if letter == "c":
             gate.wait(5)
         return letter.upper()

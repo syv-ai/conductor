@@ -1,6 +1,6 @@
 """The rule a kind's ``sentence`` is filled from a problem's ``ctx`` by, as the reference states it.
 
-The reference ("How a sentence is filled", in "Problem and error codes") promises that the sentence, filled so, is the
+The reference ("How a sentence is filled", in "Problem and error types") promises that the sentence, filled so, is the
 problem's message. Each package's tests check its own catalogue with ``wrong_fills``, so the rule is written once.
 """
 
@@ -76,7 +76,7 @@ def _made_again(kind: ProblemKind[...], problem: Problem) -> list[Problem]:
             continue
         break
     assert (again.msg, again.ctx) == (problem.msg, problem.ctx), (
-        f"{kind.code} isn't made again from its ctx"
+        f"{kind.type} isn't made again from its ctx"
     )
     changed: list[dict[str, object]] = [{key: None for key in optional}]
     for key, hint in hints.items():

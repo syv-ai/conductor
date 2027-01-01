@@ -163,7 +163,7 @@ def test_a_node_error_a_wrong_output_and_an_ask_are_never_retried_whatever_retry
     @node("own", title="Own", description="For a test.", policy=policy)
     def own(text: str = "") -> str:
         calls.append("own")
-        raise NodeError("The document could not be read.", code="unreadable")
+        raise NodeError("The document could not be read.", type="unreadable")
 
     @node("wrong", title="Wrong", description="For a test.", policy=policy)
     def wrong(text: str = "") -> int:
@@ -328,7 +328,7 @@ def test_a_node_error_runs_once_and_keeps_its_message_code_and_ctx():
     )
     def strict(text: str = "") -> str:
         calls.append(1)
-        raise NodeError("Dokumentet kunne ikke læses.", code="unreadable", ctx={"pages": 0})
+        raise NodeError("Dokumentet kunne ikke læses.", type="unreadable", ctx={"pages": 0})
 
     events = _events(_alone(strict).with_inputs())
 
@@ -369,7 +369,7 @@ def unreadable_page(page: int, /) -> str:
 def test_a_node_error_made_from_a_declared_problem_fails_the_call_with_that_problem(
     error_class: type[NodeError],
 ) -> None:
-    """A node package raises its declared kinds as they are, so a call's cause is the kind's code, message and ctx.
+    """A node package raises its declared kinds as they are, so a call's cause is the kind's type, message and ctx.
 
     ``ExternalError.from_problem`` makes an ``ExternalError``, which is retried.
     """
@@ -408,7 +408,7 @@ def test_a_node_error_whose_ctx_has_no_json_form_is_refused_where_the_node_raise
 ) -> None:
     @node("read", title="Read", description="For a test.")
     def read(path: str = "") -> str:
-        raise NodeError("The document could not be read.", code="unreadable", ctx=ctx)
+        raise NodeError("The document could not be read.", type="unreadable", ctx=ctx)
 
     with pytest.raises(ValidationError):
         NodeError("The document could not be read.", ctx=ctx)
@@ -1181,7 +1181,8 @@ def test_again_with_changed_items_upstream_of_a_subgraph_gives_its_inner_constan
     def same(text: str) -> str:
         return text
 
-    inner = subgraph("tagged", title="Tagged", description="For a test.")(
+    inner = subgraph(
+        "tagged",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -1198,7 +1199,9 @@ def test_again_with_changed_items_upstream_of_a_subgraph_gives_its_inner_constan
                 },
                 "outputs": {"result": {"node": "pair", "output": "result"}},
             }
-        )
+        ),
+        title="Tagged",
+        description="For a test.",
     )
     graph = Graph.compile(
         {
@@ -3451,8 +3454,11 @@ def test_an_inner_nodes_wrong_output_fails_where_the_node_is_inside_and_names_th
     def b(y: str) -> int:
         return 1
 
-    box = subgraph("sub", title="Sub", description="For a test.")(
-        make_graph(a, b, edges=[], outputs={"a": "a.result", "b": "b.result"})
+    box = subgraph(
+        "sub",
+        make_graph(a, b, edges=[], outputs={"a": "a.result", "b": "b.result"}),
+        title="Sub",
+        description="For a test.",
     )
     graph = Graph.compile(make_graph(box), registry_of(a, b, box))
     run = graph.run({"x": "q", "y": "w"})
@@ -3660,7 +3666,7 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
 
     assert refused.value.problems[0].type == "saved_run_of_another_graph"
     assert calls == [] and [w.id for w in moved.waiting] == [w.id for w in old.waiting]
-    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
+    assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
     finished = moved.with_answers(moved.waiting[0].id, False).resume()
     assert calls == [] and finished.results["t"]["result"] == "v2: 1 of 2"
 
@@ -3700,7 +3706,7 @@ def test_a_waiting_call_an_edit_moves_to_another_item_waits_there_and_its_old_id
 
     (bo,) = old.waiting
     assert calls == ["al"] and [place(w) for w in moved.waiting] == ["a@0", "a@2"]
-    assert [(a.question.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
+    assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
     with pytest.raises(InvalidCallError) as refused:
         moved.with_answers(bo.id, True)
     (problem,) = refused.value.problems
@@ -3717,7 +3723,7 @@ def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_doe
     def join(a: str, b: str) -> str:
         return a + b
 
-    box = subgraph("box", title="Box", description="For a test.")(make_graph(join))
+    box = subgraph("box", make_graph(join), title="Box", description="For a test.")
     graph = Graph.compile(
         make_graph(
             ("u", upper),

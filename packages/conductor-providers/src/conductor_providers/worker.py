@@ -333,12 +333,10 @@ class Worker(Generic[M, X]):
         previous: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunProgress:
-        """How many calls the run ``create`` would start will make, from ``run.resume(only_costs_nothing=True)``,
-        which calls only the nodes that cost nothing; nothing is stored.
+        """How many calls the run ``create`` would start will make, from ``run.estimate()``, which calls only the nodes
+        that cost nothing; nothing is stored.
 
-        The call is made as a stored run's is: with the metadata's context and this worker's ``timeout`` and
-        ``max_items``. The context is given a new run id, as ``create`` would give the run, which no stored run has,
-        and a stop event that is never set, since nothing cancels an estimate.
+        The run has this worker's ``timeout`` and ``max_items``. ``context`` isn't called, since no such node takes one.
 
         Args:
             graph: The graph record, as a ``GraphRecord``, as its JSON text or as the plain data a caller sent.
@@ -348,7 +346,7 @@ class Worker(Generic[M, X]):
             allows: The run filter ``previous`` must pass, as ``create`` takes it.
 
         Returns:
-            The run's progress after that call.
+            The run's progress after those calls.
 
         Raises:
             InvalidCallError: As ``create`` refuses the same call.
@@ -357,13 +355,10 @@ class Worker(Generic[M, X]):
         lends = await self._previous(previous, allows)
 
         def estimated() -> RunProgress:
-            checked, run = new_run(
+            _, run = new_run(
                 self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
             )
-            context = self._settings.context_for(new_run_id(), checked, Event())
-            return run.resume(
-                context=context, timeout=self._settings.timeout, only_costs_nothing=True
-            ).progress
+            return run.estimate(timeout=self._settings.timeout)
 
         return await asyncio.to_thread(estimated)
 

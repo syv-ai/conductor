@@ -70,7 +70,7 @@ jobs:
 
           Look for drift:
             - New public APIs (module, class, function, field) not documented.
-            - New NodeRecord fields, Graph or Run methods, problem codes,
+            - New NodeRecord fields, Graph or Run methods, problem types,
               events or exception types missing from the docs.
             - Changed default behavior not reflected.
             - Counts the docs cite (nodes, pages) that are out of date:

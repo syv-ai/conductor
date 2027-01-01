@@ -9,12 +9,12 @@ offered. Looping over a registry gives its definitions.
 import copy
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
-    Deprecation,
     FunctionDefinition,
     Graph,
     GraphRecord,
@@ -77,14 +77,37 @@ def _node(node_id: str, **declared: Any) -> Any:
 # --- looking a node up ------------------------------------------------------
 
 
-def test_a_node_is_looked_up_by_its_id_and_looping_yields_the_definitions_in_order():
+def test_a_registry_is_a_mapping_from_id_to_node_in_the_order_the_nodes_were_added():
     registry = NodeRegistry()
     registry.add(echo, upper_node)
 
-    assert registry["echo"] is echo
+    assert isinstance(registry, Mapping)
+    assert registry["echo"] is echo and registry.get("echo") is echo
     assert "upper" in registry and "nonexistent" not in registry
-    assert list(registry) == [echo, upper_node]
+    assert registry.get("nonexistent") is None
+    assert list(registry) == list(registry.keys()) == ["echo", "upper"]
+    assert list(registry.values()) == [echo, upper_node]
+    assert dict(registry.items()) == dict(registry) == {"echo": echo, "upper": upper_node}
     assert len(registry) == 2
+
+
+def test_two_registries_of_the_same_nodes_are_equal_and_none_can_be_hashed():
+    """As with a ``dict``: the content decides, and what can change is no key."""
+    registry, other = NodeRegistry(), NodeRegistry(context_type=int)
+    assert not registry and registry == other == {}
+
+    registry.add(echo)
+    assert registry and registry != other
+    other.add(echo)
+    assert registry == other == {"echo": echo}
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(registry)
+
+
+def test_a_registry_given_to_add_as_it_is_is_refused_since_a_loop_over_it_gives_ids():
+    registry = registry_of(echo)
+    with pytest.raises(NodeDeclarationError, match="this str isn't one"):
+        NodeRegistry().add(*registry)  # type: ignore[arg-type]
 
 
 def test_an_unknown_id_is_a_key_error_naming_the_ids_there_are():
@@ -153,13 +176,13 @@ def test_two_nodes_built_from_graphs_under_one_id_are_told_apart_by_title():
         }
     )
     registry = NodeRegistry()
-    registry.add(subgraph("g", description="For a test.", title="First")(inner))
+    registry.add(subgraph("g", inner, description="For a test.", title="First"))
 
     with pytest.raises(
         NodeDeclarationError,
         match=r"the subgraph titled 'First' \(versions 1\) and the subgraph titled 'Second' \(versions 1\)",
     ):
-        registry.add(subgraph("g", description="For a test.", title="Second")(inner))
+        registry.add(subgraph("g", inner, description="For a test.", title="Second"))
 
 
 def test_a_second_node_under_one_id_is_refused_naming_where_both_were_written():
@@ -198,12 +221,12 @@ def test_a_loop_over_a_registry_may_add_to_it_and_sees_the_nodes_there_were_when
     registry.add(_node("a"), _node("b"))
 
     seen = []
-    for definition in registry:
-        seen.append(definition.id)
+    for node_id, definition in registry.items():
+        seen.append(node_id)
         registry.add(_node(f"{definition.id}-copy"))
 
     assert seen == ["a", "b"]
-    assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
+    assert list(registry) == ["a", "b", "a-copy", "b-copy"]
 
 
 def test_a_filter_whose_predicate_adds_to_the_registry_keeps_the_nodes_there_were_when_it_began():
@@ -212,8 +235,8 @@ def test_a_filter_whose_predicate_adds_to_the_registry_keeps_the_nodes_there_wer
 
     kept = registry.filter(lambda definition: registry.add(_node(f"{definition.id}-copy")) is None)
 
-    assert [definition.id for definition in kept] == ["a", "b"]
-    assert [definition.id for definition in registry] == ["a", "b", "a-copy", "b-copy"]
+    assert list(kept) == ["a", "b"]
+    assert list(registry) == ["a", "b", "a-copy", "b-copy"]
 
 
 def test_a_copy_of_a_registry_and_the_registry_take_later_adds_apart():
@@ -224,8 +247,8 @@ def test_a_copy_of_a_registry_and_the_registry_take_later_adds_apart():
     copied.add(weigh)
     registry.add(_node("b"))
 
-    assert [definition.id for definition in registry] == ["a", "b"]
-    assert [definition.id for definition in copied] == ["a", "weigh"]
+    assert list(registry) == ["a", "b"]
+    assert list(copied) == ["a", "weigh"]
     assert "text" not in registry.types
     assert [described.id for described in registry.describe().nodes] == ["a", "b"]
 
@@ -251,7 +274,7 @@ def test_replace_puts_a_node_in_place_of_the_one_under_its_id():
     registry.replace(newer)
 
     assert registry["a"] is newer
-    assert [definition.id for definition in registry] == ["a", "b"]
+    assert list(registry) == ["a", "b"]
 
 
 def test_replace_and_remove_refuse_an_id_that_is_not_there():
@@ -271,18 +294,6 @@ def test_remove_takes_a_node_out_and_the_types_only_it_declared():
 
     assert "echo" not in registry
     assert "registry-test-text" not in registry.types
-
-
-def test_a_deprecation_may_name_an_alternative_the_registry_does_not_have():
-    """A deprecated node may point to an alternative that isn't on the registry.
-
-    Which nodes a registry offers is up to the host. Leaving the alternative out should never break the notice.
-    """
-    registry = NodeRegistry()
-
-    registry.add(_node("old", deprecation=Deprecation(alternative="new", migration="Use new.")))
-
-    assert "old" in registry
 
 
 # --- defaults ---------------------------------------------------------------
@@ -441,7 +452,7 @@ def test_a_change_to_a_subregistry_after_it_was_added_does_not_reach_the_registr
     sub.add(_node("b"))
     sub.remove("a")
 
-    assert [definition.id for definition in top] == ["a"]
+    assert list(top) == ["a"]
 
 
 def test_one_id_in_two_subregistries_is_refused():
@@ -496,7 +507,7 @@ def test_filter_gives_a_new_registry_of_the_nodes_the_predicate_keeps():
 
     free = registry.filter(lambda definition: definition.extra.get("tier") == "free")
 
-    assert [definition.id for definition in free] == ["free"]
+    assert list(free) == ["free"]
     assert len(registry) == 2
     free.add(_node("later"))
     assert free["later"].tags == ("builtin",)
@@ -861,31 +872,21 @@ def test_the_types_are_read_only_and_filter_keeps_the_named_ones():
 # --- what a registry is -----------------------------------------------------
 
 
-def test_a_registry_is_a_container_and_not_a_mapping():
-    """A registry supports ``in``, ``[]``, ``len`` and looping over its definitions, but it isn't a mapping.
-
-    It has no ``get``, which would answer a typo with ``None``.
-    """
-    from collections.abc import Container, Mapping
-
-    registry = registry_of(echo)
-
-    assert isinstance(registry, Container) and not isinstance(registry, Mapping)
-    assert not hasattr(registry, "get") and not hasattr(registry, "items")
-
-
 def test_a_subgraph_given_json_text_reads_it_as_a_graph_record_and_refuses_an_unknown_key():
     from conductor import InvalidCallError, subgraph
 
     with pytest.raises(InvalidCallError) as refused:
-        subgraph("e", title="E", description="For a test.")(
-            json.dumps({"nodes": {"a": {"node": "x", "vaules": {}}}})
+        subgraph(
+            "e",
+            json.dumps({"nodes": {"a": {"node": "x", "vaules": {}}}}),
+            title="E",
+            description="For a test.",
         )
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("invalid_record", ("record", "nodes", "a", "vaules"))
     ]
-    assert subgraph("e", title="E", description="For a test.")(
-        '{"nodes": {"a": {"node": "x"}}}'
+    assert subgraph(
+        "e", '{"nodes": {"a": {"node": "x"}}}', title="E", description="For a test."
     ).graph == GraphRecord.model_validate({"nodes": {"a": {"node": "x"}}})
 
 
@@ -896,7 +897,7 @@ def test_a_subgraphs_inputs_and_outputs_are_listed_by_the_registry_not_by_its_de
     def upper(text: str) -> str:
         return text.upper()
 
-    shout = subgraph("shout", title="Shout", description="For a test.")(make_graph(upper))
+    shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
     registry = NodeRegistry()
     registry.add(upper, shout)
     listed = next(n for n in registry.describe().nodes if n.id == "shout")
@@ -935,7 +936,7 @@ def test_a_subgraph_is_described_as_its_own_graph_compiles_and_left_out_when_tha
     )
     registry = NodeRegistry()
     registry.add(
-        upper, approve, subgraph("check", title="Check", description="For a test.")(record)
+        upper, approve, subgraph("check", record, title="Check", description="For a test.")
     )
     alone = Graph.compile(record, registry)
     (listed,) = [n for n in registry.describe().nodes if n.id == "check"]
@@ -961,7 +962,7 @@ def test_a_subgraph_left_out_of_describe_is_logged_once_with_its_problems(
 
     registry = NodeRegistry()  # without upper, which the subgraph uses
     registry.add(
-        subgraph("capitals", title="Capitals", description="For a test.")(make_graph(upper))
+        subgraph("capitals", make_graph(upper), title="Capitals", description="For a test.")
     )
 
     with caplog.at_level(logging.WARNING, logger="conductor"):
@@ -992,7 +993,8 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
         return {"result": text.upper()}
 
     registry.add(
-        subgraph("loud", title="Loud", description="For a test.")(
+        subgraph(
+            "loud",
             GraphRecord.model_validate(
                 {
                     "inputs": {"words": {}},
@@ -1001,7 +1003,9 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
                     },
                     "outputs": {"result": {"node": "s", "output": "result"}},
                 }
-            )
+            ),
+            title="Loud",
+            description="For a test.",
         )
     )
 

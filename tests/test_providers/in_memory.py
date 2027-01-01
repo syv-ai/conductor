@@ -413,7 +413,7 @@ def stopping() -> StopEventGraph:
         try:
             seen.append(ctx.stop.wait(seconds if first else 0))
             if seen[-1]:
-                raise NodeError("The call was stopped.", code="stopped")
+                raise NodeError("The call was stopped.", type="stopped")
             return text
         finally:
             returned.set()

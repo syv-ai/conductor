@@ -186,7 +186,7 @@ def make_graph(
         problem
         for node_id, reasons in unknown.items()
         if node_id not in named_nodes
-        if any(reason.type == call_problems.hook_outputs_not_named.code for reason in reasons)
+        if any(reason.type == call_problems.hook_outputs_not_named.type for reason in reasons)
         for problem in reasons
         if problem not in problems
     ]
@@ -401,7 +401,7 @@ def _why_no_ports(definition: NodeDefinition, problems: Iterable[Problem]) -> li
     return [
         problem
         for problem in problems
-        if problem.type in Hook.failure_codes or not read.isdisjoint(problem.loc[1:2])
+        if problem.type in Hook.failure_types or not read.isdisjoint(problem.loc[1:2])
     ]
 
 

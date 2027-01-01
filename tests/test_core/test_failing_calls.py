@@ -488,7 +488,7 @@ def test_a_retry_after_too_long_for_a_thread_to_wait_is_cut_to_what_it_can():
     @registry.node("ends", title="Ends", description="For a test.", policy=Policy(concurrency=2))
     def ends(word: str) -> str:
         time.sleep(0.3)
-        raise NodeError("Over.", code="over")
+        raise NodeError("Over.", type="over")
 
     outputs = {"text": "busy.result", "word": "ends.result"}
     graph = Graph.compile(make_graph(busy, ends, edges=[], outputs=outputs), registry)

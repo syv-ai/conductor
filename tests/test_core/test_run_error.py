@@ -397,7 +397,7 @@ def test_a_node_error_which_isnt_logged_shows_its_traceback_too() -> None:
 
     @nodes.node("print", title="Print", description="For a test.")
     def print_(text: str) -> str:
-        raise NodeError("No paper.", code="no_paper")
+        raise NodeError("No paper.", type="no_paper")
 
     refused = _refused(Graph.compile(make_graph(print_), nodes).run({"text": "a"}))
 
@@ -446,8 +446,8 @@ def test_a_call_that_was_retried_gives_its_last_exception() -> None:
 def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_keeps_its_traceback() -> None:
     nodes = NodeRegistry()
     nodes.add_subregistry(registry)
-    inner = nodes.subgraph("inner", title="Inner", description="For a test.")(
-        make_graph(split, work)
+    inner = nodes.subgraph(
+        "inner", make_graph(split, work), title="Inner", description="For a test."
     )
     run = Graph.compile(make_graph(inner), nodes).run({"text": "a bad"})
 

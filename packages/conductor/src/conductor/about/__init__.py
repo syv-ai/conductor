@@ -9,8 +9,8 @@ in the code. Three kinds of line get replaced:
   name comes with the first paragraph of its docstring.
 - ``<!-- problems: conductor.PROBLEMS -->`` becomes every kind of problem in that catalogue. Each entry is written
   from the function that declares the kind: its docstring, its example, its message and its ``ctx`` keys.
-- ``<!-- error codes: conductor -->`` becomes the code of every error conductor raises itself, with the keys of its
-  ``ctx``, and ``<!-- error codes: pydantic -->`` those of the pydantic that is installed.
+- ``<!-- error types: conductor -->`` becomes the type of every error conductor raises itself, with the keys of its
+  ``ctx``, and ``<!-- error types: pydantic -->`` those of the pydantic that is installed.
 
 From a shell::
 
@@ -41,13 +41,13 @@ from conductor._internal.problem import (
     ProblemCatalogue,
     ProblemKind,
     error_keys,
-    known_error_codes,
+    known_error_types,
 )
 
 _HEADING = re.compile(r"^(##+) (.+)$", re.MULTILINE)
 _NAMES = re.compile(r"^<!-- names: ([\w.]+) -->$", re.MULTILINE)
 _PROBLEMS = re.compile(r"^<!-- problems: ([\w.]+)\.(\w+) -->$", re.MULTILINE)
-_ERROR_CODES = re.compile(r"^<!-- error codes: (conductor|pydantic) -->$", re.MULTILINE)
+_ERROR_TYPES = re.compile(r"^<!-- error types: (conductor|pydantic) -->$", re.MULTILINE)
 _ARGUMENT = re.compile(r"^    (\w+): ", re.MULTILINE)
 _DOCSTRING_SECTION = re.compile(r"^(Args|Example):\n", re.MULTILINE)
 
@@ -159,7 +159,7 @@ def _problems(catalogue: ProblemCatalogue) -> str:
         for key, hint in ctx_keys.items():
             if key not in docs.arguments:
                 raise LookupError(
-                    f"{kind.code}: the docstring of its function has no Args line for the ctx key '{key}'"
+                    f"{kind.type}: the docstring of its function has no Args line for the ctx key '{key}'"
                 )
             given = "always" if key in kind.ctx_type.__required_keys__ else "when it applies"
             rows.append(
@@ -168,7 +168,7 @@ def _problems(catalogue: ProblemCatalogue) -> str:
         out.append(
             "\n\n".join(
                 [
-                    f"### `{kind.code}`",
+                    f"### `{kind.type}`",
                     docs.text,
                     *([f"```python\n{docs.example}\n```"] if docs.example else []),
                     f"> {kind.sentence}",
@@ -192,26 +192,28 @@ def _problems(catalogue: ProblemCatalogue) -> str:
     return "\n\n".join(out)
 
 
-def _error_codes(raised_by: str) -> str:
-    """Lists the codes of the errors conductor or pydantic raises, as Markdown.
+def _error_types(raised_by: str) -> str:
+    """Lists the types of the errors conductor or pydantic raises, as Markdown.
 
-    First comes a table of the codes with keys in their ``ctx``, then the codes that have none in one line.
+    First comes a table of the types with keys in their ``ctx``, then the types that have none in one line.
     """
-    codes = OWN_ERRORS if raised_by == "conductor" else known_error_codes() - OWN_ERRORS.keys()
-    keys_of = {code: error_keys(code) or () for code in sorted(codes)}
+    error_types = (
+        OWN_ERRORS if raised_by == "conductor" else known_error_types() - OWN_ERRORS.keys()
+    )
+    keys_of = {error_type: error_keys(error_type) or () for error_type in sorted(error_types)}
     rows = [
-        f"| `{code}` | {', '.join(f'`{key}`' for key in keys)} |"
-        for code, keys in keys_of.items()
+        f"| `{error_type}` | {', '.join(f'`{key}`' for key in keys)} |"
+        for error_type, keys in keys_of.items()
         if keys
     ]
-    without = ", ".join(f"`{code}`" for code, keys in keys_of.items() if not keys)
-    return "\n".join(["| code | `ctx` |", "|---|---|", *rows, "", f"With no `ctx`: {without}."])
+    without = ", ".join(f"`{error_type}`" for error_type, keys in keys_of.items() if not keys)
+    return "\n".join(["| type | `ctx` |", "|---|---|", *rows, "", f"With no `ctx`: {without}."])
 
 
 def fill_placeholders(page: str) -> str:
     """Fills in a page's placeholders.
 
-    Each ``names``, ``problems`` and ``error codes`` placeholder line is replaced by what it stands for.
+    Each ``names``, ``problems`` and ``error types`` placeholder line is replaced by what it stands for.
 
     Args:
         page: The page's Markdown text.
@@ -219,7 +221,7 @@ def fill_placeholders(page: str) -> str:
     Returns:
         The page with every placeholder filled in.
     """
-    page = _ERROR_CODES.sub(lambda line: _error_codes(line[1]), page)
+    page = _ERROR_TYPES.sub(lambda line: _error_types(line[1]), page)
     page = _NAMES.sub(lambda line: _names(line[1]), page)
     return _PROBLEMS.sub(lambda line: _problems(getattr(import_module(line[1]), line[2])), page)
 
@@ -230,7 +232,7 @@ def _parse_sections(text: str) -> dict[str, str]:
     A section starts at a heading of two or more ``#``. It runs to the next heading with as many ``#`` or fewer. So
     a ``###`` section inside a ``##`` section ends at the next ``###`` heading, or where the ``##`` section ends.
 
-    Two headings can have the same slug, such as a code that is both a problem and a declaration fault. Then only
+    Two headings can have the same slug, such as a type that is both a problem and a declaration fault. Then only
     the first is kept.
     """
     matches = list(_HEADING.finditer(text))
@@ -246,7 +248,7 @@ def _parse_sections(text: str) -> dict[str, str]:
         slug = re.sub(r"[^a-z0-9]+", "-", m.group(2).lower()).strip("-")
         out.setdefault(
             slug, text[start:end].rstrip() + "\n"
-        )  # a code with several kinds, or in two catalogues, is found by its first heading
+        )  # a type with several kinds, or in two catalogues, is found by its first heading
     return out
 
 

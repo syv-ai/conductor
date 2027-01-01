@@ -211,7 +211,7 @@ def test_a_table_returned_for_a_series_of_rows_is_checked_column_by_column_and_f
 def test_a_missing_column_is_column_missing_whether_the_table_is_a_frame_or_rows(
     returned: Any,
 ) -> None:
-    """A table that lacks a column fails the same way in both forms, so a host checks one code."""
+    """A table that lacks a column fails the same way in both forms, so a host checks one type."""
 
     @node("wrong", title="Wrong", description="For a test.")
     def wrong(text: str) -> Table[Contact]:
@@ -406,7 +406,7 @@ def test_a_series_of_rows_returned_per_item_inside_a_subgraph_reaches_a_series_i
             "outputs": {"result": {"node": "c", "output": "result"}},
         }
     )
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     graph = Graph.compile(
         {
             "inputs": {"text": {}},

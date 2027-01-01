@@ -568,7 +568,7 @@ from typing import Annotated, Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from conductor import (
-    SKIPPED, Choice, Context, Deprecation, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy,
+    SKIPPED, Choice, Context, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy,
     Series, Upgrade, host_type, make_graph, node,
 )
 from conductor.widgets import Dropdown, Textarea, TextInput
@@ -1102,7 +1102,7 @@ for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2
   <div class="section-head s3-head">
     <p class="eyebrow">Versions and <code>Upgrade</code></p>
     <h2 id="ver-h">A new version replaces the one before it <span class="lvl pub">Public</span></h2>
-    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves one node of a record forward, a step at a time. The next section steps through it. A version going away says so with <code>deprecation=</code>, and a compiled graph's <code>describe()</code> gives each node the deprecation of the version its record names, so an editor can tell a saved graph's author to move on.</p>
+    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves the nodes of a record forward, a step at a time. The next section steps through it. A version going away says so with <code>deprecated="Use version 2"</code>, and a compiled graph's <code>describe()</code> gives each node that text of the version its record names, so an editor can tell a saved graph's author to move on.</p>
     <p class="muted">An <code>Upgrade</code> is needed only when a version drops an input or output of the one it replaces. A dropped input needs a rename, a <code>rewrite</code> or a place in <code>dropped_inputs</code>. A dropped output needs a rename, since what has to move is the edges out of it, or a place in <code>dropped_outputs</code>, which removes them. Without one, the declaration raises <code>upgrade_missing</code>. <code>version=</code> is one past the version replaced, or 1, unless the node gives its own number, which must be above the one it replaces.</p>
   </div>
     <div class="s3-code">
@@ -1110,7 +1110,7 @@ for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2
 
 
 @node("greet", title="Greet", description="Greets a person by name.",
-      deprecation=Deprecation(header="A newer greet takes first and last name."))
+      deprecated="A newer greet takes first and last name.")
 def greet_v1(name: str) -> str:
     return f"Hello {name}"
 
@@ -1132,7 +1132,7 @@ print(list(greet.versions), greet.versions[1] is greet_v1, "greet" in registry, 
 saved = make_graph(greet_v1, constants={"greet.name": "Ida Berg"})
 graph = Graph.compile(saved, registry)
 print(graph.run().outputs)
-print(graph.describe().nodes["greet"].deprecation.header)</pre>
+print(graph.describe().nodes["greet"].deprecated)</pre>
     </div>
     <div class="s3-out">
       <pre class="out">[3, 2, 1] True True 1
@@ -1169,7 +1169,7 @@ print(step.model_dump(mode="json")["nodes"]["greet"])</pre>
         <div class="ver-step" data-short="newest" data-v="3" style="display:grid;gap:.6rem" hidden>
           <h3>Version 3's Upgrade rewrites the values</h3>
           <p class="muted">The rewrite gets the node's constants as one dict and returns them for the newer version. It pops person, since every key it returns is written.</p>
-          <pre data-lang="py">moved = registry.upgrade(saved, "greet")
+          <pre data-lang="py">moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])
 print(Graph.compile(moved, registry).run().outputs)</pre>
 <pre class="out">{'node': 'greet', 'version': 3, 'inputs': {'first': {'constant': 'Ida'}, 'last': {'constant': 'Berg'}}}
@@ -1211,7 +1211,7 @@ print(Graph.compile(moved, registry).run().outputs)</pre>
       <p class="eyebrow">Declaration faults</p>
       <h2 id="faults-h">A mistake in a node fails where it is written <span class="lvl pub">Public</span></h2>
     </div>
-    <p class="muted"><code>@node</code>, <a href="subgraphs.html#open"><code>subgraph</code></a>, <code>@host_type</code>, <code>Param</code> and <code>NodeRegistry</code> raise <code>NodeDeclarationError</code>, which is a <code>TypeError</code>. <a href="problems.html#catalogues"><code>DECLARATION_PROBLEMS</code></a> holds every kind, each with a code of its own, on the <a href="problems.html">problems page</a> (<code>python -m conductor.about problems</code>). Here are some of them, each run here: the code, then the message.</p>
+    <p class="muted"><code>@node</code>, <a href="subgraphs.html#open"><code>subgraph</code></a>, <code>@host_type</code>, <code>Param</code> and <code>NodeRegistry</code> raise <code>NodeDeclarationError</code>, which is a <code>TypeError</code>. <a href="problems.html#catalogues"><code>DECLARATION_PROBLEMS</code></a> holds every kind, each with a type of its own, on the <a href="problems.html">problems page</a> (<code>python -m conductor.about problems</code>). Here are some of them, each run here: the code, then the message.</p>
   </div>
   <div class="gallery">
     <div class="faults" id="fault-list" role="group" aria-label="Faults"></div>
@@ -1397,7 +1397,7 @@ except NodeDeclarationError as error:
   <div class="section-head s3-head">
     <p class="eyebrow">The registry</p>
     <h2 id="reg-h">A registry holds the nodes a host offers <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in.</p>
+    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in. A registry is a mapping from id to node.</p>
     <p class="muted">A node that comes in gets the registry's defaults, and the registry holds a copy, so <code>lower</code> keeps its own empty tags. <code>add</code> raises on an id that is already there, and a misspelt id raises too. Every method is in the reference: <code>python -m conductor.about conductor</code>.</p>
   </div>
     <div class="s3-code">
@@ -1413,8 +1413,8 @@ def lower(value: str) -&gt; str: ...
 host = NodeRegistry(tags=["core"])
 host.add_subregistry(text)
 host.add(lower)
-for d in host:
-    print(d.id, repr(d.category), d.tags, dict(d.extra))
+for id, d in host.items():
+    print(id, repr(d.category), d.tags, dict(d.extra))
 print(lower.tags, upper.tags)
 
 def shout(value: str) -&gt; str: ...
@@ -1429,7 +1429,7 @@ except KeyError as error:
     print("KeyError", error)
 
 free = host.filter(lambda d: d.extra.get("tier") == "free")
-print([d.id for d in free], len(host))</pre>
+print(list(free), len(host))</pre>
     </div>
     <div class="s3-out">
       <pre class="out">upper 'Text' ('core', 'acme', 'case') {'tier': 'free', 'icon': 'A'}

@@ -57,7 +57,7 @@ class Hook:
         titles: A registry's own words for the ports the hook gives, by name (``registry.with_titles``). The names a
             hook gives are known only when a graph is compiled, so a title may name a port it never gives. Empty for
             a hook of a node no registry titled.
-        failure_codes: The codes of the problems a call of a hook can give: it raised a ``NodeError``, it raised any
+        failure_types: The types of the problems a call of a hook can give: it raised a ``NodeError``, it raised any
             other exception, or it returned what compiling can't use.
     """
 
@@ -75,11 +75,11 @@ class Hook:
         default=MappingProxyType({}), compare=False, repr=False
     )
 
-    failure_codes: ClassVar[frozenset[str]] = frozenset(
+    failure_types: ClassVar[frozenset[str]] = frozenset(
         {
-            compile_problems.compute_hook_failed.code,
-            compile_problems.compute_hook_raised.code,
-            compile_problems.compute_hook_returned_invalid.code,
+            compile_problems.compute_hook_failed.type,
+            compile_problems.compute_hook_raised.type,
+            compile_problems.compute_hook_returned_invalid.type,
         }
     )
 
@@ -192,7 +192,7 @@ class Hook:
             added: The inputs ``compute_added_inputs`` added.
 
         Raises:
-            InvalidCallError: One problem of a code in ``failure_codes``. ``compute_hook_failed`` or
+            InvalidCallError: One problem of a type in ``failure_types``. ``compute_hook_failed`` or
                 ``compute_hook_raised`` when the function raises, as ``author_code_problem`` reports it, and
                 ``compute_hook_returned_invalid`` when ``HookValidator`` refuses what it returns.
         """

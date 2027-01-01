@@ -93,12 +93,12 @@ class Declined:
 
 
 #: The one problem that ends a run early with each of these statuses: a series over the item limit stops it, a cancel
-#: cancels it, and the timeout times it out. A failed run has no such code: it ends with the problem its call failed
-#: with, and a node's ``NodeError`` may give that any code.
+#: cancels it, and the timeout times it out. A failed run has no such type: it ends with the problem its call failed
+#: with, and a node's ``NodeError`` may give that any type.
 _CAUSE_OF_STATUS = {
-    "stopped": run_problems.item_limit.code,
-    "cancelled": run_problems.run_cancelled.code,
-    "timed_out": run_problems.run_timed_out.code,
+    "stopped": run_problems.item_limit.type,
+    "cancelled": run_problems.run_cancelled.type,
+    "timed_out": run_problems.run_timed_out.type,
 }
 
 
@@ -124,7 +124,7 @@ class EndedEarly(ConductorModel):
             ``cancelled`` when the run's ``cancel`` (given to ``resume``, ``graph.run`` or ``stream``) was set, or by
             ``run.with_cancel``,
             ``timed_out`` when the ``timeout`` passed, and ``declined`` when a person declined to answer a question.
-        cause: The problem that ended the run, with its ``loc`` and code. ``None`` for a ``declined`` run.
+        cause: The problem that ended the run, with its ``loc`` and type. ``None`` for a ``declined`` run.
         declined: For a ``declined`` run, the call declined. ``None`` for any other status.
     """
 
@@ -171,8 +171,8 @@ class EndedEarly(ConductorModel):
         elif (self.cause is None) != (self.declined is not None):
             wrong = "a declined run keeps no cause, and any other run that ended early keeps one"
         elif self.cause is not None and (
-            self.cause.type != code
-            if (code := _CAUSE_OF_STATUS.get(self.status)) is not None
+            self.cause.type != ended_by
+            if (ended_by := _CAUSE_OF_STATUS.get(self.status)) is not None
             else not self.cause.loc
         ):
             wrong = f"a {self.status} run can't have this cause"

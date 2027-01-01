@@ -10,7 +10,7 @@ a table. The fields of a host's own model or dataclass are left to the host's ru
   that is never read laxly (``with_strict_rules``) leaves its ``int`` and ``float`` to pydantic, with no call into
   Python per number, and guards only a ``Literal`` and an enum that name a number. Pydantic's strict refusal,
   ``int_type`` or ``float_type``, is named ``bool_is_not_a_number`` in a problem (``value_free_errors``), so both
-  schemas report the same code.
+  schemas report the same type.
 - A number written as text is not a date. Pydantic takes ``"20260102"`` for a ``datetime`` as a count of seconds since
   1970, so it gives 1970-08-23, and ``"0"`` for a ``date`` as 1970-01-01. With the rule each is refused with
   ``number_is_not_a_date``. Pydantic reads no such text as a ``time`` or a ``timedelta``, so they need no rule.
