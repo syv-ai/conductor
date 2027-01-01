@@ -2,7 +2,7 @@
 
 This page is for a host that runs conductor 4.7: a registry with nodes of its own, stored graph records and saved runs. On 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first. The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has the reason for each change and every detail.
 
-5.0 changes three of the ready-made nodes. A host that doesn't use `control-decide`, `control-switch` or `text-join` has [the rest](#the-rest) alone to read.
+5.0 changes four of the ready-made nodes. A host that doesn't use `control-decide`, `control-choose`, `control-switch` or `text-join` has [the rest](#the-rest) alone to read.
 
 ## Stored graphs
 
@@ -11,17 +11,23 @@ This page is for a host that runs conductor 4.7: a registry with nodes of its ow
 | `control-decide` | the node | `control-if` |
 | | the input `when` | `then` |
 | | the outputs `if_true` and `if_false` | `then` and `else` |
+| `control-choose` | the inputs `if_true` and `if_false` | `then` and `otherwise` |
 | `control-switch` | `cases` is `["invoice", "receipt"]` | `[{"name": "invoice"}, {"name": "receipt"}]` |
+| | a case called `else` | `{"name": "else_case", "equals": "else"}` |
 | | the output `other` | `else` |
 | `text-join` | with no `separator`, the parts are joined by `", "` | by a blank line |
 | | any `separator` | one of `"\n\n"`, `"\n"`, `" "`, `", "` and `""` |
 
-`control-choose` keeps `if_true` and `if_false`. This rewrites a record from 4.7, as the JSON you stored. Run it on each graph, also on those you use as subgraphs. A graph with `text-join` needs it too, though it compiles without, since the default is another:
+This rewrites a record from 4.7, as the JSON you stored. Run it on each graph, also on those you use as subgraphs, and on one with `text-join` that compiles without it, since the default is another. Run it once, and only on records of 4.7: a record doesn't say which version it is of, and a `text-join` made for 5.0 with no `separator` would join by `", "` after it.
 
 ```python
 from copy import deepcopy
 from typing import Any
 
+INPUTS = {
+    "control-decide": {"when": "then"},
+    "control-choose": {"if_true": "then", "if_false": "otherwise"},
+}
 OUTPUTS = {
     "control-decide": {"if_true": "then", "if_false": "else"},
     "control-switch": {"other": "else"},
@@ -29,49 +35,46 @@ OUTPUTS = {
 
 
 def for_5_0(record: dict[str, Any]) -> dict[str, Any]:
-    """Returns a graph record of conductor 4.7 as 5.0 reads it.
-
-    Raises:
-        ValueError: A ``control-switch`` has a case called ``else``, the name of its last output in 5.0.
-    """
+    """Returns a graph record of conductor 4.7 as 5.0 reads it."""
     new = deepcopy(record)
     nodes = new.get("nodes", {})
-    used = {node_id: node["node"] for node_id, node in nodes.items()}
-
-    def rename(source: dict[str, Any]) -> None:
-        names = OUTPUTS.get(used.get(source["node"], ""), {})
-        source["output"] = names.get(source["output"], source["output"])
+    outputs = {node_id: dict(OUTPUTS.get(node["node"], {})) for node_id, node in nodes.items()}
 
     for node_id, node in nodes.items():
-        inputs = node.setdefault("inputs", {})
+        names = INPUTS.get(node["node"], {})
+        inputs = {names.get(name, name): entry for name, entry in node.get("inputs", {}).items()}
+        node["inputs"] = inputs
         cases = inputs.get("cases", {}).get("constant")
         if node["node"] == "control-decide":
             node["node"] = "control-if"
-            if "when" in inputs:
-                inputs["then"] = inputs.pop("when")
         elif node["node"] == "control-switch" and isinstance(cases, list):
+            new_cases = [{"name": case} if isinstance(case, str) else case for case in cases]
             if "else" in cases:
-                raise ValueError(f"{node_id} has a case called 'else'. Give it another name first.")
-            inputs["cases"] = {
-                "constant": [{"name": case} if isinstance(case, str) else case for case in cases]
-            }
+                name = "else_case"
+                while name in cases:
+                    name += "_"
+                new_cases[cases.index("else")] = {"name": name, "equals": "else"}
+                outputs[node_id]["else"] = name
+            inputs["cases"] = {"constant": new_cases}
         elif node["node"] == "text-join":
             inputs.setdefault("separator", {"constant": ", "})
-        for entry in inputs.values():
-            for source in entry.get("sources", []):
-                rename(source)
-    for output in new.get("outputs", {}).values():
-        rename(output)
+
+    entries = [entry for node in nodes.values() for entry in node["inputs"].values()]
+    read = [source for entry in entries for source in entry.get("sources", [])]
+    for source in [*read, *new.get("outputs", {}).values()]:
+        names = outputs.get(source["node"], {})
+        source["output"] = names.get(source["output"], source["output"])
     return new
 ```
 
-A case called `else` is refused, since its edges would become those of the output that was `other`. Rename the case in the 4.7 record first, in `cases`, in the edges and graph outputs that read it, and in whatever gives `case`.
+A case called `else` gets the name `else_case`, and its edges with it. It still matches the text `else`, so what gives `case` stays as it is.
 
-Then compile each graph and look at its `problems`. Three things need a person:
+Then compile each graph and look at its `problems`. Four things need a person:
 
 - A `separator` that isn't one of the five is `invalid_value`. Pick one of them, or use a node of your own.
 - An empty `cases` is `invalid_value`, where it ran. Every value went to `other`, so wire what gives `value` past the node.
 - A graph input or an edge that gives `separator` may bring a text off the list. Where conductor can't know the text before a run, no problem says so, and it is refused when the graph runs.
+- A yes or no that may be `None`. `control-decide` took neither way then, and `control-choose` gave `None`. Now `control-if` takes `else` and `control-choose` gives `otherwise`, and no problem says so. To keep neither way, give the `control-if` a first case `missing`, wired from a `logic-compare` of the same answer with the `relation` `is_empty`. After a `control-choose`, add a `control-if` with that one case, and read its `else`.
 
 ## Saved runs
 
@@ -83,6 +86,8 @@ A run belongs to the graph it was made from. One saved from a graph you rewrote,
 |---|---|
 | In Python, `control.decision` is `control.if_`, and `control.Decided` is gone. | Rename it. `make_graph` finds the ports of `control-if` only when the graph is compiled, so name them in `inputs=` and `outputs=`. |
 | Titles you give `control-decide` in `registry.with_titles`. | Give them to `control-if`, by the names above. The old id is refused where the registry is built, but an old name of a port, such as `when`, isn't: it titles nothing. |
+| Titles you give `if_true` and `if_false` of `control-choose`. | Give them to `then` and `otherwise`. |
+| A graph input that feeds only conditions of `control-if` and `when` of `control-choose` takes `null`, and its `json_schema` says so. | Nothing, unless you read its `json_schema` for a plain `boolean`. |
 | A parameter annotated `type` of your own `compute_outputs` hook gets the type of a graph input too, where it got `Any`. | Nothing, unless the hook relies on `Any`: its outputs may have a type now, so an edge from them that doesn't fit is a problem of the graph. |
 | `case_named_other` is gone. | `case_name_taken` stands for it, with the name in `ctx.case`. |
 | A type with a part that names what isn't defined, such as a field `to: "Adress"`, is `type_not_supported_name_not_defined`. | Look for `type_not_supported` in your own words for problems. The name is in `ctx.name`. |

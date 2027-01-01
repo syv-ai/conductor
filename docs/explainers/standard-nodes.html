@@ -748,7 +748,7 @@ from conductor.widgets import Dropdown, Textarea</pre>
     </div>
     <div class="stack">
       <h3><code class="id">control-if</code> is if / else if / else</h3>
-      <p class="muted">Each of its <code>cases</code> is a yes-or-no input and an output of the same name. The first case that is yes gets <code>value</code>, and <code>else</code> gets it when none is. With no <code>cases</code> given there is one, <code>then</code>. Another node works out the yes or no, and you wire it in. It has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
+      <p class="muted">Each of its <code>cases</code> is a yes-or-no input and an output of the same name. The first case that is yes gets <code>value</code>, and <code>else</code> gets it when none is. With no <code>cases</code> given there is one, <code>then</code>. Another node works out the yes or no, and you wire it in. It has no default, so a graph that neither wires it nor gives it a value is <a href="graph-record-and-compiling.html#walls"><code>input_has_no_value</code></a> when it is compiled. One that is <code>None</code> on a call isn't yes, so the next case is tried, and then <code>else</code>. <code>logic-not</code>, <code>logic-all</code> and <code>logic-any</code> give <code>None</code> when they get one, so that goes to <code>else</code> too. Here <code>logic-compare</code> asks whether a text is 2 characters long.</p>
     </div>
   </div>
   <div class="ctrl-row three">
@@ -782,8 +782,9 @@ from conductor.widgets import Dropdown, Textarea</pre>
         <p class="cap">The source in <code class="int" title="Internal">control.py</code> <span class="lvl int">Internal</span></p>
         <pre data-lang="py" data-run="no">@registry.node("control-if", ...,
     compute_added_inputs=_conditions, compute_outputs=_ways)
-def if_[T](value: T, cases: _Cases = [{"name": "then"}],
-           **conditions: bool) -> dict[str, Any]:
+def if_[T](value: T,
+           cases: Annotated[list[Case], ...] = [{"name": "then"}],
+           **conditions: bool | None) -> dict[str, Any]:
     holds = (case["name"] for case in cases
              if conditions[case["name"]])
     return _sent(value, next(holds, "else"), cases)</pre>
@@ -815,18 +816,22 @@ hey {'then': None, 'else': 'pass'} {'result': None}</pre>
   </div>
   <div class="ctrl-row">
       <div class="stack">
-        <p class="muted">Its outputs are named by <code>cases</code>, a constant written in the graph. Its <a href="nodes-and-types.html#hooks"><code>compute_outputs</code> hook</a> reads it when the graph is compiled. A case is <code>{"name": "invoice", "title": "Invoice"}</code>: edges are wired to its <code>name</code>, and a person reads its <code>title</code>, which you can leave out. With the cases <code>invoice</code> and <code>receipt</code> the outputs are <code>invoice</code>, <code>receipt</code> and <code>else</code>. A value whose <code>case</code> is none of them goes down <code>else</code>, so it isn't lost. The hook gets <code>value: type</code>, the type wired into <code>value</code>, and gives each name <code>(value, SKIPPED)</code>, with the case's title, so every branch has that type and the default <code>SKIPPED</code>. The match is exact, and on the name alone. To ignore upper and lower case, put <code>text-lowercase</code> in front.</p>
+        <p class="muted">Its outputs are named by <code>cases</code>, a constant written in the graph. Its <a href="nodes-and-types.html#hooks"><code>compute_outputs</code> hook</a> reads it when the graph is compiled. A case is <code>{"name": "invoice", "title": "Invoice"}</code>: its <code>name</code> is a key, like a node's id, that edges are wired to, and its <code>title</code> is what a person sees, and what you reword. You can leave the <code>title</code> out. A case matches its <code>name</code>, or the text in its <code>equals</code> when it has one. So <code>{"name": "v3_5", "equals": "3.5"}</code> takes the text <code>3.5</code>, which can't be a name. With the cases <code>invoice</code> and <code>receipt</code> the outputs are <code>invoice</code>, <code>receipt</code> and <code>else</code>. A value whose <code>case</code> matches none of them goes down <code>else</code>, so it isn't lost. The hook gets <code>value: type</code>, the type wired into <code>value</code>, and gives each name <code>(value, SKIPPED)</code>, with the case's title, so every branch has that type and the default <code>SKIPPED</code>. The match is exact, and never on the title. To ignore upper and lower case, put <code>text-lowercase</code> in front.</p>
         <p class="cap">The source in <code class="int" title="Internal">control.py</code> <span class="lvl int">Internal</span></p>
-        <pre data-lang="py" data-run="no">def _ways(value: type, cases: list[Case]) -> dict[str, Any]:
+        <pre data-lang="py" data-run="no">def _ways(value: type, cases: Sequence[Case]) -> dict[str, Any]:
     ways = {name: (Annotated[value, param], SKIPPED)
             for name, param in _by_name(cases).items()}
     return {**ways, "else": (value, SKIPPED)}
 
-@registry.node("control-switch", ..., compute_outputs=_ways)
-def switch[T](value: T, case: str, cases: _Cases) -> dict[str, Any]:
-    names = {known["name"] for known in cases}
-    return _sent(value, case if case in names else "else", cases)</pre>
-        <p class="small"><code>control-if</code> has the same hook. <code>_by_name</code> refuses a name no port can have, a name the node uses itself, such as <code>else</code>, and one given twice.</p>
+def _text(case: SwitchCase) -> str:
+    return case.get("equals", case["name"])
+
+@registry.node("control-switch", ..., compute_outputs=_switch_ways)
+def switch[T](value: T, case: str,
+              cases: Annotated[list[SwitchCase], ...]) -> dict[str, Any]:
+    names = {_text(known): known["name"] for known in cases}
+    return _sent(value, names.get(case, "else"), cases)</pre>
+        <p class="small"><code>control-if</code> has the hook <code>_ways</code>. The switch's own calls it, and refuses two cases that match one text. <code>_by_name</code> refuses a name no port can have, a name the node uses itself, such as <code>else</code>, and one given twice.</p>
       </div>
       <div class="stack">
         <div class="diagram">
@@ -868,15 +873,17 @@ def switch[T](value: T, case: str, cases: _Cases) -> dict[str, Any]:
   </div>
   <div class="two">
     <div class="stack">
-        <p class="cap">Three graphs compiled with <code>cases</code> the hook refuses. Each refusal is a <a href="graph-record-and-compiling.html#walls"><code>graph.problems</code></a> entry, with the hook's code in its <code>ctx</code>.</p>
-        <pre data-lang="py">for names in (["invoice", "else"], ["a", "b", "a"], ["3.5"]):
+        <p class="cap">Four graphs compiled with <code>cases</code> the hook refuses. Each refusal is a <a href="graph-record-and-compiling.html#walls"><code>graph.problems</code></a> entry, with the hook's code in its <code>ctx</code>.</p>
+        <pre data-lang="py">for cases in ([{"name": "invoice"}, {"name": "else"}], [{"name": "a"}, {"name": "a"}],
+              [{"name": "3.5"}], [{"name": "a"}, {"name": "b", "equals": "a"}]):
     graph = Graph.compile(make_graph(control.switch,
-        constants={"control-switch.cases": [{"name": name} for name in names]},
+        constants={"control-switch.cases": cases},
         outputs={"result": "control-switch.else"}), conductor_nodes.registry)
-    print(names, [(p.type, p.ctx["error"]) for p in graph.problems])</pre>
-        <pre class="out">['invoice', 'else'] [('compute_hook_failed', 'case_name_taken')]
-['a', 'b', 'a'] [('compute_hook_failed', 'case_given_twice')]
-['3.5'] [('compute_hook_failed', 'case_name_invalid')]</pre>
+    print([(p.type, p.ctx["error"]) for p in graph.problems])</pre>
+        <pre class="out">[('compute_hook_failed', 'case_name_taken')]
+[('compute_hook_failed', 'case_given_twice')]
+[('compute_hook_failed', 'case_name_invalid')]
+[('compute_hook_failed', 'case_text_given_twice')]</pre>
         <p class="small"> Since the hook reads <code>cases</code>, the input takes only a constant, and <code>describe()</code> marks it <a href="nodes-and-types.html#hooks"><code>constant_only</code></a>.</p>
     </div>
     <div class="stack">
@@ -947,7 +954,7 @@ print(skipped.run({"value": "Ida"}).results["control-default"])</pre>
         <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too, a <code>float</code> beside it compared by its exact binary value), two texts, two dates or two dates with a time. The text relations take two texts, and every text contains <code>""</code>. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>, and a table with <code>not_a_single_value</code>.</p>
         <p class="muted">A missing value, a <code>None</code> on either side or an <code>other</code> left out, makes every relation false, does not equal included, but is empty and is not empty. So a value that is missing takes no case, and goes to <code>else</code>. To ask whether it is missing, use is empty. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
         <p class="muted"><code>logic-all</code> and <code>logic-any</code> join several answers: "this and that", "this or that". <code>count</code> gives them one input each, <code>value_1</code> to <code>value_&lt;count&gt;</code>, since two independent edges can't share one input.</p>
-        <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the <code>control-if</code> gets. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparisons, the <code>control-if</code> and the choice as one card. What it stores and runs is these nodes.</p>
+        <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the <code>control-if</code> gets, and a <code>None</code> isn't yes to either. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparisons, the <code>control-if</code> and the choice as one card. What it stores and runs is these nodes.</p>
       </div>
       <div class="sample">
         <p class="cap">If / else if / else: a length above 5 is <code>long</code>, one from 3 to 5 is <code>medium</code>, and any other goes to <code>else</code>.</p>
@@ -979,7 +986,7 @@ for word in ("Conductor", "Hello", "Hi"):
            ("text-lowercase.result", "text-concat.a"),
            ("control-choose.result", "text-concat.b")],
     constants={"logic-compare.relation": "greater", "logic-compare.other": 3,
-               "control-choose.if_true": "long", "control-choose.if_false": "short",
+               "control-choose.then": "long", "control-choose.otherwise": "short",
                "text-concat.separator": ": "}), conductor_nodes.registry)
 for word in ("Hello", "Hi"):
     print(graph.run({"text": word, "value": word}).outputs)</pre>
@@ -1474,7 +1481,7 @@ const EMPTY = "The palette is written into this page when the docs are built. Op
     let hookNote = "";
     if (n.computes_outputs) hookNote += "<p class=\"note\">Its outputs are worked out by <a href=\"nodes-and-types.html#hooks\"><code>compute_outputs</code></a> when a graph is compiled, so <code>registry.describe()</code> lists none. With the example below they are " +
       n.compiled_outputs.map((o) => "<code>" + esc(o.name) + "</code> (" + esc(typeOf(o)) + ")").join(", ") + ".</p>";
-    if (n.added_inputs) hookNote += "<p class=\"note\"><a href=\"nodes-and-types.html#hooks\"><code>compute_added_inputs</code></a> adds an input for each column named. With the example below it adds " +
+    if (n.added_inputs) hookNote += "<p class=\"note\"><a href=\"nodes-and-types.html#hooks\"><code>compute_added_inputs</code></a> adds inputs by the node's constants. With the example below it adds " +
       added.map((i) => "<code>" + esc(i.name) + "</code> (" + esc(typeOf(i)) + ")").join(", ") + ".</p>";
     const ex = Object.entries(n.example).map(([k, v]) => '<div><span class="k">' + esc(k) + " = </span><span class=\"v\">" + esc(py(v)) + "</span></div>").join("");
     const res = Object.entries(n.results).map(([k, v]) => {
