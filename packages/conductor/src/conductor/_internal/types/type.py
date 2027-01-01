@@ -812,7 +812,8 @@ class Type:
 
         They come from ``Param(choices=...)``, as the ``Param`` read them into the type's schema (``CHOICES``), so
         ``Param(choices=[1])`` on a ``float`` has the id ``1.0``. ``Type.check_declared`` reads them again by every
-        other check on the hint, at any depth. Without a ``Param``, they are a ``Literal``'s values or an enum's members, each checked and
+        other check on the hint, at any depth. Without a ``Param``, they are a ``Literal``'s values, an enum's members or
+        the choices a ``type`` alias checks its values by (``_choices_checked_by``), each checked and
         converted by the type's argument check (``declared_choices``), so the enum ``Color``'s are its values, like
         ``"red"``.
 
@@ -829,7 +830,9 @@ class Type:
         given = None
         if len(self.options) == 1:
             (option,) = self.options
-            if get_origin(option) is Literal:
+            if is_alias(option):
+                given = _choices_checked_by(self.schema)
+            elif get_origin(option) is Literal:
                 given = get_args(option)
             elif isinstance(option, type) and issubclass(option, Enum):
                 given = tuple(option)
@@ -1140,6 +1143,31 @@ def _check_series_alone(hint: Any) -> None:
         for member in members
     ):
         raise NodeDeclarationError(declaration_problems.series_beside_another_type())
+
+
+#: The kinds of core schema that check a value by one schema inside them, beside a check of their own.
+_AROUND_ONE = ("nullable", "function-before", "function-after", "function-wrap")
+
+
+def _choices_checked_by(schema: CoreSchema) -> Sequence[Any] | None:
+    """Returns the choices ``schema`` checks each value by, other than ``None``, or ``None`` if it has none.
+
+    They are a ``Param``'s, a ``Literal``'s values or an enum's members. Those of one member of a union are no choices
+    of the union, whose other members take more: ``Annotated[int, Param(choices=[1, 2])] | str`` has none.
+    """
+    part, definitions = under_definitions(schema)
+    while part is not None:
+        if (choices := part.get("metadata", {}).get(CHOICES)) is not None:
+            read: tuple[Choice, ...] = choices[1]
+            return read
+        kind = part["type"]
+        if kind == "definition-ref":
+            part = looked_up(part, definitions)
+        elif kind in _AROUND_ONE:
+            part = part["schema"]
+        else:
+            return part.get({"literal": "expected", "enum": "members"}.get(kind, ""))
+    return None
 
 
 def _check_written(part: Any) -> None:

@@ -16,10 +16,10 @@ back a list. ``series-stack`` ends a loop whose nodes return a table for each it
 """
 
 import typing
-from typing import Any
+from typing import Annotated, Any
 
 import polars as pl
-from conductor import NodeError, NodeRegistry, Policy, ProblemCatalogue, Series, Table
+from conductor import NodeError, NodeRegistry, Param, Policy, ProblemCatalogue, Series, Table
 
 from conductor_nodes._cells import table_of
 
@@ -65,7 +65,9 @@ def columns_differ(
     description="Takes a table or a list apart, so what follows runs once for each row or item.",
     policy=Policy(costs_nothing=True),
 )
-def split[T](value: Table[T] | list[T]) -> Series[T]:
+def split[T](
+    value: Annotated[Table[T] | list[T], Param(description="The table or the list to take apart.")],
+) -> Series[T]:
     """Returns a table's rows, or a list's items, as a ``Series``.
 
     ``["a", "b"]`` gives the items ``"a"`` and ``"b"``. ``T`` is the type of one of them, so a ``Table[Contact]``
@@ -83,7 +85,14 @@ def split[T](value: Table[T] | list[T]) -> Series[T]:
     description="Puts the result of each item into one list, so the next node gets all of them at once.",
     policy=Policy(costs_nothing=True),
 )
-def collect[T](values: Series[T]) -> Series[T]:
+def collect[T](
+    values: Annotated[
+        Series[T],
+        Param(
+            description="The results to put into the list, one for each item. They keep the order of the items."
+        ),
+    ],
+) -> Series[T]:
     """Returns the value of every item as one list, in the order of the items, such as ``["A", "B"]``.
 
     The result is a ``Series`` too, so you can wire it into an input that takes one item to start a new loop.
@@ -101,7 +110,14 @@ def collect[T](values: Series[T]) -> Series[T]:
     description="Puts the table of each item into one table, one under the other.",
     policy=Policy(costs_nothing=True),
 )
-def stack[R](tables: Series[Table[R]]) -> Table[R]:
+def stack[R](
+    tables: Annotated[
+        Series[Table[R]],
+        Param(
+            description="The tables to put together, the first on top. Each must have the same columns in the same order."
+        ),
+    ],
+) -> Table[R]:
     """Puts the tables of every item into one table, one under the other, in the order of the items.
 
     Each cell keeps its value. A column that is ``[1]`` in one table and ``[2.5]`` in another becomes ``[1.0, 2.5]``.
