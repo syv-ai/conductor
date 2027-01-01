@@ -59,6 +59,14 @@ def test_a_graph_of_4_7_gives_the_outputs_it_gave(for_5_0):
             },
             "upper": {"node": "text-uppercase", "inputs": {"text": _from("decide", "if_true")}},
             "lower": {"node": "text-lowercase", "inputs": {"text": _from("decide", "if_false")}},
+            "label": {
+                "node": "control-choose",
+                "inputs": {
+                    "when": _from("above"),
+                    "if_true": {"constant": "High"},
+                    "if_false": {"constant": "Low"},
+                },
+            },
             "list": {"node": "text-list", "inputs": {"items": {"constant": ["a", "b"]}}},
             "join": {"node": "text-join", "inputs": {"parts": _from("list")}},
         },
@@ -66,6 +74,7 @@ def test_a_graph_of_4_7_gives_the_outputs_it_gave(for_5_0):
             "upper": {"node": "upper", "output": "result"},
             "lower": {"node": "lower", "output": "result"},
             "joined": {"node": "join", "output": "result"},
+            "label": {"node": "label", "output": "result"},
         },
     }
 
@@ -76,11 +85,13 @@ def test_a_graph_of_4_7_gives_the_outputs_it_gave(for_5_0):
         "upper": "HI",
         "lower": None,
         "joined": "a, b",
+        "label": "High",
     }
     assert graph.run({"n": 1, "text": "Hi"}).outputs == {
         "upper": None,
         "lower": "hi",
         "joined": "a, b",
+        "label": "Low",
     }
 
 
@@ -92,9 +103,26 @@ def test_a_switch_of_4_7_sends_what_no_case_takes_to_else(for_5_0):
     assert graph.run({"kind": "invoice"}).outputs == {"rest": None}
 
 
-def test_a_case_called_else_is_refused_since_its_edges_would_be_those_of_the_last_output(for_5_0):
-    with pytest.raises(ValueError, match="switch has a case called 'else'"):
-        for_5_0(_switch(["else", "invoice"]))
+def test_a_case_called_else_gets_another_name_and_still_takes_the_text_else(for_5_0):
+    """The outputs expected here are those 4.7.0 gave for the record as it is written here."""
+    record = _switch(["else", "else_case"])
+    record["nodes"]["up"] = {"node": "text-uppercase", "inputs": {"text": _from("switch", "else")}}
+    record["outputs"] |= {
+        "up": {"node": "up", "output": "result"},
+        "else": {"node": "switch", "output": "else"},
+        "else_case": {"node": "switch", "output": "else_case"},
+    }
+
+    graph = Graph.compile(for_5_0(record), conductor_nodes.registry)
+
+    def given(kind: str) -> dict[str, Any]:
+        outputs = graph.run({"kind": kind}).outputs
+        return {name: value for name, value in outputs.items() if value is not None}
+
+    assert graph.problems == []
+    assert given("else") == {"up": "X", "else": "x"}
+    assert given("else_case") == {"else_case": "x"}
+    assert given("letter") == {"rest": "x"}
 
 
 @pytest.mark.parametrize(

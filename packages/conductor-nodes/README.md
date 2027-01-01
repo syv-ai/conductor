@@ -84,7 +84,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 **`conductor_nodes.control`** (category `control`): send a value one way or another.
 
 - `control-if`, If / else if / else: Sends the value down the way of the first case that is yes, or down 'else' when none is.
-- `control-switch`, Switch: Sends the value down the branch named by the case, or down 'else' when no branch has that name.
+- `control-switch`, Switch: Sends the value down the way of the case that matches, or down 'else' when none does.
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
 
@@ -158,15 +158,17 @@ How loops work in full: `python -m conductor.about one-or-many`.
 
 ## Branches
 
-`control-if` is if / else if / else. Its `cases` are written in the graph, and each has a yes-or-no input and an output, both by the case's name. The first case whose input is yes gets `value`, and when none is, the output `else` gets it. Each output is a branch: its default is `SKIPPED`, so the nodes after the other outputs are skipped. With no `cases` given there is one, `then`: the input `then`, and the outputs `then` and `else`. The yes or no comes from another node, usually `logic-compare`. It has no default, so a case that nothing is wired to is `input_has_no_value` when the graph is compiled. One that is missing in a run, `None` or from a branch not taken, takes no way at all, since the node isn't called.
+`control-if` is if / else if / else. Its `cases` are written in the graph, and each has a yes-or-no input and an output, both by the case's name. The first case whose input is yes gets `value`, and when none is, the output `else` gets it. Each output is a branch: its default is `SKIPPED`, so the nodes after the other outputs are skipped. With no `cases` given there is one, `then`: the input `then`, and the outputs `then` and `else`. The yes or no comes from another node, usually `logic-compare`. It has no default, so a case that nothing is wired to is `input_has_no_value` when the graph is compiled.
 
-`control-switch` has the same `cases`, one output each and one more called `else`, and takes the case whose name is its `case`.
+A condition that is `None` isn't yes, so the next case is tried, and `else` gets the value when none is yes. `logic-not`, `logic-all` and `logic-any` aren't called with a `None` and give `None` themselves, and a `None` from them isn't yes either. A condition from a branch not taken skips the node, as it skips any node.
+
+`control-switch` has the same `cases`, one output each and one more called `else`, and takes the case that matches the text it gets as `case`.
 
 A case is `{"name": "large", "title": "More than 1.5 million"}`:
 
-- Edges are wired to the `name`. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
-- The `title` is what a person sees, on each port of the case. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
-- `control-switch` matches the `name`, never the `title`. A value like `"3.5"` can't be a name. For such values, use `control-if` with a `logic-compare` for each case.
+- The `name` is a key, like a node's id, that edges are wired to. It has no `.`, `/`, `@` or `~`, isn't `else`, and is given once. On `control-if` it isn't `value` or `cases` either, since the node has those inputs. A graph whose case is renamed has to be wired again.
+- The `title` is what a person sees on each port of the case, and what you reword. It can be any text that isn't blank, and rewording it breaks no edge. You can leave it out.
+- `control-switch` matches the `name`, never the `title`. For a text that can't be a name, such as `3.5`, or that isn't a good one, say it in `equals`: `{"name": "v3_5", "equals": "3.5"}` matches `3.5` alone. No two cases match one text. A case of `control-if` takes no `equals`.
 
 You can wire several branches into one input, and that node takes whichever one has the value.
 
@@ -198,7 +200,7 @@ The conditions of a `control-if` are small nodes of their own, and a host's edit
 - A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
 - Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
-- `control-choose` gives `if_true` or `if_false` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text.
+- `control-choose` gives `then` or `otherwise` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text. A `None` isn't yes here either, so it gives `otherwise`.
 
 Here a number is large above 100, medium from 10 to 100, and small otherwise. "And" is `logic-all`:
 
@@ -270,8 +272,8 @@ labelled = Graph.compile(
         constants={
             "logic-compare.relation": "greater",
             "logic-compare.other": 3,
-            "control-choose.if_true": "long",
-            "control-choose.if_false": "short",
+            "control-choose.then": "long",
+            "control-choose.otherwise": "short",
             "text-concat.separator": ": ",
         },
     ),
