@@ -135,7 +135,7 @@ async def move_run(
 
 The new run has an id of its own, so point your links at it. It starts with the worker's own `max_items`.
 
-A call isn't made again if its node has the same id and gets the same arguments, and a question that is answered there keeps its answer. So don't rename a node in the edit: under a new id it's called again, and asks again.
+A call isn't made again if it gets the same arguments, and its node is the same one as before: the same id in the graph, and the same version and code. A question that is answered there keeps its answer. So don't rename a node in the edit: under a new id it's called again, and asks again.
 
 For a question that still waits:
 

@@ -257,6 +257,8 @@ async def retry(run_id: str) -> RunView:
 
 `worker.resume` calls only `pay` again. Nobody has to approve the invoice a second time.
 
+Look at the run's `cause` first. If its type is `external_failed`, the bank didn't answer, so try again. If it's `paid_already`, the invoice was paid with another amount, and trying again gives the same. Somebody has to look into that one.
+
 ### Put it together
 
 ```python
@@ -386,4 +388,4 @@ Bo's own invoice needs another manager, so Al approves it. And Eva gets a 404, a
 - `raise Ask(...)` stops the run, and the return type is the form the manager fills in.
 - The worker keeps every run in a database, so an answer can come after a restart.
 - Your own routes call the worker, and your own dependencies say who may do what.
-- The payment has a key, so the same invoice isn't paid twice.
+- The payment has a key, so an invoice that is sent in twice, written the same way, is paid once.

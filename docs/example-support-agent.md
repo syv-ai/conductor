@@ -106,15 +106,18 @@ def pay_back(services: Context[Services], order: str, amount: int) -> str:
     _, price = order_of(services, order)
     if amount > price:
         raise NodeError(f"{order} cost only {price} kr.", type="refund_too_large")
-    paid = services.shop.refunds.setdefault(order, amount)
-    return f"{paid} kr. are on their way"
+    if services.shop.refunds.setdefault(order, amount) != amount:
+        raise NodeError(f"{order} is paid back already, with another amount.", type="paid_back_already")
+    return f"{amount} kr. are on their way"
 ```
 
 `approve_refund` gives the amount to pay. A small one it approves itself. For a large one it asks a manager, and the manager's answer is the amount. `default` is what we suggest to them.
 
 The checks come before the question. So nobody is asked about an order that isn't there, or about more than it cost.
 
-`pay_back` checks the amount again. The manager's answer is typed by a person, and a person can write a zero too many.
+`pay_back` checks the amount again. The manager's answer is typed by a person, and a person can write a zero too many. Then nothing is paid, and only the model is told. So check the amount in your form too, where the manager can correct it. An amount below 1 is refused by `run.answer`, with an `InvalidCallError`.
+
+It also pays an order back only once. So if the model asks for the same order twice, with two amounts, the second one fails.
 
 Now make one tool of the two:
 

@@ -305,10 +305,13 @@ async def test_a_model_that_is_down_after_an_answer_is_told_of_it_later_and_noth
 
 async def test_an_answer_refused_by_a_busy_chat_is_sent_again(host: ModuleType) -> None:
     with chatting(host, REFUND, REFUND) as client:
-        first, second = (await ask(client)).items()
-        both = await asyncio.gather(answer(client, *first), answer(client, *second))
-        assert [each.status_code for each in both] == [200, 409]
-        assert (await answer(client, *second)).status_code == 200
+        calls = list((await ask(client)).items())
+        both = await asyncio.gather(*(answer(client, *call) for call in calls))
+        assert sorted(each.status_code for each in both) == [200, 409]
+        [refused] = [
+            call for call, each in zip(calls, both, strict=True) if each.status_code == 409
+        ]
+        assert (await answer(client, *refused)).status_code == 200
     assert len(host.payments) == 2
 
 

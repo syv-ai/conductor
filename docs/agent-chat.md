@@ -271,6 +271,8 @@ The first check is that the chat is the caller's own. The agent runs as the user
 
 ### What the colleague answers
 
+Bo needs to see the question first. Here it's only in the reply to Ida. In your app, send it to those who may answer, with the chat's id and the call's id. Or give them a route that lists `open_questions(chat)` for the chats where `may_answer` is true.
+
 ```python
 @router.post("/chats/{chat_id}/calls/{call_id}")
 async def answer(chat_id: str, call_id: str, body: Answers, user: Annotated[str, Depends(caller)]) -> Reply:

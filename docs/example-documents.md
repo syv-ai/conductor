@@ -229,6 +229,8 @@ Conductor [reuses](glossary.md#reuse) a call that gets the same input as last ti
 !!! note
     If you change the code of `read_receipt`, every document is read again. That includes the code it uses, such as the instructions of `reader`. The old answers came from the old code.
 
+    A docstring doesn't count, not even the one on `NotAReceipt`, which the model reads. If you change that, name the node: `yesterday.again({"batch": folder}, forget=["read-receipt"])`.
+
     If you change what it returns, such as a new column in `Row`, or the graph itself, the saved run can't be read any more. Then `Run.from_json` raises an `InvalidCallError`, and you start again with `graph.run`.
 
 ## Make it yours
