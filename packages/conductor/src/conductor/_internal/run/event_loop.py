@@ -17,7 +17,7 @@ import contextlib
 from asyncio import AbstractEventLoop, Runner, Task, TimerHandle
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from contextvars import Context, copy_context
 from queue import Empty, Queue
 from threading import Thread
@@ -184,8 +184,7 @@ def run_on_own_loop[T](main: Callable[[], Coroutine[Any, Any, T]]) -> T:
             with contextlib.suppress(Empty):
                 ended = over.get(timeout=1.0)
     except BaseException:
-        # a thread that couldn't be started has no identifier, and never makes the task
-        if thread.ident is not None and wait([started], SECONDS_TO_CLEAN_UP).done:
+        if not started.cancel():  # once cancelled, a task that hasn't started never does
             task = started.result()
             with contextlib.suppress(RuntimeError, Empty):  # the loop has closed, or takes too long
                 task.get_loop().call_soon_threadsafe(task.cancel)
