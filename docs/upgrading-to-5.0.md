@@ -168,6 +168,13 @@ It is called on your event loop, where it was called on a thread. If it reads a 
 | A graph input's default that its type refuses is `graph_input_default_invalid`, where it was `invalid_value`. | Give it words of its own, and read its name in `ctx.graph_input`. `invalid_value` is at a node's input. |
 | `run.with_decline(waiting)` names its argument `waiting_id`. It is given by position, as before. | Nothing, unless you read `ctx.argument` or the `loc` of its refusals. |
 | `graph.values_of(cls)` gives each value's path in the graph record, `("nodes", "read", "inputs", "document")`, where it gave `("read", "document")`. | Read the node as `loc[1]` and the input as `loc[3]`. A graph input's is `("inputs", name)`, as it was. |
+| The OpenAPI page of `run_router` has `GraphRecord`, `Event` and `Problem`. | Generate your client again. A type you wrote by hand for an event or a graph can go. |
+| `syv-conductor-providers[fastapi]` needs FastAPI 0.151 or later. | Upgrade FastAPI with it. |
+| The bodies of `POST /runs`, `/estimate` and `/compile` are read by FastAPI. | Send them with `content-type: application/json`. Where your code reads `type`, a value that isn't an object is `model_attributes_type`, and an empty body `missing`. Such an error may have no `ctx`. |
+| A JSON body with a key written twice is refused as `repeated_key` by every route of `run_router`, and by your own on `RefusalRoute`. | Nothing, unless a client of yours sends one. |
+| `GET /runs/{id}/events` is a 204 once the run ended for good and the client has its last event, where it was an empty 200. | Nothing for a browser's `EventSource`, which stops there. A client of your own that opens the stream again stops at a 204. |
+| `await worker.events(...)` gives `None` in the same case. | In a route of yours that follows a run, answer `None` with a 204. |
+| `await request.json()` in a route of your own on `RefusalRoute` raises an `HTTPException` with the 422 for a body it can't read, where it raised a `JSONDecodeError`. | Take out an `except ValueError` around it. |
 
 ## Where a problem is
 
