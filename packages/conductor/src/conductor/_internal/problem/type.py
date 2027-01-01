@@ -76,6 +76,9 @@ class Problem(ConductorModel):
                                 come first: ``("loud", 1, "shout")``. An event and a ``Waiting`` name a call
                                 the same way
     a run that stopped          ``()``, when no one call stopped it (a timeout, a cancel)
+    a run that couldn't go on   the place a refused call has it, in the first table: ``("inputs", name)`` for a list a
+                                caller gave that is over the item limit, or ``("run_id", "nodes", node_id)`` for a
+                                worker's run whose graph no longer compiles
     ==========================  ==============================================================================
 
     An input the record leaves out has the path it would have. A problem of a node's own output is at the node, since

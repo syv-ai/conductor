@@ -272,7 +272,7 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``), or the run can't be loaded on its metadata's nodes,
-                with the problems of its graph or the ones ``Run.from_json`` gives.
+                with the problems of its graph or the ones ``Run.from_json`` gives, at ``("run_id", ...)``.
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
@@ -312,9 +312,10 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: The graph can't run on ``metadata``'s nodes, or refuses the inputs, each with
-                conductor's problems, those of the graph at ``("graph", ...)``. Else no run has the id ``previous`` (``unknown_run``, at ``loc`` ``("previous",)``). Or the previous run
-                can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
-                ``saved_run_unreadable``, at ``("previous", ...)``. Start without ``previous`` then.
+                conductor's problems, those of the graph at ``("graph", ...)``. Else no run has the id ``previous``
+                (``unknown_run``, at ``("previous",)``). Or the previous run can't be loaded on those nodes, with the
+                problems ``Run.from_json`` gives for its saved run, such as ``saved_run_unreadable``, at
+                ``("previous", ...)``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: The store failed to read ``previous`` or to store the run. It may have stored the run
                 before it raised, so a host that tries again gives a ``run_id`` of its own to tell.
@@ -395,7 +396,8 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``), or the graph can't run on ``metadata``'s nodes,
-                or refuses the inputs, or has no node by an id in ``forget`` (``node_not_in_graph``).
+                at ``("run_id", ...)``, or refuses the inputs, or has no node by an id in ``forget``
+                (``node_not_in_graph``).
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: A method of the host's store raised.
         """
@@ -434,7 +436,7 @@ class Worker(Generic[M, X]):
             InvalidCallError: No run has the id (``unknown_run``), or an answer is refused, and nothing is written.
                 An answer is read by the row's graph, running or not, so ``SKIPPED`` on an output that isn't a branch
                 is refused, with ``skipped_not_a_branch`` in ``ctx.errors``, and so is every answer when the row's graph
-                no longer compiles on its metadata's nodes, with the problems it has.
+                no longer compiles on its metadata's nodes, with the problems it has, at ``("run_id", ...)``.
             RuntimeError: The answers would resume the run, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -473,7 +475,7 @@ class Worker(Generic[M, X]):
         Raises:
             InvalidCallError: No run has the id (``unknown_run``), ``reason`` isn't ``None`` or text JSON
                 can write (``invalid_argument`` at ``("reason",)``, naming ``decline`` and the waiting id), a run that isn't running refuses the decline (``not_waiting``,
-                ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
+                ``answer_stale``), or it can't be loaded on its metadata's nodes, at ``("run_id", ...)``. Nothing is written then. A decline
                 to a running run is queued without its graph, so it is refused only for its reason, or
                 as ``not_waiting`` while a cancel is pending, since the cancel came first.
             RuntimeError: The run is running, free for any worker, with replies queued, so the decline would resume
@@ -532,7 +534,7 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
+                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling, at ``("run_id", ...)``.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """

@@ -244,7 +244,7 @@ A cancel asks a running run to stop before its next node call. The run ends `can
 
 Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `unknown_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
 
-A refusal's `loc` is the path in the JSON you sent, with `body` in front as FastAPI writes it: `["body", "graph", "nodes", "shout", "inputs", "mark"]`, `["body", "inputs", "text"]`, or `["body", "answers", "approve~cf7f06c9"]`. The problems `POST /compile` answers with are the graph's own, so their `loc` is the path in the record, with no `body`.
+A refusal's `loc` is the path in the JSON you sent, with `body` in front as FastAPI writes it: `["body", "graph", "nodes", "shout", "inputs", "mark"]`, `["body", "inputs", "text"]`, or `["body", "answers", "approve~cf7f06c9"]`. A run you name by its id may no longer load, such as after a deploy that took out a node its graph has. The place in that run then comes after the id: `["path", "run_id", "nodes", "shout"]`, or `["body", "previous", "nodes", "shout"]`. The problems `POST /compile` answers with are the graph's own, so their `loc` is the path in the record, with no `body`.
 
 The worker's own problems are in `SERVING_PROBLEMS`:
 
@@ -372,20 +372,22 @@ saved_graphs: dict[str, GraphRecord] = {}  # yours: the graphs you offer
 own_routes = APIRouter(prefix="/saved", route_class=RefusalRoute, dependencies=[Depends(only_reads_or_steers)])
 
 
-@own_routes.post("/{name}/runs", status_code=202)
+@own_routes.post("/{graph}/runs", status_code=202)
 async def start_saved_graph(
-    name: str,
-    inputs: Annotated[dict[str, object], Body()],
+    graph: str,
+    inputs: Annotated[dict[str, object], Body(embed=True)],
     metadata: Annotated[dict[str, str], Depends(run_metadata)],
     allows: Annotated[Callable[[dict[str, str]], bool], Depends(own_runs)],
 ) -> RunView:
-    if name not in saved_graphs:
+    if graph not in saved_graphs:
         raise HTTPException(404, "There is no saved graph by that name.")
-    return await worker.create(saved_graphs[name], inputs, metadata, allows=allows)
+    return await worker.create(saved_graphs[graph], inputs, metadata, allows=allows)
 
 
 app.include_router(own_routes)
 ```
+
+Its body is `{"inputs": {...}}`, as `embed=True` says. **Name each parameter of a route, and each field of its body, as the argument you hand it to.** A refusal starts with that argument, and `RefusalRoute` finds the part of the request by its name among the parameters the route declares, its dependencies' too. An argument the route declares no parameter for is taken to be in the body. Here a wrong value is at `["body", "inputs", "text"]`, and a saved graph that no longer compiles at `["path", "graph", "nodes", "shout"]`: the argument, then the place in what it names. With `Body()` alone, the body would be the inputs themselves, and no `inputs` would be in it. A route that reads a run by `{id}` and calls `worker.read(id, ...)` would answer `["body", "run_id"]`, so call it `{run_id}`.
 
 Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and a sweep takes it.
 

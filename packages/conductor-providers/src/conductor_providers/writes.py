@@ -15,8 +15,7 @@ such as so many at once per user.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, Generic
 
 from conductor import (
@@ -32,7 +31,7 @@ from conductor import (
 )
 from pydantic import TypeAdapter
 
-from conductor_providers.held_run import ResumeSettings
+from conductor_providers.held_run import ResumeSettings, compiled_in
 from conductor_providers.state import (
     RunState,
     listed_waiting_ids,
@@ -83,7 +82,7 @@ class HostWrites(Generic[M]):
       ``None`` when the action changes nothing.
 
     A call the row refuses raises conductor's ``InvalidCallError``, as the worker's method of the same name does, and
-    nothing is to be written. No method takes a run filter, so check the metadata of the row before you call one, as
+    nothing is to be written. A row whose run can't be loaded is refused at ``("run_id", ...)``, as there. No method takes a run filter, so check the metadata of the row before you call one, as
     ``allows=`` does on the worker's. A ``RunWrite`` that no row takes, because another writer moved the row on first, is
     worked out again: read the row again and call the method again. ``create`` and ``again`` compile the run's graph,
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
@@ -198,7 +197,7 @@ class HostWrites(Generic[M]):
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
-        run = self._settings.loaded(stored, row.metadata, graph)
+        run = self._settings.loaded(stored, row.metadata, graph=graph)
         answered = _replied_to(
             stored,
             answers.keys(),
@@ -430,20 +429,6 @@ def _refused_argument(
     )
 
 
-@contextmanager
-def _refused_in(argument: str) -> Iterator[None]:
-    """Puts ``argument`` in front of the ``loc`` of each problem raised inside, since the call that takes it takes others too."""
-    try:
-        yield
-    except InvalidCallError as refused:
-        problems = refused.problems
-    else:
-        return
-    raise InvalidCallError(
-        problem.model_copy(update={"loc": (argument, *problem.loc)}) for problem in problems
-    )
-
-
 def new_run[T](
     settings: ResumeSettings,
     metadata_type: TypeAdapter[T],
@@ -469,13 +454,9 @@ def new_run[T](
     """
     metadata = metadata_type.validate_python(metadata)
     nodes = settings.nodes_for(metadata)
-    with _refused_in("graph"):
-        compiled = Graph.compile(graph, nodes)
-        if compiled.problems:
-            raise InvalidCallError(compiled.problems)
+    compiled = compiled_in("graph", graph, nodes)
     run = compiled.with_inputs(inputs, max_items=max_items)
     if previous is None:
         return metadata, run
-    with _refused_in("previous"):
-        lent = settings.loaded(previous, metadata)
+    lent = settings.loaded(previous, metadata, argument="previous")
     return metadata, compiled.with_inputs(inputs, max_items=max_items, previous=lent)

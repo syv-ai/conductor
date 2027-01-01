@@ -1639,3 +1639,136 @@ async def test_a_run_whose_node_says_half_an_emoji_fails_and_can_be_read(
         read = await client.get(f"/runs/{started.json()['id']}")
 
     assert (read.status_code, read.json()["status"]) == (200, "failed")
+
+
+_NO_LONGER_LOADED = {
+    "a-node-that-is-gone": (
+        lambda row: row,
+        NodeRegistry,
+        ("unknown_node", ["nodes", "approve"]),
+    ),
+    "a-declared-type-that-is-gone": (
+        lambda row: dataclasses.replace(
+            row, graph=row.graph.replace('"amount":{}', '"amount":{"type":"gone"}')
+        ),
+        None,
+        ("unknown_type", ["inputs", "amount", "type"]),
+    ),
+    "a-saved-run-that-is-not-one": (
+        lambda row: dataclasses.replace(row, run='{"x": 1}'),
+        None,
+        ("saved_run_unreadable", ["saved_run"]),
+    ),
+}
+
+
+@pytest.mark.parametrize("why", _NO_LONGER_LOADED)
+async def test_a_stored_run_that_no_longer_loads_is_refused_at_the_id_of_the_run(why: str) -> None:
+    """The client sent the run's id and not its graph, so the place is in the run the id names.
+
+    ``again`` takes ``inputs`` too, and the graph of the run has ``inputs`` of its own, which the client never sent.
+    """
+    edited, registry_now, (problem_type, place) = _NO_LONGER_LOADED[why]
+    registry: NodeRegistry[Any] = NodeRegistry()
+
+    @registry.node("approve", asks=True)
+    def approve(amount: int) -> bool:
+        raise Ask("Approve?")
+
+    @registry.node("fails")
+    def fails(amount: int) -> int:
+        raise NodeError("No")
+
+    now = {"registry": registry}
+    store = MemoryStore()
+    async with _serving(_app(store=store, registry=lambda _: now["registry"])) as client:
+        ids = {}
+        for node_id in ("approve", "fails"):
+            graph = make_graph(("approve", registry[node_id])).model_dump(mode="json")
+            started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
+            ids[node_id] = started.json()["id"]
+            await store.ended(ids[node_id])
+            store.rows[ids[node_id]] = edited(store.rows[ids[node_id]])
+        now["registry"] = registry_now() if registry_now else registry
+        asked, failed = ids["approve"], ids["fails"]
+        answers = {
+            "answer": await client.post(
+                f"/runs/{asked}/answers", json={"answers": {"approve": True}}
+            ),
+            "decline": await client.post(f"/runs/{asked}/declines", json={"waiting_id": "approve"}),
+            "again": await client.post(f"/runs/{asked}/again", json={"inputs": {"amount": 6}}),
+            "resume": await client.post(f"/runs/{failed}/resume", json={"max_items": 5}),
+        }
+
+    assert {
+        call: [(problem["type"], problem["loc"]) for problem in answer.json()["detail"]]
+        for call, answer in answers.items()
+    } == dict.fromkeys(answers, [(problem_type, ["path", "run_id", *place])])
+
+
+async def test_the_cause_of_a_run_that_could_not_be_resumed_is_as_a_refused_call_has_it() -> None:
+    registry: NodeRegistry[Any] = NodeRegistry()
+
+    @registry.node("fails")
+    def fails(amount: int) -> int:
+        raise NodeError("No")
+
+    now = {"registry": registry}
+    store = MemoryStore()
+    graph = make_graph(fails).model_dump(mode="json")
+    async with _serving(_app(store=store, registry=lambda _: now["registry"])) as client:
+        started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
+        run_id = started.json()["id"]
+        assert (await store.ended(run_id)).status == "failed"
+        now["registry"] = NodeRegistry()
+        await client.post(f"/runs/{run_id}/resume")
+        ended = await store.ended(run_id)
+
+    assert ended.cause is not None
+    assert (ended.cause.type, ended.cause.loc) == ("unknown_node", ("run_id", "nodes", "fails"))
+
+
+def _run_id_header(run_id: Annotated[str, Header()]) -> str:
+    return run_id
+
+
+async def test_a_refusal_says_which_part_of_the_request_by_the_parameters_the_route_declares() -> (
+    None
+):
+    """A mount prefix's parameter is none the route declares, so one named as a field of the body doesn't count."""
+    worker: Worker[Any, Any] = Worker(MemoryStore(), nodes_for=lambda metadata: NodeRegistry())
+    own = APIRouter(route_class=RefusalRoute)
+
+    @own.get("/by-path/{run_id}")
+    async def by_path(run_id: str) -> RunView:
+        return await worker.read(run_id, allows=lambda metadata: True)
+
+    @own.get("/by-query")
+    async def by_query(run_id: str) -> RunView:
+        return await worker.read(run_id, allows=lambda metadata: True)
+
+    @own.get("/by-header-of-a-dependency")
+    async def by_header(found: Annotated[str, Depends(_run_id_header)]) -> RunView:
+        return await worker.read(found, allows=lambda metadata: True)
+
+    app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
+    app.include_router(own)
+    app.include_router(
+        run_router(worker, metadata=lambda: {}, run_filter=lambda: lambda metadata: True),
+        prefix="/of/{graph}",
+    )
+    record = {"nodes": {"s": {"node": "gone"}}}
+    async with _serving(app) as client:
+        answers = [
+            await client.get("/by-path/gone"),
+            await client.get("/by-query", params={"run_id": "gone"}),
+            await client.get("/by-header-of-a-dependency", headers={"run-id": "gone"}),
+            await client.post("/of/mine/runs", json={"graph": record}),
+        ]
+
+    assert [answer.json()["detail"][0]["loc"] for answer in answers] == [
+        ["path", "run_id"],
+        ["query", "run_id"],
+        ["header", "run_id"],
+        ["body", "graph", "nodes", "s"],
+    ]

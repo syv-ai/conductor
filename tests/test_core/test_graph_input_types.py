@@ -738,7 +738,7 @@ def test_a_subgraph_node_given_a_constant_list_calls_a_node_inside_per_item() ->
     assert run.outputs == {"a": "list [1, 2]", "b": ["float 1.0", "float 2.0"]}
     assert graph.run_sync(max_items=1).cause == Problem(
         type="item_limit",
-        loc=("used", "x"),
+        loc=("nodes", "used", "inputs", "x"),
         msg="used.x has 2 items, more than this run's max_items of 1. Raise max_items and resume the run.",
         ctx={"series": "used.x", "items": 2, "max_items": 1},
     )

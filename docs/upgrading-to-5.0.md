@@ -162,7 +162,7 @@ It is called on your event loop, where it was called on a thread. If it reads a 
 
 ## Where a problem is
 
-Here `shout` is a node with the input `mark`, and `mark` a graph input. A problem of a run still names the call, `("shout", 1)`, in `run.cause`, in events and in `Waiting`.
+Here `shout` is a node with the input `mark`, and `mark` a graph input. A problem of a call a run made still names the call, `("shout", 1)`, in `run.cause`, in events and in `Waiting`. A run that couldn't go on at all has in `run.cause` the place a refused call has: `("context",)`, or `("run_id", "nodes", "shout")` for a worker's run whose graph no longer compiles.
 
 | The problem | `loc` in 4.7 | `loc` in 5.0 |
 |---|---|---|
@@ -190,4 +190,5 @@ Over HTTP, `body` is in front:
 | of a value for a graph input | `["inputs", "text"]` | `["body", "inputs", "text"]` |
 | `previous` names no run | `["previous"]` | `["body", "previous"]` |
 | the route's own run isn't there | `[]` | `["path", "run_id"]` |
+| the stored run no longer loads (`answers`, `declines`, `again`, `resume`) | `["shout"]` or `["saved_run"]` | `["path", "run_id", "nodes", "shout"]` or `["path", "run_id", "saved_run"]` |
 | `new_item_limit_not_taken` | `[]` | `["body", "max_items"]` |
