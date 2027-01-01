@@ -52,7 +52,6 @@ from pydantic import (
     PastDate,
     PastDatetime,
 )
-from pydantic.errors import PydanticSchemaGenerationError
 from typing_extensions import Format, ReadOnly
 
 from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
@@ -174,20 +173,6 @@ def revalidates_instances(cls: Any) -> bool:
     if not has_own_config(cls):
         return False
     return _own_config(cls).get("revalidate_instances", "never") != "never"
-
-
-def unchecked_type(type_name: str, error: PydanticSchemaGenerationError) -> NodeDeclarationError:
-    """Returns the refusal of a type with a class inside it that pydantic can't check, such as a dataclass's field.
-
-    Args:
-        type_name: The type, as the refusal names it.
-        error: What pydantic raised. Its first sentence names the class, and the rest is about pydantic's own config.
-    """
-    return NodeDeclarationError(
-        declaration_problems.type_not_supported(
-            type=type_name, reason=error.message.partition(". ")[0]
-        )
-    )
 
 
 def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:

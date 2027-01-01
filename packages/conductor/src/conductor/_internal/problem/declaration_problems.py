@@ -1354,8 +1354,7 @@ def type_not_supported(*, type: str, reason: str) -> str:
 
     To fix it, mend what ``reason`` names, or use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a
     subclass of a builtin such as ``class Text(str)``. A class that needs a way of its own can give its own
-    ``__get_pydantic_core_schema__``. A field of a library's class says how in its hint
-    (``type_not_supported_by_pydantic``).
+    ``__get_pydantic_core_schema__``.
 
     Args:
         type: The type's id.
@@ -1632,7 +1631,7 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 
 @DECLARATION_PROBLEMS.problem
 def type_not_supported_by_pydantic(*, cls: str) -> str:
-    """An input's or output's type, or what is under an ``@host_type``, is a class pydantic can't check.
+    """An input's or output's type, what is under an ``@host_type``, or a field of either is a class pydantic can't check.
 
     Pydantic knows a model, a dataclass, an enum and the standard library's common classes. Of any other class it can't
     tell what a value is, or how to write one as JSON. ``@host_type`` gives a class a name, and doesn't say that either.
@@ -1642,10 +1641,15 @@ def type_not_supported_by_pydantic(*, cls: str) -> str:
     says how a value is checked and written, and use the model as the type::
 
         class Link(BaseModel):
-            url: Annotated[httpx.URL, PlainValidator(httpx.URL), PlainSerializer(str, return_type=str)]
+            url: Annotated[
+                httpx.URL,
+                PlainValidator(httpx.URL, json_schema_input_type=str),
+                PlainSerializer(str, return_type=str),
+            ]
 
-    The function in ``PlainValidator`` gets a value of the class as well as its JSON, and returns one of the class. The
-    one in ``PlainSerializer`` returns the JSON.
+    The function in ``PlainValidator`` gets a value of the class as well as its JSON, and returns one of the class.
+    ``json_schema_input_type`` says what the JSON is, so an editor can show a field for it. The function in
+    ``PlainSerializer`` returns the JSON.
 
     Args:
         cls: The class, by its module and name.

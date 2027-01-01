@@ -72,7 +72,7 @@ from pydantic.dataclasses import dataclass
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import MultiHostUrl, Url, core_schema
 
-from conductor._internal.base import forget_built_hints
+from conductor._internal.base import class_without_a_schema, forget_built_hints
 from conductor._internal.problem import (
     ConstantMessage,
     NodeDeclarationError,
@@ -83,7 +83,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.utils import qualified_name, written_out
 
-from .hint import READ_AS, declares_fields, is_typed_dict, says_its_values, unchecked_type
+from .hint import READ_AS, declares_fields, is_typed_dict, says_its_values
 
 #: The id and title of each of Python's own classes that conductor names: the builtins, and the standard library's
 #: classes pydantic checks. Each id is the class's name as a host imports it. Every value of one of these is a value of
@@ -283,8 +283,8 @@ def host_type[C: type](
             ``type_declared_too_late`` if a node or a type was built with it under another declaration, or none,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``type_not_supported_by_pydantic``
-            if pydantic can't check its values, and ``type_not_supported`` if it can't check a field's, or a field's type
-            is no type.
+            if pydantic can't check its values, or those of a class in a field, ``type_not_named`` if a class in a field
+            needs an ``@host_type`` of its own, and ``type_not_supported`` if a field's type is no type.
     """
     try:
         stored = TypeDeclaration(
@@ -359,8 +359,8 @@ def _checked_as(cls: type) -> type | None:
     ``class Text(str)``, or ``None`` for a class pydantic can check itself.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported_by_pydantic`` for a class that is neither, and ``type_not_supported``
-            for a dataclass with such a class in a field.
+        NodeDeclarationError: ``type_not_supported_by_pydantic`` for a class that is neither, and the refusal of the
+            class in its field for a dataclass (``unchecked_type``).
     """
     try:
         TypeAdapter(cls)
@@ -374,6 +374,28 @@ def _checked_as(cls: type) -> type | None:
             declaration_problems.type_not_supported_by_pydantic(cls=qualified_name(cls))
         ) from None
     return None
+
+
+def unchecked_type(type_name: str, error: PydanticSchemaGenerationError) -> NodeDeclarationError:
+    """Returns the refusal of a type that holds something pydantic can't check, such as a dataclass's field.
+
+    A class is refused as it is on a port of its own, so its developer is told the same wherever it sits.
+
+    Args:
+        type_name: The type, as the refusal names it when what is inside it is no class.
+        error: What pydantic raised. Its first sentence says what it can't check, and the rest is about pydantic's own
+            config.
+    """
+    if (cls := class_without_a_schema(error)) is not None:
+        try:
+            declaration_of(cls)
+        except NodeDeclarationError as refused:
+            return refused
+    return NodeDeclarationError(
+        declaration_problems.type_not_supported(
+            type=type_name, reason=error.message.partition(". ")[0]
+        )
+    )
 
 
 def declaration_of(cls: type) -> TypeDeclaration:

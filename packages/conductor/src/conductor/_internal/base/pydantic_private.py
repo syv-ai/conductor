@@ -17,6 +17,7 @@ installed pydantic, and fails naming the one that changed.
 - ``field_checks`` and ``checks_named_by`` read the metadata of pydantic's private ``PydanticMetadata``, such as the object a
   ``Field`` keeps its pattern and its rarer checks in.
 - ``refused_by_pydantic`` tells the bare errors pydantic's private modules raise for a type from a host's own.
+- ``class_without_a_schema`` finds the class such an error is about, which only the frame that raised it holds.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
@@ -25,12 +26,12 @@ from __future__ import annotations
 import functools
 import traceback
 from collections.abc import Callable, Iterator, Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_origin
 
 from pydantic import Field, StringConstraints
 from pydantic._internal import _validators
 from pydantic._internal._fields import PydanticMetadata
-from pydantic.errors import PydanticUserError
+from pydantic.errors import PydanticSchemaGenerationError, PydanticUserError
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import _pydantic_core
@@ -193,6 +194,20 @@ def refused_by_pydantic(error: Exception) -> str | None:
     *_, (frame, _) = traceback.walk_tb(error.__traceback__)
     raised_in = str(frame.f_globals.get("__name__"))
     return str(error) if raised_in.startswith("pydantic._internal.") else None
+
+
+def class_without_a_schema(error: PydanticSchemaGenerationError) -> type | None:
+    """Returns the class pydantic can't check, at any depth in the type it was given, such as a dataclass's field.
+
+    The error names the class only inside a sentence, so it is taken from the function that raised the error. It is
+    ``None`` when that was about something else, such as a ``5`` where a type should be.
+    """
+    *_, (frame, _) = traceback.walk_tb(error.__traceback__)
+    if frame.f_code.co_name != "_unknown_type_schema":
+        return None
+    unknown = frame.f_locals["obj"]
+    cls = get_origin(unknown) or unknown
+    return cls if isinstance(cls, type) else None
 
 
 @functools.cache

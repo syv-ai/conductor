@@ -496,6 +496,10 @@ class Link:
         return self.url
 
 
+class Reference(str):
+    """A host's text with no ``@host_type``."""
+
+
 _LINK_SAID = Annotated[Link, PlainValidator(Link), PlainSerializer(str, return_type=str)]
 
 
@@ -536,16 +540,27 @@ def test_a_librarys_class_goes_in_a_model_whose_field_says_how_it_is_checked() -
     [lambda cls: declared(_an_input(cls)), host_type("parcel", title="Parcel")],
     ids=["on a port", "under @host_type"],
 )
-def test_a_record_with_a_field_pydantic_cant_check_names_the_fields_class(use: Any) -> None:
-    """The record is a dataclass already, so it isn't told to be one."""
+@pytest.mark.parametrize(
+    ("hint", "cls", "refused_as"),
+    [
+        (Link, Link, "type_not_supported_by_pydantic"),
+        (Link | None, Link, "type_not_supported_by_pydantic"),
+        (dict[str, list[Link]], Link, "type_not_supported_by_pydantic"),
+        (Reference, Reference, "type_not_named"),
+    ],
+    ids=["the class", "or None", "deep inside", "a text of the host's"],
+)
+def test_a_class_in_a_dataclasss_field_is_refused_as_it_is_on_a_port(
+    use: Any, hint: Any, cls: type, refused_as: str
+) -> None:
+    """The field that says how its own class is checked is let be."""
+    parcel = dataclasses.make_dataclass("Parcel", [("said", _LINK_SAID), ("field", hint)])
 
-    @dataclasses.dataclass
-    class Parcel:
-        link: Link
+    (in_a_field,) = _refused(lambda: use(parcel)).problems
+    (on_a_port,) = _refused(lambda: declared(_an_input(cls))).problems
 
-    (problem,) = _refused(lambda: use(Parcel)).problems
-
-    assert problem.type == "type_not_supported" and "Link" in problem.ctx["reason"]
+    assert in_a_field.type == on_a_port.type == refused_as
+    assert (in_a_field.msg, in_a_field.ctx) == (on_a_port.msg, on_a_port.ctx)
 
 
 def test_an_enum_with_no_members_has_no_values_to_take() -> None:
