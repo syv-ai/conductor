@@ -66,7 +66,7 @@ from .hint import (
     union_members,
 )
 from .host_type import NAMES, OWN_TYPES, TYPE_ID, NotBlank, host_type, is_declared
-from .json_schema import MadeTitle, takes_null
+from .json_schema import MadeTitle, takes_null, words_of_choices
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
@@ -138,5 +138,6 @@ __all__ = [
     "titles_by_key",
     "type_fields",
     "union_members",
+    "words_of_choices",
     "written_as_json",
 ]

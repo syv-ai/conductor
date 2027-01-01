@@ -1,4 +1,4 @@
-"""Every public class and top-level function in the three packages has a docstring.
+"""Every public class and top-level function in the packages has a docstring.
 
 Some definitions need none: a name with a leading underscore, an `@overload`, a body of just `...`, a method, and
 a function defined inside another function. This test only checks that a docstring is there. Whether it says the
