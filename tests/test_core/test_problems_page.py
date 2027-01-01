@@ -189,12 +189,13 @@ def test_a_saved_problem_whose_code_meant_more_then_is_not_the_message_its_sente
 
 
 #: The helper in the page's setup that each section's examples get their problems with. Each section says where a
-#: host finds its problems: in ``graph.problems``, in a refused call's ``InvalidCallError``, as a run's cause, or in
-#: a ``NodeDeclarationError``.
+#: host finds its problems: in ``graph.problems``, in a refused call's ``InvalidCallError``, as a run's cause, in
+#: the ``RunError`` that reading a run raises, or in a ``NodeDeclarationError``.
 _MET_BY = {
     "Compiling a graph": "problems",
     "Refused calls": "refused",
     "Why a run stopped": "why_it_stopped",
+    "Reading a run": "unreadable",
     "Declaring a node": "declaration_refused",
 }
 _SECTIONED = [*PROBLEMS, *DECLARATION_PROBLEMS]

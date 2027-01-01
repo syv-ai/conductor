@@ -995,7 +995,7 @@ print(refused.status, refused.cause.model_dump(mode="json"))</pre>
     </div>
     <div class="stack">
       <p class="label">What it prints</p>
-<pre class="out">failed {'type': 'execution_failed', 'loc': ['parse', 1], 'msg': "The node raised ValueError, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is. Its developer can find the details in the conductor log.", 'ctx': {'error': 'ValueError'}}
+<pre class="out">failed {'type': 'execution_failed', 'loc': ['parse', 1], 'msg': "The node raised ValueError. Its developer can find the details in the conductor log. It isn't retried: only an ExternalError, or a class in Policy(retry_on=), is.", 'ctx': {'error': 'ValueError'}}
 [1, None, None]
 failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.', 'ctx': {}}</pre>
       <h3 id="log">What reaches the host and what reaches the log</h3>

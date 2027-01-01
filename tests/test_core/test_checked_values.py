@@ -37,6 +37,7 @@ from conductor import (
     Policy,
     Problem,
     Run,
+    RunError,
     Series,
     Source,
     Table,
@@ -571,7 +572,7 @@ def test_skipped_inside_a_returned_value_is_refused_when_the_run_is_saved(return
         (run.outputs_to_json, "result"),
         (run.results_to_json, "g.result"),
     ):
-        with pytest.raises(InvalidCallError) as refused:
+        with pytest.raises(RunError) as refused:
             save()
         (problem,) = refused.value.problems
         assert (problem.type, problem.ctx["where"]) == ("run_unwritable", where)
@@ -611,7 +612,7 @@ def test_a_node_that_passes_on_skipped_from_inside_a_value_skips_what_it_feeds_u
     ).run()
 
     assert (run.status, run.outputs["shown"]) == ("complete", shown)
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.to_json()
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["where"]) == ("run_unwritable", "give.result")
@@ -2067,7 +2068,7 @@ def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is
 def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
     run = _returning(returned, Any)
 
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         write(run)
 
     assert (run.status, [problem.type for problem in refused.value.problems]) == (
