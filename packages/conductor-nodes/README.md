@@ -173,10 +173,10 @@ A case is `{"name": "large", "title": "More than 1.5 million"}`:
 
 You can wire several branches into one input, and that node takes whichever one has the value.
 
-A port with no title shows its name, `then` or `else`. A host shows its own words for them with `with_titles`, and a case the graph titles keeps that title:
+A port with no title shows its name, `then` or `else`. A host shows its own words for them with `reword`, and a case the graph titles keeps that title:
 
 ```python
-in_danish = conductor_nodes.registry.with_titles(
+in_danish = conductor_nodes.registry.reword(
     nodes={
         "control-if": {
             "title": "Hvis / ellers",
@@ -302,7 +302,7 @@ print([field.type for field in graph.describe().nodes["control-if"].outputs.valu
 
 - The regular-expression nodes use the `regex` package, and every search has a timeout. The `regex` package finishes many patterns that would make Python's `re` hang, and one that still runs too long fails the node with `pattern_timeout`.
 - `math-round` rounds a half away from zero, the way people do: 2.5 becomes 3, and 0.125 becomes 0.13 at two decimals.
-- Every node is marked `Policy(costs_nothing=True)`. So `run.estimate_sync()` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
+- Every node is marked `Policy(costs_nothing=True)`. So `graph.estimate_sync(inputs)` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
 - `json-parse` and `json-stringify` refuse a number that isn't finite, and a whole number of more than 4,300 digits, which Python neither reads nor writes. `json-parse` refuses `NaN`, `Infinity` and `-Infinity`, which aren't JSON, and a number too large to read, such as `1e999`, with `number_unreadable`. `json-stringify` refuses a value holding `inf` or `nan`, such as a `math-multiply` result too large for a float, or such a whole number, with `number_unwritable`.
 - When a node can't do its job, it fails with a problem whose `type` you can act on, such as `division_by_zero`, `not_json`, `invalid_pattern` or `not_text`.
 
@@ -313,7 +313,7 @@ print([field.type for field in graph.describe().nodes["control-if"].outputs.valu
 ```python
 from conductor import PROBLEMS, ProblemCatalogue
 
-danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).reword(
     {"division_by_zero": "Man kan ikke dele med 0."}
 )
 failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run_sync({"a": 1.0, "b": 0.0})

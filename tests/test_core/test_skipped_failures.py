@@ -195,7 +195,7 @@ def test_every_kind_of_failure_is_skipped_once_the_retries_are_used_up(
 ):
     policy = Policy(on_failure="skip", retries=2, retry_delay=0.0, attempt_timeout=0.1)
     letters = Letters("b", policy, fail)
-    run = _stream(letters.graph.with_inputs({"letters": "abc"}))[-1].run
+    run = _stream(Run(letters.graph, {"letters": "abc"}))[-1].run
 
     assert (run.status, run.outputs) == ("complete", {"result": "A+C"})
     assert _failures(run) == [(code, ("work", 1))]
@@ -261,7 +261,7 @@ def test_a_call_that_fails_once_the_host_asked_the_run_to_stop_is_not_skipped(
         raise NodeError("Told to stop.")
 
     letters = Letters("b", SKIP, stops)
-    last = _stream(letters.graph.with_inputs({"letters": "abc"}), **{stop: asked})[-1].run
+    last = _stream(Run(letters.graph, {"letters": "abc"}), **{stop: asked})[-1].run
 
     assert (last.status, last.failed_calls) == (status, [])
     letters.failing.clear()
@@ -306,7 +306,7 @@ def test_a_call_that_never_got_a_place_is_not_skipped_and_the_next_resume_makes_
 
 
 def test_each_skipped_failure_has_a_node_failed_and_its_node_completes():
-    events = _stream(Letters("bd").graph.with_inputs({"letters": "abcd"}))
+    events = _stream(Run(Letters("bd").graph, {"letters": "abcd"}))
 
     failed = [event for event in events if event.type == "node_failed"]
     assert [event.cause for event in failed] == events[-1].run.failed_calls
@@ -345,7 +345,7 @@ def test_a_new_run_tries_the_failed_call_again_and_reuses_the_rest(saved: bool):
     letters.failing.clear()
     for again in (
         still_failing.again_sync(),
-        still_failing.with_inputs().resume_sync(),
+        still_failing.again_sync(),
         letters.graph.run_sync({"letters": "abc"}, previous=still_failing),
     ):
         assert (again.outputs, again.failed_calls) == ({"result": "A+B+C"}, [])
@@ -409,7 +409,7 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
             (["loud/mark"], ["b", "A", "C"]),
         ):
             for start in (
-                lambda ids, of=each: of.with_inputs(forget=ids).resume_sync(),
+                lambda ids, of=each: of.again_sync(forget=ids),
                 lambda ids, of=each: of.again_sync(forget=ids),
                 lambda ids, of=each: graph.run_sync(of.inputs, previous=of, forget=ids),
             ):
@@ -442,7 +442,7 @@ def test_a_node_that_asks_waits_for_its_questions_and_skips_the_call_that_fails(
         "waiting",
         [("approve", 0), ("approve", 2)],
     )
-    run = run.with_answers({waiting.id: True for waiting in run.waiting}).resume_sync()
+    run = run.answer({waiting.id: True for waiting in run.waiting}).resume_sync()
     assert (run.status, run.outputs) == ("complete", {"result": [True, None, True]})
 
     broken.clear()
@@ -459,7 +459,7 @@ def test_a_saved_run_keeps_its_skipped_failures_and_a_checkpoint_does_too():
         raise NodeError("No such letter.")
 
     letters = Letters("bd", SKIP, fails_slowly)
-    events = _stream(letters.graph.with_inputs({"letters": "abcd"}), checkpoint_every=0)
+    events = _stream(Run(letters.graph, {"letters": "abcd"}), checkpoint_every=0)
     run = events[-1].run
     back = Run.from_json(run.to_json(), letters.graph)
 

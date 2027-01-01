@@ -24,7 +24,7 @@ A call has at most one outcome. Once stored, it changes only when a person answe
   answered.
 - ``Unanswered``: the function raised ``Ask`` to ask a person, and no answer has come yet.
 - ``Skipped``: the function wasn't called, because the node is downstream of a skipped branch.
-- ``NoneInput``: the function wasn't called, because an argument was ``None`` and its parameter doesn't take
+- ``NoneInput``: the call was left out (``run.left_out``): the function wasn't called, because an argument was ``None`` and its parameter doesn't take
   ``None``.
 - ``Failed``: the call failed, and its node's ``Policy`` says ``on_failure="skip"``.
 
@@ -121,7 +121,7 @@ class Skipped:
     ``shout.result``.
 
     ``Skipped`` and ``NoneInput`` have the same kind of ``outputs``. They are two classes because a host is told
-    about them differently: ``run.none_input_calls`` lists the ``NoneInput`` calls, and no list shows the skipped ones.
+    about them differently: ``run.left_out`` lists the ``NoneInput`` calls, and no list shows the skipped ones.
 
     Attributes:
         outputs: The call's outputs by name, each ``SKIPPED``.

@@ -59,7 +59,7 @@ def ask_not_declared(*loc: str | int) -> str:
 
 @RUN_PROBLEMS.problem
 def answer_declined(*loc: str | int, reason: str | None = None) -> str:
-    """A person declined to answer a node's question, with ``run.with_decline``, and so ended the run for good.
+    """A person declined to answer a node's question, with ``run.decline``, and so ended the run for good.
 
     The run is ``declined``. Every call made before the decline keeps its outcome, so the run's results show what
     ran. No call is made any more, and nothing waits.
@@ -68,12 +68,12 @@ def answer_declined(*loc: str | int, reason: str | None = None) -> str:
 
     Args:
         loc: The call that asked.
-        reason: The reason the host gave to ``run.with_decline``. It is left out when the host gave none. The message
+        reason: The reason the host gave to ``run.decline``. It is left out when the host gave none. The message
             doesn't quote it.
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
-        why_it_stopped(waiting.with_decline(waiting.waiting[0], reason="Over budget"))
+        why_it_stopped(waiting.decline(waiting.waiting[0], reason="Over budget"))
     """
     return (
         "A person declined to answer, so the run ended here. The calls made before keep their results. "
@@ -407,7 +407,7 @@ def item_limit(*loc: str | int, series: str, items: int, max_items: int) -> str:
 
     Only a series that a node loops over counts. A series that is collected, or passed on whole, costs no calls.
 
-    To fix it, call ``run.with_max_items(n).resume_sync()``. It goes on with a higher limit, and calls nothing again.
+    To fix it, call ``run = run.resume_sync(max_items=n)``. It goes on with a higher limit, and calls nothing again.
 
     Args:
         loc: The call that returned the series. For a list no call returned, its path in the graph record: ``("inputs",
@@ -463,7 +463,7 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
 def run_cancelled(*, reason: str | None = None) -> str:
     """The host cancelled the run, and so ended it for good.
 
-    It set the ``cancel`` event it gave ``resume``, ``graph.run`` or ``stream``, or called ``run.with_cancel``. Calls
+    It set the ``cancel`` event it gave ``resume``, ``graph.run`` or ``stream``, or called ``run.cancel``. Calls
     that returned before the cancel are kept, so the run's results show what ran. No call is made any more, and
     nothing waits.
 
@@ -471,7 +471,7 @@ def run_cancelled(*, reason: str | None = None) -> str:
     later, use ``run.stream(hand_back=)``.
 
     Args:
-        reason: The reason ``run.with_cancel`` was given, or a server that runs the graph. It is left out when none was
+        reason: The reason ``run.cancel`` was given, or a server that runs the graph. It is left out when none was
             given, and always by a ``cancel`` event. The message doesn't quote it.
 
     Example:

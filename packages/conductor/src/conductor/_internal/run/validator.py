@@ -2,7 +2,7 @@
 forget or go up to.
 
 ``EdgeValidator`` checks a value an edge brings to an input when the graph's types can't vouch for it.
-``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline`` and
+``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.answer``, ``run.decline`` and
 ``graph.answers_as_json``.
 ``NodeIdsValidator`` checks the node ids a host gives as ``forget=`` or ``up_to=``.
 
@@ -198,7 +198,7 @@ _KEYED_BY_IDS = TypeAdapter(dict[str, dict[StrictStr, Any]])
 
 
 class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndexes, str | None]]]):
-    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``
+    """A validator for the ids a host names waiting calls by: in ``run.answer``, ``run.decline``
     and ``graph.answers_as_json``.
 
     It is called with the argument that holds them: one id given alone, or a mapping keyed by ids. Each id must be
@@ -218,7 +218,7 @@ class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndex
         """Builds the validator for the ids one function is given.
 
         Args:
-            function: The function, such as ``run.with_decline``, for the refusal's message.
+            function: The function, such as ``run.decline``, for the refusal's message.
             argument: The argument the ids are given in, as the function's signature names it.
             keyed: Whether the argument is a mapping keyed by ids, rather than one id.
         """

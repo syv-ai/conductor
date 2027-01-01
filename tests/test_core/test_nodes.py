@@ -690,7 +690,7 @@ def test_a_registrys_titles_replace_what_a_docstring_says():
         """
         return text[:n]
 
-    danish = registry_of(cut).with_titles(
+    danish = registry_of(cut).reword(
         nodes={"cut": {"inputs": {"text": {"description": "Teksten."}}}}
     )
     assert _texts(danish["cut"]) == (
@@ -736,7 +736,7 @@ def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_none()
     assert [each.description for each in described.nodes.values()] == [None, None]
     written = described.model_dump(mode="json")["nodes"]
     assert [each["description"] for each in written.values()] == [None, None]
-    danish = registry.with_titles(nodes={"quiet": {"description": "Hvisker."}})
+    danish = registry.reword(nodes={"quiet": {"description": "Hvisker."}})
     assert [each.description for each in danish.describe().nodes.values()] == [None, "Hvisker."]
 
 
@@ -784,7 +784,7 @@ def test_a_method_with_no_docstring_of_its_own_doesnt_take_its_parents():
 
 def test_a_translation_stands_in_place_of_a_title_and_a_description_nobody_wrote():
     registry = registry_of(node("greet")(_greet))
-    danish = registry.with_titles(nodes={"greet": {"title": "Hils", "description": "Siger hej."}})
+    danish = registry.reword(nodes={"greet": {"title": "Hils", "description": "Siger hej."}})
 
     translated, own = (each.describe().nodes["greet"] for each in (danish, registry))
     assert (translated.title, translated.description) == ("Hils", "Siger hej.")
@@ -839,7 +839,7 @@ def test_a_params_pattern_may_be_compiled():
     graph = compiled_graph(code)
     assert graph.run_sync({"text": "abc"}).results["code"]["result"] == "abc"
     with pytest.raises(InvalidCallError) as refused:
-        graph.with_inputs({"text": "ABC"})
+        Run(graph, {"text": "ABC"})
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "string_pattern_mismatch"
 
 
@@ -2466,7 +2466,7 @@ def test_a_hook_reads_the_element_type_a_series_input_receives():
         ),
     )
     assert graph.problems == [] and graph.describe().nodes["first"].outputs["result"].type == "int"
-    assert graph.describe().nodes["first"].per_item_of is None
+    assert graph.describe().nodes["first"].loops_over is None
     assert graph.run_sync({"text": "ab c"}).results["double"]["result"] == 4
 
 

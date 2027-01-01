@@ -82,13 +82,13 @@ def _cancelled() -> Run[Any]:
 
 def _declined() -> Run[Any]:
     waiting = ASKING.run_sync({"text": "a"})
-    return waiting.with_decline(waiting.waiting[0], reason="No")
+    return waiting.decline(waiting.waiting[0], reason="No")
 
 
 async def _handed_back() -> Run[Any]:
     hand_back = ThreadEvent()
     hand_back.set()
-    events = [event async for event in TWO.with_inputs({"text": "a"}).stream(hand_back=hand_back)]
+    events = [event async for event in Run(TWO, {"text": "a"}).stream(hand_back=hand_back)]
     assert isinstance(events[-1], RunCheckpoint)
     return events[-1].run
 
@@ -101,7 +101,7 @@ _ENDED: dict[str, Callable[[], Run[Any]]] = {
     "declined": _declined,
 }
 _GOING_ON: dict[str, Callable[[], Run[Any]]] = {
-    "ready": lambda: TWO.with_inputs({"text": "a"}),
+    "ready": lambda: Run(TWO, {"text": "a"}),
     "waiting": lambda: ASKING.run_sync({"text": "a"}),
     "running": lambda: run_async(_handed_back()),
 }
@@ -265,7 +265,7 @@ def test_a_failed_run_holds_nothing_of_the_call_or_of_the_run_it_was_resumed_fro
         freed.extend([ref(run), ref(context), ref(of_the_caller)])
         return after
 
-    run = graph.with_inputs({"text": "a"})
+    run = Run(graph, {"text": "a"})
     for _ in range(5):
         run = tried(run)
     gc.collect()
@@ -505,9 +505,12 @@ def test_each_run_made_from_a_failed_one_has_its_own_failure() -> None:
     failed = WORDS.run_sync({"text": "a bad"})
 
     assert _raised_in(_refused(failed.again_sync({"text": "bad2"}))) == "ValueError: private bad2"
-    assert _refused(failed.with_inputs({"text": "a"})).__cause__ is None
+    assert (
+        _refused(Run(failed.graph, {**failed.inputs, "text": "a"}, previous=failed)).__cause__
+        is None
+    )
     assert failed.again_sync({"text": "a b"}).outputs == {"result": ["a", "b"]}
-    assert _refused(failed.with_cancel()).__cause__ is None
+    assert _refused(failed.cancel()).__cause__ is None
     assert _raised_in(_refused(failed)) == "ValueError: private bad"  # the first run is as it was
 
 
@@ -519,7 +522,7 @@ def test_a_failed_run_keeps_its_traceback_through_an_answer() -> None:
         ),
         registry,
     ).run_sync({"text": "a", "word": "bad"})
-    answered = run.with_answers(run.waiting[0], True)
+    answered = run.answer(run.waiting[0], True)
 
     assert answered.status == "failed"
     assert _raised_in(_refused(answered)) == "ValueError: private bad"
@@ -527,7 +530,7 @@ def test_a_failed_run_keeps_its_traceback_through_an_answer() -> None:
 
 def test_the_run_a_stream_ends_with_has_the_traceback_and_its_event_has_nothing_of_it() -> None:
     async def last_event() -> RunEnd:
-        events = [event async for event in WORDS.with_inputs({"text": "bad"}).stream()]
+        events = [event async for event in Run(WORDS, {"text": "bad"}).stream()]
         assert isinstance(events[-1], RunEnd)
         return events[-1]
 
@@ -646,7 +649,7 @@ def test_an_answer_a_node_spoiled_cant_be_shown_and_the_error_names_its_call() -
         return len(items)
 
     run = Graph.compile(make_graph(split, pick, spoil), nodes).run_sync({"text": "a"})
-    spoiled = run.with_answers(run.waiting[0], ["x"]).resume_sync()
+    spoiled = run.answer(run.waiting[0], ["x"]).resume_sync()
 
     with pytest.raises(RunError) as refused:
         spoiled.asked
@@ -659,7 +662,7 @@ def test_an_answer_a_node_spoiled_cant_be_shown_and_the_error_names_its_call() -
 
 
 def test_an_input_the_run_keeps_is_the_callers_to_give_again() -> None:
-    """``again`` is ``with_inputs`` with the run's inputs, so one its type refuses by now is named, and can be given."""
+    """``again`` makes a new run of the run's inputs, so one its type refuses by now is named, and can be given."""
     nodes = NodeRegistry()
 
     @nodes.node("spoil", title="Spoil", description="For a test.")

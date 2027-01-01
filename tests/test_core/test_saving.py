@@ -30,10 +30,10 @@ from conductor import (
     GraphOutputRecord,
     GraphRecord,
     InvalidCallError,
+    LeftOut,
     NodeDeclarationError,
     NodeError,
     NodeRecord,
-    NoneInputCall,
     Param,
     Policy,
     Run,
@@ -189,7 +189,7 @@ def test_a_float_that_is_not_finite_reads_back_as_a_float_and_the_downstream_nod
 
         read_back = Run.from_json(saved, graph)
         value = read_back.results["m"]["result"]
-        done = read_back.with_answers("c", "yes").resume_sync()
+        done = read_back.answer("c", "yes").resume_sync()
 
         assert isinstance(value, float) and (
             math.isnan(value) if text == "nan" else value == float(text)
@@ -417,7 +417,7 @@ def test_a_float_or_text_field_reads_a_float_that_is_not_finite_back_as_the_text
     read_back = _round_trip(graph.run_sync({"k": 1}))
 
     assert read_back.results["up"]["result"] == ["NaN", "NaN", 1.5]
-    assert read_back.with_inputs(forget=["down"]).resume_sync().outputs["result"] == [
+    assert read_back.again_sync(forget=["down"]).outputs["result"] == [
         "str",
         "str",
         "float",
@@ -490,7 +490,7 @@ def test_every_column_type_reads_back_exactly_and_the_downstream_node_gets_the_s
 
     read_back = Run.from_json(paused.to_json(), graph)
     after = read_back.results["e"]["result"]
-    read_back.with_answers("c", "yes").resume_sync()
+    read_back.answer("c", "yes").resume_sync()
 
     assert after.to_dict(as_series=False) == before.to_dict(as_series=False) == _EVERYTHING
     assert after.schema == before.schema
@@ -816,7 +816,7 @@ def test_a_table_answer_is_refused_where_a_returned_table_is(answer: pl.DataFram
     (waiting,) = run.waiting
 
     with pytest.raises(InvalidCallError) as refused:
-        run.with_answers(waiting.id, answer)
+        run.answer(waiting.id, answer)
 
     (problem,) = refused.value.problems
     assert problem.type == "invalid_answer" and fault in problem.msg
@@ -829,7 +829,7 @@ def test_a_table_answer_is_kept_as_a_returned_table_is():
 
     run = Graph.compile(make_graph(ask_table), registry_of(ask_table)).run_sync({"text": "x"})
     (waiting,) = run.waiting
-    answered = run.with_answers(
+    answered = run.answer(
         waiting.id, pl.DataFrame({"a": pl.Series([1], dtype=pl.Int32)})
     ).resume_sync()
 
@@ -1042,7 +1042,7 @@ def test_a_person_answers_a_binary_question_with_base64_text_and_a_queued_answer
     assert waiting.inputs == {"data": "AAH_vgQ="}
     assert run.graph.answers_as_json({waiting.id: _BINARY}) == {waiting.id: _BINARY_TEXT}
     for answer in (_BINARY, _BINARY_TEXT):
-        answered = run.with_answers(waiting, answer).resume_sync()
+        answered = run.answer(waiting, answer).resume_sync()
         assert answered.results["approve-file"]["result"] == _BINARY, answer
         assert _round_trip(answered).results["approve-file"]["result"] == _BINARY
 
@@ -1170,7 +1170,7 @@ def test_a_table_with_a_bytes_field_is_given_as_base64_by_a_caller_and_a_person(
         waiting.id: {"columns": _BLOBS_WRITTEN}
     }
     for answer in (rows, pl.DataFrame(_BLOBS)):
-        answered = asked.with_answers(waiting, answer).resume_sync()
+        answered = asked.answer(waiting, answer).resume_sync()
         assert answered.results["pick-blobs"]["result"].to_dict(as_series=False) == _BLOBS
         assert (
             _round_trip(answered).results["pick-blobs"]["result"].to_dict(as_series=False) == _BLOBS
@@ -1428,7 +1428,7 @@ def test_a_host_model_that_reads_its_bytes_as_base64_takes_them_at_every_door():
     )
     waiting_run = graph.run_sync({"files": [{"data": b"ask"}]})
     (waiting,) = waiting_run.waiting
-    answered = waiting_run.with_answers(waiting, {"data": _BINARY_TEXT}).resume_sync()
+    answered = waiting_run.answer(waiting, {"data": _BINARY_TEXT}).resume_sync()
     assert _round_trip(answered).results["attachment-size"]["result"] == _BinaryAttachment(
         data=_BINARY
     )
@@ -1554,7 +1554,7 @@ def test_saving_a_run_whose_node_has_outcomes_and_reusable_outcomes_names_the_ou
     graph = Graph.compile(
         make_graph(split, odd, edges=[("split.result", "odd.word")]), registry_of(split, odd)
     )
-    second = graph.run_sync({"text": "a,c,q"}).with_inputs({"text": "b,q"}).resume_sync()
+    second = graph.run_sync({"text": "a,c,q"}).again_sync({"text": "b,q"})
 
     with pytest.raises(RunError) as refused:
         second.to_json()
@@ -2322,7 +2322,7 @@ def test_a_graph_record_and_saved_run_whose_keys_a_store_reordered_compile_read_
     first = graph.run_sync({"text": "ccc,a,bb"})
     ids = [w.id for w in first.waiting]  # what a host stores when the run waits
     answers = {call_id: f"yes {i}" for i, call_id in enumerate(ids)}
-    straight = first.with_answers(answers).resume_sync()
+    straight = first.answer(answers).resume_sync()
     assert straight.results["o"]["result"] == "zeta,alpha,mid|yes 0,yes 1,yes 2"
 
     stored = Graph.compile(
@@ -2331,7 +2331,7 @@ def test_a_graph_record_and_saved_run_whose_keys_a_store_reordered_compile_read_
     assert stored.fingerprint == graph.fingerprint
     read_back = Run.from_json(reorder(first.to_json()), stored)
     assert [w.id for w in read_back.waiting] == ids
-    resumed = read_back.with_answers(answers).resume_sync()
+    resumed = read_back.answer(answers).resume_sync()
     assert (
         resumed.results["o"] == straight.results["o"]
         and resumed.results["q"] == straight.results["q"]
@@ -2659,11 +2659,11 @@ def test_a_none_input_and_a_skipped_call_read_back_and_the_resumed_run_lists_the
     read_back = Run.from_json(run.to_json(), graph)
     assert read_back.waiting == run.waiting
     assert (
-        read_back.resume_sync().none_input_calls
-        == run.none_input_calls
+        read_back.resume_sync().left_out
+        == run.left_out
         == [
-            NoneInputCall(loc=("s", 1), input="email"),
-            NoneInputCall(loc=("c", 1), input="email"),
+            LeftOut(loc=("s", 1), input="email"),
+            LeftOut(loc=("c", 1), input="email"),
         ]
     )
 
@@ -3016,7 +3016,7 @@ def test_a_value_with_aliased_fields_enters_at_every_door_and_comes_out_as_itsel
         assert [choice.id for choice in question.choices or ()] == (
             [] if "default" in proposed else [as_json]
         )
-        answered = run.with_answers(run.waiting[0], value)
+        answered = run.answer(run.waiting[0], value)
         assert answered.outputs["result"] == value
         assert Run.from_json(answered.to_json(), graph).outputs["result"] == value
 
@@ -3087,7 +3087,7 @@ def test_a_host_sees_a_value_with_aliased_fields_under_its_field_names_and_gives
         "who": {"first_name": "Ida", "last_name": 1.5}
     }
     assert json.loads(
-        run.with_answers(run.waiting[0], {"first_name": "Bo", "last_name": 2}).outputs_to_json()
+        run.answer(run.waiting[0], {"first_name": "Bo", "last_name": 2}).outputs_to_json()
     ) == {"result": {"first_name": "Bo", "last_name": 2.0}}
     with pytest.raises(InvalidCallError) as refused:
         graph.run_sync({"who": {"firstName": "Ida", "lastName": 1.5}})

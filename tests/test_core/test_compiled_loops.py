@@ -251,7 +251,7 @@ def test_a_series_wired_to_an_input_of_one_value_starts_a_loop_that_its_downstre
         [("d.result", "u.text"), ("u.result", "v.text")],
     )
     assert graph.is_runnable
-    assert {n: d.per_item_of for n, d in graph.describe().nodes.items()} == {
+    assert {n: d.loops_over for n, d in graph.describe().nodes.items()} == {
         "d": None,
         "u": Source("d", "result"),
         "v": Source("d", "result"),
@@ -270,7 +270,7 @@ def test_nested_loops_are_collected_one_level_at_a_time():
         ],
     )
     assert graph.is_runnable
-    assert {n: d.per_item_of for n, d in graph.describe().nodes.items()} == {
+    assert {n: d.loops_over for n, d in graph.describe().nodes.items()} == {
         "d": None,
         "l": Source("d", "result"),
         "u": Source("l", "result"),
@@ -287,7 +287,7 @@ def test_a_series_wired_to_a_series_input_is_collected_like_the_outputs_of_its_o
         {"d": "documents", "u": "upper", "b": "both"},
         [("d.result", "u.text"), ("d.result", "b.first"), ("u.result", "b.second")],
     )
-    assert graph.is_runnable and graph.describe().nodes["b"].per_item_of is None
+    assert graph.is_runnable and graph.describe().nodes["b"].loops_over is None
     assert input_sources(graph, "b") == {
         "first": ("collected", Source("d", "result")),
         "second": ("collected", Source("d", "result")),
@@ -320,7 +320,7 @@ def test_two_nodes_wired_to_one_series_are_inside_the_same_loop():
         {"d": "documents", "u": "upper", "v": "upper", "p": "pair"},
         [("d.result", "u.text"), ("d.result", "v.text"), ("u.result", "p.a"), ("v.result", "p.b")],
     )
-    assert graph.is_runnable and graph.describe().nodes["p"].per_item_of == Source("d", "result")
+    assert graph.is_runnable and graph.describe().nodes["p"].loops_over == Source("d", "result")
 
 
 def test_a_series_input_wired_to_a_source_that_runs_once_is_refused_and_described_as_missing():
@@ -328,7 +328,7 @@ def test_a_series_input_wired_to_a_source_that_runs_once_is_refused_and_describe
     assert [(p.type, p.loc) for p in graph.problems] == [
         ("type_mismatch_series_given_one_value", ("nodes", "c", "inputs", "items"))
     ]
-    assert graph.describe().nodes["c"].per_item_of is None
+    assert graph.describe().nodes["c"].loops_over is None
     assert input_sources(graph, "c") == {"items": ("missing", None)}
 
 
@@ -389,7 +389,7 @@ def test_a_table_is_passed_whole_and_starts_no_loop():
     graph = compile_graph({"c": "contacts", "n": "names"}, [("c.result", "n.table")])
     assert (
         graph.is_runnable
-        and graph.describe().nodes["n"].per_item_of is None
+        and graph.describe().nodes["n"].loops_over is None
         and input_sources(graph, "n") == {"table": ("one_value", None)}
     )
 
@@ -410,7 +410,7 @@ def test_a_table_on_an_input_of_one_text_is_a_type_mismatch():
 
 def test_an_input_of_any_type_takes_a_table_as_the_one_value_it_is():
     graph = compile_graph({"c": "contacts", "a": "anything"}, [("c.result", "a.value")])
-    assert graph.is_runnable and graph.describe().nodes["a"].per_item_of is None
+    assert graph.is_runnable and graph.describe().nodes["a"].loops_over is None
 
 
 def test_a_table_input_collects_records_in_step_with_a_series_input_from_the_same_loop():
@@ -425,8 +425,8 @@ def test_a_table_input_collects_records_in_step_with_a_series_input_from_the_sam
     )
     assert graph.is_runnable
     assert (
-        graph.describe().nodes["s"].per_item_of == Source("r", "result")
-        and graph.describe().nodes["k"].per_item_of is None
+        graph.describe().nodes["s"].loops_over == Source("r", "result")
+        and graph.describe().nodes["k"].loops_over is None
     )
     assert input_sources(graph, "k") == {
         "records": ("collected", Source("r", "result")),
@@ -447,7 +447,7 @@ def test_a_table_input_of_any_columns_collects_a_series_whose_items_can_be_recor
     )
     assert (
         graph.is_runnable
-        and graph.describe().nodes["h"].per_item_of is None
+        and graph.describe().nodes["h"].loops_over is None
         and input_sources(graph, "h") == {"table": ("collected", Source("s", "result"))}
     )
 
@@ -487,7 +487,7 @@ def test_a_table_input_wired_to_a_series_of_tables_starts_a_loop_over_the_tables
     )
     assert graph.is_runnable
     assert {
-        n: (graph.describe().nodes[n].per_item_of, input_sources(graph, n)["table"])
+        n: (graph.describe().nodes[n].loops_over, input_sources(graph, n)["table"])
         for n in ("h", "n")
     } == {
         "h": (Source("s", "result"), ("item", Source("s", "result"))),
@@ -502,7 +502,7 @@ def test_a_table_returned_per_item_is_read_per_item_and_a_series_of_tables_input
         outputs={"height": "h.result", "stacked": "k.result"},
     )
     assert graph.is_runnable
-    assert (graph.describe().nodes["h"].per_item_of, graph.describe().nodes["k"].per_item_of) == (
+    assert (graph.describe().nodes["h"].loops_over, graph.describe().nodes["k"].loops_over) == (
         Source("d", "result"),
         None,
     )
@@ -522,7 +522,7 @@ def test_an_output_of_any_type_wired_to_a_table_input_is_one_value_or_collected_
     )
     assert (
         per_item.is_runnable
-        and per_item.describe().nodes["h"].per_item_of is None
+        and per_item.describe().nodes["h"].loops_over is None
         and input_sources(per_item, "h") == {"table": ("collected", Source("d", "result"))}
     )
     items = compile_graph({"u": "unknowns", "h": "height"}, [("u.result", "h.table")])
@@ -644,7 +644,7 @@ def test_a_graph_input_of_a_series_is_given_whole_and_starts_no_loop():
     assert (
         graph.is_runnable
         and graph.inputs["items"].is_series
-        and graph.describe().nodes["c"].per_item_of is None
+        and graph.describe().nodes["c"].loops_over is None
     )
     assert input_sources(graph, "c") == {"items": ("graph_input", None)}
 
@@ -692,7 +692,7 @@ def test_a_subgraph_is_one_node_with_the_inputs_and_outputs_its_record_declares(
     assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
         "result"
     ]
-    assert graph.describe().nodes["e"].per_item_of == Source("d", "result") and input_sources(
+    assert graph.describe().nodes["e"].loops_over == Source("d", "result") and input_sources(
         graph, "c"
     ) == {"items": ("collected", Source("d", "result"))}
 

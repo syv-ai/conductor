@@ -2084,7 +2084,7 @@ def test_the_type_decides_one_or_many_so_a_list_given_for_an_input_of_one_value_
         REGISTRY,
     )
 
-    assert graph.describe().nodes["u"].per_item_of is None and graph.run_sync(
+    assert graph.describe().nodes["u"].loops_over is None and graph.run_sync(
         {"text": "a"}
     ).outputs == {"result": "A"}
     with pytest.raises(InvalidCallError) as refused:
@@ -2144,7 +2144,7 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
 
     def refused(given: dict[Any, Any]) -> list[tuple[str, tuple[str | int, ...], dict[str, Any]]]:
         with pytest.raises(InvalidCallError) as raised:
-            graph.with_inputs(given)
+            Run(graph, given)
         return [(p.type, p.loc, p.ctx) for p in raised.value.problems]
 
     assert refused({"nope": 1, "text": "a", "zz": 2}) == [
@@ -2168,8 +2168,12 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
             {"graph_input": "text", "expected": "str", "length": 2},
         ),
     ]
-    run = graph.with_inputs({"text": "a", "yes": "y", "no": "n"})
-    assert run.with_inputs({"text": "b"}).inputs == {"yes": "y", "no": "n", "text": "b"}
+    run = Run(graph, {"text": "a", "yes": "y", "no": "n"})
+    assert Run(run.graph, {**run.inputs, "text": "b"}, previous=run).inputs == {
+        "yes": "y",
+        "no": "n",
+        "text": "b",
+    }
 
 
 @pytest.mark.parametrize(
@@ -2224,7 +2228,7 @@ def test_a_graph_input_is_given_by_its_name_never_by_a_source_and_an_item_limit_
     ]
     assert [p.type for p in item_limit.value.problems] == ["invalid_limit"]
     with pytest.raises(InvalidCallError):
-        graph.with_inputs({"text": "a"}).with_max_items(-1)
+        Run(graph, {"text": "a"}).resume_sync(max_items=-1)
 
 
 def test_a_subgraph_with_an_unknown_inner_node_is_one_problem_at_the_node_that_uses_it():

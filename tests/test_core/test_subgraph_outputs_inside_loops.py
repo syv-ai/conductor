@@ -156,7 +156,7 @@ def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside
     ]  # a list per document of a list per line
     in_palette = REGISTRY.describe().nodes["shout-lines"].outputs["result"]
     assert in_palette == described
-    assert graph.describe().nodes["show"].per_item_of == SubgraphSource(
+    assert graph.describe().nodes["show"].loops_over == SubgraphSource(
         node="shout-lines", inside=Source("documents", "result")
     )  # show is called once per document
 

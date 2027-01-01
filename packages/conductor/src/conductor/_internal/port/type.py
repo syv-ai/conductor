@@ -67,7 +67,7 @@ class Port:
         display: The host's own data on the port, which conductor passes on and never reads. Only a graph's own
             input or output has any, from its graph record. Empty for a node's port.
         titles: A registry's own words for the port, which its description shows in place of the node's
-            (``registry.with_titles``). They are only what a person reads, so they are kept apart from the hint and
+            (``registry.reword``). They are only what a person reads, so they are kept apart from the hint and
             change nothing a value is checked or a call is reused by. Empty for a port no registry titled.
     """
 
@@ -279,7 +279,7 @@ class Port:
         ``enum`` in it lists the same choices as ``choices``, which a ``Series`` has on its items.
 
         The title, the description and those of each choice are the registry's own where ``titles`` gives one
-        (``registry.with_titles``), and the node's everywhere else. A choice the ``Ask`` words itself keeps the
+        (``registry.reword``), and the node's everywhere else. A choice the ``Ask`` words itself keeps the
         ``Ask``'s words: the registry's replace only those the port's type gives a choice.
 
         Args:

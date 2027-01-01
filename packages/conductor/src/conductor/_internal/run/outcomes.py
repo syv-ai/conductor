@@ -79,7 +79,7 @@ class RunOutcomes:
     """The outcome of every call of a run so far, and the arguments of each call worked out from them.
 
     A run holds one, and never changes it. ``resume()`` gives the scheduler a ``copy()`` to ``record`` the new
-    outcomes in, and the run it returns holds a copy of that. ``with_answers`` and ``with_decline`` make theirs with
+    outcomes in, and the run it returns holds a copy of that. ``answer`` and ``decline`` make theirs with
     ``replacing``.
 
     Every copy has each node's outcomes in item order. Calls on threads come back in any order, so the table
@@ -239,7 +239,7 @@ class RunOutcomes:
     ) -> RunOutcomes:
         """Returns a copy in which each call in ``changes`` has its new outcome, and each call in ``removing`` none.
 
-        ``with_answers`` replaces a waiting call's ``Unanswered`` with ``Done`` this way, and ``without_waiting``
+        ``answer`` replaces a waiting call's ``Unanswered`` with ``Done`` this way, and ``without_waiting``
         removes every ``Unanswered``.
         """
         copied = self.copy()
