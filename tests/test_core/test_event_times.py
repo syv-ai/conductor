@@ -333,7 +333,7 @@ def test_an_attempt_given_up_that_returns_while_the_run_is_ending_counts_until_i
     events = asyncio.run(hand_it_back())
     elapsed = time.monotonic() - start
 
-    assert events[-1].type == "run_checkpoint" and len(took) == 1
+    assert events[-1].type == "run_end" and len(took) == 1
     assert took[0] <= _seconds(events)["late"] <= elapsed
 
 

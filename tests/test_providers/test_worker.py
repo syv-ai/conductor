@@ -1347,11 +1347,15 @@ async def test_the_stop_event_is_not_set_when_the_worker_hands_the_run_back() ->
         seen.append(ctx.stop.is_set())
         return text
 
+    @registry.node("after", title="After", description="For a test.")
+    def after(text: str) -> str:
+        return text
+
     store = MemoryStore()
     worker = _worker(store, registry, context=stoppable)
     serving = worker.serving()
     await serving.__aenter__()
-    run_id = await _started(worker, make_graph(held), {"text": "x"})
+    run_id = await _started(worker, make_graph(held, after), {"text": "x"})
     await asyncio.to_thread(started.wait, 60)
     leaving = asyncio.create_task(serving.__aexit__(None, None, None))
     await asyncio.sleep(0)  # the worker is handing its runs back, and waits for the call
@@ -1360,6 +1364,29 @@ async def test_the_stop_event_is_not_set_when_the_worker_hands_the_run_back() ->
 
     assert (await worker.read(run_id, allows=EVERY_RUN)).status == "running"
     assert seen == [False]
+
+
+async def test_a_worker_that_shuts_down_during_a_runs_last_call_stores_it_complete() -> None:
+    """Nothing is left for another worker to do, so the run doesn't wait for one."""
+    registry, started, release = NodeRegistry(), ThreadEvent(), ThreadEvent()
+
+    @registry.node("held", title="Held", description="For a test.")
+    def held(text: str) -> str:
+        started.set()
+        release.wait(60)
+        return text
+
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(held), {"text": "x"})
+        await asyncio.to_thread(started.wait, 60)
+        # set once the worker has begun to leave
+        asyncio.get_running_loop().call_later(0.1, release.set)
+
+    row, view = store.rows[run_id], await worker.read(run_id, allows=EVERY_RUN)
+    assert (row.owner, view.status, view.outputs) == (None, "complete", {"result": "x"})
+    assert (await store.stored_events(run_id))[-1]["type"] == "run_end"
 
 
 async def test_a_node_sees_the_stop_event_set_when_another_worker_takes_its_run_over() -> None:
