@@ -13,3 +13,4 @@ Pages that show how conductor works, each with diagrams, examples you can step t
 9. [Problems](explainers/problems.html): how conductor reports what went wrong, and every kind of problem.
 10. [The standard nodes](explainers/standard-nodes.html): the ready-made nodes of `syv-conductor-nodes`.
 11. [Serving runs](explainers/serving-runs.html): `syv-conductor-providers`, which keeps runs in a host's store and serves them over HTTP.
+12. [Nodes as an agent's tools](explainers/agents.html): `syv-conductor-ai`, which makes your nodes the tools of a Pydantic AI agent, and how the agent waits for a person.

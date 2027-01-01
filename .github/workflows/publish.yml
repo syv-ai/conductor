@@ -1,14 +1,14 @@
 name: Publish
 
 # Triggered on tag push (e.g. ``git tag v0.1.0 && git push --tags``).
-# Builds all three packages (``syv-conductor``, ``syv-conductor-nodes``,
-# ``syv-conductor-providers``) into a single ``dist/`` and uploads them
-# to PyPI.
+# Builds all four packages (``syv-conductor``, ``syv-conductor-nodes``,
+# ``syv-conductor-providers``, ``syv-conductor-ai``) and uploads them
+# to PyPI, ``syv-conductor-ai`` first.
 #
 # Auth: ``PYPI_API_TOKEN`` repo secret. Use a project-scoped token from
-# https://pypi.org/manage/account/token/ — limit it to the three packages
+# https://pypi.org/manage/account/token/ — limit it to the four packages
 # rather than account-wide. Trusted Publishing (OIDC) is the long-term
-# upgrade once all three projects exist on PyPI.
+# upgrade once all four projects exist on PyPI.
 
 on:
   push:
@@ -30,19 +30,27 @@ jobs:
         with:
           enable-cache: true
 
-      # Build straight into a shared ``dist/`` so the publish step has
-      # a single, predictable directory to upload.
       - name: Build wheels + sdists
         run: |
           mkdir -p dist
           for pkg in conductor conductor-nodes conductor-providers; do
             uv build "packages/$pkg" --out-dir dist
           done
-          ls -la dist
+          uv build packages/conductor-ai --out-dir dist-ai
+          ls -la dist dist-ai
+
+      # The newest project goes first, in an upload of its own: the token may not be
+      # allowed to create it on PyPI, and ``syv-conductor[all]`` needs it. So a
+      # refusal stops the release before anything else of it is out.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-ai
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          # Idempotent on re-runs of the same tag.
+          skip-existing: true
 
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
           password: ${{ secrets.PYPI_API_TOKEN }}
-          # Idempotent on re-runs of the same tag.
           skip-existing: true

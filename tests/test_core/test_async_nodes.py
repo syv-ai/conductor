@@ -22,6 +22,7 @@ from asyncio import (
     IncompleteReadError,
     StreamReader,
     StreamWriter,
+    Task,
 )
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncIterator
@@ -870,6 +871,115 @@ def test_a_loop_that_closes_under_a_call_leaves_no_thread():
     thread.join(_FOR_EVER)
     assert not thread.is_alive()
     gc.collect()  # Python warns about the tasks the loop left here, not in a later test
+
+
+async def test_a_stream_closed_before_a_retry_is_due_leaves_no_thread():
+    """The run waits for nothing but the time of its retry, which is far off."""
+
+    @node("busy", policy=Policy(retries=1, retry_delay=3600.0))
+    async def busy(text: str) -> str:
+        raise ExternalError("busy")
+
+    before = _scheduler_threads()
+    events = _graph(busy).stream({"text": "a"})
+    async for event in events:
+        if event.type == "node_retry":
+            break
+    await events.aclose()
+    for thread in set(_scheduler_threads()) - set(before):
+        await asyncio.to_thread(thread.join, _FOR_EVER)
+        assert not thread.is_alive()
+
+
+class _ReadEvent(ThreadEvent):
+    """An event that keeps which threads read it, and raises ``fault`` once it has one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read_by: list[int] = []
+        self.fault: BaseException | None = None
+
+    def is_set(self) -> bool:
+        self.read_by.append(threading.get_ident())
+        if self.fault is not None:
+            raise self.fault
+        return super().is_set()
+
+
+async def _idle_runs(cancels: list[_ReadEvent]) -> list[Task[Run[Any]]]:
+    """A run for each of ``cancels``, all on this loop, each in a call that waits until it is cancelled."""
+    graph, seen = _graph(wait), [Seen() for _ in cancels]
+    runs = [
+        asyncio.create_task(graph.run({"text": "a"}, context=each, cancel=cancel))
+        for each, cancel in zip(seen, cancels, strict=True)
+    ]
+    for each in seen:
+        await _started(each)
+    return runs
+
+
+async def test_runs_that_only_wait_sleep_while_one_thread_reads_the_cancel_of_each():
+    cancels = [_ReadEvent() for _ in range(20)]
+    runs = await _idle_runs(cancels)
+    for cancel in cancels:
+        cancel.read_by.clear()
+    async with asyncio.timeout(_FOR_EVER):
+        while any(len(cancel.read_by) < 3 for cancel in cancels):
+            await asyncio.sleep(0.01)
+    assert len({thread for cancel in cancels for thread in cancel.read_by}) == 1
+
+    for cancel in cancels:
+        cancel.set()
+    assert {run.status for run in await asyncio.gather(*runs)} == {"cancelled"}
+
+
+async def test_a_cancel_is_read_with_the_context_variables_of_its_own_run():
+    """A host's own ``is_set`` may look up which run or request it is for."""
+    request: ContextVar[str] = ContextVar("request")
+
+    class AsksForItsRequest(_ReadEvent):
+        def is_set(self) -> bool:
+            requests.append(request.get("none"))
+            return super().is_set()
+
+    requests: list[str] = []
+    runs = []
+    cancels = {"first": AsksForItsRequest(), "second": AsksForItsRequest()}
+    for name, cancel in cancels.items():
+        request.set(name)
+        runs += await _idle_runs([cancel])
+    requests.clear()
+    async with asyncio.timeout(_FOR_EVER):
+        while len(requests) < 6:
+            await asyncio.sleep(0.01)
+    assert set(requests) == {"first", "second"}
+    for cancel in cancels.values():
+        cancel.set()
+    await asyncio.gather(*runs)
+
+
+@pytest.mark.parametrize("fault", [ConnectionError("the flag is out of reach"), CancelledError()])
+async def test_a_cancel_that_raises_as_it_is_read_ends_its_own_run_alone(fault: BaseException):
+    """A host may read its flag from elsewhere, in an ``is_set`` of its own, and that can fail."""
+    faulty, other = _ReadEvent(), _ReadEvent()
+    runs = await _idle_runs([faulty, other])
+    faulty.fault = fault
+    with pytest.raises(type(fault)):
+        await asyncio.wait_for(runs[0], _FOR_EVER)
+    other.set()
+    assert (await asyncio.wait_for(runs[1], _FOR_EVER)).status == "cancelled"
+
+
+@pytest.mark.slow
+async def test_hundreds_of_runs_that_only_wait_take_next_to_no_processor_time():
+    cancels = [_ReadEvent() for _ in range(300)]
+    runs = await _idle_runs(cancels)
+    before = time.process_time()
+    await asyncio.sleep(2)
+    assert time.process_time() - before < 0.2
+    for cancel in cancels:
+        cancel.set()
+    await asyncio.gather(*runs)
 
 
 async def test_a_cancelled_error_of_the_nodes_own_is_its_failure():

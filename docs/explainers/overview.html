@@ -31,7 +31,7 @@
   --code-key: #2a4fd6;
   --code-str: #1d7a4e;
   --code-com: #7b8798;
-  --pkg-core: #2a4fd6; --pkg-nodes: #0f8a83; --pkg-providers: #8a4fd0;
+  --pkg-core: #2a4fd6; --pkg-nodes: #0f8a83; --pkg-providers: #8a4fd0; --pkg-agents: #b4560f;
 
   /* type */
   --font-display: "Iowan Old Style", Georgia, serif;
@@ -58,7 +58,7 @@
     --rule: #243041; --accent: #8aa2ff; --accent-soft: #1c2747; --old: #566377;
     --slow: #f2a463; --slow-soft: #33220f; --ok: #5cc79a; --code-bg: #111821;
     --code-key: #9db1ff; --code-str: #7fd3aa; --code-com: #6f7d90;
-    --pkg-core: #8aa2ff; --pkg-nodes: #4fd1c5; --pkg-providers: #c19bff;
+    --pkg-core: #8aa2ff; --pkg-nodes: #4fd1c5; --pkg-providers: #c19bff; --pkg-agents: #f0a45d;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 24px rgba(0, 0, 0, .25);
     color-scheme: dark;
   }
@@ -68,7 +68,7 @@
   --rule: #243041; --accent: #8aa2ff; --accent-soft: #1c2747; --old: #566377;
   --slow: #f2a463; --slow-soft: #33220f; --ok: #5cc79a; --code-bg: #111821;
   --code-key: #9db1ff; --code-str: #7fd3aa; --code-com: #6f7d90;
-  --pkg-core: #8aa2ff; --pkg-nodes: #4fd1c5; --pkg-providers: #c19bff;
+  --pkg-core: #8aa2ff; --pkg-nodes: #4fd1c5; --pkg-providers: #c19bff; --pkg-agents: #f0a45d;
   --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 24px rgba(0, 0, 0, .25);
   color-scheme: dark;
 }
@@ -434,7 +434,8 @@ body { margin: 0; }
     ["Running and streaming", "running-and-streaming.html"],
     ["Problems", "problems.html"],
     ["The standard nodes", "standard-nodes.html"],
-    ["Serving runs", "serving-runs.html"]
+    ["Serving runs", "serving-runs.html"],
+    ["Nodes as an agent's tools", "agents.html"]
   ];
   var bar = document.querySelector(".sbar");
   if (!bar) return;
@@ -621,6 +622,7 @@ run = run.answer(run.waiting[0], True).resume_sync()</pre>
         <button class="map-tab" type="button" role="tab" id="tab-core" data-pkg="core" aria-controls="board" aria-selected="true" style="--pkg:var(--pkg-core)">conductor</button>
         <button class="map-tab" type="button" role="tab" id="tab-nodes" data-pkg="nodes" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-nodes)">conductor-nodes</button>
         <button class="map-tab" type="button" role="tab" id="tab-providers" data-pkg="providers" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-providers)">conductor-providers</button>
+        <button class="map-tab" type="button" role="tab" id="tab-agents" data-pkg="agents" aria-controls="board" aria-selected="false" tabindex="-1" style="--pkg:var(--pkg-agents)">conductor-ai</button>
       </div>
       <div class="legend" aria-label="Legend">
         <span><i class="box"></i>public</span>
@@ -904,6 +906,7 @@ print(run.outputs)</pre>
     <a class="pkg" style="--pkg:var(--pkg-core)" href="nodes-and-types.html"><span class="num">syv-conductor</span><span class="pkg-title">The core</span><span class="muted">The engine under <code>packages/conductor</code>, imported as <code>conductor</code>.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-nodes)" href="standard-nodes.html"><span class="num">syv-conductor-nodes</span><span class="pkg-title">The standard nodes</span><span class="muted">Nodes that only compute. Each module has its own registry.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-providers)" href="serving-runs.html"><span class="num">syv-conductor-providers</span><span class="pkg-title">Serving runs</span><span class="muted">The FastAPI router and the worker that serve runs.</span></a>
+    <a class="pkg" style="--pkg:var(--pkg-agents)" href="agents.html"><span class="num">syv-conductor-ai</span><span class="pkg-title">Nodes as an agent's tools</span><span class="muted">Nodes you name as the tools of a Pydantic AI agent.</span></a>
   </div>
 
   <h3 style="margin-top:3.5rem">The rest of this series</h3>
@@ -920,6 +923,7 @@ print(run.outputs)</pre>
     <li><a href="problems.html">Problems</a> <span>syv-conductor</span></li>
     <li><a href="standard-nodes.html">The nodes</a> <span>syv-conductor-nodes</span></li>
     <li><a href="serving-runs.html">Serving runs</a> <span>syv-conductor-providers</span></li>
+    <li><a href="agents.html">Nodes as an agent's tools</a> <span>syv-conductor-ai</span></li>
   </ul>
 </section>
 
@@ -976,8 +980,8 @@ print(run.outputs)</pre>
   /* One package per tab, its modules in columns that read left to right. The engine's layers are the import-linter
      contract in pyproject.toml, which tests/test_core/test_layers.py checks the code against; the companions'
      columns are their files' own imports. What each module does is said in a few words, or where it is written. */
-  const DIST = { core: "var(--pkg-core)", nodes: "var(--pkg-nodes)", providers: "var(--pkg-providers)" };
-  const DIST_NAME = { core: "syv-conductor", nodes: "syv-conductor-nodes", providers: "syv-conductor-providers" };
+  const DIST = { core: "var(--pkg-core)", nodes: "var(--pkg-nodes)", providers: "var(--pkg-providers)", agents: "var(--pkg-agents)" };
+  const DIST_NAME = { core: "syv-conductor", nodes: "syv-conductor-nodes", providers: "syv-conductor-providers", agents: "syv-conductor-ai" };
   const PAGES = {
     "A node and its types": "nodes-and-types.html",
     "The graph record and compiling": "graph-record-and-compiling.html",
@@ -1072,8 +1076,24 @@ print(run.outputs)</pre>
       { head: "conductor", ext: true, mods: [{ id: "conductor" }, { id: "conductor.events" }] },
     ],
   };
-  const PACKAGES = { core, nodes, providers };
-  const FIRST = { core: "graph", nodes: "conductor_nodes", providers: "worker" };
+  /* conductor-ai: the package's three files; the columns are the files' imports. */
+  const AGENTS_AT = "packages/conductor-ai/src/conductor_ai/";
+  const AGENTS_PAGE = '<a href="agents.html">Nodes as an agent\'s tools</a>';
+  const agentMod = (id, what, uses) => ({ id, int: true, where: AGENTS_AT + id + ".py", what, read: AGENTS_PAGE, uses });
+  const agents = {
+    source: "A host imports both its names from <code>conductor_ai</code>. Drawn from the files' imports.",
+    cols: [
+      { head: "package", mods: [{ id: "conductor_ai", where: AGENTS_AT + "__init__.py", what: "<code>NodeToolset</code> and <code>tool_result</code>.", read: AGENTS_PAGE, uses: ["toolset", "result"] }] },
+      { head: "", mods: [agentMod("toolset", "<code>NodeToolset</code>: a tool for each node you name.", ["names", "result", "conductor", "conductor.events"])] },
+      { head: "", mods: [
+        agentMod("names", "The name a model knows a node or an input by.", []),
+        agentMod("result", "<code>tool_result</code>: what a model is told of a run.", ["conductor"]),
+      ] },
+      { head: "conductor", ext: true, mods: [{ id: "conductor" }, { id: "conductor.events" }] },
+    ],
+  };
+  const PACKAGES = { core, nodes, providers, agents };
+  const FIRST = { core: "graph", nodes: "conductor_nodes", providers: "worker", agents: "toolset" };
 
   const board = $("#board"), strip = $("#strip");
   const LVL = { pub: '<span class="lvl pub">Public</span>', int: '<span class="lvl int">Internal</span>' };

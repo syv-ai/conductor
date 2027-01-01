@@ -50,6 +50,7 @@ spaces out ``NodeProgress`` and the checks for ``NodeComplete`` while a call is 
 
 from __future__ import annotations
 
+import math
 import operator
 import time
 from collections import defaultdict
@@ -97,6 +98,7 @@ class NodeEvents:
         complete: The nodes that have had ``NodeComplete``, in this call or an earlier one.
         changed: The nodes that got an outcome since they were last checked for ``NodeComplete``.
         checked_at: When they were last checked, by ``time.monotonic()``, or when this object was made.
+        unchecked: Whether a call began or got an outcome since then. If not, another check would find the same.
         reused: How many outcomes each node took from the previous run, for ``NodeComplete.reused``. A subgraph
             node has the outcomes of the nodes inside it.
         seconds: How long the calls of each node took in this call, for ``NodeComplete.seconds``. A subgraph node
@@ -141,6 +143,7 @@ class NodeEvents:
             self._complete_subgraphs_around(node, announce=False)
         self.changed = with_outcomes - complete_before
         self.checked_at = time.monotonic()
+        self.unchecked = True
         self.reused: defaultdict[BlueprintNode, int] = defaultdict(int)
         self.seconds: defaultdict[BlueprintNode, float] = defaultdict(float)
         self.progress_at: dict[BlueprintFunctionNode, float] = {}
@@ -148,6 +151,7 @@ class NodeEvents:
 
     def call_starts(self, node: BlueprintNode) -> None:
         """A call of ``node`` is about to be made. Sends ``NodeStart``, unless the node has started already."""
+        self.unchecked = True
         if node not in self.started:
             if node.parent is not None:
                 self.call_starts(node.parent)
@@ -184,6 +188,7 @@ class NodeEvents:
         one ``NodeFailed``.
         """
         self.changed.add(node)
+        self.unchecked = True
         match outcome:
             case Skipped():
                 pass
@@ -252,6 +257,14 @@ class NodeEvents:
         """
         self.emit(NodeFailed(at=datetime.now(UTC), loc=node.node_path, cause=cause))
 
+    @property
+    def check_at(self) -> float:
+        """The ``time.monotonic()`` from which ``call_waited_for`` checks the nodes again. ``inf`` when there is
+        nothing to check."""
+        if not (self.changed and self.unchecked):
+            return math.inf
+        return self.checked_at + _SECONDS_BETWEEN_PROGRESS
+
     def call_waited_for(
         self, calls_left: Iterable[tuple[BlueprintFunctionNode, ItemIndexes]]
     ) -> None:
@@ -263,7 +276,7 @@ class NodeEvents:
         Args:
             calls_left: The calls that are running, and those known to be made after them.
         """
-        if self.changed and time.monotonic() - self.checked_at >= _SECONDS_BETWEEN_PROGRESS:
+        if time.monotonic() >= self.check_at:
             self._send_complete(calls_left)
 
     def nothing_is_ready(
@@ -285,7 +298,7 @@ class NodeEvents:
         Only the nodes that got an outcome since the last check are looked at. A node in ``calls_left``, or with a
         node upstream that is, is left for a later check.
         """
-        self.checked_at = time.monotonic()
+        self.checked_at, self.unchecked = time.monotonic(), False
         nodes_left = {node for node, _ in calls_left}
         for node in sorted(self.changed, key=_POSITION):
             if node in nodes_left or nodes_left & all_upstream(node):
