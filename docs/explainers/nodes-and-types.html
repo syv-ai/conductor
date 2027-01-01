@@ -949,7 +949,7 @@ unnamed Unnamed</pre>
 
   <div class="prose hooks-more">
     <p class="muted">What each parameter of a hook gets, and what a hook returns, is in the reference: <code>python -m conductor.about hooks</code>. A hook that fails doesn't stop <a href="graph-record-and-compiling.html#compiling">compiling</a>. It becomes a <a href="problems.html">problem</a> on its node. A hook that raises any exception but a <code>NodeError</code> is <code>compute_hook_raised</code>, with only the exception's class in <code>ctx</code>, and its traceback goes to the <a href="running-and-streaming.html#failures"><code>conductor</code> logger</a>. The <a href="problems.html">problems page</a> has the other ways a hook fails.</p>
-    <p class="muted">Where an output's type should follow what arrives on an edge, a <a href="standard-nodes.html#control">type variable</a> says it without a hook: <code>def keep[T](value: T) -> T</code>.</p>
+    <p class="muted">Where an output's type should follow what arrives, a <a href="standard-nodes.html#control">type variable</a> says it without a hook: <code>def keep[T](value: T) -> T</code>.</p>
   </div>
 </section>
 
