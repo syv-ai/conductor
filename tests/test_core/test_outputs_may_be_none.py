@@ -16,7 +16,7 @@ import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from random import Random
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict, cast
 
 import pytest
 from conductor import (
@@ -226,25 +226,35 @@ def _source(place: str) -> dict[str, str]:
     return dict(zip(("node", "output", "field"), place.split("."), strict=False))
 
 
-def takes_null(port: PortDescription) -> bool:
-    """Whether the ``json_schema`` of ``port`` takes ``null``."""
-    members: Any = port.json_schema.get("anyOf", [port.json_schema])
-    return {"type": "null"} in members or {} in members
+def takes_null(port: PortDescription) -> set[int]:
+    """Returns where the ``json_schema`` of ``port`` takes ``null``: 0 for the whole value, 1 for an item of its
+    outermost list, and so on."""
+    found: set[int] = set()
+    level, schema = 0, cast("dict[str, Any] | None", port.json_schema)
+    while schema is not None:
+        members = schema.get("anyOf", [schema])
+        if {"type": "null"} in members or {} in members:
+            found.add(level)
+        level, schema = (
+            level + 1,
+            next((each["items"] for each in members if "items" in each), None),
+        )
+    return found
 
 
-def said(port: PortDescription) -> tuple[bool, object, bool]:
-    """Returns what a description says of a missing value: ``required``, ``default``, and whether the schema takes null."""
+def said(port: PortDescription) -> tuple[bool, object, set[int]]:
+    """Returns what a description says of a missing value: ``required``, ``default``, and where the schema takes null."""
     return port.required, port.default, takes_null(port)
 
 
-#: Never ``None``. May be ``None``. A list that may be ``None``. A list whose items may be. An output that may be
-#: skipped, without and with a value that may be ``None``.
-NEVER = (True, MISSING, False)
-MAY_BE_NONE = (False, None, True)
-LIST_MAY_BE_NONE = (False, None, False)
-ITEMS_MAY_BE_NONE = (True, MISSING, True)
-MAY_BE_SKIPPED = (False, MISSING, False)
-SKIPPED_OR_NONE = (False, MISSING, True)
+#: Never ``None``. May be ``None``, or so may the whole list. The list may be ``None``, and so may its items. A list whose
+#: items may be. An output that may be skipped, and a list that may be, whose items may be ``None``.
+NEVER = (True, MISSING, set[int]())
+MAY_BE_NONE = (False, None, {0})
+LIST_AND_ITEMS_MAY_BE_NONE = (False, None, {0, 1})
+ITEMS_MAY_BE_NONE = (True, MISSING, {1})
+MAY_BE_SKIPPED = (False, MISSING, {0})
+LIST_MAY_BE_SKIPPED_ITEMS_NONE = (False, MISSING, {0, 1})
 
 EVEN_AND_ODD: dict[str, dict[str, str | list[str]]] = {
     "f: find": {"n": "x"},
@@ -306,7 +316,7 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(
             {"r: route": {"n": "x"}, "f: find": {"n": "r.even"}, "d: double": {"n": "f.result"}},
-            "d.result", SKIPPED_OR_NONE, 1, None, id="a-skip-wins",
+            "d.result", MAY_BE_SKIPPED, 1, None, id="a-skip-wins",
         ),
         pytest.param(
             {**THIRDS, "m: double": {"n": ["r.low", "r.middle", "r.high"]}},
@@ -326,7 +336,7 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(
             {**ITEMS, "r: route": {"n": "x"}, "a: add": {"n": "l.result", "m": "r.odd"}},
-            "a.result", SKIPPED_OR_NONE, 2, None, id="a-branch-that-every-item-reads",
+            "a.result", LIST_MAY_BE_SKIPPED_ITEMS_NONE, 2, None, id="a-branch-that-every-item-reads",
         ),
         pytest.param(
             {**ITEMS, "f: find": {"n": "l.result"}, "z: zero-for-none": {"n": "f.result"}},
@@ -372,10 +382,10 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(ITEMS, "l.result", NEVER, 0, [], id="a-list"),
         pytest.param({"l: gaps": {"n": "x"}}, "l.result", ITEMS_MAY_BE_NONE, 2, [None, 1], id="a-list-of-maybes"),
-        pytest.param({"l: find-list": {"n": "x"}}, "l.result", LIST_MAY_BE_NONE, 0, None, id="a-list-or-none"),
+        pytest.param({"l: find-list": {"n": "x"}}, "l.result", MAY_BE_NONE, 0, None, id="a-list-or-none"),
         pytest.param(
             {"f: find": {"n": "x"}, "l: numbers": {"n": "f.result"}},
-            "l.result", LIST_MAY_BE_NONE, 0, None, id="a-list-not-made",
+            "l.result", MAY_BE_NONE, 0, None, id="a-list-not-made",
         ),
         pytest.param(
             {**ITEMS, "f: find": {"n": "l.result"}}, "f.result", ITEMS_MAY_BE_NONE, 2, [None, 1],
@@ -387,7 +397,7 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(
             {"l: find-list": {"n": "x"}, "d: double": {"n": "l.result"}},
-            "d.result", LIST_MAY_BE_NONE, 0, None, id="no-list-to-loop-over",
+            "d.result", MAY_BE_NONE, 0, None, id="no-list-to-loop-over",
         ),
         pytest.param(
             {"l: rows": {"n": "x"}, "d: double": {"n": "l.result.maybe"}},
@@ -421,7 +431,7 @@ TREE: dict[str, dict[str, str | list[str]]] = {**THIRDS, "again: route": {"n": "
         ),
         pytest.param(
             {"l: find-list": {"n": "x"}, "r: route": {"n": "l.result"}, "t: total": {"values": "r.odd"}},
-            "t.result", SKIPPED_OR_NONE, 0, None, id="collecting-branches-of-no-list",
+            "t.result", MAY_BE_SKIPPED, 0, None, id="collecting-branches-of-no-list",
         ),
         pytest.param(
             {**ITEMS, "r: route": {"n": "l.result"}, "t: total": {"values": "r.odd"}},
@@ -444,7 +454,7 @@ def test_an_output_is_described_as_a_run_may_give_it(
     x: int,
     value: object,
 ):
-    """The schema says what one value may be, and ``required`` and ``default`` whether the whole may be missing.
+    """The schema says where ``None`` may be, and ``required`` and ``default`` whether the whole may be missing.
 
     A run with the graph input ``x`` shows the value in question.
     """
@@ -606,7 +616,7 @@ def test_two_of_three_branches_joined_inside_a_subgraph_may_be_skipped():
     graph = compile_wired(
         {"s: two-of-three": {"n": "x"}, "d: double": {"n": "s.m_result"}}, "d.result"
     )
-    (port,) = graph.describe().nodes["s"].outputs
+    (port,) = graph.describe().nodes["s"].outputs.values()
     assert (said(port), said(graph.outputs["d_result"])) == (MAY_BE_SKIPPED, MAY_BE_SKIPPED)
     assert graph.run_sync({"x": 2}).outputs == {"d_result": None}
 
@@ -620,7 +630,7 @@ def test_a_loop_inside_a_subgraph_says_whether_the_list_or_its_items_may_be_none
         "s.a_result", "t.result", "p.result",
     )  # fmt: skip
     outputs = graph.outputs
-    assert said(outputs["s_a_result"]) == MAY_BE_NONE
+    assert said(outputs["s_a_result"]) == LIST_AND_ITEMS_MAY_BE_NONE
     assert (said(outputs["t_result"]), said(outputs["p_result"])) == (MAY_BE_NONE, NEVER)
     assert graph.run_sync({"x": 0, "n": 2}).outputs["s_a_result"] == [None, None]
     assert graph.run_sync({"x": 1, "n": 0}).outputs["s_a_result"] is None
@@ -646,13 +656,13 @@ def test_a_nodes_own_ports_say_what_a_call_of_it_gives():
          "out: doubled": {"n": "f.result"}},
         "d.result", "in.d_result", "out.d_result",
     )  # fmt: skip
-    palette = {node.id: node for node in REGISTRY.describe().nodes}
+    palette = REGISTRY.describe().nodes
     nodes = graph.describe().nodes
     assert [said(port) for port in graph.outputs.values()] == [MAY_BE_NONE] * 3
     for node_id, expected in {"d": NEVER, "in": MAY_BE_NONE, "out": NEVER}.items():
-        (port,) = nodes[node_id].outputs
+        (port,) = nodes[node_id].outputs.values()
         assert said(port) == expected
-        assert [port] == palette[nodes[node_id].node].outputs
+        assert nodes[node_id].outputs == palette[nodes[node_id].node].outputs
 
 
 def test_a_question_asks_for_the_type_itself():
@@ -660,7 +670,7 @@ def test_a_question_asks_for_the_type_itself():
     gives."""
     graph = compile_wired({"f: find": {"n": "x"}, "q: ask-number": {"n": "f.result"}}, "q.result")
     (waiting,) = graph.run_sync({"x": 1}).waiting
-    assert said(waiting.questions["result"]) == NEVER
+    assert said(waiting.questions[0]) == NEVER
     assert said(graph.outputs["q_result"]) == MAY_BE_NONE
 
 
@@ -679,7 +689,7 @@ BRANCHES = (("only",), ("even", "odd"), ("low", "middle", "high"))
 def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
     """Returns a graph of up to ten nodes wired at random, with every output a graph output. A node whose edges don't
     compile is left out."""
-    ports = {node.id: node for node in REGISTRY.describe().nodes}
+    ports = REGISTRY.describe().nodes
     of_rows: set[str] = set()
     wired: dict[str, dict[str, str | list[str]]] = {
         "n0: find": {"n": "x"},
@@ -692,7 +702,7 @@ def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
             break
         definition = chance.choice(nodes)
         given: dict[str, str | list[str]] = {}
-        for port in ports[definition].inputs:
+        for port in ports[definition].inputs.values():
             source = chance.choice(places)
             field = chance.choice([".sure", ".maybe"]) if source in of_rows else ""
             node_id, _, output = source.partition(".")
@@ -703,7 +713,7 @@ def _random_graph(chance: Random, nodes: list[str]) -> Graph[None]:
             else:
                 given[port.name] = source + field
         added = {**wired, f"n{index}: {definition}": given}
-        outputs = [f"n{index}.{port.name}" for port in ports[definition].outputs]
+        outputs = [f"n{index}.{port.name}" for port in ports[definition].outputs.values()]
         try:
             graph = compile_wired(added, *places, *outputs)
         except AssertionError:
@@ -730,7 +740,7 @@ def test_a_run_gives_only_what_the_outputs_say(seed: int):
     chance = Random(seed)
     nodes = [
         node.id
-        for node in REGISTRY.describe().nodes
+        for node in REGISTRY.describe().nodes.values()
         if not node.asks and node.id not in ("height", "no-way")
     ]
     graph = _random_graph(chance, nodes)
@@ -740,7 +750,7 @@ def test_a_run_gives_only_what_the_outputs_say(seed: int):
             levels = len(port.loops) or int(port.is_series)
             found = set(_nones(value, levels))
             assert 0 not in found or not port.required, (name, value)
-            assert not any(found) or takes_null(port), (name, value)
+            assert found <= takes_null(port), (name, value)
 
 
 def test_a_long_graph_is_described_without_many_calls_inside_one_another():

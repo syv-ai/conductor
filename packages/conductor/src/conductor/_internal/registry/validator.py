@@ -34,8 +34,10 @@ from conductor._internal.node import (
     NodeDefinition,
     NodeTitles,
     SubgraphDefinition,
+    hooks_of,
     input_ports,
     node_definition,
+    output_ports,
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
@@ -231,10 +233,12 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
 def _hooks(definition: NodeDefinition) -> dict[str, list[Hook]]:
     """Returns the hooks of the versions of ``definition``, by the side whose ports they give (``"inputs"`` or
     ``"outputs"``)."""
-    versions = definition.versions.values()
+    hooks = [hooks_of(version) for version in definition.versions.values()]
     return {
-        "inputs": [hook for version in versions if (hook := version.compute_added_inputs)],
-        "outputs": [hook for version in versions if (hook := version.compute_outputs)],
+        "inputs": [
+            each["compute_added_inputs"] for each in hooks if "compute_added_inputs" in each
+        ],
+        "outputs": [each["compute_outputs"] for each in hooks if "compute_outputs" in each],
     }
 
 
@@ -245,7 +249,10 @@ def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str,
     for version in definition.versions.values():
         match version:
             case FunctionDefinition():
-                for side, ports in (("inputs", input_ports(version)), ("outputs", version.outputs)):
+                for side, ports in (
+                    ("inputs", input_ports(version)),
+                    ("outputs", output_ports(version)),
+                ):
                     for name, port in ports.items():
                         by_key = declared[side].setdefault(name, {})
                         for choice in port.type.choices or ():

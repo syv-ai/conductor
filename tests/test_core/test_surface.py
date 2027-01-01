@@ -47,6 +47,7 @@ from conductor import (
     Waiting,
     make_graph,
     node,
+    subgraph,
 )
 from conductor.events import (
     Event,
@@ -102,6 +103,32 @@ def test_a_node_prints_what_it_declares():
         repr(greet)
         == "FunctionDefinition(id='greet', version=1, title='Greeting', category='text')"
     )
+
+
+def test_a_definition_hands_out_nothing_a_host_cannot_import():
+    """A class of conductor's own on a public attribute is one a host would rely on and can't name."""
+
+    def names_added(names: str) -> dict[str, Any]:
+        return {name: (str, "") for name in names.split(",")}
+
+    def names_given(names: str) -> dict[str, Any]:
+        return dict.fromkeys(names.split(","), str)
+
+    @node("hooked", compute_added_inputs=names_added, compute_outputs=names_given)
+    def hooked(names: str, **values: str) -> dict[str, str]:
+        return values
+
+    loud = subgraph("loud", make_graph(raised))
+    public = set(map(id, vars(conductor).values()))
+    for definition in (raised, hooked, loud):
+        for name in dir(definition):
+            if name.startswith("_") or callable(value := getattr(definition, name)):
+                continue
+            values = [*value.keys(), *value.values()] if isinstance(value, Mapping) else [value]
+            for part in values:
+                made_of = type(part)
+                own = made_of.__module__.startswith("conductor.")
+                assert not own or id(made_of) in public, (definition, name, made_of)
 
 
 def test_a_node_prints_its_tags_only_when_it_has_them():
@@ -1004,11 +1031,11 @@ def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():
     registry = registry_of(upper)
     described = registry.describe()
     assert isinstance(described, RegistryDescription) and isinstance(
-        described.nodes[0], NodeDescription
+        described.nodes["upper"], NodeDescription
     )
-    assert isinstance(described.nodes[0].inputs[0], PortDescription) and described.nodes[0].inputs[
-        0
-    ].json_schema == {"type": "string"}
+    assert isinstance(described.nodes["upper"].inputs["text"], PortDescription) and described.nodes[
+        "upper"
+    ].inputs["text"].json_schema == {"type": "string"}
     assert isinstance(
         Graph.compile(
             make_graph(("u", upper)),

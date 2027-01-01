@@ -133,7 +133,7 @@ def test_a_class_declared_with_host_type_is_a_fields_type_under_its_id(
     def f(value: held) -> str:  # type: ignore[valid-type]
         return ""
 
-    (described,) = declared(f).describe().inputs
+    (described,) = declared(f).describe().inputs.values()
     assert described.type == type_id
 
 
@@ -181,7 +181,7 @@ def test_a_generic_pydantic_model_is_named_by_its_declared_id_and_its_arguments(
         return ""
 
     registry = registry_of(declared(f))
-    assert [i.type for i in declared(f).describe().inputs] == ["box[int]", "box[str]"]
+    assert [i.type for i in declared(f).describe().inputs.values()] == ["box[int]", "box[str]"]
     assert {"box[int]", "box[str]"} <= set(registry.types)
 
 
@@ -347,10 +347,11 @@ def test_a_model_a_dataclass_and_an_enum_are_types_by_their_class_names(
         return value
 
     registry = registry_of(passes)
-    (value, more), (result,) = passes.describe().inputs, passes.describe().outputs
+    described = passes.describe()
+    (value, more), (result,) = described.inputs.values(), described.outputs.values()
 
     assert (value.type, more.type, result.type) == (type_id, f"list[{type_id}]", type_id)
-    assert {each.id: each.title for each in registry.describe().types}[type_id] == title
+    assert {each.id: each.title for each in registry.describe().types.values()}[type_id] == title
 
 
 def test_a_value_of_an_undeclared_class_travels_and_a_saved_run_reads_it_back() -> None:
@@ -392,7 +393,10 @@ def test_a_subclass_lands_on_its_parent_and_a_parents_declaration_isnt_inherited
 
     graph = Graph.compile(make_graph(earn, spend), registry_of(earn, spend))
 
-    assert (earn.describe().outputs[0].type, spend.describe().inputs[0].type) == ("Rich", "money")
+    assert (earn.describe().outputs["result"].type, spend.describe().inputs["money"].type) == (
+        "Rich",
+        "money",
+    )
     assert graph.run_sync({"amount": 2.5}).outputs == {"result": 2.5}
 
 
@@ -443,7 +447,7 @@ def test_a_class_whose_name_cant_be_an_id_is_told_the_declaration_to_write(
     )
     assert line in problem.msg
     host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(named)
-    assert declared(f).describe().inputs[0].type == problem.ctx["suggested_id"]
+    assert declared(f).describe().inputs["value"].type == problem.ctx["suggested_id"]
 
 
 class InvoiceNumber(str):
@@ -549,7 +553,7 @@ def test_pydantics_own_types_and_the_standard_librarys_need_no_declaration(
     graph = Graph.compile(make_graph(definition), registry)
     run = graph.run_sync({"value": given})
 
-    assert definition.describe().inputs[0].type == type_id
+    assert definition.describe().inputs["value"].type == type_id
     assert run.status == "complete"
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
 
@@ -585,9 +589,9 @@ def test_a_marker_class_is_read_as_the_class_of_its_values_with_its_check() -> N
         ),
         registry,
     )
-    described = closest.describe().inputs
+    described = closest.describe().inputs.values()
 
-    assert aware.describe().inputs[0].type == "datetime"
+    assert aware.describe().inputs["moment"].type == "datetime"
     assert [port.type for port in described] == ["IPv4Address | IPv6Address", "date"]
     assert graph.problems == []
     assert graph.run_sync({"naive": False}).outputs == {"result": "2026-01-02T03:04:00+00:00"}
@@ -656,8 +660,8 @@ def test_a_model_or_a_dataclass_is_a_type_frozen_or_not(cls: type) -> None:
 
     described = declared(read).describe()
 
-    assert described.inputs[0].type == cls.__name__
-    assert described.outputs[0].type == f"list[{cls.__name__}]"
+    assert described.inputs["meter"].type == cls.__name__
+    assert described.outputs["result"].type == f"list[{cls.__name__}]"
 
 
 def test_host_type_takes_a_class_that_isnt_frozen() -> None:
@@ -665,7 +669,7 @@ def test_host_type_takes_a_class_that_isnt_frozen() -> None:
     class Meter(BaseModel):
         readings: list[int]
 
-    assert declared(_an_input(Meter)).describe().inputs[0].type == "meter"
+    assert declared(_an_input(Meter)).describe().inputs["value"].type == "meter"
 
 
 @pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
@@ -743,10 +747,10 @@ def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:
     registry = registry_of(fetch, now)
     graph = Graph.compile(make_graph(fetch), registry)
     run = graph.run_sync({"site": "https://a.example", "at": "2026-01-02T03:04:00"})
-    titles = {described.id: described.title for described in registry.describe().types}
+    titles = {described.id: described.title for described in registry.describe().types.values()}
     wired = Graph.compile(make_graph(now, fetch, edges=[("now.result", "fetch.at")]), registry)
 
-    assert [port.type for port in fetch.describe().inputs] == ["site", "local-time"]
+    assert [port.type for port in fetch.describe().inputs.values()] == ["site", "local-time"]
     assert (titles["site"], titles["local-time"]) == ("Site", "Local time")
     assert Run.from_json(run.to_json(), graph).outputs == {"result": Site("https://a.example")}
     assert wired.problems == []
@@ -798,12 +802,14 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
     )
     outer = Graph.compile(make_graph(place, plot, edges=[("place.where", "plot.point")]), registry)
 
-    assert [(port.name, port.type) for port in locate.describe().outputs] == [("result", "point")]
-    assert [port.name for port in parts.describe().outputs] == ["x", "y"]
+    assert [(port.name, port.type) for port in locate.describe().outputs.values()] == [
+        ("result", "point")
+    ]
+    assert list(parts.describe().outputs) == ["x", "y"]
     assert run.outputs == {"north": 3.5, "plot": "1.5,2.5"}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
-    (described,) = (each for each in registry.describe().nodes if each.id == "place")
-    assert [(port.name, port.type) for port in described.outputs] == [("where", "point")]
+    described = registry.describe().nodes["place"]
+    assert [(port.name, port.type) for port in described.outputs.values()] == [("where", "point")]
     assert outer.run_sync({"name": "home"}).outputs == {"result": "1.5,2.5"}
 
 
@@ -821,7 +827,7 @@ def test_a_dataclass_lists_outputs_only_as_the_return_type_itself() -> None:
             return ""
 
         f.__annotations__["return"] = hint
-        return [(port.name, port.type) for port in declared(f).describe().outputs]
+        return [(port.name, port.type) for port in declared(f).describe().outputs.values()]
 
     assert outputs(DeliveryAddress) == [("city", "str")]
     assert outputs(DeliveryAddress | None) == [("result", "DeliveryAddress")]
@@ -846,7 +852,7 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
     (waiting,) = run.waiting
     queued = run.with_answers({waiting.id: Point(3, 4)})
 
-    assert [question.name for question in waiting.questions.values()] == ["result"]
+    assert [question.name for question in waiting.questions] == ["result"]
     assert queued.resume_sync().outputs == {"result": Point(3, 4)}
     assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume_sync().outputs == {
         "result": Point(3, 4)
@@ -1851,7 +1857,7 @@ def test_another_host_type_after_a_node_took_the_class_is_refused() -> None:
     for id, title in [("place", "Address"), ("address", "Place")]:
         (problem,) = _refused(lambda: host_type(id, title=title)(Address)).problems  # noqa: B023
         assert problem.type == "type_declared_too_late"
-    assert declared(_the_return(Address)).describe().outputs[0].type == "address"
+    assert declared(_the_return(Address)).describe().outputs["result"].type == "address"
 
 
 def test_the_same_host_type_again_is_taken_after_a_node_took_the_class() -> None:
@@ -1859,7 +1865,7 @@ def test_the_same_host_type_again_is_taken_after_a_node_took_the_class() -> None
     cls = _late_model()
     for _ in range(2):
         host_type("address", title="Address", accepts=[str])(cls)
-        assert declared(_an_input(cls)).describe().inputs[0].type == "address"
+        assert declared(_an_input(cls)).describe().inputs["value"].type == "address"
 
 
 def test_a_host_type_that_says_what_the_class_went_by_is_refused_if_it_listed_outputs() -> None:
@@ -1900,11 +1906,11 @@ def test_a_class_with_no_fields_is_a_type_when_host_type_declares_it() -> None:
     class Finished(BaseModel):
         pass
 
-    assert declared(_an_input(Finished)).describe().inputs[0].type == "done"
+    assert declared(_an_input(Finished)).describe().inputs["value"].type == "done"
 
 
 def test_a_dataclass_with_no_fields_as_the_return_type_lists_no_outputs() -> None:
-    assert declared(_the_return(_MarkerDataclass)).describe().outputs == []
+    assert declared(_the_return(_MarkerDataclass)).describe().outputs == {}
 
 
 def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
@@ -1913,7 +1919,7 @@ def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
 
     _refused(lambda: declared(_an_input(Email)))
     host_type("email", title="Email")(Email)
-    assert declared(_an_input(Email)).describe().inputs[0].type == "email"
+    assert declared(_an_input(Email)).describe().inputs["value"].type == "email"
 
 
 def test_metadata_for_annotated_used_as_a_type_is_no_type() -> None:

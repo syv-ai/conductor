@@ -8,7 +8,7 @@ from typing import Self, TypedDict
 
 from pydantic import MISSING, ConfigDict, Field, JsonValue, model_validator, with_config
 
-from conductor._internal.base import ConductorModel
+from conductor._internal.base import ConductorModel, SeriesPlace
 from conductor._internal.problem import ConstantMessage, conductor_error
 from conductor._internal.types import Choice, NotBlank
 
@@ -78,9 +78,11 @@ class PortDescription(ConductorModel):
             columns.
         type_variables: The names of the type variables the hint leaves open, for a graph to fill in. Two ports
             that share a name have the same type once it is filled in.
-        json_schema: The JSON schema of one value, the same value ``type`` names. A table's schema says
-            what each of its columns holds. A port with ``choices`` has their ids as its ``enum``. A limit JSON Schema
-            has no keyword for, such as the first date allowed, is in its ``x-limits``.
+        json_schema: The JSON schema of the port's whole value, so the port's ``default`` passes it, unless a
+            serializer of a host's own writes it as another type than the port takes. A list's is an array, with the schema of one value under ``items``, and an output with ``loops`` has one array inside
+            another for each of them. A table's says what each of its columns holds. A port with ``choices`` has their
+            ids as an ``enum``. A limit JSON Schema has no keyword for, such as the first date allowed, is in
+            ``x-limits``.
         required: Whether the port can't be left out. An input with no default is required. So is an output an
             answer must give: ``-> str`` is required, while ``-> str | None`` may be left out and is then ``None``.
         default: The value an editor starts the port with, as JSON, which the port also gets when it is left out
@@ -98,12 +100,12 @@ class PortDescription(ConductorModel):
             the graph made of the type, so ``value: T`` is ``false`` where something binds ``T``. ``graph.values_of`` may
             not find a host's class in such a constant.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
-            each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes
+            each named as the subgraph's own graph names it (``GraphNodeDescription.per_item_of``). If the node inside returns a ``Series``, that list comes
             last. Empty for every other port.
 
             Say a subgraph loops over ``documents``, then over the ``lines`` of each one, and ``shout`` returns one
-            ``str`` per line. Its output has ``loops`` ``["documents.result", "lines.result"]``, and its value is a
-            list of lists of ``str``. The value has one level of list per entry in ``loops``. With no loops, it is
+            ``str`` per line. Its output has the ``loops`` ``{"node": "documents", "output": "result"}`` and
+            ``{"node": "lines", "output": "result"}``, and its value is a list of lists of ``str``. The value has one level of list per entry in ``loops``. With no loops, it is
             one list if ``is_series``, else a single value.
 
             Two outputs whose loops start the same come from the same loops. A node outside that reads both is called
@@ -125,7 +127,7 @@ class PortDescription(ConductorModel):
     widget: dict[str, object] | None = None
     constant_only: bool = False
     takes_any: bool = False
-    loops: list[str] = []
+    loops: list[SeriesPlace] = []
     display: dict[str, JsonValue] = Field(
         default_factory=dict, exclude_if=lambda display: not display
     )

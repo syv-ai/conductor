@@ -1068,7 +1068,7 @@ def test_a_binary_constant_and_default_are_written_as_base64_and_described_so():
     assert Graph.compile(record, registry_of(padded_size)).run_sync({}).results == {
         "padded-size": {"result": len(_BINARY)}
     }
-    (described,) = padded_size.describe().inputs
+    (described,) = padded_size.describe().inputs.values()
     assert (described.json_schema, described.default) == (
         {"contentEncoding": "base64url", "type": "string"},
         "_wA=",
@@ -1082,7 +1082,7 @@ def test_binary_choices_are_written_and_compared_as_base64():
 
     graph = Graph.compile(make_graph(pick_bytes), registry_of(pick_bytes))
 
-    assert pick_bytes.describe().inputs[0].json_schema["enum"] == ["_w==", "YQ=="]
+    assert pick_bytes.describe().inputs["data"].json_schema["enum"] == ["_w==", "YQ=="]
     assert graph.run_sync({"data": "_w=="}).results["pick-bytes"]["result"] == b"\xff"
     with pytest.raises(InvalidCallError) as refused:
         graph.run_sync({"data": b"b"})
@@ -1216,9 +1216,9 @@ def test_a_blank_cell_of_an_optional_bytes_field_reads_back_blank():
 
 
 def test_a_table_with_a_bytes_field_is_described_as_base64url_cells():
-    (described,) = blob_sizes.describe().inputs
+    (described,) = blob_sizes.describe().inputs.values()
     assert described.type == "Table[name: str, data: bytes]"
-    assert described.json_schema["properties"]["columns"]["prefixItems"][1] == {
+    assert described.json_schema["anyOf"][1]["properties"]["columns"]["prefixItems"][1] == {
         "type": "object",
         "properties": {
             "name": {"type": "string", "const": "data"},
@@ -3011,7 +3011,7 @@ def test_a_value_with_aliased_fields_enters_at_every_door_and_comes_out_as_itsel
         run = graph.run_sync({"text": "a"})
 
         assert run.status == "waiting"
-        (question,) = run.waiting[0].questions.values()
+        (question,) = run.waiting[0].questions
         assert question.default == (as_json if "default" in proposed else MISSING)
         assert [choice.id for choice in question.choices or ()] == (
             [] if "default" in proposed else [as_json]

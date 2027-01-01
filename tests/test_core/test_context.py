@@ -93,7 +93,7 @@ def problems_of(graph: Graph[Any]) -> list[tuple[str, tuple[str | int, ...]]]:
 
 def test_a_node_takes_the_context_as_its_first_parameter_and_a_test_calls_it_with_the_object_first():
     assert sign(IDA, "Done") == "Done, Ida"
-    assert [port.name for port in sign.describe().inputs] == ["text"]
+    assert list(sign.describe().inputs) == ["text"]
 
 
 def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_called():
@@ -101,7 +101,7 @@ def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_cal
     def signed(app: Context[AppContext], /, text: str) -> str:
         return f"{text}, {app.caller.name}"
 
-    assert [port.name for port in signed.describe().inputs] == ["text"]
+    assert list(signed.describe().inputs) == ["text"]
     assert Graph.compile(make_graph(signed), app_registry(signed)).run_sync(
         {"text": "Done"}, context=IDA
     ).outputs == {"result": "Done, Ida"}

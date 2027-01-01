@@ -90,7 +90,7 @@ def check[T](value: T, ok: bool) -> Checked[T]:        # a node for any type: T 
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
-assert [port.name for port in approve.describe().inputs] == ["proposal"]   # the context is not an input
+assert list(approve.describe().inputs) == ["proposal"]   # the context is not an input
 ```
 
 - A pydantic model a node returns is one value, not one output per field.

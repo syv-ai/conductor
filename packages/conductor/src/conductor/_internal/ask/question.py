@@ -28,7 +28,7 @@ def as_asked(
 ) -> dict[str, PortDescription]:
     """Returns the questions one call asks, one per output of the node, by output name.
 
-    Each starts from the output's own description, the one ``describe()`` shows. Then it adds what the call's
+    Each starts from the output as a question (``Port.as_question``). Then it adds what the call's
     ``Ask`` set for that output. The ``Ask``'s choices replace the output's own, and its default is filled in.
 
     A node with one output is answered with its one value, never with a mapping that could leave the question out.
@@ -57,7 +57,7 @@ def as_asked(
     """
     questions: dict[str, PortDescription] = {}
     for name, port in outputs.items():
-        asked = port.description_with(choices.get(name), as_asked=record)
+        asked = port.as_question(choices.get(name), as_asked=record)
         if name in defaults and (record or port.takes(defaults[name])):
             asked = asked.model_copy(update={"default": defaults[name], "required": False})
         if len(outputs) == 1:
