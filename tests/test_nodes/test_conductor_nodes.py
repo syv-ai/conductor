@@ -17,6 +17,7 @@ from conductor import (
     NodeRegistry,
     PortDescription,
     Run,
+    Source,
     Table,
     make_graph,
     subgraph,
@@ -95,8 +96,8 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
         conductor_nodes.registry,
     )
 
-    assert graph.describe().nodes["regex-extract"].per_item_of == "text-split.result"
-    assert graph.describe().nodes["text-join"].per_item_of == "text-split.result"
+    assert graph.describe().nodes["regex-extract"].per_item_of == Source("text-split", "result")
+    assert graph.describe().nodes["text-join"].per_item_of == Source("text-split", "result")
     assert graph.run_sync({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
 
 

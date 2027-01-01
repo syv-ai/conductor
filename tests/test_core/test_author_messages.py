@@ -9,7 +9,7 @@ import typing
 from typing import Any, TypedDict
 
 import pytest
-from conductor import Graph, NodeRegistry, Series, Table, make_graph, node
+from conductor import Graph, NodeRegistry, Series, Source, Table, make_graph, node
 
 from tests.test_core.nodes import registry_of
 
@@ -191,7 +191,9 @@ def test_a_field_of_a_record_of_unknown_columns_is_any_value_read_when_it_arrive
         ),
         registry,
     )
-    assert graph.is_runnable and graph.describe().nodes["send"].per_item_of == "lines.result"
+    assert graph.is_runnable and graph.describe().nodes["send"].per_item_of == Source(
+        "lines", "result"
+    )
 
 
 # -- a column is missing -----------------------------------------------------------------------------------
@@ -278,8 +280,8 @@ def test_wiring_an_item_of_one_series_into_the_node_that_returns_the_other_pairs
     )
     assert (
         graph.is_runnable
-        and graph.describe().nodes["ask"].per_item_of == "list.result"
-        and graph.describe().nodes["list"].per_item_of == "docs.result"
+        and graph.describe().nodes["ask"].per_item_of == Source("list", "result")
+        and graph.describe().nodes["list"].per_item_of == Source("docs", "result")
     )
 
 

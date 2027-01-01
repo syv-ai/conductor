@@ -422,7 +422,7 @@ def _breaks() -> list[dict[str, Any]]:
             entry["nodes"] = {
                 node_id: {
                     "found": described.found,
-                    "per_item_of": described.per_item_of,
+                    "per_item_of": described.per_item_of and str(described.per_item_of),
                     "inputs": {name: given.source.mode for name, given in described.inputs.items()},
                 }
                 for node_id, described in graph.describe().nodes.items()
@@ -463,7 +463,8 @@ def _loop_states() -> dict[str, Any]:
         )
         assert not graph.problems, graph.problems
         per_item_of = {
-            node_id: node.per_item_of for node_id, node in graph.describe().nodes.items()
+            node_id: node.per_item_of and str(node.per_item_of)
+            for node_id, node in graph.describe().nodes.items()
         }
         for n in range(6):
             run = graph.run_sync({"text": "\n".join("abcde"[:n])})

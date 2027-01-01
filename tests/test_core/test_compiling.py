@@ -20,6 +20,7 @@ from annotated_types import Ge
 from conductor import (
     Choice,
     Graph,
+    GraphInputEntry,
     GraphRecord,
     InvalidCallError,
     NodeError,
@@ -29,6 +30,8 @@ from conductor import (
     Problem,
     Run,
     Series,
+    Source,
+    SubgraphSource,
     Table,
     host_type,
     make_graph,
@@ -2150,7 +2153,9 @@ def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record
 
 def _described(
     graph: Any, node_id: str
-) -> tuple[bool, str | None, dict[str, str], list[str], list[str]]:
+) -> tuple[
+    bool, Source | GraphInputEntry | SubgraphSource | None, dict[str, str], list[str], list[str]
+]:
     """Returns what ``describe()`` tells an editor about one node.
 
     That is five things: whether its definition was found, which loop it is in, where each input gets its value,
@@ -2280,12 +2285,12 @@ def test_an_input_looping_over_a_series_not_nested_with_the_others_is_marked_mis
     assert [(p.type, p.loc) for p in graph.problems] == [("series_not_nested", ("b",))]
     assert _described(graph, "b") == (
         True,
-        "x.result",
+        Source("x", "result"),
         {"a": "item", "b": "missing"},
         ["result"],
         ["series_not_nested"],
     )
-    assert _described(graph, "t") == (True, "x.result", {"text": "item"}, ["result"], [])
+    assert _described(graph, "t") == (True, Source("x", "result"), {"text": "item"}, ["result"], [])
 
 
 def test_a_node_not_found_or_whose_hook_failed_has_no_inputs_or_outputs_and_the_nodes_downstream_keep_theirs():

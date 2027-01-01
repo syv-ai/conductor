@@ -23,7 +23,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticSerializationError, to_json
 
-from conductor._internal.base import ConductorModel, Name, Source
+from conductor._internal.base import ConductorModel, GraphInputEntry, Name, Source
 from conductor._internal.problem import (
     ConstantMessage,
     conductor_error,
@@ -115,22 +115,6 @@ class ConstantEntry(ConductorModel):
     model_config = ConductorModel.model_config | JSON_ONLY
 
     constant: Annotated[JsonValue, CARRIED]
-
-
-class GraphInputEntry(ConductorModel):
-    """An input that gets the value of a graph input, as in ``{"graph_input": "text"}``.
-
-    The caller gives the value when a run starts, as in ``graph.run({"text": "a b"})``. The record declares the graph
-    input, with its default if it has one, under ``GraphRecord.inputs``. Several inputs may name the same graph
-    input, and then they all get the caller's one value.
-
-    Attributes:
-        graph_input: The name of the graph input.
-    """
-
-    model_config = ConductorModel.model_config | JSON_ONLY
-
-    graph_input: Name
 
 
 class SourcesEntry(ConductorModel):

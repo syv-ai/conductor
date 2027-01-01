@@ -8,7 +8,7 @@ from typing import Self, TypedDict
 
 from pydantic import MISSING, ConfigDict, Field, JsonValue, model_validator, with_config
 
-from conductor._internal.base import ConductorModel
+from conductor._internal.base import ConductorModel, SeriesPlace
 from conductor._internal.problem import ConstantMessage, conductor_error
 from conductor._internal.types import Choice, NotBlank
 
@@ -100,12 +100,12 @@ class PortDescription(ConductorModel):
             the graph made of the type, so ``value: T`` is ``false`` where something binds ``T``. ``graph.values_of`` may
             not find a host's class in such a constant.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
-            each written as its source inside the subgraph. If the node inside returns a ``Series``, that list comes
+            each named as the subgraph's own graph names it (``GraphNodeDescription.per_item_of``). If the node inside returns a ``Series``, that list comes
             last. Empty for every other port.
 
             Say a subgraph loops over ``documents``, then over the ``lines`` of each one, and ``shout`` returns one
-            ``str`` per line. Its output has ``loops`` ``["documents.result", "lines.result"]``, and its value is a
-            list of lists of ``str``. The value has one level of list per entry in ``loops``. With no loops, it is
+            ``str`` per line. Its output has the ``loops`` ``{"node": "documents", "output": "result"}`` and
+            ``{"node": "lines", "output": "result"}``, and its value is a list of lists of ``str``. The value has one level of list per entry in ``loops``. With no loops, it is
             one list if ``is_series``, else a single value.
 
             Two outputs whose loops start the same come from the same loops. A node outside that reads both is called
@@ -127,7 +127,7 @@ class PortDescription(ConductorModel):
     widget: dict[str, object] | None = None
     constant_only: bool = False
     takes_any: bool = False
-    loops: list[str] = []
+    loops: list[SeriesPlace] = []
     display: dict[str, JsonValue] = Field(
         default_factory=dict, exclude_if=lambda display: not display
     )

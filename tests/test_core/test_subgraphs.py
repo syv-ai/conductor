@@ -47,7 +47,9 @@ from conductor import (
     Run,
     RunError,
     Series,
+    Source,
     SubgraphDefinition,
+    SubgraphSource,
     Table,
     make_graph,
     node,
@@ -1074,7 +1076,10 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
     assert deep.is_runnable and (
         deep.describe().nodes["n"].per_item_of,
         deep.describe().nodes["x"].per_item_of,
-    ) == ("e/w.result", "e/c.result")  # each loop is named by its series inside
+    ) == (
+        SubgraphSource(node="e", inside=Source("w", "result")),
+        SubgraphSource(node="e", inside=Source("c", "result")),
+    )  # each loop is named by its series inside
     described = {
         inner: compile_graph({"e": inner}).describe().nodes["e"].outputs["result"]
         for inner in ("lines-inner", "deep-inner", "series-per-item-inner")
@@ -1085,10 +1090,82 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
         (True, "str"),
     ]  # the value inside; loops says how deep
     assert [output.loops for output in described.values()] == [
-        ["w.result"],
-        ["w.result", "c.result"],
-        ["w.result", "c.result"],
+        [Source("w", "result")],
+        [Source("w", "result"), Source("c", "result")],
+        [Source("w", "result"), Source("c", "result")],
     ]
+
+
+def test_a_place_inside_subgraph_nodes_is_named_as_each_of_their_graphs_names_it():
+    """The node is always one of the graph's own, and ``inside`` is what the ``loops`` of the subgraph's output say."""
+
+    @node("split")
+    def split(text: str) -> Series[str]:
+        return text.split()
+
+    @node("loud")
+    def loud(word: str) -> str:
+        return word.upper()
+
+    @node("total")
+    def total(words: Series[str]) -> int:
+        return len(words)
+
+    each = subgraph(
+        "each",
+        make_graph(
+            *(loud, total),
+            edges=[],
+            inputs={"words": ["loud.word", "total.words"]},
+            outputs={"result": "loud.result", "total": "total.result"},
+        ),
+    )
+    each_split = subgraph(
+        "each-split", make_graph(split, loud, edges=[("split.result", "loud.word")])
+    )
+    both = subgraph(
+        "both",
+        make_graph(
+            *(each, each_split),
+            edges=[],
+            inputs={"words": "each.words", "text": "each-split.text"},
+            outputs={"given": "each.result", "split": "each-split.result"},
+        ),
+    )
+    registry = registry_of(split, loud, total, each, each_split, both)
+    graph = Graph.compile(
+        make_graph(
+            *(both, loud, loud),
+            edges=[("both.given", "loud-1.word"), ("both.split", "loud-2.word")],
+            outputs={"given": "both.given", "one": "loud-1.result", "two": "loud-2.result"},
+        ),
+        registry,
+    )
+    nodes = graph.describe().nodes
+    given = {"node": "each", "inside": {"graph_input": "words"}}
+    split_inside = {"node": "each-split", "inside": {"node": "split", "output": "result"}}
+    assert nodes["loud-1"].model_dump(mode="json")["per_item_of"] == {
+        "node": "both",
+        "inside": given,
+    }
+    assert nodes["loud-2"].model_dump(mode="json")["per_item_of"] == {
+        "node": "both",
+        "inside": split_inside,
+    }
+    outputs = nodes["both"].model_dump(mode="json")["outputs"]
+    assert [outputs[name]["loops"] for name in ("given", "split")] == [[given], [split_inside]]
+    place = nodes["loud-1"].per_item_of
+    assert isinstance(place, SubgraphSource)
+    assert place.node in nodes and nodes["both"].outputs["given"].loops == [place.inside]
+    assert nodes["loud-1"].inputs["word"].source.series == place
+    assert graph.outputs["given"].loops == [place]
+    saved = graph.describe().model_dump_json()
+    assert type(graph.describe()).model_validate_json(saved) == graph.describe()
+    assert graph.run_sync({"words": ["a"], "text": "b c"}).outputs == {
+        "given": ["A"],
+        "one": ["A"],
+        "two": ["B", "C"],
+    }
 
 
 def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_item_as_in_one_graph():
@@ -1107,7 +1184,10 @@ def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_ite
     assert (
         inside.describe().nodes["g"].per_item_of,
         one_graph.describe().nodes["g"].per_item_of,
-    ) == ("e/c.result", "c.result")  # one loop, named by its series inside
+    ) == (
+        SubgraphSource(node="e", inside=Source("c", "result")),
+        Source("c", "result"),
+    )  # one loop, named by its series inside
     assert (
         inside.run_sync({"text": "ab"}).outputs
         == one_graph.run_sync({"text": "ab"}).outputs
@@ -1121,7 +1201,7 @@ def test_a_table_returned_per_item_inside_a_subgraph_is_offered_as_a_series_of_t
     assert graph.problems == [] and (tables.is_series, tables.type, tables.loops) == (
         True,
         "Table",
-        ["w.result"],
+        [Source("w", "result")],
     )
 
 
@@ -1243,7 +1323,7 @@ def test_a_subgraph_runs_once_or_per_item_as_its_nodes_do_in_one_graph():
     run = compile_graph({"e": "shout-inner"}).run_sync({"text": "ab"})
     assert run.status == "complete" and run.outputs == {"result": "AB!"}
     graph = inside_a_loop("shout-inner")
-    assert graph.describe().nodes["e"].per_item_of == "w.result"
+    assert graph.describe().nodes["e"].per_item_of == Source("w", "result")
     run = graph.run_sync({"text": "ab cd"})
     assert run.status == "complete" and run.results["e"] == {"result": ["AB!", "CD!"]}
     assert (
@@ -2039,17 +2119,23 @@ def test_a_previous_run_of_another_graph_is_reused_inside_a_subgraph_whose_nodes
             {"w": "words", "t": "letters", "h": "height"},
             [("w.result", "t.text"), ("t.result", "h.table")],
             "ab c",
-            "w.result",
+            Source("w", "result"),
             [2, 1],
         ),
         (
             {"e": "letters-per-word-inner", "h": "height"},
             [("e.result", "h.table")],
             "ab c",
-            "e/w.result",
+            SubgraphSource(node="e", inside=Source("w", "result")),
             [2, 1],
         ),
-        ({"s": "sheets", "h": "height"}, [("s.result", "h.table")], "ab c", "s.result", [2, 1]),
+        (
+            {"s": "sheets", "h": "height"},
+            [("s.result", "h.table")],
+            "ab c",
+            Source("s", "result"),
+            [2, 1],
+        ),
         (
             {"w": "words", "r": "record", "h": "height"},
             [("w.result", "r.text"), ("r.result", "h.table")],

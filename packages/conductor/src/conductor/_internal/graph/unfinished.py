@@ -15,9 +15,9 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
+from conductor._internal.base import GraphInputEntry
 from conductor._internal.problem import Problem, compile_problems
 from conductor._internal.record import (
-    GraphInputEntry,
     GraphRecord,
     NodeRecord,
     graph_inputs_taken,

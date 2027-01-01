@@ -24,7 +24,7 @@ used as one node::
 - A **source** is where an edge or a graph output gets its value: one output of a node, or one field of the value
   that output returns. ``Source("lines", "result")`` is written ``"lines.result"``. A graph record stores where
   each edge comes from as a ``Source``. Inside the engine, an output deep in a graph is named by its node path and
-  its name instead, as in ``(("loud", "shout"), "result")``.
+  its name instead, as in ``(("loud", "shout"), "result")``. A description names it as a ``SubgraphSource``.
 
 These texts use ``.``, ``/``, ``@`` and ``~`` as separators. (``~`` starts the fingerprint at the end of a waiting
 call's id, as in ``"loud@1/shout~3f2a"``.) So no node id and no name of an input or output may contain any of them.
@@ -44,6 +44,7 @@ from pydantic_core import PydanticCustomError
 from conductor._internal.utils import comma_separated
 
 from .json import writable_text
+from .model import ConductorModel
 
 #: The ids on the way to a node, outermost first: the id of each subgraph node it is inside, then its own id.
 #: ``("loud", "shout")`` is the node ``shout`` inside the subgraph node ``loud``. ``("lines",)`` is a node of the
@@ -177,6 +178,43 @@ class Source:
 
     def __str__(self) -> str:
         return place_text((self.node,), self.output, self.field)
+
+
+class GraphInputEntry(ConductorModel):
+    """An input that gets the value of a graph input, as in ``{"graph_input": "text"}``.
+
+    A description of a compiled graph names a graph input this way too, as the list a node is called once per item of.
+
+    The caller gives the value when a run starts, as in ``graph.run({"text": "a b"})``. The record declares the graph
+    input, with its default if it has one, under ``GraphRecord.inputs``. Several inputs may name the same graph
+    input, and then they all get the caller's one value.
+
+    Attributes:
+        graph_input: The name of the graph input.
+    """
+
+    graph_input: Name
+
+
+class SubgraphSource(ConductorModel):
+    """A list inside a subgraph node, as in ``{"node": "loud", "inside": {"node": "split", "output": "result"}}``.
+
+    A node may be called once per item of a list that a subgraph returns inside, which no edge of the outer graph can
+    name. So a description names the subgraph node, and then the list as the subgraph's own graph names it.
+
+    Attributes:
+        node: The id of the subgraph node.
+        inside: The list, in the subgraph's graph: an output of a node there, a graph input there, or a list inside a
+            subgraph node there.
+    """
+
+    node: Name
+    inside: Source | GraphInputEntry | SubgraphSource
+
+
+#: A list that a node may be called once per item of, as a description names it: an output of a node, a graph input,
+#: or a list inside a subgraph node.
+SeriesPlace = Source | GraphInputEntry | SubgraphSource
 
 
 def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> str:

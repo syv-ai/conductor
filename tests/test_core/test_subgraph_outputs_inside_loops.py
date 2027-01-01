@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conductor import Graph, NodeRegistry, Series, make_graph
+from conductor import Graph, NodeRegistry, Series, Source, SubgraphSource, make_graph
 
 REGISTRY = NodeRegistry()
 
@@ -151,13 +151,13 @@ def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside
         },
     )
     assert described.loops == [
-        "documents.result",
-        "lines.result",
+        Source("documents", "result"),
+        Source("lines", "result"),
     ]  # a list per document of a list per line
     in_palette = REGISTRY.describe().nodes["shout-lines"].outputs["result"]
     assert in_palette == described
-    assert (
-        graph.describe().nodes["show"].per_item_of == "shout-lines/documents.result"
+    assert graph.describe().nodes["show"].per_item_of == SubgraphSource(
+        node="shout-lines", inside=Source("documents", "result")
     )  # show is called once per document
 
 
@@ -171,7 +171,7 @@ def test_a_series_returned_once_per_document_is_described_as_a_series_of_series_
     assert (described.is_series, described.type, described.loops) == (
         True,
         "str",
-        ["documents.result", "lines.result"],
+        [Source("documents", "result"), Source("lines", "result")],
     )
 
 

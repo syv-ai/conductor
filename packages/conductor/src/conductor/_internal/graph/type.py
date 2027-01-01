@@ -40,7 +40,6 @@ from conductor._internal.base import (
     Loc,
     canonical_json,
     json_hash,
-    place_text,
     value_parts,
 )
 from conductor._internal.context import C, ContextValidator
@@ -64,6 +63,7 @@ from .describe import (
     NodeInputDescription,
     innermost_series,
     input_source_of,
+    series_place,
 )
 from .input import ConstantInput, Edge
 from .no_value import NoValues, WhyNoValue
@@ -263,7 +263,7 @@ class Graph(Generic[C]):
 
         An output whose node is inside loops is described as a list (``is_series``), with one level per entry of
         ``loops``. If ``join`` were called once per document, ``result`` would have ``is_series`` true and the
-        ``loops`` ``["documents.result"]``, a ``str`` per document. An output that's a ``Series`` itself adds one
+        ``loops`` ``[{"node": "documents", "output": "result"}]``, a ``str`` per document. An output that's a ``Series`` itself adds one
         more, innermost level: the list it returns.
 
         A graph output whose node didn't compile isn't here. The graph's problems say why. Nor is one whose node is
@@ -276,9 +276,9 @@ class Graph(Generic[C]):
         for name, port in self._outputs.items():
             node, output = self._node_returning(name)
             edge = node.edge_reading(output)
-            loops = [place_text(*loop) for loop in edge.loops]
+            loops = [series_place(loop, self._nodes) for loop in edge.loops]
             if loops and port.is_series:
-                loops.append(place_text(edge.node, edge.output))
+                loops.append(series_place((edge.node, edge.output), self._nodes))
             whole = self._why_no_value[name][0]
             changed: dict[str, object] = {
                 "is_series": bool(loops) or port.is_series,
@@ -413,11 +413,11 @@ class Graph(Generic[C]):
                 deprecated=deprecated,
                 found=True,
                 problems=own,
-                per_item_of=innermost_series(compiled_node.loops),
+                per_item_of=innermost_series(compiled_node.loops, self._nodes),
                 inputs={
                     name: NodeInputDescription(
                         port=node_input.port.description,
-                        source=input_source_of(compiled_node.loops, node_input),
+                        source=input_source_of(compiled_node.loops, node_input, self._nodes),
                     )
                     for name, node_input in compiled_node.inputs.items()
                 },

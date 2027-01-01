@@ -24,6 +24,8 @@ from conductor import (
     InvalidCallError,
     NodeRegistry,
     Series,
+    Source,
+    SubgraphSource,
     Table,
     host_type,
     make_graph,
@@ -227,8 +229,8 @@ def compile_graph(
 def input_sources(graph, node_id: str) -> dict[str, tuple[str, str | None]]:
     """Returns where each input of ``node_id`` gets its value, as ``graph.describe()`` says.
 
-    For example, ``{"text": ("item", "d.result")}`` means ``text`` gets one item of ``d.result`` per call.
-    ``("collected", "d.result")`` means it gets the whole loop at once.
+    For example, ``{"text": ("item", Source("d", "result"))}`` means ``text`` gets one item of ``d.result`` per call.
+    ``("collected", Source("d", "result"))`` means it gets the whole loop at once.
     """
     return {
         i.port.name: (i.source.mode, i.source.series)
@@ -251,10 +253,10 @@ def test_a_series_wired_to_an_input_of_one_value_starts_a_loop_that_its_downstre
     assert graph.is_runnable
     assert {n: d.per_item_of for n, d in graph.describe().nodes.items()} == {
         "d": None,
-        "u": "d.result",
-        "v": "d.result",
+        "u": Source("d", "result"),
+        "v": Source("d", "result"),
     }
-    assert input_sources(graph, "u") == {"text": ("item", "d.result")}
+    assert input_sources(graph, "u") == {"text": ("item", Source("d", "result"))}
 
 
 def test_nested_loops_are_collected_one_level_at_a_time():
@@ -270,14 +272,14 @@ def test_nested_loops_are_collected_one_level_at_a_time():
     assert graph.is_runnable
     assert {n: d.per_item_of for n, d in graph.describe().nodes.items()} == {
         "d": None,
-        "l": "d.result",
-        "u": "l.result",
-        "c": "d.result",
+        "l": Source("d", "result"),
+        "u": Source("l", "result"),
+        "c": Source("d", "result"),
         "t": None,
     }
-    assert input_sources(graph, "c") == {"items": ("collected", "l.result")} and input_sources(
-        graph, "t"
-    ) == {"counts": ("collected", "d.result")}
+    assert input_sources(graph, "c") == {
+        "items": ("collected", Source("l", "result"))
+    } and input_sources(graph, "t") == {"counts": ("collected", Source("d", "result"))}
 
 
 def test_a_series_wired_to_a_series_input_is_collected_like_the_outputs_of_its_own_loop():
@@ -287,8 +289,8 @@ def test_a_series_wired_to_a_series_input_is_collected_like_the_outputs_of_its_o
     )
     assert graph.is_runnable and graph.describe().nodes["b"].per_item_of is None
     assert input_sources(graph, "b") == {
-        "first": ("collected", "d.result"),
-        "second": ("collected", "d.result"),
+        "first": ("collected", Source("d", "result")),
+        "second": ("collected", Source("d", "result")),
     }
 
 
@@ -305,8 +307,8 @@ def test_an_input_wired_to_the_outer_series_of_a_nested_loop_gets_its_item_as_an
     )
     assert graph.is_runnable
     assert input_sources(graph, "p") == {
-        "a": ("item", "l.result"),
-        "b": ("outer_value", "d.result"),
+        "a": ("item", Source("l", "result")),
+        "b": ("outer_value", Source("d", "result")),
     }
 
 
@@ -318,7 +320,7 @@ def test_two_nodes_wired_to_one_series_are_inside_the_same_loop():
         {"d": "documents", "u": "upper", "v": "upper", "p": "pair"},
         [("d.result", "u.text"), ("d.result", "v.text"), ("u.result", "p.a"), ("v.result", "p.b")],
     )
-    assert graph.is_runnable and graph.describe().nodes["p"].per_item_of == "d.result"
+    assert graph.is_runnable and graph.describe().nodes["p"].per_item_of == Source("d", "result")
 
 
 def test_a_series_input_wired_to_a_source_that_runs_once_is_refused_and_described_as_missing():
@@ -421,12 +423,12 @@ def test_a_table_input_collects_records_in_step_with_a_series_input_from_the_sam
     )
     assert graph.is_runnable
     assert (
-        graph.describe().nodes["s"].per_item_of == "r.result"
+        graph.describe().nodes["s"].per_item_of == Source("r", "result")
         and graph.describe().nodes["k"].per_item_of is None
     )
     assert input_sources(graph, "k") == {
-        "records": ("collected", "r.result"),
-        "sent": ("collected", "r.result"),
+        "records": ("collected", Source("r", "result")),
+        "sent": ("collected", Source("r", "result")),
     }
 
 
@@ -444,7 +446,7 @@ def test_a_table_input_of_any_columns_collects_a_series_whose_items_can_be_recor
     assert (
         graph.is_runnable
         and graph.describe().nodes["h"].per_item_of is None
-        and input_sources(graph, "h") == {"table": ("collected", "s.result")}
+        and input_sources(graph, "h") == {"table": ("collected", Source("s", "result"))}
     )
 
 
@@ -486,8 +488,8 @@ def test_a_table_input_wired_to_a_series_of_tables_starts_a_loop_over_the_tables
         n: (graph.describe().nodes[n].per_item_of, input_sources(graph, n)["table"])
         for n in ("h", "n")
     } == {
-        "h": ("s.result", ("item", "s.result")),
-        "n": ("s.result", ("item", "s.result")),
+        "h": (Source("s", "result"), ("item", Source("s", "result"))),
+        "n": (Source("s", "result"), ("item", Source("s", "result"))),
     }
 
 
@@ -499,12 +501,14 @@ def test_a_table_returned_per_item_is_read_per_item_and_a_series_of_tables_input
     )
     assert graph.is_runnable
     assert (graph.describe().nodes["h"].per_item_of, graph.describe().nodes["k"].per_item_of) == (
-        "d.result",
+        Source("d", "result"),
         None,
     )
-    assert input_sources(graph, "k") == {"tables": ("collected", "d.result")}
+    assert input_sources(graph, "k") == {"tables": ("collected", Source("d", "result"))}
     whole = compile_graph({"s": "sheets", "k": "stacked"}, [("s.result", "k.tables")])
-    assert whole.is_runnable and input_sources(whole, "k") == {"tables": ("collected", "s.result")}
+    assert whole.is_runnable and input_sources(whole, "k") == {
+        "tables": ("collected", Source("s", "result"))
+    }
 
 
 def test_an_output_of_any_type_wired_to_a_table_input_is_one_value_or_collected_from_its_loop():
@@ -517,10 +521,12 @@ def test_an_output_of_any_type_wired_to_a_table_input_is_one_value_or_collected_
     assert (
         per_item.is_runnable
         and per_item.describe().nodes["h"].per_item_of is None
-        and input_sources(per_item, "h") == {"table": ("collected", "d.result")}
+        and input_sources(per_item, "h") == {"table": ("collected", Source("d", "result"))}
     )
     items = compile_graph({"u": "unknowns", "h": "height"}, [("u.result", "h.table")])
-    assert items.is_runnable and input_sources(items, "h") == {"table": ("collected", "u.result")}
+    assert items.is_runnable and input_sources(items, "h") == {
+        "table": ("collected", Source("u", "result"))
+    }
 
 
 def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fields_there_are():
@@ -565,7 +571,9 @@ def test_edges_from_both_branches_of_one_node_into_a_series_input_collect_one_lo
     graph = compile_graph(
         {"d": "documents", "w": "decide", "u": "upper", "v": "upper", "c": "count"}, edges
     )
-    assert graph.is_runnable and input_sources(graph, "c") == {"items": ("collected", "d.result")}
+    assert graph.is_runnable and input_sources(graph, "c") == {
+        "items": ("collected", Source("d", "result"))
+    }
 
 
 def test_edges_from_two_branches_into_one_input_from_different_loops_are_refused():
@@ -682,16 +690,18 @@ def test_a_subgraph_is_one_node_with_the_inputs_and_outputs_its_record_declares(
     assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
         "result"
     ]
-    assert graph.describe().nodes["e"].per_item_of == "d.result" and input_sources(graph, "c") == {
-        "items": ("collected", "d.result")
-    }
+    assert graph.describe().nodes["e"].per_item_of == Source("d", "result") and input_sources(
+        graph, "c"
+    ) == {"items": ("collected", Source("d", "result"))}
 
 
 def test_an_output_inside_a_loop_of_a_subgraph_is_offered_as_a_series():
     registry = _with_subgraph({"d": "documents", "u": "upper"}, [("d.result", "u.text")])
     graph = compile_graph({"e": "inner", "c": "count"}, [("e.result", "c.items")], registry)
     assert graph.is_runnable and graph.describe().nodes["e"].outputs["result"].is_series
-    assert input_sources(graph, "c") == {"items": ("collected", "e/d.result")}
+    assert input_sources(graph, "c") == {
+        "items": ("collected", SubgraphSource(node="e", inside=Source("d", "result")))
+    }
 
 
 def test_the_inputs_a_subgraph_declares_are_given_by_the_outer_graphs_inputs_as_any_nodes_are():

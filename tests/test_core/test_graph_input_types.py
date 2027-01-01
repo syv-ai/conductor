@@ -17,6 +17,7 @@ from conductor import (
     Choice,
     Column,
     Graph,
+    GraphInputEntry,
     GraphInputRecord,
     InvalidCallError,
     NodeRegistry,
@@ -24,6 +25,8 @@ from conductor import (
     Problem,
     Run,
     Series,
+    Source,
+    SubgraphSource,
     Table,
     Upgrade,
     host_type,
@@ -146,16 +149,16 @@ def test_a_series_given_as_a_graph_input_is_looped_over_by_a_node_that_takes_one
     assert {name: one.per_item_of for name, one in described.nodes.items()} == {
         "n0": None,
         "n1": None,
-        "n2": "x",
-        "n3": "x",
-        "n4": "x",
+        "n2": GraphInputEntry(graph_input="x"),
+        "n3": GraphInputEntry(graph_input="x"),
+        "n4": GraphInputEntry(graph_input="x"),
         "letters": None,
     }
     assert [described.nodes[one].inputs["value"].source.model_dump() for one in ("n0", "n2")] == [
         {"mode": "graph_input", "series": None},
-        {"mode": "item", "series": "x"},
+        {"mode": "item", "series": {"graph_input": "x"}},
     ]
-    assert graph.outputs["half"].loops == ["x"]
+    assert graph.outputs["half"].loops == [GraphInputEntry(graph_input="x")]
     assert graph.run_sync({"x": [1, 2]}).outputs == {
         "total": 3,
         "first": 1,
@@ -468,7 +471,9 @@ def test_a_node_inside_a_subgraph_is_called_per_item_of_a_list_its_node_is_given
         registry_of(rows, a, b, used),
     )
 
-    assert graph.outputs["a"].loops == ["used.x"]
+    assert graph.outputs["a"].loops == [
+        SubgraphSource(node="used", inside=GraphInputEntry(graph_input="x"))
+    ]
     assert graph.run_sync().outputs == {
         "a": ["dict {'a': 1}", "dict {'a': 2}"],
         "b": "list [{'a': 1}, {'a': 2}]",
@@ -776,7 +781,10 @@ def test_a_constant_list_inside_a_loop_is_gone_through_for_each_item_of_it() -> 
         registry_of(lines, whole, a, b, used),
     )
 
-    assert graph.outputs["b"].loops == ["lines.result", "used.x"]
+    assert graph.outputs["b"].loops == [
+        Source("lines", "result"),
+        SubgraphSource(node="used", inside=GraphInputEntry(graph_input="x")),
+    ]
     assert graph.run_sync().outputs["b"] == [["float 1.0", "float 2.0"]] * 2
 
 

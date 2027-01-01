@@ -63,6 +63,7 @@ import polars as pl
 from pydantic import BaseModel, ValidationError
 from typing_extensions import is_typeddict, sentinel
 
+from conductor._internal.base import GraphInputEntry
 from conductor._internal.context import ContextParameter
 from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
@@ -82,7 +83,6 @@ from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem
 from conductor._internal.record import (
     ConstantEntry,
-    GraphInputEntry,
     GraphInputRecord,
     GraphRecord,
     InputEntry,

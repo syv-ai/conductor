@@ -644,11 +644,11 @@ For example, take the subgraph `documents -> lines -> shout`. `shout` is called 
 
 Loops inside a subgraph are named by the list inside that is looped over.
 
-- `describe()` gives a node there the `per_item_of` `emb/documents.result`: the path of the node inside, then the output.
+- `describe()` gives a node there the `per_item_of` `{"node": "emb", "inside": {"node": "documents", "output": "result"}}`: the subgraph node, and the list as the graph inside names it.
 - Two outputs returned in the same loop inside line up. A node that takes one item of each is called once per item, with both values. A node that takes one value per document, beside a `Series` of that document's lines, is called once per document.
 - Outputs returned in different loops inside don't line up: `series_not_nested_inside_subgraph`. Its message says to give one whole to a `Series` input, or to return both from the same loop inside.
 
-The description of such an output says `is_series`. Its `type` and `choices` are those of the value the node inside returns (`str`), and its `json_schema` is that of the whole: an array of arrays of text. It lists its `loops` as their sources inside are written, outermost first: `["documents.result", "lines.result"]`. So this one is a list per document of a list per line.
+The description of such an output says `is_series`. Its `type` and `choices` are those of the value the node inside returns (`str`), and its `json_schema` is that of the whole: an array of arrays of text. It lists its `loops` as the graph inside names them, outermost first: `[{"node": "documents", "output": "result"}, {"node": "lines", "output": "result"}]`. So this one is a list per document of a list per line.
 
 - A port's value has one level of list per entry of `loops`, when it has any. Otherwise it has one level when it `is_series`, and none when it isn't. A `Series` the subgraph returns outside every loop has `loops` `[]`, and is one list.
 - `loops` is empty for every port but an output returned inside loops, of a subgraph node or of a graph (`graph.outputs`).
@@ -804,7 +804,10 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 **`graph.describe()`** is the graph as an editor draws it, a `GraphDescription`. It has each node's ports as its hooks made them, how often each node runs, the inputs, the outputs and the problems. Its `nodes` come in the order the nodes run in, as in `run.progress.nodes`: each after the nodes it reads from, by id where that leaves a choice. A node that didn't compile is in its place too.
 
 - How often a node runs is its `per_item_of`: the list of the innermost loop it is inside, or `None` for a node called once.
-- It is written as the list's node path and output: `lines.result`, or `per-word/split.result` for the list `split.result` returned inside the subgraph node `per-word`. That is a place inside the subgraph that no edge of this graph names, and that is not a key of `nodes`.
+- A list has one of three forms, in `per_item_of`, in an input's `source.series` and in an output's `loops`. It is the class and the JSON the record uses, where the record can name it:
+  - an output of a node is a `Source`, `{"node": "lines", "output": "result"}`;
+  - a graph input is a `GraphInputEntry`, `{"graph_input": "texts"}`;
+  - a list inside a subgraph node, which no edge of this graph can name, is a `SubgraphSource`, `{"node": "per-word", "inside": {"node": "split", "output": "result"}}`. `node` is the subgraph node, and `inside` is the list as the subgraph's own graph names it, in one of these three forms. So `node` is always a key of `nodes`, and an `inside` is what the `loops` of the subgraph node's own outputs say.
 - A graph is compiled once. How often each node runs is the same for every run of it, whatever a run is given.
 - Each input of a node says where it gets its value on each call, as its `source`, an `InputSource` with a `mode` and a `series`. The modes are:
   - `constant`: written in the record, or the default;
@@ -864,7 +867,7 @@ In the quick start, `lines` returns a `Series[str]`, `upper` takes one text, and
 **A loop.** A `Series[T]` output or graph input wired to an input that takes one `T` starts a loop. That node is called once per item, each call with its own item, and so is every node downstream of it.
 
 - Only a `Series` or `Table` input takes a series whole. Every other input takes it one item at a time, an `Any` input included.
-- The `per_item_of` of a node in `graph.describe()` says which series it runs per item of: `lines.result`, or `texts` for a graph input. A list that a subgraph node's input gives to the nodes inside is `emb.texts`.
+- The `per_item_of` of a node in `graph.describe()` says which series it runs per item of: `{"node": "lines", "output": "result"}`, or `{"graph_input": "texts"}` for a graph input. A list that a subgraph node's input gives to the nodes inside is `{"node": "emb", "inside": {"graph_input": "texts"}}`.
 - Items of two series never pair up, and a list given to a subgraph is a series of its own inside it. So a node outside can't take one item of `lines.result` beside one item of what `emb` returned per item of its input, though both are the same lines.
 
 **A field of an output.** An edge may name one field of the value an output returns (a `TypedDict`, a pydantic model or a dataclass, a generic one with its arguments filled in, so `M[int]`'s `value: T` is an `int`), one level down: `{"node": "series-split", "output": "result", "field": "email"}`, written `series-split.result.email` in `make_graph`.

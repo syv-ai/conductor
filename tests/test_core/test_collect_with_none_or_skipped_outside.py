@@ -36,6 +36,7 @@ from conductor import (
     NodeRegistry,
     Run,
     Series,
+    Source,
     make_graph,
 )
 
@@ -794,7 +795,7 @@ def test_an_input_of_one_value_beside_a_collecting_input_gets_its_items_value_fl
         node_input.port.name: (node_input.source.mode, node_input.source.series)
         for node_input in flat.describe().nodes["j"].inputs.values()
     }
-    assert feed == {"a": ("item", "s.result"), "b": ("collected", "c.result")}
+    assert feed == {"a": ("item", Source("s", "result")), "b": ("collected", Source("c", "result"))}
     assert (
         flat.run_sync({"text": "ab c"}).results["j"]["result"]
         == in_subgraph.run_sync({"text": "ab c"}).results["e"]["result"]

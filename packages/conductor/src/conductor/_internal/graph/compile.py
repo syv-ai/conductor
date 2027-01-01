@@ -33,7 +33,15 @@ from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
-from conductor._internal.base import REQUIRED, NodePath, Source, annotated, place_text, union_of
+from conductor._internal.base import (
+    REQUIRED,
+    GraphInputEntry,
+    NodePath,
+    Source,
+    annotated,
+    place_text,
+    union_of,
+)
 from conductor._internal.node import (
     FunctionDefinition,
     Hook,
@@ -50,7 +58,6 @@ from conductor._internal.port import Port, PortTitles
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
     ConstantEntry,
-    GraphInputEntry,
     GraphInputRecord,
     GraphOutputRecord,
     GraphRecord,

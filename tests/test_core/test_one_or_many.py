@@ -24,6 +24,7 @@ from conductor import (
     NodeRegistry,
     Run,
     Series,
+    Source,
     make_graph,
     node,
     subgraph,
@@ -170,13 +171,13 @@ def test_eleven_contracts_reviewed_one_by_one_make_eleven_reviews_and_one_file_m
     run = ran(PER, files=FILES)
     assert CALLS == {"read": 11, "review": 11}
     assert run.outputs == {"result": [f"rev(K{i})" for i in range(11)]}
-    assert run.graph.describe().nodes["review"].per_item_of == "upload.result"
+    assert run.graph.describe().nodes["review"].per_item_of == Source("upload", "result")
 
     run = ran(PER, files=FILES[:1])
     assert CALLS == {"read": 1, "review": 1} and run.outputs == {
         "result": ["rev(K0)"]
     }  # still a list, of one
-    assert run.graph.describe().nodes["review"].per_item_of == "upload.result"
+    assert run.graph.describe().nodes["review"].per_item_of == Source("upload", "result")
     assert ran(PER, files=[]).outputs == {"result": []} and CALLS == {}
 
 
@@ -335,7 +336,9 @@ def test_a_run_waiting_per_item_is_read_back_onto_the_same_items():
     run = graph.run_sync({"text": "a,b"})
     assert [w.loc[1:] for w in run.waiting] == [(0,), (1,)]
     saved = Run.from_json(run.to_json(), graph)
-    assert saved.graph is graph and saved.graph.describe().nodes["q"].per_item_of == "s.result"
+    assert saved.graph is graph and saved.graph.describe().nodes["q"].per_item_of == Source(
+        "s", "result"
+    )
     done = saved.with_answers({w.id: w.loc[1:] == (1,) for w in saved.waiting}).resume_sync()
     assert done.outputs == {"result": [False, True]}
 

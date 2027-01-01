@@ -19,6 +19,7 @@ from conductor import (
     Param,
     Run,
     Series,
+    Source,
     Table,
     host_type,
     make_graph,
@@ -193,9 +194,9 @@ def test_split_gives_a_lists_items_of_the_lists_own_type():
         output(graph, "series-split").is_series,
         output(graph, "series-split").type,
     ) == (True, "str")
-    assert graph.describe().nodes[
-        "shout"
-    ].per_item_of == "series-split.result" and graph.run_sync().results["shout"]["result"] == [
+    assert graph.describe().nodes["shout"].per_item_of == Source(
+        "series-split", "result"
+    ) and graph.run_sync().results["shout"]["result"] == [
         "RED",
         "BLUE",
     ]
@@ -1015,7 +1016,7 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         edges=[("words.result", "text-list.for_each")],
         constants={"text-list.items": ["x", "y", "z"]},
     )
-    assert inside.describe().nodes["text-list"].per_item_of == "words.result"
+    assert inside.describe().nodes["text-list"].per_item_of == Source("words", "result")
     assert inside.run_sync().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
 
 

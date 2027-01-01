@@ -42,6 +42,7 @@ from conductor import (
     Run,
     RunError,
     Series,
+    Source,
     Table,
     Waiting,
     host_type,
@@ -1109,7 +1110,10 @@ def test_an_ask_may_propose_a_default_for_a_lone_branch(returned):
 @pytest.mark.parametrize(
     ("written", "error"),
     [
-        ({"required": False, "default": None, "loops": ["s.result"]}, "loops_without_series"),
+        (
+            {"required": False, "default": None, "loops": [{"node": "s", "output": "result"}]},
+            "loops_without_series",
+        ),
     ],
 )
 def test_a_port_whose_parts_contradict_each_other_is_refused(written, error):
@@ -1127,8 +1131,8 @@ def test_a_port_whose_parts_agree_reads_back():
     assert PortDescription.model_validate({**one, "required": True, "default": "a"}).default == "a"
     assert PortDescription.model_validate({**one, "required": False}).default is MISSING
     assert PortDescription.model_validate(
-        {**one, "required": False, "is_series": True, "loops": ["s.result"]}
-    ).loops == ["s.result"]
+        {**one, "required": False, "is_series": True, "loops": [{"node": "s", "output": "result"}]}
+    ).loops == [Source("s", "result")]
 
 
 @dataclass(frozen=True)

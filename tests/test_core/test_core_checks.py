@@ -306,10 +306,10 @@ def test_nested_loops_are_collected_one_level_at_a_time():
     graph = Graph.compile(record, registry)
     assert {k: v.per_item_of for k, v in graph.describe().nodes.items()} == {
         "docs": None,
-        "lines": "docs.result",
-        "up": "lines.result",
-        "per_doc": "docs.result",
-        "all": "docs.result",
+        "lines": Source("docs", "result"),
+        "up": Source("lines", "result"),
+        "per_doc": Source("docs", "result"),
+        "all": Source("docs", "result"),
     }
     run = graph.run_sync({"text": "a,b;c;"})
     assert run.results["per_doc"]["result"] == ["A+B", "C", ""], run.results["per_doc"]

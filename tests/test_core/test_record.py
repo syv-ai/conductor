@@ -1865,7 +1865,7 @@ def test_graph_outputs_are_fields_described_as_a_complete_run_gives_them():
         for name, output in graph.outputs.items()
     } == {
         "kept": ("str", False, [], False),  # a branch, which may be skipped
-        "loud": ("str", True, ["w.result"], True),  # one per word
+        "loud": ("str", True, [Source("w", "result")], True),  # one per word
         "words": ("str", True, [], True),
     }
     assert graph.describe().outputs == graph.outputs

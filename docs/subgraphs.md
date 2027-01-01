@@ -147,10 +147,11 @@ graph = Graph.compile(
     registry,
 )
 print(graph.run_sync({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
-print(graph.describe().nodes["beside"].per_item_of)  # per-word/split.result
+print(graph.describe().model_dump()["nodes"]["beside"]["per_item_of"])
+# {'node': 'per-word', 'inside': {'node': 'split', 'output': 'result'}}
 ```
 
-The loop is named after the list inside the subgraph: `per-word/split.result` is the output `result` of the node `split`, inside `per-word`.
+The loop is named after the list inside the subgraph: the output `result` of the node `split`, inside `per-word`. In Python it's a `SubgraphSource`, with the `node` of this graph and the list `inside` it, as the subgraph's own graph names it.
 
 The two outputs line up item by item because they come from the same loop. Two outputs from different loops inside don't line up. A node that takes one item of each is refused with `series_not_nested`, just as it would be in one graph. To see which outputs share a loop, look at each output's `loops` in `describe()`.
 
@@ -183,14 +184,16 @@ run = graph.run_sync({"text": "a,b;c"})
 
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
-print(graph.describe().nodes["join"].per_item_of)  # per-line/documents.result
+print(graph.describe().model_dump()["nodes"]["join"]["per_item_of"])
+# {'node': 'per-line', 'inside': {'node': 'documents', 'output': 'result'}}
 print(graph.describe().nodes["per-line"].outputs["result"].type)  # str
-print(graph.describe().nodes["per-line"].outputs["result"].loops)  # ['documents.result', 'lines.result']
+print([str(loop) for loop in graph.describe().nodes["per-line"].outputs["result"].loops])
+# ['documents.result', 'lines.result']
 ```
 
 `join` takes a `Series[str]`, so it collects the inner loop. It's called once per document, with that document's lines. A node that takes one `str` would be called once per line instead. Again, that's what the same nodes do when drawn in one graph.
 
-In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, and each entry is one level of list. `json_schema` is the schema of the whole value, so here an array of arrays of text. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
+In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, each as the subgraph's own graph names it (`{"node": "documents", "output": "result"}`), and each entry is one level of list. `json_schema` is the schema of the whole value, so here an array of arrays of text. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
 
 ### Branches
 
