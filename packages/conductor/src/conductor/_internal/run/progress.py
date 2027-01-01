@@ -15,7 +15,7 @@ Before any call, ``graph.with_inputs({"text": "a\\nb\\nc"}).progress`` is::
 
 How many calls ``shout`` has depends on how many lines ``lines`` returns, so its ``total`` is ``None`` for now.
 Once ``lines`` has returned three lines, ``shout`` has ``known=3, total=3``, and the run has
-``known=5, total=5``. If ``lines`` costs nothing, ``run.resume(only_costs_nothing=True)`` calls it first, so a
+``known=5, total=5``. If ``lines`` costs nothing, ``run.estimate()`` calls it and no other, so a
 host learns the totals before any call that costs something.
 
 Nothing here is saved or counted as the run goes. Every number is worked out from the run's outcomes when

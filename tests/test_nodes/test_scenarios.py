@@ -638,8 +638,11 @@ def test_scenario_10_a_nested_approval_saved_and_resumed_in_another_process():
 
 def test_scenario_11_a_subgraph_per_item():
     enrich = subgraph(
-        "enrich", title="Enrich a contact", description="Looks a contact up and writes a greeting."
-    )(make_graph(llm, constants={"llm.prompt": "Write a greeting for"}))
+        "enrich",
+        make_graph(llm, constants={"llm.prompt": "Write a greeting for"}),
+        title="Enrich a contact",
+        description="Looks a contact up and writes a greeting.",
+    )
     graph = Graph.compile(
         make_graph(
             read_contacts,
@@ -663,14 +666,15 @@ def test_scenario_11_a_subgraph_per_item():
 
 def test_scenario_12_a_subgraph_given_the_whole_table():
     table_report = subgraph(
-        "table-report", title="Report on a table", description="Writes a report on a table."
-    )(
+        "table-report",
         make_graph(
             describe_table,
             llm,
             edges=[("describe-table.result", "llm.text")],
             constants={"llm.prompt": "Write a report on"},
-        )
+        ),
+        title="Report on a table",
+        description="Writes a report on a table.",
     )
     graph = Graph.compile(
         make_graph(read_csv, table_report, edges=[("read-csv.result", "table-report.table")]),

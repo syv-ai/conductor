@@ -168,7 +168,7 @@ def test_a_subgraph_output_downstream_of_a_node_switched_off_inside_may_be_skipp
             "outputs": {"result": {"node": "exclaim", "output": "result"}},
         }
     )
-    part = subgraph("off-part-2", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part-2", inner, title="Part", description="For a test.")
     # the subgraph's text feeds only the node switched off inside, so it is no input of the subgraph node
     graph = Graph.compile(
         {
@@ -209,20 +209,25 @@ def _part_record(*, off: bool) -> GraphRecord:
 
 
 def test_a_subgraph_version_that_switches_off_the_node_behind_an_output_needs_an_upgrade():
-    first = subgraph("off-part-3", title="Part", description="For a test.")(_part_record(off=False))
+    first = subgraph("off-part-3", _part_record(off=False), title="Part", description="For a test.")
     with pytest.raises(NodeDeclarationError) as refused:
-        subgraph("off-part-3", title="Part", description="For a test.", replaces=first)(
-            _part_record(off=True)
+        subgraph(
+            "off-part-3",
+            _part_record(off=True),
+            title="Part",
+            description="For a test.",
+            replaces=first,
         )
     [problem] = refused.value.problems
     assert (problem.type, problem.ctx["gone"]) == ("upgrade_missing", ["loud"])
     second = subgraph(
         "off-part-3",
+        _part_record(off=True),
         title="Part",
         description="For a test.",
         replaces=first,
         upgrade=Upgrade(renamed_outputs={"loud": "result"}),
-    )(_part_record(off=True))
+    )
     assert list(second.graph.outputs_offered) == ["result"]
     assert check_registry(registry_of(upper, exclaim, second)) == []
 
@@ -346,7 +351,7 @@ def test_a_node_switched_off_in_a_subgraph_used_per_item_makes_what_collects_it_
             "outputs": {"result": {"node": "exclaim", "output": "result"}},
         }
     )
-    part = subgraph("off-part-4", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part-4", inner, title="Part", description="For a test.")
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -441,7 +446,8 @@ def test_a_node_that_asks_switched_off_never_waits():
 
 def _loud():
     """The subgraph ``upper -> exclaim``: its graph input ``text`` and its output ``result``."""
-    return subgraph("off-loud", title="Loud", description="For a test.")(
+    return subgraph(
+        "off-loud",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -451,7 +457,9 @@ def _loud():
                 },
                 "outputs": {"result": {"node": "exclaim", "output": "result"}},
             }
-        )
+        ),
+        title="Loud",
+        description="For a test.",
     )
 
 
@@ -500,7 +508,7 @@ def test_a_subgraph_whose_node_is_switched_off_offers_no_port_only_that_node_ser
             },
         }
     )
-    part = subgraph("off-part", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part", inner, title="Part", description="For a test.")
     assert list(part.graph.inputs_offered) == ["text"]
     assert list(part.graph.outputs_offered) == ["result"]
     graph = Graph.compile(

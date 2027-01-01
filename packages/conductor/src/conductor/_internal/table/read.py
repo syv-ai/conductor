@@ -87,7 +87,7 @@ def column_missing(column: str) -> PydanticCustomError:
     """The error for a table that lacks a column its row type declares.
 
     A frame without the column raises it here. Rows without the field get pydantic's ``missing`` error, and
-    ``TableType`` turns that into this one, so a host sees one code for both.
+    ``TableType`` turns that into this one, so a host sees one type for both.
     """
     return conductor_error(
         "column_missing",

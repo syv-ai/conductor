@@ -1505,7 +1505,7 @@ async def test_again_forgets_one_node_inside_a_subgraph_by_its_path() -> None:
         calls.append("read")
         return page
 
-    pages = subgraph("pages", title="Pages", description="For a test.")(make_graph(fetch, read))
+    pages = subgraph("pages", make_graph(fetch, read), title="Pages", description="For a test.")
     registry.add(pages)
     store = MemoryStore()
     async with _serving(_app(store=store, registry=lambda _: registry)) as client:
@@ -1625,7 +1625,7 @@ async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
     assert answer.status_code == 422, answer.text
     (problem,) = answer.json()["detail"]
     assert problem["type"] == "invalid_record"
-    if code is not None:  # pydantic names a key that isn't UTF-8 with a code of its own
+    if code is not None:  # pydantic names a key that isn't UTF-8 with a type of its own
         assert problem["ctx"]["errors"][0]["type"] == code
 
 

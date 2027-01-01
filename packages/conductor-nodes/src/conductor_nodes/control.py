@@ -49,7 +49,7 @@ def case_name_invalid(*, case: str, separators: str) -> str:
     A case's name is the name of its output, and on ``control-if`` of its input too. Edges are written with that name,
     so it isn't empty and has no ``.``, ``/``, ``@`` or ``~``.
 
-    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
     To fix it, give the case a name such as ``large``, and put the text a person reads, such as "More than 1.5 million", in
@@ -73,7 +73,7 @@ def case_name_taken(*, case: str) -> str:
     ``else``, the output for a value no case takes. On ``control-if`` none can be called ``value`` or ``cases``
     either, since those are inputs of the node.
 
-    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
     To fix it, give the case another name. Its ``title`` can be any text, and so can its ``equals`` on
@@ -92,7 +92,7 @@ def case_name_taken(*, case: str) -> str:
 def case_given_twice(*, case: str) -> str:
     """Two of the ``cases`` of ``control-if`` or ``control-switch`` have one name, and each case is one output.
 
-    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
     To fix it, give each case a name of its own.
@@ -110,7 +110,7 @@ def case_text_given_twice(*, text: str) -> str:
     A case matches its ``equals``, or its ``name`` when it has none. So the ``equals`` of one case can't be the name
     of another that has none.
 
-    It is found when the graph is compiled, as a ``compute_hook_failed`` with this code as its ``ctx.error`` and its
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
     To fix it, give each case a text of its own to match.

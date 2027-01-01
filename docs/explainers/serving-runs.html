@@ -1232,7 +1232,7 @@ print("responses of /runs/{run_id}",
     list(paths["/runs/{run_id}"]["get"]["responses"]))
 print("responses of /runs/{run_id}/resume",
     list(paths["/runs/{run_id}/resume"]["post"]["responses"]))
-print("SERVING_PROBLEMS:", [kind.code for kind in SERVING_PROBLEMS])
+print("SERVING_PROBLEMS:", [kind.type for kind in SERVING_PROBLEMS])
 print("STATUS:", STATUS)</pre>
   </div>
   </div>
@@ -1246,12 +1246,12 @@ print("STATUS:", STATUS)</pre>
     <div>
       <div class="section-head">
         <p class="eyebrow">Sample 4, what it printed</p>
-        <h2 id="routes-printed-h">Every refusal is a list of problems, and its first code picks the status</h2>
+        <h2 id="routes-printed-h">Every refusal is a list of problems, and its first type picks the status</h2>
       </div>
-      <p class="muted">Every refusal here is <code>{"detail": [problem, ...]}</code>, a list of conductor <a href="problems.html">problems</a>, and the first problem's code picks the status from <code class="int" title="Internal">STATUS</code>, which gives 422 to any code it doesn't list. The OpenAPI entries list the statuses each route declares.</p>
+      <p class="muted">Every refusal here is <code>{"detail": [problem, ...]}</code>, a list of conductor <a href="problems.html">problems</a>, and the first problem's type picks the status from <code class="int" title="Internal">STATUS</code>, which gives 422 to any type it doesn't list. The OpenAPI entries list the statuses each route declares.</p>
       <p class="muted">The decline went to a run that wasn't running, so it was given to the run at once, with no resume call. That is why the events end with a second <code>run_end</code> and no <code>run_start</code> before it.</p>
-    <h3 id="serving-problems">The worker's own codes</h3>
-    <p class="muted"><code>SERVING_PROBLEMS</code> holds them, as sample 4 prints, and everything else a route refuses with is conductor's own, on the <a href="../problems/">problems page</a>. What each of the worker's codes means, with its status and its <code>ctx</code>, is in <a href="../serving-runs/#when-a-call-is-refused">Serving runs over HTTP</a>, which fills them in from the catalogue itself.</p>
+    <h3 id="serving-problems">The worker's own problems</h3>
+    <p class="muted"><code>SERVING_PROBLEMS</code> holds them, as sample 4 prints, and everything else a route refuses with is conductor's own, on the <a href="../problems/">problems page</a>. What each of the worker's problems means, with its status and its <code>ctx</code>, is in <a href="../serving-runs/#when-a-call-is-refused">Serving runs over HTTP</a>, which fills them in from the catalogue itself.</p>
     </div>
     <div class="sample dense">
       <p class="label">What it printed · the <code>STATUS</code> line <span class="lvl int">Internal</span></p>

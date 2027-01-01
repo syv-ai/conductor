@@ -794,7 +794,7 @@ except InvalidCallError as e:
       <p class="eyebrow">Where an input's value comes from</p>
       <h2 id="refusals-h">A Series into a list is refused</h2>
       <p class="muted">A <code>Series</code> output wired to an input that takes a plain <code>list</code> is refused, the other way round from the section above. The edge gives that input one item per call, and one item isn't a list. Compiling reports <code>type_mismatch_series_into_list</code>, and its message says the fix: declare the input <code>Series[T]</code>, which takes every item as one list.</p>
-      <p class="muted">The rules are in <code>python -m conductor.about one-or-many</code>, and each code on <a href="../problems/">the problems page</a>.</p>
+      <p class="muted">The rules are in <code>python -m conductor.about one-or-many</code>, and each problem on <a href="../problems/">the problems page</a>.</p>
     </div>
     <div class="sample">
       <pre data-lang="py">@registry.node("words", title="Words", description="Splits a text into words.")

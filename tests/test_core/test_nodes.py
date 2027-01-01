@@ -46,7 +46,6 @@ from conductor import (
     SKIPPED,
     Ask,
     Choice,
-    Deprecation,
     ExternalError,
     Graph,
     GraphInputRecord,
@@ -135,7 +134,7 @@ def node_record(definition_id, *, version=1, constants=None, graph_inputs=(), so
     return NodeRecord(node=definition_id, version=version, inputs=inputs)
 
 
-def codes(graph):
+def problem_types(graph):
     return [p.type for p in graph.problems]
 
 
@@ -324,8 +323,8 @@ def _faults(
         ({"description": 5}, [("string_type", ["description"])]),
         ({"category": None}, [("string_type", ["category"])]),
         ({"docs": 5}, [("string_type", ["docs"])]),
-        # a string deprecation was taken, and failed only at registry.describe()
-        ({"deprecation": "soon"}, [("is_instance_of", ["deprecation"])]),
+        ({"deprecated": True}, [("string_type", ["deprecated"])]),
+        ({"deprecated": " "}, [("blank_text", ["deprecated"])]),
         ({"replaces": "x"}, [("not_a_node", ["replaces"])]),
         ({"upgrade": {}}, [("dataclass_exact_type", ["upgrade"])]),
         # an Upgrade's fields were taken as given, and failed only at registry.upgrade
@@ -356,7 +355,7 @@ def test_an_argument_of_the_wrong_type_is_refused_where_a_node_or_a_subgraph_is_
 ):
     given = {"title": "X", "description": "For a test.", **arguments}
     assert _faults(lambda: node("x", **given)) == faults
-    assert _faults(lambda: subgraph("x", **given)) == faults
+    assert _faults(lambda: subgraph("x", GraphRecord(), **given)) == faults
 
 
 @pytest.mark.parametrize(
@@ -383,7 +382,7 @@ def test_a_node_or_a_subgraph_with_no_title_is_titled_by_its_id_written_out(node
 
     assert definition.title == title
     assert definition.describe().title == title
-    assert subgraph(node_id)(make_graph(definition)).title == title
+    assert subgraph(node_id, make_graph(definition)).title == title
 
 
 def _greet(name: str) -> str:
@@ -441,7 +440,7 @@ def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_none()
     def whisper(text: str) -> str:
         return text.lower()
 
-    registry.subgraph("quiet")(make_graph(whisper))
+    registry.subgraph("quiet", make_graph(whisper))
 
     described = registry.describe()
     assert [each.description for each in described.nodes] == [None, None]
@@ -556,7 +555,11 @@ def test_a_params_pattern_may_be_compiled():
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "string_pattern_mismatch"
 
 
-@pytest.mark.parametrize("declare", [node, subgraph])
+def _subgraph_of_nothing(id: str, **given: Any) -> object:
+    return subgraph(id, GraphRecord(), **given)
+
+
+@pytest.mark.parametrize("declare", [node, _subgraph_of_nothing])
 def test_every_fault_in_a_declaration_is_found_in_one_pass(declare: Callable[..., object]):
     given: dict[str, Any] = {"title": " ", "description": "For a test.", "tags": "ab"}
     assert _faults(lambda: declare("a.b", **given), ()) == [
@@ -1399,7 +1402,7 @@ def test_describe_is_the_node_as_json_with_no_keys_beyond_its_own():
         "tags",
         "extra",
         "docs",
-        "deprecation",
+        "deprecated",
         "inputs",
         "outputs",
         "takes_added_inputs",
@@ -1528,7 +1531,7 @@ def test_a_series_that_may_not_be_none_refuses_none_and_a_default_of_none():
     with pytest.raises(InvalidCallError) as refused:
         compiled_graph(f).run({"xs": None})
     assert [p.type for p in refused.value.problems] == ["invalid_input"]
-    assert codes(compiled_graph(f, constants={"f.xs": None})) == ["invalid_value"]
+    assert problem_types(compiled_graph(f, constants={"f.xs": None})) == ["invalid_value"]
 
     def g(xs: Series[int] = None) -> int:  # type: ignore[assignment]
         return 0
@@ -1556,7 +1559,7 @@ def test_a_constant_of_a_series_input_is_checked_item_by_item_at_compile_and_arr
     def with_constant(values):
         return compiled_graph(total, constants={"total.xs": values})
 
-    assert codes(with_constant([1, -1])) == ["invalid_value"]
+    assert problem_types(with_constant([1, -1])) == ["invalid_value"]
     assert with_constant([1, 2]).run().results["total"]["result"] == "list:3"
 
 
@@ -1587,7 +1590,7 @@ def test_a_subclass_output_fits_an_input_of_its_parent_type_and_not_the_other_wa
 
     assert compiled_graph(make, on_str).run({"x": "a"}).results["on_str"]["result"] == "Text"
     mistyped = make_graph(plain, on_text, edges=[("plain.result", "on_text.t")])
-    assert codes(compiled_graph(plain, on_text, record=mistyped)) == ["type_mismatch"]
+    assert problem_types(compiled_graph(plain, on_text, record=mistyped)) == ["type_mismatch"]
 
 
 def test_a_bool_and_a_date_reach_the_next_node_as_their_own_type():
@@ -1862,7 +1865,7 @@ def test_a_hosts_widget_may_keep_a_field_with_no_json_form_out_of_its_json() -> 
     assert EntityPicker(source=Client()).model_dump(mode="json") == {"type": "entity-picker"}
 
 
-# -- versions, policy, deprecation -------------------------------------------------------------
+# -- versions, policy, deprecated --------------------------------------------------------------
 
 
 def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_settings():
@@ -1871,7 +1874,7 @@ def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_setti
         title="V1",
         description="For a test.",
         policy=Policy(retries=1),
-        deprecation=Deprecation(header="Use v3"),
+        deprecated="Use v3",
     )
     def v1(x: str) -> str:
         return "one"
@@ -1890,11 +1893,8 @@ def test_a_version_number_is_its_place_in_the_chain_and_each_keeps_its_own_setti
         Policy(retries=2),
         Policy(concurrency=3),
     ]
-    assert v3.versions[1].deprecation == Deprecation(header="Use v3") and v3.deprecation is None
-    assert (
-        v3.versions[1].describe().deprecation.header == "Use v3"
-        and v3.describe().deprecation is None
-    )
+    assert v3.versions[1].deprecated == "Use v3" and v3.deprecated is None
+    assert v3.versions[1].describe().deprecated == "Use v3" and v3.describe().deprecated is None
     assert 4 not in v3.versions
     with pytest.raises(TypeError):  # a definition is frozen, so its versions can't be changed
         v3.versions[4] = v3  # type: ignore[index]
@@ -1933,22 +1933,19 @@ def test_a_policy_takes_its_fields_by_position_in_the_order_hosts_wrote_them():
     )
 
 
-def test_a_deprecation_is_kept_as_written_and_is_never_a_problem():
-    @node("old", title="Old", description="For a test.", deprecation=Deprecation())
-    def old(x: str) -> str:
-        return x
-
-    @node(
-        "going",
-        title="Going",
-        description="For a test.",
-        deprecation=Deprecation(header="Going", alternative="new"),
-    )
+def test_a_deprecated_node_keeps_its_text_as_written_and_is_never_a_problem():
+    @node("going", title="Going", description="For a test.", deprecated="Use the node new.")
     def going(x: str) -> str:
         return x
 
-    assert old.deprecation == Deprecation() and going.deprecation.alternative == "new"
+    assert going.deprecated == "Use the node new."
     assert compiled_graph(going).problems == []
+
+
+@pytest.mark.parametrize("declare", [node, _subgraph_of_nothing])
+def test_deprecated_true_is_refused_with_what_to_write(declare: Callable[..., object]):
+    with pytest.raises(NodeDeclarationError, match="deprecated: it takes a text that says what to"):
+        declare("x", title="X", description="For a test.", deprecated=True)
 
 
 def test_a_chain_written_wrong_is_refused_where_it_is_written():
@@ -1980,7 +1977,7 @@ def test_a_subgraph_may_be_declared_at_a_version_of_its_own():
     def read(text: str) -> str:
         return text
 
-    inner = subgraph("inner", title="Inner", description="For a test.", version=3)(make_graph(read))
+    inner = subgraph("inner", make_graph(read), title="Inner", description="For a test.", version=3)
     assert inner.version == 3 and list(inner.versions) == [3]
     assert (
         next(n for n in registry_of(read, inner).describe().nodes if n.id == "inner").version == 3
@@ -2096,7 +2093,7 @@ def test_a_hook_is_not_called_when_a_value_it_needs_has_none():
     graph = compiled_graph(fan, outputs={"result": "fan.result"})
     assert (
         seen == []
-        and codes(graph) == ["input_has_no_value_constant_only"]
+        and problem_types(graph) == ["input_has_no_value_constant_only"]
         and graph.problems[0].loc == ("fan", "n")
     )
 
@@ -2119,7 +2116,7 @@ def test_an_input_an_added_inputs_hook_reads_takes_no_edge_and_the_hook_is_not_c
     graph = compiled_graph(
         number, joiner, record=make_graph(number, joiner, edges=[("number.result", "joiner.n")])
     )
-    assert codes(graph) == ["input_takes_only_a_constant"] and seen == []
+    assert problem_types(graph) == ["input_takes_only_a_constant"] and seen == []
 
 
 def test_each_version_has_its_own_hooks():
@@ -2294,7 +2291,7 @@ def test_a_hook_is_given_any_for_an_input_whose_edge_is_refused_as_for_one_nothi
             },
         ),
     )
-    assert codes(graph) == ["unknown_output"] and arrived == [Any]
+    assert problem_types(graph) == ["unknown_output"] and arrived == [Any]
     assert [o.type for o in graph.describe().nodes["n"].outputs] == ["Any"]
 
 
@@ -2303,7 +2300,7 @@ def test_a_series_of_tables_from_a_hook_compiles_with_no_problems():
         return {}
 
     assert (
-        codes(
+        problem_types(
             compiled_graph(
                 node(
                     "h",
@@ -2329,7 +2326,7 @@ def test_a_hint_from_a_hook_naming_a_class_that_is_not_declared_is_the_hooks_pro
         return lambda: {"result": hint}
 
     for hint in (Sheet, Series[Sheet]):
-        assert codes(
+        assert problem_types(
             compiled_graph(
                 node("h", title="H", description="For a test.", compute_outputs=giving(hint))(h),
                 outputs={"result": "h.result"},
@@ -2653,7 +2650,7 @@ def test_annotated_metadata_that_is_not_a_param_is_pydantics_so_a_note_is_ignore
         declared(limited),
         record=GraphRecord(nodes={"l": node_record("x", constants={"x": -1})}),
     )
-    assert codes(graph) == ["invalid_value"]
+    assert problem_types(graph) == ["invalid_value"]
 
 
 def test_params_stacked_on_an_alias_merge_as_pydantics_fields_do_the_later_one_winning():
@@ -2668,7 +2665,9 @@ def test_params_stacked_on_an_alias_merge_as_pydantics_fields_do_the_later_one_w
         {"type": "text-input"},
         {"type": "string", "minLength": 1},
     )
-    assert codes(compiled_graph(declared(f), constants={"x.separator": ""})) == ["invalid_value"]
+    assert problem_types(compiled_graph(declared(f), constants={"x.separator": ""})) == [
+        "invalid_value"
+    ]
 
 
 def test_a_param_on_a_series_item_is_the_fields_own_and_refuses_a_negative_int_or_a_bool():
@@ -2893,7 +2892,9 @@ def test_a_fields_choices_on_its_plain_type_title_its_values_and_limit_what_it_t
     with pytest.raises(InvalidCallError):
         Graph.compile(make_graph(size), registry).run({"name": "XL"})
     assert Graph.compile(make_graph(size), registry).run({"name": "M"}).outputs == {"result": "M"}
-    asked = Graph.compile(make_graph(rate), registry).run({"text": "x"}).waiting[0].questions[0]
+    asked = (
+        Graph.compile(make_graph(rate), registry).run({"text": "x"}).waiting[0].questions["result"]
+    )
     assert asked.choices == (Choice("low", "Lav"), Choice("high", "Høj"))
     for wrong, code in (
         (("low", "low", "high"), "choices_invalid"),
@@ -3013,7 +3014,7 @@ def test_an_input_a_hook_adds_may_have_a_default_and_a_hook_may_give_its_own_cod
 
     def added(names: str) -> dict[str, Any]:
         if names == "boom":
-            raise NodeError("No such column.", code="no_column", ctx={"names": names})
+            raise NodeError("No such column.", type="no_column", ctx={"names": names})
         return {name: (str, "x") for name in names.split(",")}
 
     @node("glue", title="Glue", description="For a test.", compute_added_inputs=added)
@@ -3053,7 +3054,7 @@ def test_a_hooks_own_ctx_is_kept_whole_beside_the_reason_and_the_code(ctx: dict[
     from conductor import NodeError
 
     def added(names: str) -> dict[str, Any]:
-        raise NodeError("No such column.", code="no_column", ctx=ctx)
+        raise NodeError("No such column.", type="no_column", ctx=ctx)
 
     @node("glue", title="Glue", description="For a test.", compute_added_inputs=added)
     def glue(names: str, **columns: str) -> str:
@@ -3474,7 +3475,7 @@ def test_a_choice_of_a_hosts_class_is_written_by_its_own_schema_as_its_default_i
         raise Ask("Which shade?", choices=[Shade("red"), Shade("blue")])
 
     asking = declared(tint, asks=True)
-    (question,) = compiled_graph(asking).run({"text": "wall"}).waiting[0].questions
+    (question,) = compiled_graph(asking).run({"text": "wall"}).waiting[0].questions.values()
     assert [choice.id for choice in question.choices or ()] == ["red", "blue"]
 
 
@@ -3821,7 +3822,7 @@ def test_a_subgraph_takes_no_policy_or_hook_as_its_inner_nodes_have_their_own(
     given: dict[str, Any],
 ) -> None:
     with pytest.raises(TypeError, match="unexpected keyword argument"):
-        subgraph("x", title="X", description="d", **given)
+        subgraph("x", GraphRecord(), title="X", description="d", **given)
 
 
 def test_a_limit_pydantic_supports_on_a_type_is_kept_and_one_it_does_not_is_refused_in_a_model_too():

@@ -49,6 +49,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
 )
+from .order import node_order
 from .type import Definitions, Graph
 from .validator import INPUTS_MAPPING, InstanceValidator, LimitsValidator, check_limits
 
@@ -75,6 +76,7 @@ __all__ = [
     "check_limits",
     "inputs_added_by_hooks",
     "loops_in_outer_graph",
+    "node_order",
     "path_in_outer_graph",
     "reads_whole_graph_input",
 ]

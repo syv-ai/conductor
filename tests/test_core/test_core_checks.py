@@ -136,7 +136,7 @@ def test_registry():
         and registry["approve"].category == "invoices"
         and registry["approve"].tags == ("finance",)
     )
-    assert [d.id for d in registry.filter(lambda d: d.category == "text")][:2] == ["upper", "lower"]
+    assert list(registry.filter(lambda d: d.category == "text"))[:2] == ["upper", "lower"]
     with pytest.raises(NodeDeclarationError):
         registry.add(upper)
     small = registry.filter(lambda d: d.id != "upper")
@@ -411,9 +411,13 @@ def test_an_upgraded_subgraph_keeps_the_name_of_its_output():
         },
         "outputs": {"result": {"node": "tail", "output": "result"}},
     }
-    v1 = subgraph("enrich", description="For a test.", title="Enrich")(enrich_v1)
-    v2 = subgraph("enrich", title="Enrich", description="For a test.", replaces=v1)(
-        GraphRecord.model_validate(enrich_v2)
+    v1 = subgraph("enrich", enrich_v1, description="For a test.", title="Enrich")
+    v2 = subgraph(
+        "enrich",
+        GraphRecord.model_validate(enrich_v2),
+        title="Enrich",
+        description="For a test.",
+        replaces=v1,
     )
     reg = registry_of(upper, lower, tail, v2)
     outer = GraphRecord.model_validate(
@@ -437,14 +441,15 @@ def test_an_upgraded_subgraph_keeps_the_name_of_its_output():
 
 
 def test_an_upgrade_moves_an_edge_reading_a_subgraphs_output_to_the_name_the_newer_version_gives_it():
-    v1 = subgraph("enrich", description="For a test.", title="Enrich")(make_graph(upper, tail))
+    v1 = subgraph("enrich", make_graph(upper, tail), description="For a test.", title="Enrich")
     v2 = subgraph(
         "enrich",
+        make_graph(lower, tail, tail, outputs={"dotted": "tail-2.result"}),
         title="Enrich",
         description="For a test.",
         replaces=v1,
         upgrade=Upgrade(renamed_outputs={"result": "dotted"}),
-    )(make_graph(lower, tail, tail, outputs={"dotted": "tail-2.result"}))
+    )
     reg = registry_of(upper, lower, tail, v2)
     outer = GraphRecord.model_validate(
         {
@@ -538,7 +543,7 @@ def test_ask_forms_and_several():
     )
     run = graph.run({"text": "Ida,Bo"})
     by = {place(w): w for w in run.waiting}
-    approved, note = by["r@0"].questions
+    approved, note = by["r@0"].questions.values()
     assert (approved.name, approved.json_schema, approved.default, note.default) == (
         "approved",
         {"type": "boolean"},
@@ -546,8 +551,8 @@ def test_ask_forms_and_several():
         "",
     )
     assert (
-        by["p@1"].questions[0].json_schema == {"type": "boolean"}
-        and by["t@0"].questions[0].is_series
+        by["p@1"].questions["result"].json_schema == {"type": "boolean"}
+        and by["t@0"].questions["result"].is_series
     )
     run = Run.from_json(run.to_json(), graph)
     run = run.with_answers("r@0", {"approved": False, "note": "late"}).with_answers(

@@ -188,7 +188,7 @@ class Param:
 
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument``, with every fault in ``ctx.errors``: pydantic's
-                code, such as ``model_type`` for a ``widget`` that isn't a ``Widget``, and ``blank_text`` for a
+                type, such as ``model_type`` for a ``widget`` that isn't a ``Widget``, and ``blank_text`` for a
                 title or description that is empty or only whitespace, as a node's is.
         """
         try:

@@ -18,7 +18,7 @@ The files, roughly in the order a run uses them:
 - ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
   goes.
 - ``stream.py``, ``events.py`` and ``node_events.py``: ``run.stream()`` and the events it yields.
-- ``waiting.py``: ``Question``, a call that asked as a person is shown it, and ``Waiting``, one still waiting, with the id to answer it by.
+- ``waiting.py``: ``Waiting``, a call that waits as a person is shown it, with the id to answer it by, and what it shares with ``Asked``.
 - ``asked.py``: ``Asked``, a call a person answered or declined, with their reply, for ``run.asked``.
 - ``results.py``: ``run.results`` and ``run.outputs``.
 - ``progress.py``: ``run.progress``, how far a run is.
@@ -26,8 +26,7 @@ The files, roughly in the order a run uses them:
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
-  ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``; and
-  ``YesOrNoValidator``, which checks ``only_costs_nothing=``.
+  and ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``.
 - ``json/``: saving a run as JSON and reading it back.
 
 Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's
@@ -61,7 +60,7 @@ from .type import (
     make_run,
 )
 from .validator import NodeIdsValidator, WaitingIdValidator
-from .waiting import Question, Waiting
+from .waiting import Waiting
 
 __all__ = [
     "RUN_ENDED_EARLY",
@@ -83,7 +82,6 @@ __all__ = [
     "NodeStart",
     "NodeWaiting",
     "NoneInputCall",
-    "Question",
     "Run",
     "RunBlueprint",
     "RunCodec",

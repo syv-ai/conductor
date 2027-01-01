@@ -624,15 +624,14 @@ run = graph.with_inputs({"text": "a\nb\nc"})
 print(run.status)
 print(run.progress.nodes["shout"].model_dump())
 
-counted = run.resume(only_costs_nothing=True)
-print(counted.status, counted.progress.nodes["shout"].model_dump())
+print(run.estimate().nodes["shout"].model_dump())
 
-done = counted.resume()
+done = run.resume()
 print(done.status, done.outputs)
 print(done.results)</pre>
 <pre class="out">ready
 {'finished': 0, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 0, 'total': None}
-ready {'finished': 0, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 3, 'total': 3}
+{'finished': 0, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 3, 'total': 3}
 complete {'result': 'A!+B!+C!'}
 {'lines': {'result': ['a', 'b', 'c']}, 'shout': {'result': ['A!', 'B!', 'C!']}, 'join': {'result': 'A!+B!+C!'}}</pre>
     </div>
@@ -642,8 +641,8 @@ complete {'result': 'A!+B!+C!'}
         <h2 id="three-calls-h">What the three calls show</h2>
       </div>
       <p class="muted">Before any call, <code>shout</code>'s total is <code>None</code>. How many lines there are isn't known until <code>lines</code> returns.</p>
-      <p class="muted"><code>resume(only_costs_nothing=True)</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. Afterwards the run is still <code>ready</code>, and the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
-      <p class="muted">The next <code>resume()</code> doesn't call <code>lines</code> again, since its call has an outcome. It calls the rest.</p>
+      <p class="muted"><code>estimate()</code> calls only the nodes whose <a href="nodes-and-types.html#policy"><code>Policy</code></a> says <a href="saved-runs-and-reuse.html#policy"><code>costs_nothing</code></a>. Here that's <code>lines</code>. It gives the run's progress after that, so the host knows <code>shout</code> will be called three times, before anything costly runs.</p>
+      <p class="muted">The estimate leaves the run as it was. So <code>resume()</code> makes every call, that of <code>lines</code> too.</p>
       <p class="muted"><code>resume(up_to=["shout"])</code> goes no further than the nodes named: it calls <code>shout</code> and what it needs, and never <code>join</code>. An editor runs one node this way, also while the rest of the graph is unfinished: only what <code>shout</code> needs must be without problems. <code>graph.inputs_up_to(["shout"])</code> gives the fields to show first: the graph inputs that such a run takes.</p>
     </div>
   </div>
@@ -928,7 +927,7 @@ def fetch(line: str) -> str:
         raise ExternalError("the service is busy")
     return line
 
-async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
+async for event in chain(lines, fetch).stream({"text": "a"}):
     if event.type in ("node_retry", "run_end"):
         print(event.model_dump(mode="json", exclude={"at": True, "cause": {"msg", "ctx"}}))</pre>
       <p class="small">The <code>exclude</code> leaves out when each event happened, and each cause's <code>msg</code> and <code>ctx</code>, to fit.</p>
@@ -980,7 +979,7 @@ def parse(line: str) -> int:
 def check(line: str) -> str:
     """Refuses a short line."""
     if len(line) < 3:
-        raise NodeError("The line is too short.", code="too_short")
+        raise NodeError("The line is too short.", type="too_short")
     return line
 
 failed = make_and_run(lines, parse, {"text": "1\ntwo\n3"})
@@ -990,7 +989,7 @@ print(failed.results["parse"]["result"])
 refused = make_and_run(lines, check, {"text": "long\nno"})
 print(refused.status, refused.cause.model_dump(mode="json"))</pre>
       <p class="small"><code>make_and_run</code> stands for <code>Graph.compile(make_graph(...), registry).run(...)</code>.</p>
-      <p class="muted">A <a href="problems.html#failures"><code>NodeError</code></a> is the node's own failure, written by its author. Its code and message are the problem, as <code>too_short</code> shows.</p>
+      <p class="muted">A <a href="problems.html#failures"><code>NodeError</code></a> is the node's own failure, written by its author. Its type and message are the problem, as <code>too_short</code> shows.</p>
     </div>
     <div class="stack">
       <p class="label">What it prints</p>
@@ -1089,7 +1088,7 @@ failed {'type': 'too_short', 'loc': ['check', 1], 'msg': 'The line is too short.
 graph = chain(lines, shout, join)
 </script>
 <pre data-lang="py">async def follow():
-    async for event in graph.with_inputs({"text": "a\nb"}).stream():
+    async for event in graph.stream({"text": "a\nb"}):
         print(event.model_dump(mode="json", exclude={"at", "seconds"}))
 
 asyncio.run(follow())</pre>
@@ -1163,7 +1162,7 @@ print(big.with_max_items(10).resume().outputs)</pre>
       </div>
       <p class="label">A sample and what it prints</p>
 <pre data-lang="py">kinds = []
-async for event in ticking.with_inputs({"text": ten_lines}).stream(checkpoint_every=0.05):
+async for event in ticking.stream({"text": ten_lines}, checkpoint_every=0.05):
     kinds.append(event.type)
     if event.type == "run_checkpoint":
         last = event.run

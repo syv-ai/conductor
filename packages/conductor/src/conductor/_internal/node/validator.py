@@ -70,6 +70,7 @@ from conductor._internal.port import (
     outputs_schema,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     NodeDeclarationError,
     argument_errors,
@@ -85,7 +86,7 @@ from conductor._internal.problem import (
 from conductor._internal.record import WrittenValuesValidator
 from conductor._internal.types import NotBlank, Type, written_as_json
 
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .type import (
     FunctionDefinition,
     HookName,
@@ -234,8 +235,8 @@ class HookValidator(Validator[Any, dict[str, Port]]):
     Raises (when called):
         InvalidCallError: ``compute_hook_returned_invalid`` problems, each with one error in ``ctx.errors``. There is
             one at each name that isn't a valid name (``not_a_name``). If the hook returned no mapping, there is one
-            at the node (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is the declaration's
-            code, like ``default_invalid``, and its message names the port but quotes none of the declaration's
+            at the node (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is that of the
+            declaration's problem, like ``default_invalid``, and its message names the port but quotes none of the declaration's
             text, which can quote the default. If the hook gives a name the node declares itself, there is one at
             the node (``added_input_exists``).
     """
@@ -291,7 +292,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             try:
                 ports[name] = self._read_port(name, hint)(default)
             # @node would refuse the port, so the hook failed. The declaration's message can quote the default the
-            # hook gave, so the problem keeps only its code.
+            # hook gave, so the problem keeps only its type.
             except NodeDeclarationError as error:
                 refused = shape_error(
                     in_conductors_words(
@@ -440,6 +441,17 @@ def _a_function(given: Any) -> Callable[..., Any]:
     )
 
 
+def _a_notice(given: Any) -> Any:
+    """Takes the text of ``deprecated=``, which ``NotBlank`` then checks.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``string_type`` for anything else, such as ``True``, saying what to write.
+    """
+    if isinstance(given, str):
+        return given
+    raise in_conductors_words("string_type", ConstantMessage.NOT_WHAT_TO_USE_INSTEAD)
+
+
 def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     """Returns ``extra`` if every number in it is finite, by the one rule for a number that enters (``finite_json_text``).
 
@@ -473,7 +485,7 @@ class DeclarationArguments(TypedDict, total=False):
     extra: Extra
     docs: StrictStr | None
     policy: InstanceOf[Policy]
-    deprecation: InstanceOf[Deprecation] | None
+    deprecated: Annotated[NotBlank, BeforeValidator(_a_notice)] | None
     compute_added_inputs: Callable[..., Any] | None
     compute_outputs: Callable[..., Any] | None
     replaces: Annotated[NodeDefinition, PlainValidator(node_definition)] | None
