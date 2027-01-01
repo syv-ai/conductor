@@ -86,6 +86,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A model, dataclass or enum of your own | nothing but the class: `class Address(BaseModel)` or `@dataclass`, a library's too. Its id is the class's name. A node never changes a value it is given, and makes a new one with `dataclasses.replace` or `model_copy(update=...)` |
 | Another id or title for a class, or classes it accepts on an edge | `@host_type("address", title="Address", accepts=[...])` above the class, before the first node that uses it. A subclass doesn't inherit it |
 | A text or number class of your own | always `@host_type("invoice-number", title="Invoice number")` above `class InvoiceNumber(str)` |
+| A library's class pydantic can't check, as `httpx.URL` | a model of your own, with a field that says how: `url: Annotated[httpx.URL, PlainValidator(httpx.URL, json_schema_input_type=str), PlainSerializer(str, return_type=str)]`. `json_schema_input_type` is what its JSON is, for an editor. `@host_type` and the `Annotated` hint on a port are both refused |
 
 ### Asking a person
 

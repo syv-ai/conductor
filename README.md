@@ -58,6 +58,14 @@ A node is a function, and its type hints are its interface. The registry is the 
 
 `make_graph` wires the nodes into a chain, each one feeding the next. The graph takes `text`, because nothing else gives `lines` a value. It returns `result`, the output of the last node.
 
+`mark` has a default, so the graph doesn't ask for it. To let the caller give it, name it as an input of the graph:
+
+```python
+flexible = Graph.compile(make_graph(lines, shout, join, inputs={"mark": "shout.mark"}), registry)
+print(flexible.run_sync({"text": "a\nb"}).outputs)               # {'result': 'A!+B!'}
+print(flexible.run_sync({"text": "a\nb", "mark": "?"}).outputs)  # {'result': 'A?+B?'}
+```
+
 ## One or many
 
 The types decide how often a node runs. `line: str` takes one value. `Series[str]` is many, and inside your function it's a plain list.

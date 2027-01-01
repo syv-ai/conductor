@@ -111,7 +111,10 @@ class ConstantMessage(StrEnum):
     )
     NO_JSON_FORM = "the value can't be written as JSON"
     NO_SOURCES = "an input's sources must list at least one output"
-    NOT_A_TABLE = "a table must be a frame, or a list with one object per row"
+    NOT_A_TABLE = (
+        'a table must be a list with one object per row, or an object with its columns, as {"columns": [{"name", "type",'
+        ' "values"}]}; in Python it may be a polars.DataFrame too'
+    )
     NOT_ONE_KIND_OF_ENTRY = "an input must get exactly one of a constant, a graph input or sources"
     NOT_WHAT_TO_USE_INSTEAD = (
         "it takes a text that says what to use instead, such as 'Use version 2'"
