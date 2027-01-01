@@ -414,17 +414,19 @@ def subgraphs_nested_too_deep(node_id: NodeId, /, *, node: str, limit: int) -> s
 
 @COMPILE_PROBLEMS.problem
 def invalid_value(
-    *loc: str | int,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
+    /,
+    *,
     reason: str,
     errors: list[dict[str, Any]],
     column: str | None = None,
 ) -> str:
-    """A constant in the graph record, or a graph input's default, isn't a value of its input's type.
+    """A constant in the graph record isn't a value of its input's type.
 
     The value is read strictly from its JSON form, as a caller's graph input is, so ``"3"`` is no ``int``. For an
     input typed by a type variable, it is read by the type the variable is bound to (``python -m conductor.about
-    a-node-for-any-type``). A value ``make_graph`` or an upgrade's rewrite can't write as JSON is this problem too, at the
+    a-node-for-any-type``). A graph input's default the type refuses is ``graph_input_default_invalid``. A value ``make_graph`` or an upgrade's rewrite can't write as JSON is this problem too, at the
     call, with ``no_json_form`` or ``set_has_no_order`` in ``ctx.errors``.
 
     A problem may be shown to anyone, so it never quotes the value. ``ctx.reason`` says what the type refused.
@@ -435,8 +437,8 @@ def invalid_value(
     To fix it, give a value of the input's type.
 
     Args:
-        loc: The node's input, or the graph input whose default it is.
-        input: The name of that input or graph input.
+        node_id: The node.
+        input: The input.
         reason: Why the value is refused, without quoting it.
         errors: pydantic's list of what it refused, without the value.
         column: For a table, the column of the first value refused.
@@ -967,11 +969,11 @@ def graph_input_used_two_ways(node_id: NodeId, input: InputName, /, *, graph_inp
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to suit both. Give each input a graph input of its own, or say the graph input's type in the graph record."
+    return f"'{input}' takes a graph input that also feeds an input of another type, and neither type is known to suit both. Give each input a graph input of its own, or say the graph input's type in the graph record."
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_graph_input(*loc: str | int, name: str) -> str:
+def unknown_graph_input(*loc: str | int, graph_input: str) -> str:
     """A call gives a value for a graph input the graph doesn't have, or a node's input takes one the graph record
     doesn't declare.
 
@@ -984,14 +986,14 @@ def unknown_graph_input(*loc: str | int, name: str) -> str:
 
     Args:
         loc: The path to the name in the call, ``"inputs"`` and the name, or in the graph record, to the node's input.
-        name: The name the graph has no input of.
+        graph_input: The name the graph has no input of.
 
     Example:
         problems({"nodes": {
             "u": {"node": "upper", "inputs": {"text": {"graph_input": "letter"}}}
         }})
     """
-    return f"The graph has no input '{name}'. Use the name of one of its inputs, or declare '{name}' under the graph's inputs."
+    return f"The graph has no input '{graph_input}'. Use the name of one of its inputs, or declare '{graph_input}' under the graph's inputs."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1012,6 +1014,38 @@ def graph_input_not_used(graph_input: GraphInputName, /) -> str:
         }})
     """
     return f"The graph input '{graph_input}' is declared with no type, and no input takes it. Name it on an input, give it a type, or remove it."
+
+
+@COMPILE_PROBLEMS.problem
+def graph_input_default_invalid(
+    graph_input: GraphInputName,
+    /,
+    *,
+    reason: str,
+    errors: list[dict[str, Any]],
+    column: str | None = None,
+) -> str:
+    """The default the graph record declares for a graph input isn't a value of its type.
+
+    The default is read strictly from its JSON form, as the value a caller gives is, so ``"3"`` is no ``int``. Without a
+    ``type`` in the record, the type is that of an input the graph input feeds.
+
+    ``ctx.reason`` and ``ctx.errors`` say what was refused, just as they do for ``invalid_value``.
+
+    To fix it, give a default of that type, or leave it out, so that every caller gives a value.
+
+    Args:
+        graph_input: The graph input's name.
+        reason: Why the default is refused, without quoting it.
+        errors: pydantic's list of what it refused, without the value.
+        column: For a table, the column of the first value refused.
+
+    Example:
+        problems({"inputs": {"n": {"default": "many"}}, "nodes": {
+            "c": {"node": "count", "inputs": {"n": {"graph_input": "n"}}}
+        }})
+    """
+    return f"The default of the graph input '{graph_input}' isn't valid: {reason.rstrip('.')}. Give it a default of the graph input's type."
 
 
 @COMPILE_PROBLEMS.problem

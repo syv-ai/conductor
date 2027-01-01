@@ -153,7 +153,9 @@ It is called on your event loop, where it was called on a thread. If it reads a 
 | The `loc` of a refused answer is the answer's place in the call, `("answers", waiting_id)`, where it named the node. | Find the question by `loc[1]`, or by `ctx.waiting_id` as before. |
 | Over HTTP, a refusal's `loc` starts with `body`, or with `path` for the id in the route. | Read it as you read FastAPI's own errors. |
 | A fault in the shape of a graph record is a problem of its own type, such as `extra_forbidden`, `missing` or `repeated_key`, with that error's `msg` and `ctx`. `invalid_record` is gone, with its `where`, `reason` and `errors`. `invalid_record_from_make_graph` and `invalid_record_from_upgrade` are as they were. | Read `problem.type` where you read `problem.ctx["errors"][0]["type"]`, and `problem.loc` for `ctx.where`. Take `invalid_record` out of your own words for problems. The words you gave for the error under `errors=` stand for the problem now. |
-| `graph_output_not_found` is `unknown_output`. `edge_names_missing_node` and `graph_output_names_missing_node` are `unknown_source_node`. `graph_input_not_declared` is `unknown_graph_input`, and the worker's `no_such_run` is `unknown_run`. | Rename them in your own words for problems, which `with_sentences` refuses with the old names, and wherever your code reads `type`. Each type has one sentence and one set of `ctx` keys: `source` for `unknown_output`, `source` and `missing` for `unknown_source_node`, and `name` for `unknown_graph_input`. What `node_id`, `input`, `target`, `output` and `graph_input` said there is in `loc`. |
+| `graph_output_not_found` is `unknown_output`. `edge_names_missing_node` and `graph_output_names_missing_node` are `unknown_source_node`. `graph_input_not_declared` is `unknown_graph_input`, and the worker's `no_such_run` is `unknown_run`. | Rename them in your own words for problems, which `with_sentences` refuses with the old names, and wherever your code reads `type`. Each type has one sentence and one set of `ctx` keys: `source` for `unknown_output`, `source` and `missing` for `unknown_source_node`, and `graph_input` for `unknown_graph_input`. What `node_id`, `input`, `target`, and `output` said there is in `loc`. |
+| One `ctx` key means one thing in every problem. The name of a graph input is `graph_input`, where `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults` had `name`. `graph_outputs_share_a_name` has `graph_output` for `name`. | Write `{graph_input}` for `{name}` in your own words for them, which `with_sentences` refuses with the old key, and in a kind of problem of your own whose input `words(problem, name=)` titles. |
+| A graph input's default that its type refuses is `graph_input_default_invalid`, where it was `invalid_value`. | Give it words of its own, and read its name in `ctx.graph_input`. `invalid_value` is at a node's input. |
 | `run.with_decline(waiting)` names its argument `waiting_id`. It is given by position, as before. | Nothing, unless you read `ctx.argument` or the `loc` of its refusals. |
 | `graph.values_of(cls)` gives each value's path in the graph record, `("nodes", "read", "inputs", "document")`, where it gave `("read", "document")`. | Read the node as `loc[1]` and the input as `loc[3]`. A graph input's is `("inputs", name)`, as it was. |
 | `questions` of a waiting and of an asked call is a dict by output name, in the JSON too. | `waiting.questions[0]` is `waiting.questions["result"]` for a node of one output. A loop over the questions is one over `questions.values()`, or in JavaScript `Object.values(waiting.questions)`. |
@@ -171,7 +173,7 @@ Here `shout` is a node with the input `mark`, and `mark` a graph input. A proble
 | of a node's output, or of its `Context` parameter | `("shout", "result")` | `("nodes", "shout")`, with the name in `ctx.output` or `ctx.parameter` |
 | of a name a hook gave a port (`compute_hook_returned_invalid`) | `("shout", "a.b")` | `("nodes", "shout")` |
 | of a graph input nothing takes | `()` | `("inputs", "mark")` |
-| of a graph input's default (`invalid_value`) | the first node input that takes it | `("inputs", "mark")`, with no `ctx.node_id` |
+| of a graph input's default (`graph_input_default_invalid`, which was `invalid_value`) | the first node input that takes it | `("inputs", "mark")` |
 | of a graph output | `()` | `("outputs", "p")` |
 | in the shape of a graph record | `("record", "nodes", "shout", "foo")` | `("nodes", "shout", "foo")` |
 | of an answer, or of a decline | `("approve", 1)` | `("answers", "approve@1~3fa2c0d1")`, or `("waiting_id",)` |
@@ -179,7 +181,7 @@ Here `shout` is a node with the input `mark`, and `mark` a graph input. A proble
 | an id in `forget=` or `up_to=` that isn't in the graph | `("forget", "nope")` | `("forget", 0)`, its index |
 | a place given to `make_graph` that names no node | `("nope",)` | the place, `("edges", 0, 1)` |
 | a node `registry.upgrade` can't move, or doesn't find | `("shout",)` | `("nodes", "shout")`, or `("node_id",)` |
-| `context_missing` | `("shout", "ctx")` | `("context",)`, with the node in `ctx.node` |
+| `context_missing` | `("shout", "ctx")` | `("context",)`, with the node in `ctx.node_id` |
 
 Over HTTP, `body` is in front:
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
@@ -325,8 +326,9 @@ class Compiler:
         variables are bound. Without a declared type, an input that doesn't agree gets
         ``graph_input_used_two_ways`` and no value.
 
-        The default is the record's, converted by the type. One the type refuses is ``invalid_value``, and the graph
-        input is required. The default isn't read where the inputs don't agree.
+        The default is the record's, converted by the type. One the type refuses is
+        ``graph_input_default_invalid``, and the graph input is required. The default isn't read where the inputs don't
+        agree.
 
         A graph input the record doesn't offer (``GraphRecord.inputs_offered``) is checked the same way, but isn't
         returned.
@@ -358,9 +360,9 @@ class Compiler:
             typed = [taker for taker in takers if taker.port.whole.hint == given.port.whole.hint]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and not not_agreeing:
-                port = replace(given.port, name=name)
+                as_problem = partial(compile_problems.graph_input_default_invalid, name)
                 try:
-                    default = ConstantValidator(port, "inputs", name)(declared)
+                    default = ConstantValidator(given.port.whole, as_problem)(declared)
                 except InvalidCallError as invalid:
                     self.graph_problems += invalid.problems
             if name in offered:
@@ -809,7 +811,7 @@ class Compiler:
         if name not in self.record.inputs:
             self.problems[node_id].append(
                 compile_problems.unknown_graph_input(
-                    "nodes", node_id, "inputs", port.name, name=name
+                    "nodes", node_id, "inputs", port.name, graph_input=name
                 )
             )
             return MissingInput(port)
@@ -892,7 +894,9 @@ class Compiler:
         The constant is converted by the input's type. Where the type refuses it, the graph gets ``invalid_value``
         and the input gets a ``MissingInput``.
         """
-        check = ConstantValidator(port, "nodes", node_id, "inputs", port.name)
+        check = ConstantValidator(
+            port.whole, partial(compile_problems.invalid_value, node_id, port.name)
+        )
         try:
             return ConstantInput(port, check(value))
         except InvalidCallError as refused:

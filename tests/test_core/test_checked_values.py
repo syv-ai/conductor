@@ -1630,7 +1630,14 @@ class Strict:
 
 
 #: The doors a value enters a graph by, and the problem each gives a value its type refuses.
-_DOORS = {"input": "invalid_input", "constant": "invalid_value", "default": "invalid_value"}
+_DOORS = {
+    "input": "invalid_input",
+    "constant": "invalid_value",
+    "default": "graph_input_default_invalid",
+}
+
+#: The same for a value JSON can't write, which ``make_graph`` refuses at the node's input it is given for.
+_DOORS_WRITTEN = _DOORS | {"default": "invalid_value"}
 
 
 def _given(value: Any, input_type: Any, door: str = "input") -> Any:
@@ -1820,7 +1827,7 @@ def test_a_number_that_enters_must_be_finite_at_any_depth_by_every_door(
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["finite_number"],
     )
 
@@ -1975,7 +1982,7 @@ def test_a_value_json_cannot_write_is_refused_where_it_is_given(given: Any, door
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["no_json_form"],
     )
 
@@ -1988,7 +1995,7 @@ def test_a_set_given_is_refused_as_set_has_no_order(input_type: Any, door: str):
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["set_has_no_order"],
     )
 
@@ -2056,7 +2063,7 @@ def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["no_json_form"],
     )
 
@@ -2587,7 +2594,7 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
 
     assert [problem.type for problem in problems if problem is not None] == [
         "invalid_value",
-        "invalid_value",
+        "graph_input_default_invalid",
         "invalid_edge_value",
         "invalid_input",
         "invalid_answer",

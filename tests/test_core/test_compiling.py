@@ -1426,7 +1426,9 @@ def test_a_graph_input_has_the_narrowest_type_of_the_inputs_it_feeds_whichever_c
 def test_a_default_of_a_graph_input_is_read_by_the_narrowest_type_of_the_inputs_that_take_it():
     limited = Annotated[int, Param(ge=0)]
     graph = _one_graph_input_feeding(int, limited, defaults={"a.n": -1})
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("inputs", "x"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("graph_input_default_invalid", ("inputs", "x"))
+    ]
 
 
 def test_a_type_that_comes_last_can_be_the_one_that_two_others_agree_on():

@@ -163,7 +163,7 @@ graph = Graph.compile(drawn, host)
 
 for problem in graph.problems:
     print(problem.loc, problem.type)
-# ('repeat', 'times') invalid_value
+# ('nodes', 'repeat', 'inputs', 'times') invalid_value
 ```
 
 Compiling doesn't raise for a fault like this. It reports it in `graph.problems`, which is where every fault in a graph is found. `make_graph(repeat, constants={"repeat.times": 20})` gives the same problem.

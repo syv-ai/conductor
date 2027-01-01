@@ -745,8 +745,8 @@ except InvalidCallError as error:
 2 problem(s):
   inputs.m — unknown_graph_input: The graph has no input 'm'. Use the name of one of its inputs, or declare 'm' under the graph's inputs.
   inputs.n — invalid_input: The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.
-Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use the name of one of its inputs, or declare 'm' under the graph's inputs.", ctx={'name': 'm'})
-Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'name': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
+Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use the name of one of its inputs, or declare 'm' under the graph's inputs.", ctx={'graph_input': 'm'})
+Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'graph_input': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", type="unreadable", ctx={"pages": 0})
 
@@ -1142,13 +1142,13 @@ and `run.stream(context=...)`.
 refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
 ```
 
-&gt; The node '{node}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run.
+&gt; The node '{node_id}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run.
 
 `loc`: `"context"`.
 
 | `ctx` | type | given | meaning |
 |---|---|---|---|
-| `node` | `str` | always | The node, as its path in text. For one inside a subgraph, the subgraph node comes first: `"loud/who"`. |
+| `node_id` | `str` | always | The node, as its path in text. For one inside a subgraph, the subgraph node comes first: `"loud/who"`. |
 | `parameter` | `str` | always | The node's `Context` parameter, which is its first. |
 | `needs` | `str` | always | The name of the class inside `Context[...]`. |</pre>
   </div>

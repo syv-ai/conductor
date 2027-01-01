@@ -648,7 +648,7 @@ def test_a_list_given_to_a_graph_input_of_one_value_is_refused_saying_how_a_loop
     assert (problem.type, problem.loc, problem.ctx) == (
         "invalid_input_list_for_one_value",
         ("inputs", "text"),
-        {"name": "text", "expected": "str", "length": 3},
+        {"graph_input": "text", "expected": "str", "length": 3},
     )
     assert "only loops over a Series" in problem.msg
 

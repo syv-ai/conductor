@@ -272,7 +272,7 @@ def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, 
 
 
 every_problem = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS)  # and SERVING_PROBLEMS, and your own
-DANISH = {"missing_input": "'{name}' mangler.", "invalid_input": "'{name}' er forkert: {reason}."}
+DANISH = {"missing_input": "'{graph_input}' mangler.", "invalid_input": "'{graph_input}' er forkert: {reason}."}
 DANISH_NODES = {"division_by_zero": "Man kan ikke dele med 0."}  # refused without conductor_nodes.PROBLEMS above
 
 REGISTRIES = {
@@ -307,7 +307,7 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 
-In a problem about an input, `{name}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the type. In a kind of problem you declare yourself, keep `{name}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `("nodes", node_id, "inputs", input)`, and one of a run has the input's name in `ctx["input"]`.
+In a problem about an input, `{graph_input}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the type. In a kind of problem you declare yourself, keep `{graph_input}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `("nodes", node_id, "inputs", input)`, and one of a run has the input's name in `ctx["input"]`.
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-types`.
 

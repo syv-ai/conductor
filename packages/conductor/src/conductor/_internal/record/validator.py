@@ -185,14 +185,7 @@ class WrittenValuesValidator(Validator[Mapping[str, Any], dict[str, JsonValue]])
                 written[name] = plain_json(read_as_output(UNTYPED, value))
             except ValidationError as error:
                 problems.append(
-                    compile_problems.invalid_value(
-                        "nodes",
-                        self._node_id,
-                        "inputs",
-                        name,
-                        input=name,
-                        **UNTYPED.refusal(error),
-                    )
+                    compile_problems.invalid_value(self._node_id, name, **UNTYPED.refusal(error))
                 )
         if problems:
             raise InvalidCallError(problems)

@@ -571,7 +571,9 @@ def _graph_inputs(
                 if given == name
             ]
             problems.append(
-                call_problems.graph_inputs_share_a_name("inputs", name, name=name, inputs=places)
+                call_problems.graph_inputs_share_a_name(
+                    "inputs", name, graph_input=name, inputs=places
+                )
             )
     return {**graph_input_of, **{(node_id, name): name for node_id, name in automatic}}
 
@@ -608,7 +610,7 @@ def _declared_inputs(
                 call_problems.graph_input_given_two_defaults(
                     "inputs",
                     name,
-                    name=name,
+                    graph_input=name,
                     inputs=[
                         place_text((node_id,), input_name) for node_id, input_name in defaulted
                     ],
@@ -664,7 +666,9 @@ def _graph_outputs(
                 place_text((node_id,), output) for node_id, output in leaves if output == name
             ] + ([str(declared[name])] if name in declared else [])
             problems.append(
-                call_problems.graph_outputs_share_a_name("outputs", name, name=name, outputs=places)
+                call_problems.graph_outputs_share_a_name(
+                    "outputs", name, graph_output=name, outputs=places
+                )
             )
     return {
         **declared,

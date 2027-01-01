@@ -30,8 +30,8 @@ from tests.test_core.nodes import registry_of
 
 DANISH = PROBLEMS.with_sentences(
     {
-        "missing_input": "'{name}' skal udfyldes.",
-        "invalid_input": "'{name}' kan ikke bruges: {reason}.",
+        "missing_input": "'{graph_input}' skal udfyldes.",
+        "invalid_input": "'{graph_input}' kan ikke bruges: {reason}.",
         "answer_declined": "Afvist: {reason}.",
         "not_a_chain": "Mangler: {inputs}, {outputs}.",
     },
@@ -175,10 +175,10 @@ def test_an_empty_list_and_a_key_left_out_are_a_dash_in_a_hosts_sentence() -> No
             type="missing_input",
             loc=("inputs", "text"),
             msg="'text' is required; give it a value.",
-            ctx={"name": "text"},
+            ctx={"graph_input": "text"},
         ),
         Problem(type="missing_input", msg="The graph input 'a' is required. Give it in the call."),
-        Problem(type="gone_since", msg="It was so.", ctx={"name": "text"}),
+        Problem(type="gone_since", msg="It was so.", ctx={"graph_input": "text"}),
         NodeError("The case is locked.", type="missing_input").problems[0],
         NodeError("The case is locked.").problems[0],
     ],
@@ -271,7 +271,7 @@ def test_a_title_stands_for_the_name_or_the_input_of_any_sentence_and_changes_no
     for problem in run_problem_example(kind.type).made:
         said = PROBLEMS.words(problem, name="Alder")
 
-        titled = kind.sentence.replace("{name}", "Alder").replace("{input}", "Alder")
+        titled = kind.sentence.replace("{graph_input}", "Alder").replace("{input}", "Alder")
         assert said == PROBLEMS.with_sentences({kind.type: titled}).words(problem)
 
 
@@ -279,7 +279,9 @@ def test_no_sentence_has_both_so_a_title_never_stands_for_two_inputs() -> None:
     kinds = (*PROBLEMS, *DECLARATION_PROBLEMS, *REGISTRY_CHECK_PROBLEMS)
 
     assert [
-        kind.type for kind in kinds if "{name}" in kind.sentence and "{input}" in kind.sentence
+        kind.type
+        for kind in kinds
+        if "{graph_input}" in kind.sentence and "{input}" in kind.sentence
     ] == []
 
 
@@ -298,11 +300,12 @@ def test_a_hosts_sentence_without_the_name_leaves_the_title_out() -> None:
 
 
 def test_a_title_stands_for_the_name_in_the_sentence_and_never_in_its_reason() -> None:
-    """Words for an error may have a ``{name}`` too, which names something else."""
+    """Words for an error may have a ``{name}``, which names something else."""
     kinds = {kind.type: kind for kind in PROBLEMS}
     worded = PROBLEMS.with_sentences(errors={"added_input_exists": "'{name}' findes i forvejen"})
     problem = kinds["invalid_value"](
-        input="text",
+        "take",
+        "text",
         reason="taken",
         errors=[{"type": "added_input_exists", "loc": [], "msg": "taken", "ctx": {"name": "b"}}],
     )
@@ -320,7 +323,7 @@ def test_a_title_stands_for_the_name_in_the_sentence_and_never_in_its_reason() -
             type="missing_input",
             loc=("inputs", "text"),
             msg="'text' is required; give it a value.",
-            ctx={"name": "text"},
+            ctx={"graph_input": "text"},
         ),
         NodeError("The case is locked.", type="missing_input").problems[0],
     ],
@@ -374,7 +377,11 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_of_its_
             "'mising_input' is the type of no problem in this catalogue; the closest are miss",
         ),
         ({"zzzz": "x"}, {}, "'zzzz' is the type of no problem in this catalogue"),
-        ({"missing_input": "{nam}"}, {}, r"has \{nam\}, and the ctx of 'missing_input' has name"),
+        (
+            {"missing_input": "{nam}"},
+            {},
+            r"has \{nam\}, and the ctx of 'missing_input' has graph_input",
+        ),
         ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has node_id"),
         ({"missing_input": "{name!r}"}, {}, "a brace that is no field"),
         ({"missing_input": "{}"}, {}, "a brace that is no field"),
@@ -408,9 +415,9 @@ def test_every_fault_is_named_at_once() -> None:
 
 
 def test_a_new_catalogue_is_given_and_later_sentences_go_on_top() -> None:
-    again = DANISH.with_sentences({"missing_input": "Udfyld '{name}'."})
+    again = DANISH.with_sentences({"missing_input": "Udfyld '{graph_input}'."})
     (missing,) = run_problem_example("missing_input").made
-    name = missing.ctx["name"]
+    name = missing.ctx["graph_input"]
 
     assert PROBLEMS.words(missing) == missing.msg
     assert DANISH.words(missing) == f"'{name}' skal udfyldes."
@@ -545,8 +552,8 @@ def test_a_number_that_is_not_finite_in_a_bare_table_names_its_column() -> None:
 @pytest.mark.parametrize(
     ("sentence", "words", "said"),
     [
-        ("{column} i {name}: {reason}.", "mindst {ge}", "age i age: mindst 18."),
-        ("{name}: {reason}.", "{column} mindst {ge}", "age: age mindst 18."),
+        ("{column} i {graph_input}: {reason}.", "mindst {ge}", "age i age: mindst 18."),
+        ("{graph_input}: {reason}.", "{column} mindst {ge}", "age: age mindst 18."),
     ],
     ids=["the sentence", "the error's words"],
 )

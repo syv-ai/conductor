@@ -1161,7 +1161,7 @@ def test_a_graph_input_the_record_does_not_declare_is_a_problem_at_the_input_tha
         (
             "unknown_graph_input",
             ("nodes", "b", "inputs", "text"),
-            {"name": "x"},
+            {"graph_input": "x"},
         )
     ]
     assert list(graph.inputs) == ["y"]
@@ -1200,7 +1200,9 @@ def test_a_graph_inputs_default_its_type_refuses_is_one_invalid_value_at_the_gra
         REGISTRY,
     )
 
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("inputs", "x"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("graph_input_default_invalid", ("inputs", "x"))
+    ]
     assert graph.inputs["x"].required
 
 
@@ -1729,7 +1731,7 @@ def test_make_graph_writes_wrong_inputs_outputs_and_constants_as_given_and_compi
         defaults={"hello.name": 3},
     )
     assert sorted((p.type, p.loc) for p in Graph.compile(record, PLAIN).problems) == [
-        ("invalid_value", ("inputs", "name")),
+        ("graph_input_default_invalid", ("inputs", "name")),
         ("unknown_input", ("nodes", "hello", "inputs", "nmae")),
         ("unknown_input", ("nodes", "shout", "inputs", "txt")),
         ("unknown_output", ("nodes", "shout", "inputs", "text")),
@@ -1780,7 +1782,7 @@ def test_make_graph_writes_defaults_and_compile_reports_a_list_for_an_input_of_o
     assert Graph.compile(record, PLAIN).run_sync({"name": "ida"}).outputs == {"result": "hello ida"}
     listed = make_graph(_hello, defaults={"hello.name": ["you"]})
     assert [(p.type, p.loc) for p in Graph.compile(listed, PLAIN).problems] == [
-        ("invalid_value", ("inputs", "name"))
+        ("graph_input_default_invalid", ("inputs", "name"))
     ]
 
 
@@ -1816,12 +1818,12 @@ def test_make_graph_refuses_two_graph_inputs_or_two_graph_outputs_that_would_sha
         (
             "graph_inputs_share_a_name",
             ("inputs", "text"),
-            {"name": "text", "inputs": ["upper-1.text", "upper-2.text"]},
+            {"graph_input": "text", "inputs": ["upper-1.text", "upper-2.text"]},
         ),
         (
             "graph_outputs_share_a_name",
             ("outputs", "result"),
-            {"name": "result", "outputs": ["upper-1.result", "upper-2.result"]},
+            {"graph_output": "result", "outputs": ["upper-1.result", "upper-2.result"]},
         ),
     ]
     assert [
@@ -2115,7 +2117,7 @@ def test_a_list_as_a_constant_or_a_default_for_an_input_of_one_value_is_invalid_
                 "outputs": {"result": {"node": "u", "output": "result"}},
             }
         )
-    ) == [("invalid_value", ("inputs", "text"))]
+    ) == [("graph_input_default_invalid", ("inputs", "text"))]
 
 
 def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_first_then_the_inputs_in_order():
@@ -2147,24 +2149,24 @@ def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_firs
         return [(p.type, p.loc, p.ctx) for p in raised.value.problems]
 
     assert refused({"nope": 1, "text": "a", "zz": 2}) == [
-        ("unknown_graph_input", ("inputs", "nope"), {"name": "nope"}),
-        ("unknown_graph_input", ("inputs", "zz"), {"name": "zz"}),
-        ("missing_input", ("inputs", "yes"), {"name": "yes"}),
-        ("missing_input", ("inputs", "no"), {"name": "no"}),
+        ("unknown_graph_input", ("inputs", "nope"), {"graph_input": "nope"}),
+        ("unknown_graph_input", ("inputs", "zz"), {"graph_input": "zz"}),
+        ("missing_input", ("inputs", "yes"), {"graph_input": "yes"}),
+        ("missing_input", ("inputs", "no"), {"graph_input": "no"}),
     ]
     not_a_text = {
-        "name": "no",
+        "graph_input": "no",
         "reason": "Input should be a valid string",
         "errors": [{"type": "string_type", "loc": [], "msg": "Input should be a valid string"}],
     }
     assert refused({"no": 1, "text": ["a", "b"], 1: "x"}) == [
-        ("unknown_graph_input", ("inputs", 1), {"name": "1"}),
-        ("missing_input", ("inputs", "yes"), {"name": "yes"}),
+        ("unknown_graph_input", ("inputs", 1), {"graph_input": "1"}),
+        ("missing_input", ("inputs", "yes"), {"graph_input": "yes"}),
         ("invalid_input", ("inputs", "no"), not_a_text),
         (
             "invalid_input_list_for_one_value",
             ("inputs", "text"),
-            {"name": "text", "expected": "str", "length": 2},
+            {"graph_input": "text", "expected": "str", "length": 2},
         ),
     ]
     run = graph.with_inputs({"text": "a", "yes": "y", "no": "n"})
@@ -3032,7 +3034,7 @@ def test_make_graph_refuses_a_defaults_key_whose_name_is_also_given_in_inputs():
         (
             "graph_inputs_share_a_name",
             ("inputs", "times"),
-            {"name": "times", "inputs": ["shout.times", "hello.name"]},
+            {"graph_input": "times", "inputs": ["shout.times", "hello.name"]},
         ),
     ]
 
@@ -3107,7 +3109,7 @@ def test_make_graph_refuses_two_different_defaults_for_one_graph_input():
         (
             "graph_input_given_two_defaults",
             ("inputs", "n"),
-            {"name": "n", "inputs": ["a.times", "b.times"]},
+            {"graph_input": "n", "inputs": ["a.times", "b.times"]},
         )
     ]
     same = make_graph(

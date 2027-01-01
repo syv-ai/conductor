@@ -1215,7 +1215,7 @@ def test_a_default_a_declared_type_refuses_is_at_the_graph_input_whatever_takes_
     graph = _declared({"type": "int", "default": "many"}, *nodes)
 
     assert [(problem.type, problem.loc) for problem in graph.problems] == [
-        ("invalid_value", ("inputs", "x"))
+        ("graph_input_default_invalid", ("inputs", "x"))
     ]
 
 

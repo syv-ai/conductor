@@ -49,7 +49,7 @@ class ContextValidator(Validator[Any, Any]):
         self._missing = [
             call_problems.context_missing(
                 "context",
-                node=place_text(node_path),
+                node_id=place_text(node_path),
                 parameter=parameter.name,
                 needs=parameter.cls.__name__,
             )

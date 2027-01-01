@@ -372,12 +372,12 @@ def test_a_run_whose_nodes_take_the_context_and_is_given_none_is_refused_before_
         (
             "context_missing",
             ("context",),
-            {"node": "sign", "parameter": "ctx", "needs": "AppContext"},
+            {"node_id": "sign", "parameter": "ctx", "needs": "AppContext"},
         ),
         (
             "context_missing",
             ("context",),
-            {"node": "signed/sign", "parameter": "ctx", "needs": "AppContext"},
+            {"node_id": "signed/sign", "parameter": "ctx", "needs": "AppContext"},
         ),
     ]
 

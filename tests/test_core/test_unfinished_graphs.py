@@ -381,7 +381,7 @@ def test_a_default_that_is_refused_stops_every_node_that_takes_the_graph_input()
 
     for named in ("x", "y"):
         assert _refused(lambda named=named: graph.run_sync({**TEXT, "n": 3}, up_to=[named])) == [
-            ("invalid_value", ("inputs", "n"))
+            ("graph_input_default_invalid", ("inputs", "n"))
         ]
     assert graph.run_sync(TEXT, up_to=["a"]).status == "ready"
 

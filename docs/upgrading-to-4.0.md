@@ -256,7 +256,7 @@ from conductor_providers import SERVING_PROBLEMS
 
 # leave out the catalogue of a package you don't use, and add your own
 danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
-    {"unknown_graph_input": "Grafen har intet input '{name}'.", "invalid_input": "'{name}' er forkert: {reason}."},
+    {"unknown_graph_input": "Grafen har intet input '{graph_input}'.", "invalid_input": "'{graph_input}' er forkert: {reason}."},
     errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
 )
 

@@ -139,12 +139,12 @@ def places(call: Callable[[], object]) -> list[tuple[str, tuple[str | int, ...]]
                 "inputs": {"n": {"default": "many"}},
                 "nodes": {"c": {"node": "count", "inputs": {"n": {"graph_input": "n"}}}},
             },
-            ("invalid_value", ("inputs", "n")),
+            ("graph_input_default_invalid", ("inputs", "n")),
             id="a graph input's default",
         ),
         pytest.param(
             {"inputs": {"n": {"type": "int", "default": "many"}}},
-            ("invalid_value", ("inputs", "n")),
+            ("graph_input_default_invalid", ("inputs", "n")),
             id="the default of a graph input no node takes",
         ),
         pytest.param(
@@ -236,7 +236,7 @@ def test_a_default_its_type_refuses_stops_every_node_that_takes_the_graph_input(
     graph = Graph.compile(record, registry)
     for stopped in ("a", "b"):
         assert places(lambda stopped=stopped: graph.run_sync({"n": 1}, up_to=[stopped])) == [
-            ("invalid_value", ("inputs", "n"))
+            ("graph_input_default_invalid", ("inputs", "n"))
         ]
     assert graph.run_sync({"n": 1}, up_to=["c"]).results["c"]["result"] == 1
 
@@ -309,7 +309,7 @@ def test_a_missing_context_is_at_the_argument_and_names_the_node() -> None:
     graph = Graph.compile(make_graph(("s", signed["signing"])), signed)
     [problem] = refused(graph.run_sync)
     assert (problem.type, problem.loc) == ("context_missing", ("context",))
-    assert problem.ctx["node"] == "s/sign"
+    assert problem.ctx["node_id"] == "s/sign"
 
 
 def test_make_graph_says_which_argument_names_a_node_it_was_not_given() -> None:

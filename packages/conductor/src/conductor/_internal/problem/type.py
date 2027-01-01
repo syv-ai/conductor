@@ -44,9 +44,9 @@ from .error_types import (
 )
 from .sentences import NOTHING, fields, filled, sentence_faults
 
-#: The ``ctx`` keys a sentence names an input by: ``name`` for a graph input, and ``input`` for a node's. No kind of
+#: The ``ctx`` keys a sentence names an input by: ``graph_input`` for a graph input, and ``input`` for a node's. No kind of
 #: conductor's has both in its sentence. A title given to ``ProblemCatalogue.words`` stands in place of either.
-_INPUT_NAMES = ("name", "input")
+_INPUT_NAMES = ("graph_input", "input")
 
 
 @final
@@ -335,7 +335,7 @@ class ProblemCatalogue:
         A host gives a sentence for each type it wants, and words for each error that may be a problem's ``{reason}``::
 
             danish = PROBLEMS.with_sentences(
-                {"invalid_input": "'{name}' kan ikke bruges: {reason}."},
+                {"invalid_input": "'{graph_input}' kan ikke bruges: {reason}."},
                 errors={"greater_than_equal": "mindst {ge}, tak"},
             )
             danish.words(problem)  # 'age' kan ikke bruges: mindst 18, tak.
@@ -405,7 +405,7 @@ class ProblemCatalogue:
 
         Args:
             problem: The problem. It is left as it is.
-            name: What stands in place of ``{name}`` or ``{input}``, whichever the sentence has. A sentence with neither
+            name: What stands in place of ``{graph_input}`` or ``{input}``, whichever the sentence has. A sentence with neither
                 has no place for it, nor has a ``problem.msg``, and a ``{reason}`` is written without it. ``None`` keeps
                 the graph's name.
         """

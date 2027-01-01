@@ -5,7 +5,7 @@ what it is given before it does anything. If something is wrong, it raises ``Inv
 and nothing changes.
 
 Code that reports one imports this module and calls the kind, like
-``call_problems.missing_input("inputs", name, name=name)``.
+``call_problems.missing_input("inputs", name, graph_input=name)``.
 """
 
 from __future__ import annotations
@@ -266,7 +266,7 @@ def cannot_move_to_version_raised(
 
 
 @CALL_PROBLEMS.problem
-def context_missing(*loc: str | int, node: str, parameter: str, needs: str) -> str:
+def context_missing(*loc: str | int, node_id: str, parameter: str, needs: str) -> str:
     """A node takes the run's context, and the call that starts or resumes the run gives no ``context``.
 
     A run never saves its context, so every call that goes on with the run must pass it again. Every node that takes
@@ -277,14 +277,14 @@ def context_missing(*loc: str | int, node: str, parameter: str, needs: str) -> s
 
     Args:
         loc: ``"context"``.
-        node: The node, as its path in text. For one inside a subgraph, the subgraph node comes first: ``"loud/who"``.
+        node_id: The node, as its path in text. For one inside a subgraph, the subgraph node comes first: ``"loud/who"``.
         parameter: The node's ``Context`` parameter, which is its first.
         needs: The name of the class inside ``Context[...]``.
 
     Example:
         refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
     """
-    return f"The node '{node}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
+    return f"The node '{node_id}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
 
 
 @CALL_PROBLEMS.problem
@@ -405,7 +405,7 @@ def invalid_context_no_context_type(*loc: str | int, got: str) -> str:
 @CALL_PROBLEMS.problem
 def invalid_input(
     *loc: str | int,
-    name: str,
+    graph_input: str,
     reason: str,
     errors: list[dict[str, Any]],
     column: str | None = None,
@@ -421,7 +421,7 @@ def invalid_input(
 
     Args:
         loc: ``"inputs"`` and the input's name.
-        name: The input's name.
+        graph_input: The input's name.
         reason: Why the value is refused, without quoting it.
         errors: pydantic's list of what it refused, without the value.
         column: For a table, the column of the first value refused.
@@ -429,11 +429,13 @@ def invalid_input(
     Example:
         refused(lambda: Graph.compile(make_graph(count), registry).run_sync({"n": "many"}))
     """
-    return f"The value given for '{name}' isn't valid: {reason.rstrip('.')}. Give a value of the input's type."
+    return f"The value given for '{graph_input}' isn't valid: {reason.rstrip('.')}. Give a value of the input's type."
 
 
 @CALL_PROBLEMS.problem
-def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, length: int) -> str:
+def invalid_input_list_for_one_value(
+    *loc: str | int, graph_input: str, expected: str, length: int
+) -> str:
     """A call gives a list to a graph input that doesn't take a list.
 
     A graph only loops over a ``Series``: one a node returns, or a graph input of that type. So a list given to an input
@@ -445,7 +447,7 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
 
     Args:
         loc: ``"inputs"`` and the input's name.
-        name: The input's name.
+        graph_input: The input's name.
         expected: The type the input takes.
         length: How many items the list has.
 
@@ -453,7 +455,7 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
         refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": ["a", "b"]}))
     """
     return (
-        f"'{name}' takes one {expected}, but it was given a list of {length}. A graph only loops over a "
+        f"'{graph_input}' takes one {expected}, but it was given a list of {length}. A graph only loops over a "
         "Series. Give one value, or say in the graph record that the graph input is a Series."
     )
 
@@ -599,19 +601,19 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def missing_input(*loc: str | int, name: str) -> str:
+def missing_input(*loc: str | int, graph_input: str) -> str:
     """A call leaves out a graph input that has no default.
 
     To fix it, give the input in the call. ``graph.inputs`` lists the graph inputs, and says which are required.
 
     Args:
         loc: ``"inputs"`` and the input's name.
-        name: The input's name.
+        graph_input: The input's name.
 
     Example:
         refused(lambda: Graph.compile(make_graph(upper), registry).run_sync())
     """
-    return f"The graph input '{name}' is required. Give it in the call."
+    return f"The graph input '{graph_input}' is required. Give it in the call."
 
 
 @CALL_PROBLEMS.problem
@@ -732,7 +734,7 @@ def not_a_chain_constant_only(node_id: NodeId, /, *, before: str, inputs: list[s
 
 
 @CALL_PROBLEMS.problem
-def graph_inputs_share_a_name(*loc: str | int, name: str, inputs: list[str]) -> str:
+def graph_inputs_share_a_name(*loc: str | int, graph_input: str, inputs: list[str]) -> str:
     """``make_graph`` would make two or more inputs into graph inputs with the same name, and nothing says they take one value.
 
     ``make_graph`` turns each required input that gets nothing, no edge and no constant, into a graph input with the
@@ -744,17 +746,17 @@ def graph_inputs_share_a_name(*loc: str | int, name: str, inputs: list[str]) -> 
 
     Args:
         loc: ``"inputs"`` and the name.
-        name: The name.
+        graph_input: The name.
         inputs: The inputs, each as ``node.input``.
 
     Example:
         refused(lambda: make_graph(upper, upper, edges=[], outputs={"a": "upper-1.result", "b": "upper-2.result"}))
     """
-    return f"The inputs {comma_separated(inputs)} would each become the graph input '{name}'. Name them, or say they share one value, with make_graph's inputs=."
+    return f"The inputs {comma_separated(inputs)} would each become the graph input '{graph_input}'. Name them, or say they share one value, with make_graph's inputs=."
 
 
 @CALL_PROBLEMS.problem
-def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]) -> str:
+def graph_input_given_two_defaults(*loc: str | int, graph_input: str, inputs: list[str]) -> str:
     """``make_graph``'s ``defaults=`` gives two inputs of one graph input different defaults.
 
     A graph record declares each graph input once, with one default. So when ``inputs=`` makes two inputs one graph
@@ -764,7 +766,7 @@ def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]
 
     Args:
         loc: ``"inputs"`` and the graph input's name.
-        name: The graph input's name.
+        graph_input: The graph input's name.
         inputs: The inputs ``defaults=`` gives a default, each as ``node.input``.
 
     Example:
@@ -773,7 +775,7 @@ def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]
             defaults={"a.text": "x", "b.text": "y"}, outputs={"a": "a.result", "b": "b.result"},
         ))
     """
-    return f"The inputs {comma_separated(inputs)} both take the graph input '{name}', and defaults= gives them different defaults. Give the graph input one default."
+    return f"The inputs {comma_separated(inputs)} both take the graph input '{graph_input}', and defaults= gives them different defaults. Give the graph input one default."
 
 
 @CALL_PROBLEMS.problem
@@ -807,7 +809,7 @@ def input_given_two_ways(node_id: NodeId, input: InputName, /, *, ways: list[str
 
 
 @CALL_PROBLEMS.problem
-def graph_outputs_share_a_name(*loc: str | int, name: str, outputs: list[str]) -> str:
+def graph_outputs_share_a_name(*loc: str | int, graph_output: str, outputs: list[str]) -> str:
     """``make_graph`` would make two or more outputs into graph outputs with the same name.
 
     ``make_graph`` turns each output that no edge leaves into a graph output with the output's name. Two outputs with
@@ -817,13 +819,13 @@ def graph_outputs_share_a_name(*loc: str | int, name: str, outputs: list[str]) -
 
     Args:
         loc: ``"outputs"`` and the name.
-        name: The name.
+        graph_output: The name.
         outputs: The outputs, each as ``node.output``.
 
     Example:
         refused(lambda: make_graph(upper, words, edges=[], inputs={"a": "upper.text", "b": "words.text"}))
     """
-    return f"The outputs {comma_separated(outputs)} would each become the graph output '{name}'. Name them with make_graph's outputs=."
+    return f"The outputs {comma_separated(outputs)} would each become the graph output '{graph_output}'. Name them with make_graph's outputs=."
 
 
 @CALL_PROBLEMS.problem

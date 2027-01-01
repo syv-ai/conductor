@@ -7,7 +7,7 @@ in ``compile.py`` compiles one record.
 Take a graph with the nodes ``first`` and ``second``, which both use the subgraph ``loud``. The record of ``loud`` is
 compiled once, and both nodes get that one compiled graph. Say ``loud`` has a node ``shout`` with a problem. The problem
 is in the graph of ``loud`` alone. The outer graph has a ``subgraph_has_problems`` at ``("nodes", "first")`` and one at
-``("second",)``.
+``("nodes", "second")``.
 
 A subgraph that contains itself, directly or through another, has no innermost graph to begin with. It is on a circle:
 ``loud`` uses ``calm``, which uses ``loud``. So the circles are found before anything is compiled, and a subgraph on one
