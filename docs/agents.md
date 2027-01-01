@@ -68,7 +68,7 @@ print(repr(tool.description))  # 'Price\nFinds what an order cost.'
 print(tool.parameters_json_schema["properties"])  # {'order': {'type': 'string', 'description': "The order's number, such as A1."}}
 ```
 
-A model chooses a tool by its description and fills it in by those of its inputs. It is given what a person is shown in an editor: a node's title and description, and for each input its title, its description and its choices with their titles and descriptions, also those of a model's fields. The suggestions of an input aren't sent, so write in its description what the model should know of them. The texts come from the docstring or from `Param`, as [Writing nodes for others](writing-nodes.md) says. For other words, or another language, give the toolset `registry.with_titles(...)`.
+A model chooses a tool by its description and fills it in by those of its inputs. It is given what a person is shown in an editor: a node's title and description, and for each input its title, its description and its choices with their titles and descriptions, also those of a model's fields. The suggestions of an input aren't sent, so write in its description what the model should know of them. The texts come from the docstring or from `Param`, as [Writing nodes for others](writing-nodes.md) says. For other words, or another language, give the toolset `registry.reword(...)`.
 
 **Names.** Model providers take fewer names than conductor does. A tool is named by its node's id, and each character that isn't an ASCII letter, a digit, `_` or `-` is written `_`. A name that would start with a digit or `-` gets a `_` in front, and the whole is cut at 64 characters. The inputs are named the same way:
 
@@ -181,7 +181,7 @@ held = stopped.output.metadata[call.tool_call_id]
 run = Run.from_json(held["run"], Graph.compile(held["graph"], asking))
 print(run.waiting[0].prompt)  # Approve 0?
 
-run = run.with_answers(run.waiting[0], True).resume_sync()
+run = run.answer(run.waiting[0], True).resume_sync()
 results = stopped.output.build_results(calls={call.tool_call_id: tool_result(run)})
 last = clerk.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results)
 print(last.output)  # {"approve":{"result":true}}
@@ -189,7 +189,7 @@ print(last.output)  # {"approve":{"result":true}}
 
 - The question is a `Waiting`, as in any run, so the form you draw for a graph's questions works here. [A chat with an agent over HTTP](agent-chat.md) has the whole of it.
 - After an answer, the run may ask again. Then `run.waiting` has the next question, and the agent goes on waiting.
-- `run.with_decline(waiting, reason="Offer 100 instead")` is a failed call to the model. It is told that a person said no, and the reason.
+- `run.decline(waiting, reason="Offer 100 instead")` is a failed call to the model. It is told that a person said no, and the reason.
 - Pydantic AI takes no new prompt while a call is open. If an answer may take days, hold the conversation until it comes, or answer the call yourself at once, with a text that says a person has it.
 - The stored graph names the version of the node that asked. So a question lives through a deploy where the new version says `replaces=` the old one, as any waiting run does.
 

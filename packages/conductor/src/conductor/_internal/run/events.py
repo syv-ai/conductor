@@ -22,7 +22,7 @@ Take the first graph in conductor's README. It has three nodes::
     NodeComplete(loc=("join",), count=CallCount(finished=1, known=1, total=1, ...))
     RunEnd(status="complete")
 
-The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here. Left out as well are
+The ``...`` stands for the count's ``waiting``, ``skipped`` and ``left_out``, all 0 here. Left out as well are
 ``at``, when the event happened, which every event has, and the ``seconds`` a node's calls took.
 
 ``RunStart`` always comes first and ``RunEnd`` last. The one exception is a stream stopped with ``hand_back``,
@@ -115,7 +115,7 @@ class NodeStart(_NodeEvent):
     """A node has started: its first call is about to be made, or it got its first outcome without a call.
 
     A node can get an outcome without being called in two ways. The outcome may be reused from the previous run,
-    the one ``run.with_inputs(...)`` or ``run.again(...)`` was called on. Or the function isn't called because an
+    the one ``run.again(...)`` was called on. Or the function isn't called because an
     argument is ``None``. Either way the node has started.
 
     A node that is skipped on every call, because it sits on a skipped branch, gets no ``NodeStart``.
@@ -172,7 +172,7 @@ class NodeProgress(_NodeEvent):
     has only one call, so it gets no ``NodeProgress``.
 
     In the README example, ``shout`` first has
-    ``count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=2, total=2)``, and then the same with
+    ``count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=2, total=2)``, and then the same with
     ``finished=2``.
 
     Attributes:
@@ -187,15 +187,15 @@ class NodeComplete(_NodeEvent):
     """Sent when a node is finished: every call of it has an outcome.
 
     None of those outcomes is waiting for a person, and no call of the node, or of a node upstream of it, is still
-    running. Each outcome may be done, answered, a ``None`` input or skipped. A node gets at most one ``NodeComplete`` in
+    running. Each outcome may be done, answered, left out or skipped. A node gets at most one ``NodeComplete`` in
     a run.
 
-    The event doesn't carry the node's values. They are in the run, in ``run.results`` and ``run.none_input_calls``, so
+    The event doesn't carry the node's values. They are in the run, in ``run.results`` and ``run.left_out``, so
     the event stays small however large the values are.
 
     Its ``count`` is the node's ``CallCount``, the same as ``run.progress`` has for the node. Some examples. Run the
     README graph with ``text="a\\n \\nb"``, and put a node ``strip`` before ``shout`` that returns ``None`` for
-    the line ``" "``. Then ``shout``'s count has ``finished=3, none_input=1``. A node was skipped when every one of
+    the line ``" "``. Then ``shout``'s count has ``finished=3, left_out=1``. A node was skipped when every one of
     its calls was: ``finished > 0`` and ``skipped == finished``. A node inside a loop over an empty list has
     ``finished=0, skipped=0``, and wasn't skipped. A subgraph node completes once every node inside it has, and its
     count is the sum of theirs.
@@ -275,7 +275,7 @@ class NodeWaiting(_NodeEvent):
 
     It comes as soon as the call's outcome is written. The calls downstream of the waiting call wait for the answer
     too. Every other call is still made. The node that asked gets no ``NodeComplete`` in this stream, and the stream
-    ends with ``RunEnd(status="waiting")``. Once someone answers with ``run.with_answers(...)``, the next stream has the
+    ends with ``RunEnd(status="waiting")``. Once someone answers with ``run.answer(...)``, the next stream has the
     node's ``NodeComplete``.
 
     Say a node ``approve`` asks about each line. The call for the second line gets
@@ -283,7 +283,7 @@ class NodeWaiting(_NodeEvent):
     node, and ``waiting.loc`` says which call it is.
 
     Attributes:
-        waiting: The question, and which call asked it. Its ``id`` is what ``run.with_answers`` takes.
+        waiting: The question, and which call asked it. Its ``id`` is what ``run.answer`` takes.
     """
 
     type: Literal["node_waiting"] = "node_waiting"
@@ -342,7 +342,7 @@ class RunEnd(_EventWithRun):
     Attributes:
         status: ``complete``, ``waiting`` (for a person's answer), or how the run ended before it was complete. It
             ends early as ``failed`` when a call failed, as ``stopped`` when a series had more items than the run's
-            item limit, set with ``run.with_max_items(...)``, and as ``timed_out`` when the stream's ``timeout``
+            item limit, its ``max_items``, and as ``timed_out`` when the stream's ``timeout``
             passed. It ends for good as ``cancelled`` when the stream's ``cancel`` was set. A stream of a run already
             ``cancelled`` or ``declined`` calls no node.
         cause: The problem that ended the run, or ``None`` when the status is ``complete`` or ``waiting``.

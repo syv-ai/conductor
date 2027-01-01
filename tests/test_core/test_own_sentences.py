@@ -1,4 +1,4 @@
-"""A host's own sentences for problems: ``ProblemCatalogue.with_sentences`` and ``words``."""
+"""A host's own sentences for problems: ``ProblemCatalogue.reword`` and ``words``."""
 
 import json
 import math
@@ -28,7 +28,7 @@ from pydantic_core import PydanticCustomError
 from tests.test_core.doc_examples import run_problem_example
 from tests.test_core.nodes import registry_of
 
-DANISH = PROBLEMS.with_sentences(
+DANISH = PROBLEMS.reword(
     {
         "missing_input": "'{graph_input}' skal udfyldes.",
         "invalid_input": "'{graph_input}' kan ikke bruges: {reason}.",
@@ -63,7 +63,7 @@ def test_a_fault_in_a_records_shape_is_worded_by_the_hosts_words_for_that_error(
     record = {"nodes": {"a": {"node": "x", "off": "yes", "foo": 1}}}
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(record, registry_of())
-    danish = PROBLEMS.with_sentences(errors={"extra_forbidden": "Nøglen kendes ikke"})
+    danish = PROBLEMS.reword(errors={"extra_forbidden": "Nøglen kendes ikke"})
     assert {p.type: danish.words(p) for p in refused.value.problems} == {
         "bool_type": "Input should be a valid boolean",
         "extra_forbidden": "Nøglen kendes ikke",
@@ -107,7 +107,7 @@ def test_a_hosts_words_stand_for_any_fault_in_a_records_shape_and_for_no_message
     error_type: str,
 ) -> None:
     """The type alone says too little: a node may fail with one, and a host may have a kind of that name."""
-    danish = PROBLEMS.with_sentences(errors={error_type: "duer ikke"})
+    danish = PROBLEMS.reword(errors={error_type: "duer ikke"})
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(_SHAPE_FAULTS[error_type], registry_of())
     (fault,) = refused.value.problems
@@ -127,7 +127,7 @@ def test_a_problem_of_a_hosts_kind_named_as_an_error_keeps_its_message() -> None
     def missing(*, file: str) -> str:
         return f"The file {file} is gone."
 
-    danish = PROBLEMS.with_sentences(errors={"missing": "mangler"})
+    danish = PROBLEMS.reword(errors={"missing": "mangler"})
     assert danish.words(missing(file="a.txt")) == "The file a.txt is gone."
 
 
@@ -145,7 +145,7 @@ def test_an_error_the_host_has_no_words_for_keeps_its_own() -> None:
 
 def test_a_type_the_host_has_no_sentence_for_keeps_conductors_with_the_hosts_words_in_it() -> None:
     """So ``errors=`` alone gives an error other words in conductor's own sentences."""
-    plain = PROBLEMS.with_sentences(errors={"greater_than_equal": "it must be {ge} or more"})
+    plain = PROBLEMS.reword(errors={"greater_than_equal": "it must be {ge} or more"})
     refused = _refused(AGE, 3)
 
     assert plain.words(refused) == (
@@ -192,7 +192,7 @@ def test_a_problem_no_sentence_here_says_the_same_as_is_its_message(problem: Pro
 
 def test_an_older_problem_without_a_key_the_hosts_sentence_names_is_its_message() -> None:
     """Conductor's sentence for the type is the same, but doesn't name ``version``, which is new."""
-    worded = PROBLEMS.with_sentences({"cycle": "{node_id} er med i kredsen."})
+    worded = PROBLEMS.reword({"cycle": "{node_id} er med i kredsen."})
     (now,) = run_problem_example("cycle").made[:1]
     older = now.model_copy(update={"ctx": {}})
 
@@ -237,7 +237,7 @@ def test_the_cause_of_a_saved_run_is_worded_once_the_run_is_read_back() -> None:
         raise KeyError(text)
 
     graph = Graph.compile(make_graph(wait), registry_of(wait))
-    worded = PROBLEMS.with_sentences({"execution_failed": "Trinnet fejlede ({error})."})
+    worded = PROBLEMS.reword({"execution_failed": "Trinnet fejlede ({error})."})
     run = Run.from_json(graph.run_sync({"text": "x"}).to_json(), graph)
 
     assert run.cause is not None
@@ -273,7 +273,7 @@ def test_a_title_stands_for_the_name_or_the_input_of_any_sentence_and_changes_no
         said = PROBLEMS.words(problem, name="Alder")
 
         titled = kind.sentence.replace("{graph_input}", "Alder").replace("{input}", "Alder")
-        assert said == PROBLEMS.with_sentences({kind.type: titled}).words(problem)
+        assert said == PROBLEMS.reword({kind.type: titled}).words(problem)
 
 
 def test_no_sentence_has_both_so_a_title_never_stands_for_two_inputs() -> None:
@@ -294,7 +294,7 @@ def test_a_title_is_put_in_as_it_is() -> None:
 
 
 def test_a_hosts_sentence_without_the_name_leaves_the_title_out() -> None:
-    worded = DANISH.with_sentences({"missing_input": "Et felt mangler."})
+    worded = DANISH.reword({"missing_input": "Et felt mangler."})
     (missing,) = run_problem_example("missing_input").made
 
     assert worded.words(missing, name="Alder") == "Et felt mangler."
@@ -303,7 +303,7 @@ def test_a_hosts_sentence_without_the_name_leaves_the_title_out() -> None:
 def test_a_title_stands_for_the_name_in_the_sentence_and_never_in_its_reason() -> None:
     """Words for an error may have a ``{name}``, which names something else."""
     kinds = {kind.type: kind for kind in PROBLEMS}
-    worded = PROBLEMS.with_sentences(errors={"added_input_exists": "'{name}' findes i forvejen"})
+    worded = PROBLEMS.reword(errors={"added_input_exists": "'{name}' findes i forvejen"})
     problem = kinds["invalid_value"](
         "take",
         "text",
@@ -349,7 +349,7 @@ IBAN = Annotated[str, AfterValidator(_an_iban)]
 
 
 def test_an_error_of_a_hosts_own_type_is_worded_by_its_own_type() -> None:
-    worded = DANISH.with_sentences(errors={"not_an_iban": "det er ikke et IBAN-nummer"})
+    worded = DANISH.reword(errors={"not_an_iban": "det er ikke et IBAN-nummer"})
 
     assert (
         worded.words(_refused(IBAN, "SE1")) == "'age' kan ikke bruges: det er ikke et IBAN-nummer."
@@ -361,12 +361,12 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_of_its_
     given: str,
 ) -> None:
     """The error of a type's own check comes without its ``ctx``, which may quote the value."""
-    worded = DANISH.with_sentences(errors={"value_error": "værdien er forkert"})
+    worded = DANISH.reword(errors={"value_error": "værdien er forkert"})
 
     assert worded.words(_refused(IBAN, given)) == "'age' kan ikke bruges: værdien er forkert."
 
 
-# --- what with_sentences takes ---------------------------------------------------------------------------------------
+# --- what reword takes ---------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -405,18 +405,18 @@ def test_a_sentence_that_could_not_be_filled_is_refused_where_it_is_given(
     sentences: dict[str, Any], errors: dict[str, Any], said: str
 ) -> None:
     with pytest.raises(TypeError, match=said):
-        PROBLEMS.with_sentences(sentences, errors=errors)
+        PROBLEMS.reword(sentences, errors=errors)
 
 
 def test_every_fault_is_named_at_once() -> None:
     unfilled: Any = {"nope": "x", "cycle": None, "missing_input": "{a} {b}"}
 
     with pytest.raises(TypeError, match=r"'nope'.*'cycle' is a NoneType.*\{a\}.*\{b\}.*\{c\}"):
-        PROBLEMS.with_sentences(unfilled, errors={"missing": "{c}"})
+        PROBLEMS.reword(unfilled, errors={"missing": "{c}"})
 
 
 def test_a_new_catalogue_is_given_and_later_sentences_go_on_top() -> None:
-    again = DANISH.with_sentences({"missing_input": "Udfyld '{graph_input}'."})
+    again = DANISH.reword({"missing_input": "Udfyld '{graph_input}'."})
     (missing,) = run_problem_example("missing_input").made
     name = missing.ctx["graph_input"]
 
@@ -437,7 +437,7 @@ def test_joined_catalogues_take_sentences_for_the_kinds_of_each_and_bring_those_
     def door_locked(*, door: str) -> str:
         return f"The door {door} is locked. Ask for the key."
 
-    joined = ProblemCatalogue.joined(DANISH, DECLARATION_PROBLEMS, house).with_sentences(
+    joined = ProblemCatalogue.joined(DANISH, DECLARATION_PROBLEMS, house).reword(
         {"door_locked": "Døren {door} er låst."}
     )
     (missing,) = run_problem_example("missing_input").made
@@ -447,10 +447,8 @@ def test_joined_catalogues_take_sentences_for_the_kinds_of_each_and_bring_those_
 
 
 def test_two_catalogues_with_different_words_for_one_error_are_not_joined() -> None:
-    other = DECLARATION_PROBLEMS.with_sentences(errors={"greater_than_equal": "mindst {ge}"})
-    same = DECLARATION_PROBLEMS.with_sentences(
-        errors={"greater_than_equal": "det skal være mindst {ge}"}
-    )
+    other = DECLARATION_PROBLEMS.reword(errors={"greater_than_equal": "mindst {ge}"})
+    same = DECLARATION_PROBLEMS.reword(errors={"greater_than_equal": "det skal være mindst {ge}"})
 
     ProblemCatalogue.joined(DANISH, same)
     with pytest.raises(TypeError, match="greater_than_equal: two of the catalogues"):
@@ -461,7 +459,7 @@ def test_two_catalogues_with_different_words_for_one_error_are_not_joined() -> N
 
 
 def test_the_words_for_a_tables_refused_column_are_filled_from_its_error() -> None:
-    worded = DANISH.with_sentences(
+    worded = DANISH.reword(
         errors={"cell_changed": "kolonnen {column} har både {given} og {became}"}
     )
 
@@ -471,7 +469,7 @@ def test_the_words_for_a_tables_refused_column_are_filled_from_its_error() -> No
 
 
 def test_a_declarations_problems_are_worded_too() -> None:
-    worded = DECLARATION_PROBLEMS.with_sentences(
+    worded = DECLARATION_PROBLEMS.reword(
         {"table_cell_not_kept": "{column}: {reason}."},
         errors={"cell_type_not_in_tables": "{cell} kan ikke stå i en tabel"},
     )
@@ -488,7 +486,7 @@ class _Account(TypedDict):
     acct: IBAN
 
 
-_COLUMN_WORDS = DANISH.with_sentences(
+_COLUMN_WORDS = DANISH.reword(
     {"invalid_value": "{input}: {reason}.", "invalid_answer": "Svaret er forkert: {reason}."},
     errors={"value_error": "forkert værdi", "column_missing": "kolonnen {column} mangler"},
 )
@@ -535,7 +533,7 @@ def test_an_error_in_a_constant_or_an_answers_table_names_its_column(
     ).problems
     waiting = Graph.compile(make_graph(ask), registry_of(ask)).run_sync({"rows": [_GOOD]})
     with pytest.raises(InvalidCallError) as refused:
-        waiting.with_answers({waiting.waiting[0].id: [row]})
+        waiting.answer({waiting.waiting[0].id: [row]})
     (answer,) = refused.value.problems
 
     assert _COLUMN_WORDS.words(constant) == f"rows: {said}."
@@ -543,7 +541,7 @@ def test_an_error_in_a_constant_or_an_answers_table_names_its_column(
 
 
 def test_a_number_that_is_not_finite_in_a_bare_table_names_its_column() -> None:
-    worded = DANISH.with_sentences(errors={"finite_number": "tallet er uendeligt"})
+    worded = DANISH.reword(errors={"finite_number": "tallet er uendeligt"})
 
     problem = _refused(Table, [{"a": math.inf}])
 
@@ -559,15 +557,13 @@ def test_a_number_that_is_not_finite_in_a_bare_table_names_its_column() -> None:
     ids=["the sentence", "the error's words"],
 )
 def test_a_column_the_host_names_itself_is_named_once(sentence: str, words: str, said: str) -> None:
-    worded = PROBLEMS.with_sentences(
-        {"invalid_input": sentence}, errors={"greater_than_equal": words}
-    )
+    worded = PROBLEMS.reword({"invalid_input": sentence}, errors={"greater_than_equal": words})
 
     assert worded.words(_refused(Table[_Account], [{**_GOOD, "age": 3}])) == said
 
 
 def test_the_column_is_a_dash_in_an_errors_words_where_there_is_none() -> None:
-    worded = DANISH.with_sentences(errors={"greater_than_equal": "{column}: mindst {ge}"})
+    worded = DANISH.reword(errors={"greater_than_equal": "{column}: mindst {ge}"})
 
     assert worded.words(_refused(AGE, 3)) == "'age' kan ikke bruges: –: mindst 18."
 
@@ -603,7 +599,7 @@ def test_an_error_in_a_table_that_conductor_3_0_1_saved_names_its_column(
     def read(text: str) -> Table[_Priced]:
         return pl.DataFrame()
 
-    worded = PROBLEMS.with_sentences(
+    worded = PROBLEMS.reword(
         {"invalid_output": "Trinnet gav {reason}."},
         errors={"value_error": "forkert værdi", **errors},
     )
@@ -635,4 +631,4 @@ def test_a_column_with_an_empty_name_is_the_place_of_its_error(
 
     assert (error["type"], error["loc"][-1], error["ctx"]["column"]) == (error_type, "", "")
     assert problem.ctx["column"] == ""
-    assert "'': nej" in DANISH.with_sentences(errors={error_type: "nej"}).words(problem)
+    assert "'': nej" in DANISH.reword(errors={error_type: "nej"}).words(problem)

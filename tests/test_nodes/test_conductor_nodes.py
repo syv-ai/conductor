@@ -96,8 +96,8 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
         conductor_nodes.registry,
     )
 
-    assert graph.describe().nodes["regex-extract"].per_item_of == Source("text-split", "result")
-    assert graph.describe().nodes["text-join"].per_item_of == Source("text-split", "result")
+    assert graph.describe().nodes["regex-extract"].loops_over == Source("text-split", "result")
+    assert graph.describe().nodes["text-join"].loops_over == Source("text-split", "result")
     assert graph.run_sync({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
 
 
@@ -128,7 +128,7 @@ def test_the_separator_of_join_is_picked_from_a_list_a_host_can_title() -> None:
         " ": {"title": "Mellemrum"},
         "": {"title": "Ingenting"},
     }
-    titled = conductor_nodes.registry.with_titles(
+    titled = conductor_nodes.registry.reword(
         nodes={"text-join": {"inputs": {"separator": {"choices": danish}}}}
     )
     assert [choice.title for choice in separator(titled).choices or ()] == [

@@ -2,7 +2,7 @@
 
 An error there is one of pydantic's, with pydantic's type, or one conductor raises itself, with a type of
 ``OWN_ERRORS``. A check of a host's own may raise any other. A host that words errors in its own language names them by
-type (``ProblemCatalogue.with_sentences``), and ``error_keys`` says which values its words may use.
+type (``ProblemCatalogue.reword``), and ``error_keys`` says which values its words may use.
 """
 
 from __future__ import annotations

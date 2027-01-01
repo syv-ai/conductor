@@ -596,7 +596,7 @@ run = graph.run_sync({"line": "hello"})
       <pre data-lang="py">saved = run.to_json()
 # days later, anywhere
 run = Run.from_json(saved, graph)
-run = run.with_answers(run.waiting[0], True).resume_sync()</pre>
+run = run.answer(run.waiting[0], True).resume_sync()</pre>
     </div>
   </div>
   <div class="levels" aria-label="Public and internal">
@@ -742,7 +742,7 @@ def summary(approved: Series[bool]) -> str:
 
 print(graph.problems)
 print(list(graph.inputs))
-print(graph.describe().nodes["approve"].per_item_of)</pre>
+print(graph.describe().nodes["approve"].loops_over)</pre>
 <pre class="out" data-step="3">[]
 ['csv']
 read.result</pre>
@@ -807,7 +807,7 @@ print(dumps(saved))
   "complete": ["read"]
 }</pre>
 <pre data-lang="py" data-step="7">run = Run.from_json(saved, Graph.compile(record, registry))
-run = run.with_answers(run.waiting[0], True).resume_sync()
+run = run.answer(run.waiting[0], True).resume_sync()
 
 print(run.status)
 print(run.outputs)</pre>

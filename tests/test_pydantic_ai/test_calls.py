@@ -19,6 +19,7 @@ from conductor import (
     NodeRegistry,
     Param,
     Policy,
+    Run,
     RunError,
     Series,
     emit,
@@ -185,9 +186,7 @@ def test_a_graph_is_a_tool_that_runs_per_item() -> None:
 
 def test_there_is_nothing_to_tell_of_a_run_with_calls_left() -> None:
     with pytest.raises(RunError):
-        tool_result(
-            Graph.compile(make_graph(failing["bug"]), failing).with_inputs({"customer": "a"})
-        )
+        tool_result(Run(Graph.compile(make_graph(failing["bug"]), failing), {"customer": "a"}))
 
 
 # --- the context -------------------------------------------------------------

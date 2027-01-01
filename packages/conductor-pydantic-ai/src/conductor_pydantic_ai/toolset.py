@@ -155,7 +155,7 @@ def _tool(
 
     def check(ctx: RunContext[Any], /, **arguments: Any) -> None:
         # Its InvalidCallError is a pydantic ValidationError, which Pydantic AI sends back to the model to mend.
-        graph.with_inputs(arguments)
+        Run(graph, arguments)
 
     async def call(ctx: RunContext[Any], /, **arguments: Any) -> JsonValue:
         run = await _run(graph, arguments, ctx, context=ctx.deps if takes_context else None)

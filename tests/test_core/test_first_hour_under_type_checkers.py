@@ -118,7 +118,7 @@ async def app() -> Run[Services]:
     assert text == "A"
     run = await graph.run({"page": "a"}, context=services)
     run = await run.resume(context=services)
-    async for event in graph.with_inputs({"page": "b"}).stream(context=services):
+    async for event in Run(graph, {"page": "b"}).stream(context=services):
         if isinstance(event, RunEnd):
             assert event.run.outputs == {"result": "B"}
     return await run.again({"page": "c"}, context=services)
@@ -255,10 +255,10 @@ for waiting in run.waiting:
     assert isinstance(shown, str)
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
-run.with_cancel(reason="Not today")
-run.with_answers(queued).resume_sync()
-run.with_decline(run.waiting[0], reason="No").resume_sync()
-answered = Run.from_json(run.with_answers(run.waiting[0], True).resume_sync().to_json(), graph)
+run.cancel(reason="Not today")
+run.answer(queued).resume_sync()
+run.decline(run.waiting[0], reason="No").resume_sync()
+answered = Run.from_json(run.answer(run.waiting[0], True).resume_sync().to_json(), graph)
 for asked in answered.asked:
     if asked.answer is not None:
         assert asked.answer["result"] is True
@@ -268,7 +268,10 @@ assert isinstance(summed, str)
 assert summed.startswith("2 of 2")
 assert answered.results["approve"]["result"] == [True, True]
 answered.again_sync({"csv": "name,amount\\n"})
-answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
+answered.again_sync(max_items=10, forget=["approve"]).resume_sync(max_items=None)
+typed_run: Run[None] = Run(graph, {**answered.inputs, **csv}, previous=answered)
+graph.estimate_sync(csv, max_items=10)
+assert typed_run.estimate_sync().total
 
 for port in next(iter(registry.describe().nodes.values())).inputs.values():
     assert port.json_schema and port.widget is None

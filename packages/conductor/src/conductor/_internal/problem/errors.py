@@ -624,8 +624,8 @@ class InvalidCallError(ValidationError, ConductorError):
     it, a lone surrogate, which JSON can't write. The problem that names it has it as its escape: ``"a\\ud83d"``, a
     backslash and five characters after the ``a``.
 
-    Most calls a host makes can raise it: ``graph.run``, ``graph.with_inputs``, ``run.resume``, ``run.stream``,
-    ``run.with_answers``, ``run.with_inputs``, ``run.again``, ``Run.from_json``, ``Graph.compile``
+    Most calls a host makes can raise it: ``graph.run``, ``Run``, ``run.resume``, ``run.stream``,
+    ``run.answer``, ``run.again``, ``Run.from_json``, ``Graph.compile``
     (for JSON that isn't a graph record), ``read_json``, ``registry.upgrade`` and ``make_graph``.
 
     Every validator raises it when it refuses a value from outside. A value that came from a graph or a run, not

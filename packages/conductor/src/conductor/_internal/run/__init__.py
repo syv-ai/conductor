@@ -7,7 +7,7 @@ even in another process, and it goes on from there.
 
 The files, roughly in the order a run uses them:
 
-- ``type.py``: ``Run`` itself, and ``make_run``, which ``graph.with_inputs`` calls.
+- ``type.py``: ``Run`` itself.
 - ``blueprint.py``: the function nodes a run calls, with what each call reads. It is built once per graph.
 - ``how_far.py``: how far a run is to go (``up_to=``), and what it asks for to get there.
 - ``outcome.py``: the outcome of one call, such as ``Done`` or ``Unanswered``.
@@ -56,9 +56,8 @@ from .json import RunCodec, codec_of
 from .progress import CallCount, RunProgress
 from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
 from .type import (
-    NoneInputCall,
+    LeftOut,
     Run,
-    make_run,
 )
 from .validator import NodeIdsValidator, WaitingIdValidator
 from .waiting import Waiting
@@ -82,7 +81,7 @@ __all__ = [
     "NodeRetry",
     "NodeStart",
     "NodeWaiting",
-    "NoneInputCall",
+    "LeftOut",
     "Run",
     "RunBlueprint",
     "RunCodec",
@@ -95,5 +94,4 @@ __all__ = [
     "WaitingIdValidator",
     "codec_of",
     "emit",
-    "make_run",
 ]

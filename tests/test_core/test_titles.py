@@ -1,4 +1,4 @@
-"""Tests for ``registry.with_titles``, a host's own words for the nodes, types and categories of a registry.
+"""Tests for ``registry.reword``, a host's own words for the nodes, types and categories of a registry.
 
 A host that shows nodes in another language gives each node, port, choice, type and category a title of its own, by id,
 instead of declaring the node again. Every place a host reads the node shows those titles, and nothing a run computes
@@ -62,7 +62,7 @@ def _ports(ports) -> list[tuple]:
 
 def test_the_palette_shows_a_registrys_own_titles_and_keeps_the_nodes_words_elsewhere():
     registry = _registry()
-    registry = registry.with_titles(nodes=DANISH)
+    registry = registry.reword(nodes=DANISH)
 
     case, strip = registry.describe().nodes.values()
     assert (case.title, case.description) == (
@@ -81,7 +81,7 @@ def test_a_compiled_graph_shows_the_titles_in_its_description_inputs_and_outputs
     """``graph.inputs`` takes the title the ports behind a graph input agree on, so retitling one of two ports that
     share it leaves the graph input untitled, as two ports titled apart always do."""
     registry = _registry()
-    registry = registry.with_titles(nodes=DANISH)
+    registry = registry.reword(nodes=DANISH)
     record = make_graph(registry["case"], defaults={"case.text": "a", "case.mode": "upper"})
     graph = Graph.compile(record, registry)
 
@@ -138,10 +138,10 @@ def test_a_graph_input_shows_a_choice_title_only_where_every_port_behind_it_agre
     """A choice's title follows the rule a port's title does, whichever node comes first. A title is only what a
     person reads, so it never makes two inputs disagree on one graph input."""
     base = _left_and_right()
-    one = base.with_titles(
+    one = base.reword(
         nodes={"left": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}}}
     )
-    both = base.with_titles(
+    both = base.reword(
         nodes={
             "left": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}},
             "right": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}},
@@ -160,8 +160,8 @@ def test_a_graph_input_shows_a_choice_title_only_where_every_port_behind_it_agre
 def test_titles_go_on_a_new_registry_and_leave_the_one_they_came_from_as_it_was():
     """One registry can serve several languages, and a module's registry is never retitled for the whole process."""
     base = _registry()
-    danish = base.with_titles(nodes=DANISH)
-    german = base.with_titles(nodes={"case": {"title": "Groß und klein"}})
+    danish = base.reword(nodes=DANISH)
+    german = base.reword(nodes={"case": {"title": "Groß und klein"}})
 
     assert [n.describe().title for n in (base["case"], danish["case"], german["case"])] == [
         "Case",
@@ -175,7 +175,7 @@ def test_a_subgraph_node_shows_the_titles_of_the_nodes_inside_and_its_own():
     registry = _registry()
     inner = make_graph(registry["case"], defaults={"case.text": "a"})
     registry.add(subgraph("shout", inner, title="Shout", description="For a test."))
-    registry = registry.with_titles(nodes={**DANISH, "shout": {"title": "Råb"}})
+    registry = registry.reword(nodes={**DANISH, "shout": {"title": "Råb"}})
 
     shout = registry.describe().nodes["shout"]
     assert shout.title == "Råb"
@@ -190,17 +190,15 @@ def test_a_subgraph_node_shows_the_titles_of_the_nodes_inside_and_its_own():
 
 def test_a_subregistrys_titles_come_along_and_the_registrys_own_go_on_top():
     sub = _registry()
-    sub = sub.with_titles(
-        nodes={"case": {"title": "Versaler", "inputs": {"text": {"title": "Streng"}}}}
-    )
+    sub = sub.reword(nodes={"case": {"title": "Versaler", "inputs": {"text": {"title": "Streng"}}}})
     registry = NodeRegistry()
     registry.add_subregistry(sub)
-    registry = registry.with_titles(nodes={"case": {"title": "Store og små"}})
+    registry = registry.reword(nodes={"case": {"title": "Store og små"}})
 
     case = registry.describe().nodes["case"]
     assert (case.title, case.inputs["text"].title) == ("Store og små", "Streng")
     assert (
-        registry.with_titles(nodes={"case": {"title": "Igen"}})
+        registry.reword(nodes={"case": {"title": "Igen"}})
         .describe()
         .nodes["case"]
         .inputs["text"]
@@ -222,7 +220,7 @@ def test_every_version_of_a_node_is_retitled_each_port_where_it_declares_it():
 
     registry = NodeRegistry()
     registry.add(greet)
-    registry = registry.with_titles(
+    registry = registry.reword(
         nodes={"greet": {"title": "Hils", "inputs": {"name": {"title": "Navn"}}}}
     )
 
@@ -242,7 +240,7 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
     def level(value: Literal[1, 2]) -> int:
         return value
 
-    registry = registry.with_titles(
+    registry = registry.reword(
         nodes={"level": {"inputs": {"value": {"choices": {"1": {"title": "Én"}}}}}}
     )
     assert [c.title for c in registry.describe().nodes["level"].inputs["value"].choices] == [
@@ -297,7 +295,7 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
 def test_a_title_for_nothing_in_the_registry_or_a_blank_one_is_refused(titles, fault):
     registry = _registry()
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(nodes=titles)
+        registry.reword(nodes=titles)
 
     (problem,) = refused.value.problems
     assert problem.type == "invalid_declaration_argument"
@@ -311,7 +309,7 @@ def test_a_subgraphs_ports_are_titled_in_its_record_so_a_title_for_one_is_refuse
         subgraph("shout", make_graph(registry["case"]), title="Shout", description="For a test.")
     )
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(nodes={"shout": {"inputs": {"text": {"title": "Tekst"}}}})
+        registry.reword(nodes={"shout": {"inputs": {"text": {"title": "Tekst"}}}})
 
     assert [error["type"] for error in refused.value.problems[0].ctx["errors"]] == [
         "not_in_registry"
@@ -334,7 +332,7 @@ def test_titles_change_no_fingerprint_no_result_and_no_saved_run():
         return registry
 
     plain, titled = registry_counting_calls(), registry_counting_calls()
-    titled = titled.with_titles(
+    titled = titled.reword(
         nodes={"count": {"title": "Tæl", "inputs": {"text": {"title": "Tekst"}}}}
     )
     record = make_graph(plain["count"], defaults={"count.text": "ab"})
@@ -360,7 +358,7 @@ def test_a_waiting_question_shows_the_titles_and_the_saved_run_keeps_the_nodes_o
         return registry
 
     plain, titled = registry_with_pick(), registry_with_pick()
-    titled = titled.with_titles(
+    titled = titled.reword(
         nodes={
             "pick": {
                 "outputs": {
@@ -390,7 +388,7 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
     def pick(text: str) -> Literal["yes", "no"]:
         raise Ask("Keep it?", choices=[Choice("yes", "Yes, keep it"), "no"])
 
-    titled = registry.with_titles(
+    titled = registry.reword(
         nodes={
             "pick": {
                 "outputs": {"result": {"choices": {"yes": {"title": "Ja"}, "no": {"title": "Nej"}}}}
@@ -429,7 +427,7 @@ def _words(choices: tuple[Choice, ...] | None) -> list[tuple[str, str | None]]:
 def test_a_choices_title_and_description_are_each_a_registrys_own_or_else_the_nodes():
     """A choice without a description gets one the same way, as a port does. Titles given again go on top, one text
     at a time."""
-    danish = _databases("open").with_titles(
+    danish = _databases("open").reword(
         nodes={
             "open": {
                 "inputs": {
@@ -448,7 +446,7 @@ def test_a_choices_title_and_description_are_each_a_registrys_own_or_else_the_no
         ("SQLite (fil)", "En fil"),
     ]
 
-    again = danish.with_titles(
+    again = danish.reword(
         nodes={"open": {"inputs": {"db": {"choices": {"lite": {"title": "SQLite"}}}}}}
     )
     assert _words(again.describe().nodes["open"].inputs["db"].choices)[1] == ("SQLite", "En fil")
@@ -457,7 +455,7 @@ def test_a_choices_title_and_description_are_each_a_registrys_own_or_else_the_no
 def test_a_graph_input_shows_a_choices_description_only_where_every_port_behind_it_agrees():
     def shown(*titled: str) -> list[tuple[str, str | None]]:
         words = {"inputs": {"db": {"choices": {"pg": {"description": "Én server"}}}}}
-        registry = _databases("one", "two").with_titles(nodes=dict.fromkeys(titled, words))
+        registry = _databases("one", "two").reword(nodes=dict.fromkeys(titled, words))
         record = make_graph(
             registry["one"],
             registry["two"],
@@ -485,7 +483,7 @@ def test_a_choice_an_ask_gives_its_own_words_gets_none_from_the_registry():
 
     words = {"title": "På dansk", "description": "Mere på dansk"}
     danish = {"choices": {"yes": words, "no": words, "ask": words}}
-    titled = registry.with_titles(nodes={"pick": {"outputs": {"result": danish}}})
+    titled = registry.reword(nodes={"pick": {"outputs": {"result": danish}}})
     run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
 
     (question,) = run.waiting[0].questions
@@ -500,7 +498,7 @@ def test_the_message_of_a_wrong_title_names_the_place():
     with pytest.raises(
         NodeDeclarationError, match=r"nodes\.case\.inputs\.mode\.choices\.upper: Input should be"
     ):
-        _registry().with_titles(
+        _registry().reword(
             nodes={"case": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}}  # type: ignore[dict-item]
         )
 
@@ -522,24 +520,24 @@ def _categorized() -> NodeRegistry[None]:
     return registry
 
 
-def test_a_category_shows_the_title_with_titles_gives_it_and_else_its_id():
+def test_a_category_shows_the_title_reword_gives_it_and_else_its_id():
     """A node with no category adds none, so ``case`` and ``strip`` add nothing."""
     registry = _categorized()
     assert registry.describe().categories == {"logic": "logic", "control": "control"}
 
-    danish = registry.with_titles(categories={"logic": "Logik"})
+    danish = registry.reword(categories={"logic": "Logik"})
     assert danish.describe().categories == {"logic": "Logik", "control": "control"}
     assert registry.describe().categories["logic"] == "logic"
     assert [n.category for n in danish.describe().nodes.values()] == ["", "", "logic", "control"]
 
 
 def test_a_categorys_title_comes_with_a_subregistry_and_given_again_goes_on_top():
-    sub = _categorized().with_titles(categories={"logic": "Logik", "control": "Styring"})
+    sub = _categorized().reword(categories={"logic": "Logik", "control": "Styring"})
     registry = NodeRegistry()
     registry.add_subregistry(sub)
     assert registry.describe().categories == {"logic": "Logik", "control": "Styring"}
 
-    retitled = registry.with_titles(
+    retitled = registry.reword(
         nodes={"case": {"title": "Store og små"}}, categories={"logic": "Logisk"}
     )
     assert retitled.describe().categories == {"logic": "Logisk", "control": "Styring"}
@@ -547,14 +545,14 @@ def test_a_categorys_title_comes_with_a_subregistry_and_given_again_goes_on_top(
 
 def test_where_both_registries_title_one_category_the_registrys_own_wins():
     host = _categorized().filter(lambda n: n.id == "negate")
-    host = host.with_titles(categories={"logic": "Logik"})
+    host = host.reword(categories={"logic": "Logik"})
     other = NodeRegistry(category="logic")
 
     @other.node("both", title="Both", description="For a test.")
     def both(value: bool) -> bool:
         return value
 
-    host.add_subregistry(other.with_titles(categories={"logic": "Logic (en)"}))
+    host.add_subregistry(other.reword(categories={"logic": "Logic (en)"}))
     assert host.describe().categories == {"logic": "Logik"}
 
 
@@ -582,11 +580,11 @@ def _replaced(registry: NodeRegistry[None]) -> NodeRegistry[None]:
 def test_a_categorys_title_goes_once_no_node_has_the_category(drop):
     """A title held for a category no node has would come back with the category, or win over a subregistry's own
     title for it, though the palette never showed it."""
-    titled = _categorized().with_titles(categories={"logic": "Logik"})
+    titled = _categorized().reword(categories={"logic": "Logik"})
     without = drop(titled)
     assert "logic" not in without.describe().categories
     with pytest.raises(NodeDeclarationError):
-        without.with_titles(categories={"logic": "Logik"})
+        without.reword(categories={"logic": "Logik"})
 
     logic = NodeRegistry(category="logic")
 
@@ -594,7 +592,7 @@ def test_a_categorys_title_goes_once_no_node_has_the_category(drop):
     def again(value: bool) -> bool:
         return value
 
-    without.add_subregistry(logic.with_titles(categories={"logic": "Logic (en)"}))
+    without.add_subregistry(logic.reword(categories={"logic": "Logic (en)"}))
     assert without.describe().categories["logic"] == "Logic (en)"
 
 
@@ -617,7 +615,7 @@ def test_a_subgraph_the_palette_leaves_out_adds_no_category():
 
 def test_faults_in_titles_and_categories_are_refused_together_titles_first():
     with pytest.raises(NodeDeclarationError) as refused:
-        _categorized().with_titles(nodes={"cse": {"title": "x"}}, categories={"lgic": "Logik"})
+        _categorized().reword(nodes={"cse": {"title": "x"}}, categories={"lgic": "Logik"})
 
     assert [error["loc"] for error in refused.value.problems[0].ctx["errors"]] == [
         ["nodes", "cse", "[key]"],
@@ -638,7 +636,7 @@ def test_faults_in_titles_and_categories_are_refused_together_titles_first():
 def test_a_title_for_a_category_no_node_has_or_a_blank_one_is_refused(categories, fault):
     registry = _categorized()
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(categories=categories)
+        registry.reword(categories=categories)
 
     (problem,) = refused.value.problems
     assert problem.type == "invalid_declaration_argument"
@@ -670,11 +668,11 @@ def _type_titles(registry: NodeRegistry[None]) -> dict[str, str]:
     return {t.id: t.title for t in registry.describe().types.values()}
 
 
-def test_a_type_shows_the_title_with_titles_gives_it_and_else_its_own():
+def test_a_type_shows_the_title_reword_gives_it_and_else_its_own():
     """Conductor's own types and a host's are titled by one rule. The ``float`` inside ``list[float]`` is a type of
     its own."""
     registry = _weighing()
-    danish = registry.with_titles(types={"str": "Tekst", "float": "Tal", "money": "Beløb"})
+    danish = registry.reword(types={"str": "Tekst", "float": "Tal", "money": "Beløb"})
 
     assert _type_titles(danish) == {
         "str": "Tekst",
@@ -688,8 +686,8 @@ def test_a_type_shows_the_title_with_titles_gives_it_and_else_its_own():
 
 
 def test_a_types_title_comes_with_a_subregistry_and_the_registrys_own_wins():
-    sub = _weighing().with_titles(types={"str": "Streng", "int": "Heltal"})
-    registry = _registry().with_titles(types={"str": "Tekst"})
+    sub = _weighing().reword(types={"str": "Streng", "int": "Heltal"})
+    registry = _registry().reword(types={"str": "Tekst"})
     registry.add_subregistry(sub)
 
     titles = _type_titles(registry)
@@ -697,14 +695,14 @@ def test_a_types_title_comes_with_a_subregistry_and_the_registrys_own_wins():
     assert _type_titles(registry.filter(lambda _: True)) == titles
     assert _type_titles(sub)["str"] == "Streng"
 
-    again = registry.with_titles(types={"str": "Ord"})
+    again = registry.reword(types={"str": "Ord"})
     assert (_type_titles(again)["str"], _type_titles(again)["int"]) == ("Ord", "Heltal")
 
 
 @pytest.mark.parametrize("named", [(), (Money,)], ids=["only-used", "named-by-the-host"])
 def test_a_types_title_goes_once_the_type_does(named):
     """A type the host named stays in the registry when no node uses it, and so does its title."""
-    registry = _weighing(*named).with_titles(types={"money": "Beløb", "str": "Tekst"})
+    registry = _weighing(*named).reword(types={"money": "Beløb", "str": "Tekst"})
     registry.remove("price")
     registry.add(price)
 
@@ -725,7 +723,7 @@ def test_a_types_title_goes_once_the_type_does(named):
 )
 def test_a_title_for_a_type_the_registry_doesnt_have_or_a_blank_one_is_refused(types, fault):
     with pytest.raises(NodeDeclarationError) as refused:
-        _weighing().with_titles(types=types)
+        _weighing().reword(types=types)
 
     (problem,) = refused.value.problems
     assert problem.type == "invalid_declaration_argument"
@@ -787,7 +785,7 @@ FORM_OUTPUTS = [("a", "Svar", "Det valgte.", None), ("b", None, None, None)]
 
 
 def test_a_port_a_hook_gives_shows_its_title_wherever_a_host_reads_a_compiled_graph():
-    registry = _hooked().with_titles(nodes=FORM)
+    registry = _hooked().reword(nodes=FORM)
     graph = _form(registry)
 
     assert graph.problems == []
@@ -823,12 +821,12 @@ def _replaced(titled: NodeRegistry[None]) -> NodeRegistry[None]:
         _in_a_subregistry,
         _replaced,
         lambda titled: titled.filter(lambda _: True),
-        lambda titled: titled.with_titles(nodes={"form": {"title": "Formular"}}),
+        lambda titled: titled.reword(nodes={"form": {"title": "Formular"}}),
     ],
     ids=["add-subregistry", "replace", "filter", "titled-again"],
 )
 def test_the_titles_of_a_hooks_ports_go_with_the_node(pass_on):
-    graph = _form(pass_on(_hooked().with_titles(nodes=FORM)))
+    graph = _form(pass_on(_hooked().reword(nodes=FORM)))
 
     assert _ports(graph.inputs.values()) == FORM_INPUTS
     assert _ports(graph.outputs.values()) == FORM_OUTPUTS
@@ -841,8 +839,8 @@ def test_titles_given_again_for_a_hooks_port_go_on_top_of_the_earlier_ones():
             "outputs": {"a": {"title": "Valg"}},
         }
     }
-    first = _hooked().with_titles(nodes=FORM)
-    graph = _form(first.with_titles(nodes=again))
+    first = _hooked().reword(nodes=FORM)
+    graph = _form(first.reword(nodes=again))
 
     assert _ports(graph.inputs.values()) == [
         ("a", "Bogstav", None, ["Store", "Små"]),
@@ -854,13 +852,13 @@ def test_titles_given_again_for_a_hooks_port_go_on_top_of_the_earlier_ones():
 
 def test_a_title_a_hook_gives_its_port_wins_over_the_registrys():
     """A hook may take it from a constant, so it is the graph author's, as a graph input's title in the record is."""
-    graph = _form(_hooked().with_titles(nodes=FORM), titled=True)
+    graph = _form(_hooked().reword(nodes=FORM), titled=True)
 
     assert _ports(graph.outputs.values())[0] == ("a", "Mine", "My own.", None)
 
 
 def test_titles_of_a_hooks_ports_change_no_fingerprint_and_no_saved_run():
-    plain, titled = _form(_hooked()), _form(_hooked().with_titles(nodes=FORM))
+    plain, titled = _form(_hooked()), _form(_hooked().reword(nodes=FORM))
     run = plain.run_sync({"a": "upper", "b": "lower"})
 
     assert titled.fingerprint == plain.fingerprint
@@ -876,10 +874,8 @@ def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():
     def pick(names: list[str], mode: Literal["one", "all"] = "one") -> dict[str, str]:
         return dict.fromkeys(names, "upper")
 
-    registry.with_titles(nodes={"pick": {"outputs": {"anything": {"title": "Hvad som helst"}}}})
-    _hooked().with_titles(
-        nodes={"form": {"inputs": {"anything": {"choices": {"x": {"title": "X"}}}}}}
-    )
+    registry.reword(nodes={"pick": {"outputs": {"anything": {"title": "Hvad som helst"}}}})
+    _hooked().reword(nodes={"form": {"inputs": {"anything": {"choices": {"x": {"title": "X"}}}}}})
     for titles, loc in [
         ({"inputs": {"mod": {"title": "Måde"}}}, ["inputs", "mod"]),
         (
@@ -888,7 +884,7 @@ def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():
         ),
     ]:
         with pytest.raises(NodeDeclarationError) as refused:
-            registry.with_titles(nodes={"pick": titles})
+            registry.reword(nodes={"pick": titles})
         assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
             ("not_in_registry", ["nodes", "pick", *loc, "[key]"])
         ]
@@ -913,9 +909,7 @@ def test_a_choice_of_a_port_one_version_declares_is_checked_though_another_versi
     registry.add(form)
 
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(
-            nodes={"form": {"inputs": {"mode": {"choices": {"on": {"title": "En"}}}}}}
-        )
+        registry.reword(nodes={"form": {"inputs": {"mode": {"choices": {"on": {"title": "En"}}}}}})
     assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
         ("not_in_registry", ["nodes", "form", "inputs", "mode", "choices", "on", "[key]"])
     ]
@@ -939,7 +933,7 @@ def test_a_title_reaches_the_version_whose_hook_gives_the_port_and_the_one_that_
 
     registry = NodeRegistry()
     registry.add(form)
-    titled = registry.with_titles(nodes={"form": {"inputs": {"a": {"title": "Bogstav"}}}})
+    titled = registry.reword(nodes={"form": {"inputs": {"a": {"title": "Bogstav"}}}})
 
     for version in (1, 2):
         record = {

@@ -228,7 +228,7 @@ def _same(a: Any, b: Any) -> bool:
 def _finished(run: Any) -> Any:
     while run.status == "waiting":
         for call in run.waiting:
-            run = run.with_answers(call, "bee")
+            run = run.answer(call, "bee")
         run = run.resume_sync()
     return run
 
@@ -304,7 +304,7 @@ def test_a_run_stopped_at_the_item_limit_reads_back_and_resumes_to_the_full_resu
 
     assert _same(read_back.results, stopped.results)
     assert _same(
-        read_back.with_max_items(100).resume_sync().outputs,
+        read_back.resume_sync(max_items=100).outputs,
         graph.run_sync(_inputs("bb,ccc,dd,e")).outputs,
     )
 
@@ -312,7 +312,7 @@ def test_a_run_stopped_at_the_item_limit_reads_back_and_resumes_to_the_full_resu
 def test_a_run_given_new_inputs_and_saved_before_resuming_keeps_its_reusable_outcomes() -> None:
     graph = _everything()
     first = _finished(graph.run_sync(_inputs("a,bb,ccc")))
-    again = Run.from_json(first.to_json(), graph).with_inputs({"lines": "a,ccc,dd"})
+    again = Run(graph, _inputs("a,ccc,dd"), previous=Run.from_json(first.to_json(), graph))
     restored = Run.from_json(
         again.to_json(), graph
     )  # saved before resume(), so the previous run's outcomes are still in it
@@ -346,7 +346,9 @@ def test_a_run_given_new_inputs_saves_each_outcome_it_may_reuse_once() -> None:
     graph = _shout_graph(iter(range(100)))
     first = graph.run_sync({"items": ["a", "b", "c"]})
 
-    saved = json.loads(first.with_inputs({"items": ["a", "b", "d"]}).to_json())["reusable"]["tag"]
+    saved = json.loads(
+        Run(first.graph, {**first.inputs, "items": ["a", "b", "d"]}, previous=first).to_json()
+    )["reusable"]["tag"]
 
     assert saved["outputs"]["result"] == ["a 0", "b 1", "c 2"]
     assert len(saved["fingerprints"]) == 3
@@ -364,7 +366,8 @@ def test_an_outcome_whose_item_has_a_newer_outcome_is_still_reused_by_its_argume
 
     in_memory = failed.again_sync({"items": ["b", "a"]}).results["tag"]["result"]
     read_back = Run.from_json(
-        failed.with_inputs({"items": ["b", "a"]}).to_json(), graph
+        Run(failed.graph, {**failed.inputs, "items": ["b", "a"]}, previous=failed).to_json(),
+        graph,
     ).resume_sync()
 
     assert in_memory == read_back.results["tag"]["result"] == ["b 1", "a 0"]
@@ -383,7 +386,7 @@ def test_a_saved_run_reuses_each_call_s_own_outcome_and_reads_its_order_as_the_o
     graph = _shout_graph(iter(range(100)))
     failed = graph.run_sync({"items": ["q", "z"]}).again_sync({"items": ["a", "a", "boom"]})
     assert failed.status == "failed" and failed.results["tag"]["result"] == ["a 2", "a 3", None]
-    edited = failed.with_inputs({"items": ["a", "a"]})
+    edited = Run(failed.graph, {**failed.inputs, "items": ["a", "a"]}, previous=failed)
     saved = json.loads(edited.to_json())
     tag = saved["reusable"]["tag"]
     reversed_places = list(range(len(tag["fingerprints"])))[::-1]
@@ -407,7 +410,7 @@ def test_a_saved_run_reuses_each_call_s_own_outcome_and_reads_its_order_as_the_o
 def test_a_saved_reusable_entry_without_item_indexes_for_each_outcome_is_refused() -> None:
     graph = _shout_graph(iter(range(100)))
     saved = json.loads(
-        graph.run_sync({"items": ["a", "a"]}).with_inputs({"items": ["a"]}).to_json()
+        Run(graph, {"items": ["a"]}, previous=graph.run_sync({"items": ["a", "a"]})).to_json()
     )
     del saved["reusable"]["tag"]["item_indexes"][1]
 
@@ -454,8 +457,8 @@ def test_a_saved_run_with_reusable_outcomes_of_a_node_reads_back_once_the_node_s
     asking = _approve_graph(asks=True)
     first = asking.run_sync({"text": "a\nb"})
     if answered:
-        first = first.with_answers({waiting.id: False for waiting in first.waiting})
-    saved = json.loads(first.with_inputs({"text": "a"}).to_json())
+        first = first.answer({waiting.id: False for waiting in first.waiting})
+    saved = json.loads(Run(first.graph, {**first.inputs, "text": "a"}, previous=first).to_json())
     assert saved["reusable"]["approve"]
 
     not_asking = _approve_graph(asks=False)
@@ -473,16 +476,16 @@ def test_a_saved_run_waiting_on_a_node_still_waits_once_its_code_stops_asking_an
     id it waits under now, and an answer to that id goes on. An answer given before the save stays."""
     first = _approve_graph(asks=True).run_sync({"text": "a\nb"})
     answered, still_waiting = first.waiting
-    saved = first.with_answers(answered, False).to_json()
+    saved = first.answer(answered, False).to_json()
 
     back = Run.from_json(saved, _approve_graph(asks=False))
 
     assert back.status == "waiting" and [w.loc for w in back.waiting] == [still_waiting.loc]
     with pytest.raises(InvalidCallError) as stale:
-        back.with_answers(still_waiting, True)
+        back.answer(still_waiting, True)
     ((problem,),) = [stale.value.problems]
     assert problem.type == "answer_stale" and problem.ctx["current"] == back.waiting[0].id
-    done = back.with_answers(problem.ctx["current"], True).resume_sync()
+    done = back.answer(problem.ctx["current"], True).resume_sync()
     assert done.status == "complete" and done.results["approve"]["result"] == [False, True]
     assert Run.from_json(back.to_json(), _approve_graph(asks=False)).to_json() == back.to_json()
 
@@ -542,7 +545,7 @@ def test_an_answered_call_keeps_what_its_ask_showed_beside_the_answer_and_reads_
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb\nc"})
     one, two, _ = first.waiting
-    answered = first.with_answers({one.id: "Yes", two.id: two.questions[0].default})
+    answered = first.answer({one.id: "Yes", two.id: two.questions[0].default})
 
     saved = answered.to_json()
     approve = json.loads(saved)["outcomes"]["reply"]
@@ -559,7 +562,7 @@ def test_an_answered_call_keeps_what_its_ask_showed_beside_the_answer_and_reads_
 def test_an_answered_call_keeps_its_question_once_its_node_stops_asking_in_a_deploy() -> None:
     """A deploy leaves what a run did as it is, the questions its answers came from too."""
     first = _draft_graph().run_sync({"text": "a\nb"})
-    saved = first.with_answers({waiting.id: "Yes" for waiting in first.waiting}).to_json()
+    saved = first.answer({waiting.id: "Yes" for waiting in first.waiting}).to_json()
 
     back = Run.from_json(saved, _draft_graph(asks=False))
 
@@ -576,8 +579,8 @@ def test_an_answer_reused_by_a_later_run_keeps_the_question_it_was_given_for() -
     and once it is, read back too."""
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb"})
-    first = first.with_answers({waiting.id: "Yes" for waiting in first.waiting})
-    edited = first.with_inputs({"text": "b\nnew"})
+    first = first.answer({waiting.id: "Yes" for waiting in first.waiting})
+    edited = Run(first.graph, {**first.inputs, "text": "b\nnew"}, previous=first)
 
     reusable = json.loads(edited.to_json())["reusable"]["reply"]
     reused = Run.from_json(edited.to_json(), graph).resume_sync()
@@ -614,9 +617,7 @@ def test_run_asked_lists_each_answer_and_the_decline_with_what_the_person_was_sh
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb\nc"})
     one, two, three = first.waiting
-    declined = first.with_answers({one.id: "Yes", two.id: "Re: b"}).with_decline(
-        three, reason="Not now"
-    )
+    declined = first.answer({one.id: "Yes", two.id: "Re: b"}).decline(three, reason="Not now")
 
     saved = declined.to_json()
     back = Run.from_json(saved, graph)
@@ -663,8 +664,8 @@ def _declined_save() -> tuple[Graph[None], dict[str, Any]]:
     """Returns ``_draft_graph`` and its run on two lines, the second declined, as saved JSON data."""
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb"})
-    answered = first.with_answers(first.waiting[0], "Yes")
-    return graph, json.loads(answered.with_decline(answered.waiting[0], reason="no").to_json())
+    answered = first.answer(first.waiting[0], "Yes")
+    return graph, json.loads(answered.decline(answered.waiting[0], reason="no").to_json())
 
 
 def _declined_wrong(saved: dict[str, Any]) -> None:
@@ -826,7 +827,7 @@ def test_a_saved_question_no_deploy_explains_is_refused(
     graph = _draft_graph()
     run = graph.run_sync({"text": "a"})
     if answered:
-        run = run.with_answers(run.waiting[0], "Yes")
+        run = run.answer(run.waiting[0], "Yes")
     saved = json.loads(run.to_json())
     damage(saved["outcomes"]["reply"])
 
@@ -846,7 +847,7 @@ def test_a_deploy_that_tightens_an_asking_node_s_type_offers_only_what_it_takes_
     default the type refuses, the same for a limit and a ``Literal``. ``run.asked`` is a record: it keeps the
     question exactly as it was asked. An answer is read by the type now."""
     first = _draft_graph().run_sync({"text": "a\nb"})
-    saved = first.with_answers(first.waiting[0], "Yes").to_json()
+    saved = first.answer(first.waiting[0], "Yes").to_json()
 
     back = Run.from_json(saved, _draft_graph(tightened=tightened))
 
@@ -861,9 +862,9 @@ def test_a_deploy_that_tightens_an_asking_node_s_type_offers_only_what_it_takes_
     assert ([c.id for c in record.choices or []], record.default) == (["Yes", "Re: a"], "Re: a")
     for refused_answer in ("Re: b", {}):
         with pytest.raises(InvalidCallError) as refused:
-            back.with_answers(back.waiting[0], refused_answer)
+            back.answer(back.waiting[0], refused_answer)
         assert [p.type for p in refused.value.problems] == ["invalid_answer"]
-    assert back.with_answers(back.waiting[0], "Yes").resume_sync().status == "complete"
+    assert back.answer(back.waiting[0], "Yes").resume_sync().status == "complete"
 
 
 def test_a_waiting_call_whose_every_saved_choice_its_type_refuses_is_shown_with_none_and_still_answered() -> (
@@ -884,7 +885,7 @@ def test_a_waiting_call_whose_every_saved_choice_its_type_refuses_is_shown_with_
     (question,) = back.waiting[0].questions
     assert (question.choices, question.default) == (None, MISSING)
     assert json.loads(back.to_json()) == saved
-    assert back.with_answers(back.waiting[0], "Sure").resume_sync().status == "complete"
+    assert back.answer(back.waiting[0], "Sure").resume_sync().status == "complete"
 
 
 def test_a_saved_choice_with_no_title_is_refused_where_it_is() -> None:
@@ -910,7 +911,7 @@ def test_a_record_of_run_asked_has_no_id_to_answer_by_and_a_deploy_leaves_it_as_
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb"})
     one, two = first.waiting
-    declined = first.with_answers(one, "Yes").with_decline(two)
+    declined = first.answer(one, "Yes").decline(two)
 
     redeployed = Run.from_json(declined.to_json(), _draft_graph(asks=False))
 
@@ -923,11 +924,11 @@ def test_a_declined_question_waits_on_nothing_and_again_calls_its_node_afresh() 
     run asks it again, by calling the node."""
     graph = _draft_graph()
     first = graph.run_sync({"text": "a"})
-    declined = Run.from_json(first.with_decline(first.waiting[0]).to_json(), graph)
+    declined = Run.from_json(first.decline(first.waiting[0]).to_json(), graph)
 
     assert (declined.waiting, declined.progress.nodes["reply"].waiting) == ([], 0)
     with pytest.raises(InvalidCallError) as refused:
-        declined.with_answers(first.waiting[0], "Yes")
+        declined.answer(first.waiting[0], "Yes")
     assert [p.type for p in refused.value.problems] == ["not_waiting"]
     asked_again = declined.again_sync()
     assert [w.prompt for w in asked_again.waiting] == ["Send a reply to a?"]
@@ -938,8 +939,8 @@ def test_run_asked_lists_a_reused_answer_with_the_question_it_was_given_for() ->
     """An answer a later run reuses is in that run's record, with the question the person was shown back then."""
     graph = _draft_graph()
     first = graph.run_sync({"text": "a\nb"})
-    first = first.with_answers({w.id: "Yes" for w in first.waiting})
-    edited = first.with_inputs({"text": "b\nnew"}).resume_sync()
+    first = first.answer({w.id: "Yes" for w in first.waiting})
+    edited = first.again_sync({"text": "b\nnew"})
 
     in_memory = _replies(edited.asked)
     read_back = _replies(Run.from_json(edited.to_json(), graph).asked)
@@ -977,7 +978,7 @@ def test_run_asked_writes_an_answer_of_several_outputs_by_name_and_leaves_out_a_
 
     graph = Graph.compile(make_graph(registry["route_it"]), registry)
     waiting = graph.run_sync({"text": "x"})
-    answered = waiting.with_answers(waiting.waiting[0], {"keep": "yes"})
+    answered = waiting.answer(waiting.waiting[0], {"keep": "yes"})
 
     assert [a.answer for a in answered.asked] == [{"keep": "yes", "when": "2026-01-01"}]
     assert Run.from_json(answered.to_json(), graph).asked == answered.asked
@@ -987,7 +988,7 @@ def test_a_saved_answer_with_no_question_reads_back_as_done() -> None:
     """A save may leave an answered call's question out: the call reads back done, and is saved without it."""
     graph = _draft_graph()
     first = graph.run_sync({"text": "a"})
-    saved = json.loads(first.with_answers(first.waiting[0], "Yes").to_json())
+    saved = json.loads(first.answer(first.waiting[0], "Yes").to_json())
     del saved["outcomes"]["reply"]["questions"]
 
     back = Run.from_json(json.dumps(saved), graph)
@@ -1003,8 +1004,8 @@ def test_a_node_that_asks_saves_its_reusable_outcomes_with_their_item_indexes_an
     may ask or not. Read back, a node that asks still takes each answer by its line."""
     graph = _approve_graph(asks=True)
     first = graph.run_sync({"text": "a\nb"})
-    first = first.with_answers({waiting.id: waiting.loc[-1] == 0 for waiting in first.waiting})
-    edited = first.with_inputs({"text": "b\na"})
+    first = first.answer({waiting.id: waiting.loc[-1] == 0 for waiting in first.waiting})
+    edited = Run(first.graph, {**first.inputs, "text": "b\na"}, previous=first)
     saved = json.loads(edited.to_json())["reusable"]["approve"]
 
     in_memory = edited.resume_sync()
@@ -1036,10 +1037,10 @@ def test_a_node_that_asks_and_was_not_called_for_a_none_reuses_its_answers_in_th
 
     graph = Graph.compile(make_graph(registry["lines"], registry["approve"]), registry)
     first = graph.run_sync({"text": "a,"})
-    first = first.with_answers({waiting.id: True for waiting in first.waiting})
-    assert first.status == "complete" and first.none_input_calls
+    first = first.answer({waiting.id: True for waiting in first.waiting})
+    assert first.status == "complete" and first.left_out
 
-    edited = first.with_inputs({"text": "b,,a"}).resume_sync()
+    edited = first.again_sync({"text": "b,,a"})
 
     assert edited.results["approve"]["result"] == [None, None, True]
     assert [waiting.loc for waiting in edited.waiting] == [("approve", 0)]
@@ -1052,10 +1053,10 @@ def test_a_node_that_asks_saves_one_call_twice_when_two_answers_wait_for_it_and_
     two earlier runs. Its save then lists that call twice, and read back, each answer is reused once."""
     graph = _approve_graph(asks=True)
     first = graph.run_sync({"text": "a\na\nc"})
-    first = first.with_answers({w.id: w.loc[-1] == 0 for w in first.waiting if w.loc[-1] < 2})
-    second = first.with_inputs({"text": "a\nc"}).resume_sync()
-    third = second.with_inputs({"text": "c\na"}).resume_sync()
-    edited = third.with_inputs({"text": "a\na\nc"})
+    first = first.answer({w.id: w.loc[-1] == 0 for w in first.waiting if w.loc[-1] < 2})
+    second = first.again_sync({"text": "a\nc"})
+    third = second.again_sync({"text": "c\na"})
+    edited = Run(third.graph, {**third.inputs, "text": "a\na\nc"}, previous=third)
     saved = json.loads(edited.to_json())["reusable"]["approve"]
 
     in_memory = edited.resume_sync()
@@ -1079,9 +1080,9 @@ def test_a_randomly_damaged_saved_run_reads_back_or_is_refused_with_a_problem() 
     """
     graph = _everything()
     first = _finished(graph.run_sync(_inputs("a,bb,ccc,xax,b")))
-    waiting = first.with_inputs(
+    waiting = first.again_sync(
         {"lines": "a,ccc,ab,xax"}
-    ).resume_sync()  # it waits on "ab", and keeps its outcomes for "bb" and "b" to reuse
+    )  # it waits on "ab", and keeps its outcomes for "bb" and "b" to reuse
     saved = json.loads(waiting.to_json())
     assert waiting.status == "waiting" and saved["reusable"] and saved["outcomes"]
     random.seed(7)
@@ -1329,7 +1330,7 @@ def test_a_run_read_back_goes_on_as_the_run_it_was_saved_from() -> None:
     """
     graph = _everything()
     first = _finished(graph.run_sync(_inputs("a,bb,ccc,xax,b")))
-    waiting = first.with_inputs({"lines": "a,ccc,ab,xax"}).resume_sync()
+    waiting = first.again_sync({"lines": "a,ccc,ab,xax"})
     read_back = Run.from_json(waiting.to_json(), graph)
 
     assert waiting.status == "waiting"
@@ -1348,7 +1349,7 @@ def _went_on(run: Any) -> list[tuple[Any, ...]]:
     Each item is a node's place, how many outcomes it has and how many of them were reused.
     """
     for call in run.waiting:
-        run = run.with_answers(call, "bee")
+        run = run.answer(call, "bee")
 
     async def streamed() -> list[Any]:
         return [event async for event in run.stream()]

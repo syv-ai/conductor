@@ -15,7 +15,7 @@ def tool_result(run: Run) -> JsonValue | ToolFailed:
     A tool of a ``NodeToolset`` gives this by itself. You call it for a run that waited for a person, once the person
     has answered and the run has gone on. It goes to the agent as the result of the call that waited::
 
-        run = await run.with_answers(answers).resume(context=services)
+        run = await run.answer(answers).resume(context=services)
         results = requests.build_results(calls={call_id: tool_result(run)})
         await agent.run(message_history=messages, deferred_tool_results=results, deps=services)
 

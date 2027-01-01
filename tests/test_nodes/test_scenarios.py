@@ -236,7 +236,7 @@ def answered(run: Any, yes: set[str]) -> Any:
 
     An invoice whose number is in ``yes`` is approved. Every other one is rejected.
     """
-    return run.with_answers(
+    return run.answer(
         {waiting.id: waiting.inputs["number"] in yes for waiting in run.waiting}
     ).resume_sync()
 
@@ -262,16 +262,16 @@ def test_scenario_1_per_invoice_approval():
         REGISTRY,
     )
     assert (
-        graph.describe().nodes["approve"].per_item_of == Source("series-split", "result")
-        and graph.describe().nodes["approved-total"].per_item_of is None
+        graph.describe().nodes["approve"].loops_over == Source("series-split", "result")
+        and graph.describe().nodes["approved-total"].loops_over is None
     )
 
     run = graph.run_sync({"file": INVOICES})
     assert run.status == "waiting" and [(w.loc[0], w.loc[1:], w.prompt) for w in run.waiting] == [
         ("approve", (1,), "Approve A2 for 900.0?")
     ]
-    assert run.with_answers(run.waiting[0], True).resume_sync().outputs == {"result": 1300.0}
-    assert run.with_answers(run.waiting[0], False).resume_sync().outputs == {"result": 400.0}
+    assert run.answer(run.waiting[0], True).resume_sync().outputs == {"result": 1300.0}
+    assert run.answer(run.waiting[0], False).resume_sync().outputs == {"result": 400.0}
 
 
 # -- 2 and 5. CSV, a model call per record, a summary; edit one record and run again: 4 nodes ---------------
@@ -360,8 +360,7 @@ def test_scenario_3_an_excel_per_document_with_the_documents_name_as_a_column():
         REGISTRY,
     )
     assert {
-        n: graph.describe().nodes[n].per_item_of
-        for n in ("find-invoices", "table-collect", "excel")
+        n: graph.describe().nodes[n].loops_over for n in ("find-invoices", "table-collect", "excel")
     } == dict.fromkeys(("find-invoices", "table-collect", "excel"), Source("upload", "result"))
     assert [
         c["properties"]["name"]["const"]
@@ -485,7 +484,7 @@ def test_scenario_6_a_document_with_no_lines_counts_zero():
         REGISTRY,
     )
     run = graph.run_sync({"files": [A_PDF, B_PDF, C_PDF]})
-    assert run.results["count"]["result"] == [2, 0, 3] and run.none_input_calls == []
+    assert run.results["count"]["result"] == [2, 0, 3] and run.left_out == []
 
 
 # -- 7. CSV, a mail per contact, an Excel of everyone; Bo has no email: 5 nodes -------------------------
@@ -516,9 +515,9 @@ def test_scenario_7_a_contact_without_an_email_gets_no_mail_and_stays_in_the_exc
         REGISTRY,
     )
     run = graph.run_sync({"file": CONTACTS})
-    assert run.status == "complete" and [
-        (n.loc[0], n.loc[1:], n.input) for n in run.none_input_calls
-    ] == [("send-mail", (1,), "to")]
+    assert run.status == "complete" and [(n.loc[0], n.loc[1:], n.input) for n in run.left_out] == [
+        ("send-mail", (1,), "to")
+    ]
     assert run.results["send-mail"]["result"] == ["sent to ann@x.dk", None, "sent to cy@x.dk"]
     assert (
         run.outputs["result"].text
@@ -549,9 +548,9 @@ def test_scenario_8_an_excel_per_document_of_the_approved_invoices():
         ),
         REGISTRY,
     )
-    assert graph.describe().nodes["control-if"].per_item_of == Source(
+    assert graph.describe().nodes["control-if"].loops_over == Source(
         "find-invoices", "result"
-    ) and graph.describe().nodes["excel"].per_item_of == Source("upload", "result")
+    ) and graph.describe().nodes["excel"].loops_over == Source("upload", "result")
 
     only_large = File(name="d.pdf", text="D1,Dune,800")
     run = graph.run_sync({"files": [A_PDF, C_PDF, only_large]})
@@ -625,9 +624,9 @@ def test_scenario_10_a_nested_approval_saved_and_resumed_in_another_process():
     )  # invoice 1 of document 0, invoice 1 of document 2
 
     saved = run.to_json()
-    resumed = Run.from_json(saved, graph).with_answers(second.id, False).resume_sync()
+    resumed = Run.from_json(saved, graph).answer(second.id, False).resume_sync()
     assert resumed.status == "waiting" and [w.loc[1:] for w in resumed.waiting] == [(0, 1)]
-    done = Run.from_json(resumed.to_json(), graph).with_answers(first.id, True).resume_sync()
+    done = Run.from_json(resumed.to_json(), graph).answer(first.id, True).resume_sync()
     assert done.outputs == {
         "result": [[True, True], [], [True, False, True]]
     }  # a list for each document, in order: two of a.pdf, none of b.pdf, three of c.pdf
@@ -655,7 +654,7 @@ def test_scenario_11_a_subgraph_per_item():
         ),
         registry_with(enrich),
     )
-    assert graph.describe().nodes["enrich"].per_item_of == Source("series-split", "result")
+    assert graph.describe().nodes["enrich"].loops_over == Source("series-split", "result")
     assert graph.run_sync({"file": CONTACTS}).outputs == {
         "result": ["Write a greeting for Ann", "Write a greeting for Bo", "Write a greeting for Cy"]
     }
@@ -680,7 +679,7 @@ def test_scenario_12_a_subgraph_given_the_whole_table():
         make_graph(read_csv, table_report, edges=[("read-csv.result", "table-report.table")]),
         registry_with(table_report),
     )
-    assert graph.describe().nodes["table-report"].per_item_of is None
+    assert graph.describe().nodes["table-report"].loops_over is None
     assert graph.run_sync({"file": File(name="complaints.csv", text=COMPLAINTS)}).outputs == {
         "result": "Write a report on 3 lines of id, text, amount"
     }
@@ -704,7 +703,7 @@ def test_scenario_13_two_tables_joined_on_a_key_are_two_values():
         ),
         REGISTRY,
     )
-    assert all(described.per_item_of is None for described in graph.describe().nodes.values())
+    assert all(described.loops_over is None for described in graph.describe().nodes.values())
     customers = File(name="customers.csv", text="customer_id,name\n1,Ann\n2,Bo\n")
     orders = File(name="orders.csv", text="customer_id,item\n2,lamp\n1,desk\n1,chair\n")
     joined = graph.run_sync({"customers": customers, "orders": orders}).outputs["result"]
@@ -735,9 +734,9 @@ def test_scenario_14_each_document_by_three_typed_questions():
         ),
         REGISTRY,
     )
-    assert graph.describe().nodes["text-list"].per_item_of == Source(
+    assert graph.describe().nodes["text-list"].loops_over == Source(
         "upload", "result"
-    ) and graph.describe().nodes["llm"].per_item_of == Source("text-list", "result")
+    ) and graph.describe().nodes["llm"].loops_over == Source("text-list", "result")
     feeds = {
         i.port.name: (i.source.mode, i.source.series)
         for i in graph.describe().nodes["llm"].inputs.values()

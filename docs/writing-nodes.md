@@ -351,7 +351,7 @@ A host may show nodes, types and categories [in its own words](OVERVIEW.md#in-yo
 
 A few types mean something special:
 
-- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the node isn't called when that input would be `None`, its outputs are `None` too, and `run.none_input_calls` lists the call. `graph.outputs` describes a graph output that may be `None` for that reason as an `X | None` one, so a host needn't look upstream.
+- `X | None` takes `None`. An input gets `None` only if its type says so. Otherwise the call is left out when that input would be `None`: the node isn't called, its outputs are `None` too, and `run.left_out` lists the call. `graph.outputs` describes a graph output that may be `None` for that reason as an `X | None` one, so a host needn't look upstream.
 - `Series[X]` is many values of `X`. To your function it is a plain list. [One or many](#one-or-many) shows what it does.
 - `Table[R]` is a whole table, as one value.
 - `Column[R]` is the name of a column of `Table[R]`. [The name of a column](#the-name-of-a-column) shows what it does.
@@ -612,7 +612,7 @@ For 5, `route` gave `small` the value, so `notify` was skipped. A skipped node's
 
 `graph.outputs` is `notify`'s `result` alone. `make_graph` makes graph outputs only of the nodes no edge leaves, and an edge leaves `route`, so `route.small` is no output of the graph, though nothing reads it. To return it, name it: `outputs={"small": "route.small"}`.
 
-Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it. If you join only some of a node's branches, the joined node is skipped when a call takes another, and `graph.outputs` says so with `"required": false` and no `default`. That goes for a node with a single branch too, which is there to be left out. With every branch joined, the output is required, though a call that gives none of its branches a value still skips the joined node: no type says that it may.
+Since a call never gives two branches of one node a value, both may be wired into one input. That input gets the value of whichever branch has it. If you join only some of a node's branches, the joined node is skipped when a call takes another, and `graph.outputs` says so with `"required": false` and no `default`. That goes for a node with a single branch too, which not every call takes. With every branch joined, the output is required, though a call that gives none of its branches a value still skips the joined node: no type says that it may.
 
 `SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like a phone number an extractor didn't find, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` for one output that isn't a branch. A person's answer is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. Two independent ways to go are two nodes, since a node has one set of branches.
 
@@ -825,7 +825,7 @@ run = Graph.compile(make_graph(ask_person), registry).run_sync(
     {"question": "Which database?", "options": [{"label": "Postgres", "why": "One server, SQL"}]}
 )
 print(run.waiting[0].questions[0].suggestions)  # (Choice(id='Postgres', title='Postgres', description='One server, SQL'),)
-print(run.with_answers(run.waiting[0], "DuckDB").resume_sync().outputs)  # {'result': 'DuckDB'}
+print(run.answer(run.waiting[0], "DuckDB").resume_sync().outputs)  # {'result': 'DuckDB'}
 ```
 
 Return `Series[str]` in place of `str`, and the person may give several. A suggestion is a value the type takes, as a choice is, and an empty list means there are none.
@@ -859,7 +859,7 @@ run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 (waiting,) = run.waiting
 print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
 
-run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume_sync()  # keep the run it returns
+run = run.answer(waiting, {"approved": True, "owner": "ida"}).resume_sync()  # keep the run it returns
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
@@ -870,7 +870,7 @@ from conductor import InvalidCallError
 
 try:
     run = Run.from_json(stored, graph)
-    run.with_answers(run.waiting[0], {"approved": "yes", "owner": "al", "colour": "red"})
+    run.answer(run.waiting[0], {"approved": "yes", "owner": "al", "colour": "red"})
 except InvalidCallError as refused:
     for problem in refused.problems:
         print(problem.msg)
@@ -909,7 +909,7 @@ for reply in run.waiting[0].questions[0].one_of or ():
 # Approve [('decision', None)]
 # Reject [('decision', None), ('reason', 'Why not?')]
 
-print(run.with_answers(run.waiting[0], {"decision": "reject", "reason": "Too dear"}).resume_sync().outputs)
+print(run.answer(run.waiting[0], {"decision": "reject", "reason": "Too dear"}).resume_sync().outputs)
 # {'result': Reject(decision='reject', reason='Too dear')}
 ```
 
@@ -945,7 +945,7 @@ run = Graph.compile(make_graph(contract), registry).run_sync({"case": "C-7"})
 print(run.waiting[0].questions[0].widget)  # {'type': 'file-upload', 'accept': ['.pdf'], 'max_size_mb': 20.0}
 
 answer = {"id": "f-81", "name": "contract.pdf", "media_type": "application/pdf"}
-print(run.with_answers(run.waiting[0], answer).resume_sync().outputs)  # {'result': Upload(id='f-81', name='contract.pdf', media_type='application/pdf')}
+print(run.answer(run.waiting[0], answer).resume_sync().outputs)  # {'result': Upload(id='f-81', name='contract.pdf', media_type='application/pdf')}
 ```
 
 The editor uploads the file to an address of the host's, gets the id back, and answers with it. A node after this one reads the file by its id, as with a client on the [context](#what-the-host-gives-the-run). For several files, return `Series[Annotated[Upload, ...]]`.
@@ -984,7 +984,7 @@ print(graph.run_sync({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'r
 
 run = graph.run_sync({"bill": {"number": "B-2", "amount": 900}})
 print({question.name: question.type for question in run.waiting[0].questions})  # {'result': 'bool'}
-print(run.with_answers(run.waiting[0], False).resume_sync().outputs)  # {'result': 'held B-2'}
+print(run.answer(run.waiting[0], False).resume_sync().outputs)  # {'result': 'held B-2'}
 ```
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
@@ -1148,7 +1148,7 @@ If the service takes no key, write a row of your own before you pay, with the ke
 
 ### When one item may fail
 
-One broken photo in an album of a thousand needn't stop the other 999. With `Policy(on_failure="skip")`, a call that has failed for good is left out, as after a branch not taken, and the run goes on:
+One broken photo in an album of a thousand needn't stop the other 999. With `Policy(on_failure="skip")`, a call that has failed for good is skipped, as after a branch not taken, and the run goes on:
 
 ```python
 from conductor import NodeError
@@ -1177,7 +1177,7 @@ for problem in run.failed_calls:
 
 **Read `run.failed_calls` after every run of such a graph.** The run is `complete` and has no `cause`, even if every photo failed. The policy takes any exception, so a bug in the node looks the same as a broken photo until you read the problems. A node with failed calls is also logged as a warning.
 
-A node that collects the results gets a list without the failed items. `run.again_sync()` tries the failed calls again and reuses the others. Retries come first, so an `ExternalError` is left out only once they are used up. Outside a loop, a failed call leaves out every node that depends on it. Only a call that was made is left out: if calls past their `attempt_timeout` still run and hold every place of the node's `concurrency`, the run ends `failed` with `timeout` after another `attempt_timeout`, and `run.resume_sync()` goes on with the calls behind them.
+A node that collects the results gets a list without the failed items. `run.again_sync()` tries the failed calls again and reuses the others. Retries come first, so a call that raises `ExternalError` is skipped only once they are used up. Outside a loop, every node that depends on a failed call is skipped too. Only a call that was made is skipped this way: if calls past their `attempt_timeout` still run and hold every place of the node's `concurrency`, the run ends `failed` with `timeout` after another `attempt_timeout`, and `run.resume_sync()` goes on with the calls behind them.
 
 ## A node that runs graphs
 
@@ -1272,14 +1272,15 @@ def summarize(name: str) -> str:
     return f"A summary of {name}"  # the call that costs something
 
 
-ready = Graph.compile(make_graph(files, summarize), registry).with_inputs({"names": ["a.pdf", "b.pdf", "c.pdf"]})
-estimated = ready.estimate_sync()
+graph = Graph.compile(make_graph(files, summarize), registry)
+inputs = {"names": ["a.pdf", "b.pdf", "c.pdf"]}
+estimated = graph.estimate_sync(inputs)
 
-print(estimated.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
-print(ready.resume_sync().status)         # complete
+print(estimated.nodes["summarize"])  # finished=0 waiting=0 skipped=0 left_out=0 known=3 total=3
+print(graph.run_sync(inputs).status)      # complete
 ```
 
-`graph.with_inputs` makes a run without starting it. `estimate()` calls only the free nodes, and gives the run's progress after that: `summarize` will be called 3 times. It leaves the run as it was, so `resume()` calls `files` too.
+`graph.estimate` takes the inputs `graph.run` takes. It calls only the free nodes, and gives the run's progress after that: `summarize` will be called 3 times. It keeps nothing those calls returned, so `graph.run` calls `files` too. For a run you have already, there is `run.estimate()`.
 
 A node that takes the run's context (the next section) can't be marked: it uses the host's objects, so its call isn't free ([`costs_nothing_takes_context`](problems.md#costs_nothing_takes_context)). What `run.progress` counts is in `python -m conductor.about running`.
 
@@ -1374,7 +1375,7 @@ def read_pages(document: str) -> int:
 
 
 async def pages_read() -> list[PageRead]:
-    run = Graph.compile(make_graph(read_pages), reading).with_inputs({"document": "a|b"})
+    run = Run(Graph.compile(make_graph(read_pages), reading), {"document": "a|b"})
     read: list[PageRead] = []
     async for event in run.stream():
         if isinstance(event, NodeEmitted) and isinstance(event.event, PageRead):

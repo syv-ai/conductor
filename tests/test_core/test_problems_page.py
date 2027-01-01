@@ -173,7 +173,7 @@ def test_a_saved_problem_whose_type_meant_more_then_is_not_the_message_its_sente
 
     So a host's own sentence for the type isn't used for it either, and its ``msg`` is shown.
     """
-    worded = PROBLEMS.with_sentences({saved.type: "Noget andet."})
+    worded = PROBLEMS.reword({saved.type: "Noget andet."})
 
     assert worded.words(saved) == saved.msg
 

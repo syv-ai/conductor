@@ -53,7 +53,7 @@ class Hook:
         function: The function the node's developer wrote.
         value_inputs: The inputs whose values the hook gets, each by a parameter of the input's name. Each of them takes
             only a constant, since the hook reads it before any run.
-        titles: A registry's own words for the ports the hook gives, by name (``registry.with_titles``). The names a
+        titles: A registry's own words for the ports the hook gives, by name (``registry.reword``). The names a
             hook gives are known only when a graph is compiled, so a title may name a port it never gives. Empty for
             a hook of a node no registry titled.
         failure_types: The types of the problems a call of a hook can give: it raised a ``NodeError``, it raised any

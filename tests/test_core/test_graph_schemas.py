@@ -1,7 +1,7 @@
 """Tests for ``graph.schemas``: one JSON schema of a graph's inputs, and one of its outputs.
 
 A host gives one to a model as a tool's parameters, or serves it over HTTP. So each is read here as such a reader
-does, by a JSON Schema validator, and held against what ``graph.with_inputs`` takes and ``run.outputs_to_json`` writes.
+does, by a JSON Schema validator, and held against what ``Run`` takes and ``run.outputs_to_json`` writes.
 """
 
 import json
@@ -17,6 +17,7 @@ from conductor import (
     InvalidCallError,
     NodeRegistry,
     Param,
+    Run,
     Series,
     Table,
     host_type,
@@ -107,7 +108,7 @@ GIVEN = {
     ],
     ids=str,
 )
-def test_inputs_schema_takes_what_with_inputs_takes(changed):
+def test_inputs_schema_takes_what_a_run_takes(changed):
     def visit(
         owner: _Person,
         people: list[_Person],
@@ -121,7 +122,7 @@ def test_inputs_schema_takes_what_with_inputs_takes(changed):
     graph = _graph_of(visit, inputs={"guests": "visit.guests", "times": "visit.times"})
     given = {**GIVEN, **changed}
     try:
-        graph.with_inputs(given)
+        Run(graph, given)
         taken = True
     except InvalidCallError:
         taken = False

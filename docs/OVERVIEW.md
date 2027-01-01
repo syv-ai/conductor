@@ -28,7 +28,7 @@ So nothing is declared twice.
 
 Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([every problem](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
-`graph.run_sync(inputs)` starts a run, and so does `await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
+`Run(graph, inputs)` makes a run, and `graph.run(inputs)` makes one and runs it. Making one checks the inputs and calls no node, so a host can save it and resume it somewhere else. To make one and run it at once, write `run = graph.run_sync(inputs)`, or `run = await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
 | `status` | What it means |
 |---|---|
@@ -136,7 +136,7 @@ A table is one value, and so is a `list`. Neither starts a loop by itself. To lo
 
 Two series that aren't one inside the other never pair up item by item. Compiling reports `series_not_nested` until you put one inside the other.
 
-When an argument is `None` and its input doesn't take `None`, the node isn't called for that item. `run.none_input_calls` lists those calls ([writing nodes](writing-nodes.md#types) says more).
+When an argument is `None` and its input doesn't take `None`, the call is left out: the node isn't called for that item. `run.left_out` lists the calls left out ([writing nodes](writing-nodes.md#types) says more).
 
 ## Branches and questions
 
@@ -144,7 +144,7 @@ A node with branches returns `SKIPPED` for the ones it doesn't take. Nodes wired
 
 A node switched off in the record (`"off": true`) is skipped the same way, on every call. It still compiles, so its problems still show, though its inputs need no value. It is never called, and the nodes wired only to it are skipped, and are shown as ones that may be skipped. The graph inputs only it takes, and its own outputs, drop out of the graph's inputs and outputs.
 
-A node raises `Ask` when a person has to answer. That call waits, and so does every call after it. The rest of the graph runs on, and the run ends `waiting`. `run.with_answers(...)` gives the answers, and each one is checked before anything runs. Then `run.resume_sync()` carries on. No call that finished is made again. A person who won't answer is declined with `run.with_decline(waiting, reason=...)`: the run ends `declined`, for good. What ran before keeps its results, and nothing more is called. A decline is not an answer. To reject one item and let the run go on, answer it.
+A node raises `Ask` when a person has to answer. That call waits, and so does every call after it. The rest of the graph runs on, and the run ends `waiting`. `run = run.answer(waiting, value)` gives an answer, which is checked before anything runs. Then `run = run.resume_sync()` carries on. No call that finished is made again. A person who won't answer is declined with `run = run.decline(waiting, reason=...)`: the run ends `declined`, for good. What ran before keeps its results, and nothing more is called. A decline is not an answer. To reject one item and let the run go on, answer it.
 
 ## Running again
 
@@ -154,9 +154,9 @@ Reuse reaches one run back. If you change a setting from A to B and then back to
 
 A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again_sync(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
 
-`run.again_sync(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume_sync()` makes them. `resume`, `stream`, `graph.run`, `graph.stream` and `with_inputs` take `up_to=` too.
+`run.again_sync(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume_sync()` makes them. `resume`, `stream`, `graph.run`, `graph.stream`, `graph.estimate` and `Run` take `up_to=` too.
 
-The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).resume_sync(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
+The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `Run(graph, inputs, up_to=["answer"]).resume_sync(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
 
 `graph.inputs_up_to(["answer"])` gives the inputs such a run takes, described as in `graph.inputs`. An editor shows these fields for the node a person is about to run, and gives no other:
 
@@ -209,7 +209,7 @@ pressed = drawn.run_sync({"url": "example.com"}, up_to=["answer"])
 print(pressed.results["answer"])  # {'result': 'What is it about? See the page at example.com.'}
 ```
 
-This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume_sync()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
+This works after you edit the graph too. `Run(edited_graph, old_run.inputs, previous=old_run).resume_sync()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
 ### Whether an edit changed what a graph does
 
@@ -254,7 +254,7 @@ Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-so
 
 ## In your own words
 
-The titles your nodes declare and the messages conductor writes are for whoever builds the graph, and conductor's are in English. A server whose users read several languages keeps a registry and a catalogue of problems for each. `registry.with_titles` and `PROBLEMS.with_sentences` return new ones and change nothing, so the languages don't touch each other:
+The titles your nodes declare and the messages conductor writes are for whoever builds the graph, and conductor's are in English. A server whose users read several languages keeps a registry and a catalogue of problems for each. `registry.reword` and `PROBLEMS.reword` return new ones and change nothing, so the languages don't touch each other:
 
 ```python
 from typing import Annotated
@@ -277,11 +277,11 @@ DANISH_NODES = {"division_by_zero": "Man kan ikke dele med 0."}  # refused witho
 
 REGISTRIES = {
     "en": registry,
-    "da": registry.with_titles(nodes={"discount": {"title": "Rabat", "inputs": {"percent": {"title": "Procent"}}}}),
+    "da": registry.reword(nodes={"discount": {"title": "Rabat", "inputs": {"percent": {"title": "Procent"}}}}),
 }
 WORDS = {
     "en": every_problem,
-    "da": every_problem.with_sentences(DANISH | DANISH_NODES, errors={"less_than_equal": "det må højst være {le}"}),
+    "da": every_problem.reword(DANISH | DANISH_NODES, errors={"less_than_equal": "det må højst være {le}"}),
 }
 
 record = make_graph(discount)
@@ -303,7 +303,7 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 # The value given for 'Percent' isn't valid: Input should be less than or equal to 50. Give a value of the input's type.
 ```
 
-`with_titles` titles types and categories too, by id: `registry.with_titles(types={"str": "Tekst"}, categories={"logic": "Logik"})`. A node and its ports also take a `description`, and a port `choices`, each by its id with a title and a description: `{"upper": {"title": "Store"}}`. What you leave out keeps the node's words, and so does its `deprecated` text. A port a hook makes is titled by its name as well, such as `value_1` of `logic-all`, but a title the hook gives it wins, since that may come from the graph. Conductor can't know such a name before a graph is compiled, so a misspelt one is not refused there. The palette, a graph's description and a waiting call's questions show the titles. They never change a fingerprint, a result or a saved run. Add the nodes first: a key that names nothing in the registry is refused. The rest is in `python -m conductor.about types`.
+`reword` titles types and categories too, by id: `registry.reword(types={"str": "Tekst"}, categories={"logic": "Logik"})`. A node and its ports also take a `description`, and a port `choices`, each by its id with a title and a description: `{"upper": {"title": "Store"}}`. What you leave out keeps the node's words, and so does its `deprecated` text. A port a hook makes is titled by its name as well, such as `value_1` of `logic-all`, but a title the hook gives it wins, since that may come from the graph. Conductor can't know such a name before a graph is compiled, so a misspelt one is not refused there. The palette, a graph's description and a waiting call's questions show the titles. They never change a fingerprint, a result or a saved run. Add the nodes first: a key that names nothing in the registry is refused. The rest is in `python -m conductor.about types`.
 
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 

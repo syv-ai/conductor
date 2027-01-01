@@ -780,7 +780,7 @@ def test_a_float_beside_a_decimal_is_compared_by_its_exact_binary_value() -> Non
 
 
 def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_registry_as_it_was():
-    titled = conductor_nodes.registry.with_titles(
+    titled = conductor_nodes.registry.reword(
         nodes={
             "logic-compare": {
                 "inputs": {
@@ -807,7 +807,7 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
 
 def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
     """Only the words change: a case the graph's author titled keeps that title."""
-    danish = conductor_nodes.registry.with_titles(
+    danish = conductor_nodes.registry.reword(
         nodes={
             "control-if": {
                 "inputs": {"then": {"title": "Hvis"}},

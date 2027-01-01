@@ -132,7 +132,7 @@ def test_a_question_stops_the_agent_and_the_answer_is_the_tools_result() -> None
     [question] = run.waiting
     assert (question.prompt, question.inputs) == ("Approve 500?", {"amount": 500})
 
-    run = run.with_answers(question, True).resume_sync()
+    run = run.answer(question, True).resume_sync()
     assert gone_on(result, requests, c0=tool_result(run)) == [("success", {"result": True})]
 
 
@@ -146,7 +146,7 @@ def test_a_form_is_answered_with_what_it_does_not_propose() -> None:
     run = waiting_run(requests)
     assert [question.name for question in run.waiting[0].questions] == ["amount", "reason"]
 
-    run = run.with_answers(run.waiting[0], {"reason": "late"}).resume_sync()
+    run = run.answer(run.waiting[0], {"reason": "late"}).resume_sync()
     assert tool_result(run) == {"amount": 50, "reason": "late"}
 
 
@@ -157,19 +157,19 @@ def test_a_question_has_its_suggestions_and_its_choices_descriptions_after_it_is
     assert store.suggestions == (Choice("pg", "Postgres", "One server, SQL"),)
     assert size.choices == (Choice("s", "Small", "Up to 10 GB"), Choice("l", "Large"))
 
-    run = run.with_answers(run.waiting[0], {"store": "duckdb", "size": "s"}).resume_sync()
+    run = run.answer(run.waiting[0], {"store": "duckdb", "size": "s"}).resume_sync()
     assert tool_result(run) == {"store": "duckdb", "size": "s"}
 
 
 def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:
     result, requests = asked(("refund", {"order": "A1"}))
     run = waiting_run(requests)
-    run = run.with_answers(run.waiting[0], True).resume_sync()
+    run = run.answer(run.waiting[0], True).resume_sync()
     assert run.status == "waiting"
 
     requests.metadata["0-0"]["run"] = run.to_json()
     run = waiting_run(REQUESTS.validate_json(REQUESTS.dump_json(requests)))
-    run = run.with_answers(run.waiting[0], "thanks").resume_sync()
+    run = run.answer(run.waiting[0], "thanks").resume_sync()
     assert gone_on(result, requests, c0=tool_result(run)) == [("success", {"result": "thanks"})]
 
 
@@ -185,7 +185,7 @@ def test_a_decline_is_a_failure_that_tells_the_model_what_the_person_said(
 ) -> None:
     result, requests = asked(("approve", {"amount": 500}))
     run = waiting_run(requests)
-    declined = tool_result(run.with_decline(run.waiting[0], reason=reason))
+    declined = tool_result(run.decline(run.waiting[0], reason=reason))
     assert gone_on(result, requests, c0=declined) == [("failed", message)]
 
 
@@ -193,7 +193,7 @@ def test_a_wrong_answer_is_refused_before_the_run_goes_on() -> None:
     _, requests = asked(("approve", {"amount": 500}))
     run = waiting_run(requests)
     with pytest.raises(InvalidCallError) as refused:
-        run.with_answers(run.waiting[0], "yes")
+        run.answer(run.waiting[0], "yes")
     assert [problem.type for problem in refused.value.problems] == ["invalid_answer"]
 
 
@@ -206,7 +206,7 @@ def test_each_question_of_one_response_waits_and_the_other_calls_are_made() -> N
     answers = {}
     for call_id in ("0-0", "0-2"):
         run = waiting_run(requests, call_id)
-        run = run.with_answers(run.waiting[0], call_id == "0-0").resume_sync()
+        run = run.answer(run.waiting[0], call_id == "0-0").resume_sync()
         answers[f"c{call_id[2:]}"] = tool_result(run)
     assert sorted(map(str, gone_on(result, requests, **answers))) == sorted(
         [
@@ -234,7 +234,7 @@ from tests.test_pydantic_ai.test_questions import REQUESTS, toolset, waiting_run
 stored = json.load(sys.stdin)
 requests = REQUESTS.validate_json(stored["requests"])
 run = waiting_run(requests)
-run = run.with_answers(run.waiting[0], True).resume_sync()
+run = run.answer(run.waiting[0], True).resume_sync()
 last = agent_of(toolset).run_sync(
     message_history=ModelMessagesTypeAdapter.validate_json(stored["messages"]),
     deferred_tool_results=requests.build_results(calls={"0-0": tool_result(run)}),
@@ -277,7 +277,7 @@ def test_a_question_outlives_a_deploy_with_a_new_version_of_its_node() -> None:
         raise Ask(f"Is {total} fine?")
 
     run = waiting_run(requests, nodes=deployed)
-    run = run.with_answers(run.waiting[0], True).resume_sync()
+    run = run.answer(run.waiting[0], True).resume_sync()
     assert tool_result(run) == {"result": True}
     [tool] = NodeToolset(deployed, deployed).tools.values()
     assert list(tool.tool_def.parameters_json_schema["properties"]) == ["total"]

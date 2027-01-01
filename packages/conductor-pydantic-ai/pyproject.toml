@@ -1,6 +1,6 @@
 [project]
 name = "syv-conductor-pydantic-ai"
-version = "4.7.0"
+version = "5.0.0"
 description = "Conductor's nodes as the tools of a Pydantic AI agent: a node, a subgraph or a whole graph is a tool, and a question a node asks a person pauses the agent."
 requires-python = ">=3.12"
 authors = [{ name = "Syvai", email = "billy@syv.ai" }]
@@ -17,7 +17,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "syv-conductor==4.7.0",
+    "syv-conductor==5.0.0",
     "pydantic>=2.14.2",
     # 2.85 is the one it is tested on. The slim one: a host chooses its model providers itself, as extras of pydantic-ai-slim.
     "pydantic-ai-slim>=2.85,<3",

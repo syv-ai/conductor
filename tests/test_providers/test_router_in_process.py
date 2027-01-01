@@ -271,7 +271,7 @@ async def test_a_typed_metadata_model_is_what_nodes_for_and_context_get_on_every
     graph = make_graph(whoami)
     left = dataclasses.replace(
         left_running(
-            "left", graph, Graph.compile(graph, registry).with_inputs({"text": "hi"}), owner=None
+            "left", graph, Run(Graph.compile(graph, registry), {"text": "hi"}), owner=None
         ),
         metadata=_Member(user="bo", team="b").model_dump_json(),
     )
@@ -1131,7 +1131,7 @@ async def test_estimate_calls_only_the_nodes_that_cost_nothing_and_stores_nothin
         "finished": 0,
         "waiting": 0,
         "skipped": 0,
-        "none_input": 0,
+        "left_out": 0,
         "known": 3,
         "total": 3,
     }
@@ -1238,7 +1238,7 @@ async def test_a_run_read_once_it_stopped_has_its_progress() -> None:
         "finished": 2,
         "waiting": 0,
         "skipped": 0,
-        "none_input": 0,
+        "left_out": 0,
         "known": 2,
         "total": 2,
     }
@@ -1908,29 +1908,21 @@ async def test_a_stored_run_that_no_longer_loads_is_refused_at_the_id_of_the_run
     def approve(amount: int) -> bool:
         raise Ask("Approve?")
 
-    @registry.node("fails")
-    def fails(amount: int) -> int:
-        raise NodeError("No")
-
     now = {"registry": registry}
     store = MemoryStore()
     async with _serving(_app(store=store, registry=lambda _: now["registry"])) as client:
-        ids = {}
-        for node_id in ("approve", "fails"):
-            graph = make_graph(("approve", registry[node_id])).model_dump(mode="json")
-            started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
-            ids[node_id] = started.json()["id"]
-            await store.ended(ids[node_id])
-            store.rows[ids[node_id]] = edited(store.rows[ids[node_id]])
+        graph = make_graph(approve).model_dump(mode="json")
+        started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
+        asked = started.json()["id"]
+        await store.ended(asked)
+        store.rows[asked] = edited(store.rows[asked])
         now["registry"] = registry_now() if registry_now else registry
-        asked, failed = ids["approve"], ids["fails"]
         answers = {
             "answer": await client.post(
                 f"/runs/{asked}/answers", json={"answers": {"approve": True}}
             ),
             "decline": await client.post(f"/runs/{asked}/declines", json={"waiting_id": "approve"}),
             "again": await client.post(f"/runs/{asked}/again", json={"inputs": {"amount": 6}}),
-            "resume": await client.post(f"/runs/{failed}/resume", json={"max_items": 5}),
         }
 
     assert {

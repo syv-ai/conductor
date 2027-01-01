@@ -195,7 +195,7 @@ async def answer(chat_id: str, call_id: str, body: Answers) -> Reply:
     chat = read(chat_id)
     if chat is None or call_id not in (runs := runs_of(chat)):
         raise HTTPException(404, "No such call.")
-    run = runs[call_id].with_answers(body.answers)  # refused, if no such question is open
+    run = runs[call_id].answer(body.answers)  # refused, if no such question is open
     take(chat_id, chat)
     run = await run.resume(context=Services(chat.user))
     requests = REQUESTS.validate_json(chat.requests)

@@ -101,7 +101,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
    (``_make_waiting_call``). One such call is made after each ready call made there, and one whenever no call is ready.
    The nodes with such calls take turns.
 
-3. **Reusing in item order.** A run made with ``graph.with_inputs(previous=run)`` reuses an outcome of the earlier
+3. **Reusing in item order.** A run made with ``Run(graph, previous=run)`` reuses an outcome of the earlier
    run in place of a call with the same arguments (``run/reuse.py``). For a node that may ask a person, each of its
    outcomes, an answer or a return, is reused only once. It goes to the first call in item order that has those
    arguments.
@@ -501,7 +501,7 @@ class Scheduler:
             self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
         self.dropped_events = DroppedEvents()
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
-        #: call that wasn't made. ``_log_none_inputs`` logs them.
+        #: call left out. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
         #: How many ``Failed`` outcomes this scheduler wrote for each node. ``_log_failed_calls`` logs them.
         self.failed_calls: Counter[BlueprintFunctionNode] = Counter()
@@ -639,7 +639,7 @@ class Scheduler:
 
         - Nothing, if the call already has an outcome, is running, isn't ready, or is out of turn for an answer it
           could reuse.
-        - If the call is skipped or has a ``None`` input, ``arguments_for`` returns that outcome, and it is recorded.
+        - If the call is skipped or left out, ``arguments_for`` returns that outcome, and it is recorded.
         - If an earlier run has an outcome for these arguments, that outcome is recorded, and the node isn't called.
           The call's fingerprint is taken here, once, to find that outcome, and the outcome the call gets keeps it.
         - Otherwise an ``_Attempt`` is made, and the outcome is recorded once the node has returned.
@@ -1769,15 +1769,15 @@ class Scheduler:
     def _log_none_inputs(self) -> None:
         """Logs one line for each node with calls this scheduler didn't make because an input got ``None``.
 
-        A ``None`` input is an outcome a graph is built for, kept in the run, so the line is ``INFO``, not a warning:
+        A call left out is an outcome a graph is built for, kept in the run, so the line is ``INFO``, not a warning:
         a host that wants to hear of such calls turns it on. For ``shout`` inside a loop, two of whose calls got
         ``None`` for ``text``, the line is "shout wasn't called for 2
-        items: its input 'text' got None, and its type doesn't take None. See run.none_input_calls."
+        items: its input 'text' got None, and its type doesn't take None. See run.left_out."
         """
         for node, inputs in self.none_inputs.items():
             names = dict.fromkeys(inputs)
             LOGGER.info(
-                "%s wasn't called%s: %s %s got None, and %s take None. See run.none_input_calls.",
+                "%s wasn't called%s: %s %s got None, and %s take None. See run.left_out.",
                 place_text(node.node_path),
                 f" for {plural(len(inputs), 'item')}" if node.loops else "",
                 "its input" if len(names) == 1 else "its inputs",

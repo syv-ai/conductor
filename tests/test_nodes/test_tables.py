@@ -194,7 +194,7 @@ def test_split_gives_a_lists_items_of_the_lists_own_type():
         output(graph, "series-split").is_series,
         output(graph, "series-split").type,
     ) == (True, "str")
-    assert graph.describe().nodes["shout"].per_item_of == Source(
+    assert graph.describe().nodes["shout"].loops_over == Source(
         "series-split", "result"
     ) and graph.run_sync().results["shout"]["result"] == [
         "RED",
@@ -269,9 +269,7 @@ def test_a_table_split_into_rows_is_written_under_both_outputs_and_reads_back_eq
     assert again.equals(table) and again.schema == table.schema
     assert read_back.results["series-split"]["result"] == run.results["series-split"]["result"]
     assert read_back.to_json() == run.to_json() and read_back.outputs == run.outputs
-    assert read_back.with_inputs(forget=["greet"]).resume_sync().outputs == {
-        "result": ["hi ida", "hi bo"]
-    }
+    assert read_back.again_sync(forget=["greet"]).outputs == {"result": ["hi ida", "hi bo"]}
 
 
 def test_stack_puts_the_tables_returned_per_item_into_one_table_of_their_row_type():
@@ -1007,7 +1005,7 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         edges=[("text-list.result", "shout.text")],
         constants={"text-list.items": ["a", "b"]},
     )
-    assert alone.describe().nodes["text-list"].per_item_of is None and alone.run_sync().results[
+    assert alone.describe().nodes["text-list"].loops_over is None and alone.run_sync().results[
         "shout"
     ]["result"] == ["A", "B"]
     inside = compile_graph(
@@ -1016,7 +1014,7 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         edges=[("words.result", "text-list.for_each")],
         constants={"text-list.items": ["x", "y", "z"]},
     )
-    assert inside.describe().nodes["text-list"].per_item_of == Source("words", "result")
+    assert inside.describe().nodes["text-list"].loops_over == Source("words", "result")
     assert inside.run_sync().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
 
 

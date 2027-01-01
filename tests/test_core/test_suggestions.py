@@ -55,7 +55,7 @@ def _ids(port: PortDescription) -> list[object] | None:
 
 
 def _given(run: Run[None], answer: Any) -> Any:
-    return run.with_answers(run.waiting[0], answer).resume_sync().outputs["result"]
+    return run.answer(run.waiting[0], answer).resume_sync().outputs["result"]
 
 
 def _takes(hint: Any) -> Any:
@@ -124,7 +124,7 @@ def test_with_no_suggestions_they_are_null_and_any_value_is_taken(returns, ask):
         (question,) = json.loads(waiting.model_dump_json())["questions"]
         assert question["suggestions"] is None
     assert _given(loaded, "duckdb") == "duckdb"
-    (record,) = loaded.with_answers("q", "duckdb").asked
+    (record,) = loaded.answer("q", "duckdb").asked
     assert record.questions[0].suggestions is None
 
 
@@ -148,7 +148,7 @@ def test_on_several_outputs_an_ask_gives_suggestions_by_name():
 
     run = _asking(Plan, suggestions={"database": ["pg"], "days": [1, 5]}, default={"days": 1})
     assert [_ids(question) for question in run.waiting[0].questions] == [["pg"], [1, 5], None]
-    answered = run.with_answers("q", {"database": "duckdb", "days": 3}).resume_sync()
+    answered = run.answer("q", {"database": "duckdb", "days": 3}).resume_sync()
     assert answered.results["q"] == {"database": "duckdb", "days": 3, "why": None}
 
 
@@ -160,7 +160,7 @@ def test_suggestions_are_kept_with_the_question_in_a_saved_run_and_in_a_stored_w
     assert Waiting.model_validate_json(run.waiting[0].model_dump_json()) == run.waiting[0]
     assert loaded.to_json() == run.to_json()
 
-    answered = Run.from_json(loaded.with_answers("q", "duckdb").to_json(), graph)
+    answered = Run.from_json(loaded.answer("q", "duckdb").to_json(), graph)
     assert _suggested(answered.asked[0].questions[0]) == SHOWN
 
 
@@ -264,7 +264,7 @@ def test_a_graph_input_shows_the_suggestions_the_inputs_of_its_type_agree_on():
     assert shown(pg, Any) == ["pg"]
 
 
-def test_with_titles_titles_a_suggestion_as_it_does_a_choice():
+def test_reword_titles_a_suggestion_as_it_does_a_choice():
     """By the value's id, under ``choices``, in an input, a graph input and a question. An ``Ask``'s own words win."""
     registry = NodeRegistry()
     typed = Annotated[str, Param(suggestions=DATABASES)]
@@ -274,7 +274,7 @@ def test_with_titles_titles_a_suggestion_as_it_does_a_choice():
         raise Ask("Which?", suggestions=["pg", Choice("lite", "A file")])
 
     words = {"choices": {"pg": {"description": "Én server"}, "lite": {"title": "SQLite (fil)"}}}
-    danish = registry.with_titles(
+    danish = registry.reword(
         nodes={"pick": {"inputs": {"like": words}, "outputs": {"result": words}}}
     )
     graph = Graph.compile(make_graph(danish["pick"]), danish)
@@ -289,7 +289,7 @@ def test_with_titles_titles_a_suggestion_as_it_does_a_choice():
     assert texts(question) == [("Postgres", "Én server"), ("A file", None)]
 
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(nodes={"pick": {"inputs": {"like": {"choices": {"duck": {}}}}}})
+        registry.reword(nodes={"pick": {"inputs": {"like": {"choices": {"duck": {}}}}}})
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "not_in_registry"
 
 
@@ -378,7 +378,7 @@ def test_a_deploy_that_tightens_a_type_leaves_out_a_saved_suggestion_and_the_rec
 
     assert back.to_json() == saved
     assert _ids(back.waiting[0].questions[0]) == ["pg"]
-    answered = back.with_answers(back.waiting[0], "abc")
+    answered = back.answer(back.waiting[0], "abc")
     assert _ids(answered.asked[0].questions[0]) == ["pg", "duckdb"]
 
 

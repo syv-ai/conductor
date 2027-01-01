@@ -411,7 +411,7 @@ def test_a_graph_none_of_whose_nodes_takes_the_context_runs_with_it_or_without()
 
 
 def test_resume_and_stream_are_checked_as_run_is():
-    ready = Graph.compile(make_graph(sign), app_registry(sign)).with_inputs({"text": "a"})
+    ready = Run(Graph.compile(make_graph(sign), app_registry(sign)), {"text": "a"})
     with pytest.raises(InvalidCallError) as refused:
         ready.stream()
     assert [p.type for p in refused.value.problems] == ["context_missing"]
@@ -438,7 +438,7 @@ def test_the_context_is_never_saved_and_is_passed_again_on_each_resume():
         return text
 
     graph = Graph.compile(make_graph(ask_once), app_registry(ask_once))
-    saved = graph.with_inputs({"text": "a"}).to_json()
+    saved = Run(graph, {"text": "a"}).to_json()
     assert "Ida" not in saved
     assert Run.from_json(saved, graph).resume_sync(context=IDA).outputs == {
         "result": "a"

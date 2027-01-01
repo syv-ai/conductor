@@ -5,7 +5,7 @@ called once or once per item of a list, and where each input gets its value. It 
 outputs and problems.
 
 Take the graph ``lines -> shout -> join``, where ``lines`` returns a list of lines. ``shout`` is called once per
-item of ``lines.result``, so its ``per_item_of`` is ``{"node": "lines", "output": "result"}``. ``lines`` and ``join`` are each called
+item of ``lines.result``, so its ``loops_over`` is ``{"node": "lines", "output": "result"}``. ``lines`` and ``join`` are each called
 once, so theirs is ``None``.
 """
 
@@ -57,7 +57,7 @@ class InputSource(ConductorModel):
             loop gets the same value.
             ``collected``: every item of ``series``, as one list.
             ``missing``: no value. One of the graph's problems says why.
-        series: A list, named as ``GraphNodeDescription.per_item_of`` names one.
+        series: A list, named as ``GraphNodeDescription.loops_over`` names one.
             For ``item`` and ``collected``, it's the list the items come from.
             For ``outer_value``, it's the list of the loop the value's own node is in, or ``None`` when that node
             is in no loop, so the value is the same for every call.
@@ -90,9 +90,9 @@ class GraphNodeDescription(ConductorModel):
         node: The id of the node definition it uses, like ``"shout"``.
         version: The version of that definition.
         found: Whether the node compiled. For that, its definition must be found at its version, its hooks
-            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, the graph's ``problems`` say why, ``per_item_of`` is
+            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, the graph's ``problems`` say why, ``loops_over`` is
             ``None``, and ``inputs`` and ``outputs`` are empty.
-        per_item_of: The list this node is called once per item of, or ``None`` for a node called once. It's the list
+        loops_over: The list this node is called once per item of, or ``None`` for a node called once. It's the list
             of the innermost loop the node is in, named as the graph record names one: the ``Source``
             ``{"node": "lines", "output": "result"}`` for an output, and ``{"graph_input": "texts"}`` for a graph input.
             One returned inside the subgraph node ``per-word`` is the ``SubgraphSource``
@@ -110,7 +110,7 @@ class GraphNodeDescription(ConductorModel):
     node: str
     version: int
     found: bool
-    per_item_of: SeriesPlace | None = None
+    loops_over: SeriesPlace | None = None
     inputs: dict[Name, NodeInputDescription] = {}
     outputs: dict[Name, PortDescription] = {}
     deprecated: str | None = None

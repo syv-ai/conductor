@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from conductor import SKIPPED, Ask, CallCount, Graph, Param, Problem, Waiting, node
+from conductor import SKIPPED, Ask, CallCount, Graph, Param, Problem, Run, Waiting, node
 from conductor.events import NodeComplete, NodeFailed, NodeWaiting, RunEnd
 from conductor.widgets import Textarea
 
@@ -23,7 +23,7 @@ def _payload(event: Any) -> dict:
 
 
 def _events(record: dict[str, Any], *nodes: Any) -> list[Any]:
-    run = Graph.compile(record, registry_of(*nodes)).with_inputs()
+    run = Run(Graph.compile(record, registry_of(*nodes)))
 
     async def collect() -> list[Any]:
         return [event async for event in run.stream()]
@@ -91,7 +91,7 @@ def test_a_waiting_calls_question_and_a_failures_cause_are_written_as_records():
 
 
 def test_a_completion_is_counts_and_a_float_that_isnt_finite_in_a_question_is_text():
-    count = CallCount(finished=3, waiting=0, skipped=0, none_input=1, known=3, total=3)
+    count = CallCount(finished=3, waiting=0, skipped=0, left_out=1, known=3, total=3)
     assert _payload(NodeComplete(loc=("n",), count=count, seconds=1.5)) == {
         "at": None,
         "seconds": 1.5,
@@ -101,7 +101,7 @@ def test_a_completion_is_counts_and_a_float_that_isnt_finite_in_a_question_is_te
             "finished": 3,
             "waiting": 0,
             "skipped": 0,
-            "none_input": 1,
+            "left_out": 1,
             "known": 3,
             "total": 3,
         },

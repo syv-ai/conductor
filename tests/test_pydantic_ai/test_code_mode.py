@@ -71,7 +71,7 @@ def test_a_node_that_asks_stops_the_agent_and_nothing_is_done_twice(asking: str)
     run = Run.from_json(held["run"], Graph.compile(held["graph"], registry))
     assert run.waiting[0].prompt == "Pay A1 back?"
 
-    run = run.with_answers(run.waiting[0], True).resume_sync()
+    run = run.answer(run.waiting[0], True).resume_sync()
     results = stopped.output.build_results(calls={call.tool_call_id: tool_result(run)})
     last = agent.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results)
     assert last.output == "done"

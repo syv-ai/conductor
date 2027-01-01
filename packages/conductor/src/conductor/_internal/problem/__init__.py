@@ -15,7 +15,7 @@ in one module for each section of the problems page:
 
 Code that reports a problem imports the module and calls the kind, like ``compile_problems.cycle(node_id)``.
 
-A host's own sentences are kept by a catalogue (``ProblemCatalogue.with_sentences``). ``sentences.py`` checks and fills
+A host's own sentences are kept by a catalogue (``ProblemCatalogue.reword``). ``sentences.py`` checks and fills
 them, and ``error_types.py`` lists the types of the errors in ``ctx.errors``.
 
 The exceptions conductor raises live here too, in ``errors.py``, which says who meets which one and when. Every kind,

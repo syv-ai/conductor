@@ -13,7 +13,7 @@ one could ever pick ``1`` or ``2``. The ``Ask`` is refused with ``invalid_ask``.
 run later keeps that data.
 
 ``ReasonValidator`` checks the reason a host gives with a decline or a cancel: text, or ``None`` for none. So
-``run.with_decline(waiting, reason=123)`` is refused with ``invalid_argument``.
+``run.decline(waiting, reason=123)`` is refused with ``invalid_argument``.
 
 The answer and the ``Ask``'s choices and default are each checked by one pydantic schema, built from conductor's
 own readers, so every fault is found in one pass. An answer is read strictly, the way its JSON text would be read.
@@ -534,11 +534,11 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
     (``finite_number``), as the answer itself is.
 
     Raises (when called):
-        InvalidCallError: ``SKIPPED`` is on an output that isn't a branch, refused as ``run.with_answers`` refuses
+        InvalidCallError: ``SKIPPED`` is on an output that isn't a branch, refused as ``run.answer`` refuses
             it, by the rule of ``AnswerValidator``. One ``invalid_answer`` for the whole answer when it can't be
             written as JSON, such as a ``str`` with a lone surrogate, or has a set in it (``set_has_no_order``). Its
             question isn't read here, so it names none. A table its question's type refuses is refused at the question,
-            as ``run.with_answers`` refuses it.
+            as ``run.answer`` refuses it.
     """
 
     def __init__(self, outputs: Mapping[str, Port] | None, *, waiting_id: str) -> None:
@@ -653,7 +653,7 @@ class ReasonValidator(Validator[Any, str | None]):
         """Builds the validator for the reasons one function is given.
 
         Args:
-            function: The function, such as ``run.with_decline``, for the refusal's message.
+            function: The function, such as ``run.decline``, for the refusal's message.
             waiting_id: The id a decline was given for, or ``None`` for a reason given for no waiting call.
         """
         self._function = function

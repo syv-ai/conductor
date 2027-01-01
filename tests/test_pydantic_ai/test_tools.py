@@ -140,7 +140,7 @@ def test_a_registrys_own_words_for_a_choice_reach_the_model_also_for_each_item_o
         return c
 
     port = {"title": "Kunde", "choices": {"u1": {"title": "Fru Ida"}}}
-    danish = registry.with_titles(nodes={"bill": {"inputs": {"c": port, "all_of_them": port}}})
+    danish = registry.reword(nodes={"bill": {"inputs": {"c": port, "all_of_them": port}}})
     said = definitions(NodeToolset(danish, danish))["bill"].parameters_json_schema["properties"]
     words = "u1: Fru Ida\nu2: Bo - Away until Monday\nu3: Pays by invoice"
     assert said["c"]["description"] == f"Kunde\nWho pays.\n{words}"
