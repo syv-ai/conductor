@@ -1,4 +1,4 @@
-"""No core test imports conductor-nodes or conductor-providers.
+"""No core test imports a companion package.
 
 The core's tests have to run with the core installed on its own. So no file under ``tests/test_core`` may import a
 companion package, whether at the top of the file or inside a function.
@@ -11,7 +11,7 @@ from ast import AST, Import, ImportFrom
 from pathlib import Path
 
 HERE = Path(__file__).parent
-COMPANIONS = {"conductor_nodes", "conductor_providers"}
+COMPANIONS = {"conductor_nodes", "conductor_providers", "conductor_pydantic_ai"}
 
 
 def _imported(found: AST) -> list[str]:
@@ -35,5 +35,5 @@ def test_no_core_test_imports_a_companion() -> None:
         if module.split(".")[0] in COMPANIONS
     ]
     assert found == [], (
-        "a core test ships without the companions; test them in tests/test_nodes or tests/test_providers"
+        "a core test ships without the companions; test them in tests/test_nodes, tests/test_providers or tests/test_pydantic_ai"
     )

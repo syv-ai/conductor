@@ -763,6 +763,7 @@ IMPORTS = {
         "polars",
         "typing_extensions",
     },
+    "conductor-pydantic-ai": {"conductor_pydantic_ai", "conductor", "pydantic", "pydantic_ai"},
 }
 
 #: The dependencies each ``pyproject.toml`` may declare, extras included. A host's package can't be added without
@@ -775,9 +776,11 @@ DISTRIBUTIONS = {
         "typing-extensions",
         "syv-conductor-nodes",
         "syv-conductor-providers",
+        "syv-conductor-pydantic-ai",
     },
     "conductor-nodes": {"syv-conductor", "pydantic", "polars", "regex", "typing-extensions"},
     "conductor-providers": {"syv-conductor", "fastapi", "pydantic", "typing-extensions"},
+    "conductor-pydantic-ai": {"syv-conductor", "pydantic", "pydantic-ai-slim"},
 }
 
 SOURCES = sorted(

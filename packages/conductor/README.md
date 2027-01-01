@@ -32,4 +32,4 @@ A node's type hints are its interface. `lines` returns a `Series`, and `shout` t
 
 A node can also be retried when it fails, or stop to ask a person, and a run is saved as JSON and goes on in another process. The [README](https://github.com/syv-ai/conductor#readme) goes on from here, and `python -m conductor.about` prints the whole reference for the version you installed.
 
-Two companion packages are released with it at the same version: `syv-conductor-nodes`, nodes that only compute, and `syv-conductor-providers`, a worker that keeps runs in a database, with a FastAPI router that serves them. The documentation, the examples and the changelog live in the repository: https://github.com/syv-ai/conductor
+Three companion packages are released with it at the same version: `syv-conductor-nodes`, nodes that only compute, `syv-conductor-providers`, a worker that keeps runs in a database, with a FastAPI router that serves them, and `syv-conductor-pydantic-ai`, your nodes as the tools of a Pydantic AI agent. The documentation, the examples and the changelog live in the repository: https://github.com/syv-ai/conductor

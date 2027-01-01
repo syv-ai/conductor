@@ -1,9 +1,10 @@
 # Changelog
 
-All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor-providers`, released together at one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); from `1.0.0` the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-providers` and `syv-conductor-pydantic-ai`, released together at one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); from `1.0.0` the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Nodes are tools of a Pydantic AI agent, with the new package `syv-conductor-pydantic-ai` (additive).** `Agent(model, toolsets=[NodeToolset(registry)])` gives the model a tool for each node and subgraph. A wrong argument goes back to the model, a failed run tells it why, and a node that raises `Ask` pauses the agent with the saved run in its `DeferredToolRequests`. `tool_result(run)` makes of the answered run what the agent goes on with. It needs `pydantic-ai-slim>=2.85,<3`. `syv-conductor[pydantic-ai]` installs it, and `syv-conductor[all]` now does too. The guide is `docs/agents.md`.
 - **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
   - The `Args:` section of the docstring, in Google's style, describes the inputs.
   - A node's descriptions have one source. With `description=` on the decorator, or a `Param`'s or `Field`'s on any input, all are from the code and the docstring isn't read. An output is described in its own `Param` either way.

@@ -18,7 +18,7 @@ Conductor needs only pydantic, polars and typing-extensions. It has no web frame
 uv add syv-conductor
 ```
 
-If you work with a coding agent, `uvx library-skills` offers to link conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code, and `--all --yes` to link every skill it finds without being asked). It is enough that the project lists one of conductor's three packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph.
+If you work with a coding agent, `uvx library-skills` offers to link conductor's two skills into your project, at the version you installed (add `--claude` for Claude Code, and `--all --yes` to link every skill it finds without being asked). It is enough that the project lists one of conductor's packages. `conductor-add-node` teaches the agent to write a node, and `conductor-create-graph` to build, run and debug a graph.
 
 ## A first graph
 
@@ -307,6 +307,7 @@ The same package has routes that keep runs in a database, and start, follow and 
 - [How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md): how loops, branches and pauses run, on one page.
 - [A graph inside a graph](https://github.com/syv-ai/conductor/blob/main/docs/subgraphs.md): using a whole graph as one node of another.
 - [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md): a FastAPI router from `syv-conductor-providers`. [Many workers](https://github.com/syv-ai/conductor/blob/main/docs/many-workers.md) says what a kill, a deploy and a graph change do to the runs, and [Runs in your own database](https://github.com/syv-ai/conductor/blob/main/docs/runs-in-your-database.md) how to write a store.
+- [Nodes as an agent's tools](https://github.com/syv-ai/conductor/blob/main/docs/agents.md): `syv-conductor-pydantic-ai` gives your nodes to a [Pydantic AI](https://pydantic.dev/docs/ai/) agent, and a question a node asks pauses the agent.
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
 - [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): how each part of the engine works, with diagrams and examples you can step through.
 - `python -m conductor.about`: the full reference, shipped in the package. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.

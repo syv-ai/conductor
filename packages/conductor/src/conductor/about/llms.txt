@@ -2082,6 +2082,27 @@ How the worker gives a run the answers and declines sent to it, through the rout
 
 **Two calls at once.** A reply whose write loses to another call's goes by the run as it is then: it is queued if a worker now holds the run. If no worker holds it, the reply acts on the run at once, so it is refused as `not_waiting` when the other call answered the question, whether the run is still running or has finished.
 
+## Nodes as an Agent's Tools
+
+The core knows nothing of agents. `syv-conductor-pydantic-ai` makes the nodes of a registry the tools of a Pydantic AI agent. `docs/agents.md` is its guide. It has two names, `conductor_pydantic_ai.NodeToolset` and `conductor_pydantic_ai.tool_result`.
+
+**The tools.** `conductor_pydantic_ai.NodeToolset(registry, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function and each subgraph the registry has when it is made.
+
+- A tool is a graph of that one node, with a graph input for each of its inputs that isn't `constant_only`, and runs as any graph does.
+- Its name is the node's id with `_` for each character that isn't an ASCII letter, a digit, `_` or `-`, with a `_` in front where it would start with a digit or `-`, cut at 64 characters. Each input is named by the same rule. Two nodes, or two inputs of one node, that come to one name are a `pydantic_ai.UserError` where the toolset is made. The names inside a value are left as they are.
+- Its description is the node's title and description. An input's is its title, or its own name, where that isn't its name in the tool, then its description, then `id: title` for each choice whose title isn't its id.
+- Its `metadata` is the node's `id`, `version`, `category`, `tags`, `extra` and `asks`.
+- A node whose graph has problems is no tool, such as one with a `constant_only` input and no default. One line at level INFO on the `conductor_pydantic_ai` logger names it and the first problem. A subgraph whose graph has problems is left out as `registry.describe()` leaves it out.
+
+**A call.** The agent's `deps` is the run's `context`, when the registry names a `context_type`. One of another class ends the agent's run as a `pydantic_ai.UserError`.
+
+- The arguments are checked as `graph.with_inputs` checks a caller's, before an approval is asked for. A refusal goes back to the model, with each problem's type, `loc` and message and no value, and counts as one of the agent's retries.
+- A run that waits for a person is a `pydantic_ai.CallDeferred`, with `kind="question"`. Its metadata has `graph`, the tool's graph record as JSON, and `run`, the saved run: `Run.from_json(held["run"], Graph.compile(held["graph"], registry))` reads it.
+- Any other run gives the model what `tool_result(run)` returns.
+- An emitted value that is a `pydantic_ai.CustomEvent` goes into the agent's event stream. Any other is dropped.
+
+**`tool_result(run)`** is what a model is told of a run: a complete run's outputs by name as JSON, or `{"outputs": ..., "failed_calls": [message, ...]}` when `Policy(on_failure="skip")` left a call out. For a run with a `cause` it is a `pydantic_ai.ToolFailed` with the cause's message, and nothing of its `ctx`. A run that still waits, or has calls left, raises `RunError`, and so does an output with no JSON form.
+
 ## Project Structure
 
 ```

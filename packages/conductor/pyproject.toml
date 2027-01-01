@@ -33,7 +33,12 @@ dependencies = [
 # Released from one repository at one version, so pinned `==` to it.
 nodes = ["syv-conductor-nodes==4.7.0"]
 providers = ["syv-conductor-providers==4.7.0"]
-all = ["syv-conductor-nodes==4.7.0", "syv-conductor-providers[fastapi]==4.7.0"]
+pydantic-ai = ["syv-conductor-pydantic-ai==4.7.0"]
+all = [
+    "syv-conductor-nodes==4.7.0",
+    "syv-conductor-providers[fastapi]==4.7.0",
+    "syv-conductor-pydantic-ai==4.7.0",
+]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"

@@ -13,6 +13,7 @@ members = ["packages/*"]
 syv-conductor = { workspace = true }
 syv-conductor-nodes = { workspace = true }
 syv-conductor-providers = { workspace = true }
+syv-conductor-pydantic-ai = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -67,6 +68,7 @@ dev = [
     "syv-conductor",
     "syv-conductor-nodes",
     "syv-conductor-providers",
+    "syv-conductor-pydantic-ai",
     # a test reads a schema as draft 07 does
     "jsonschema>=4.23",
     "pre-commit>=4.5.1",
@@ -86,7 +88,7 @@ docs = [
 # The packages of conductor._internal, top to bottom: a package imports only packages below it. Packages on one
 # line with " | " between them import none of each other.
 [tool.importlinter]
-root_packages = ["conductor", "conductor_nodes", "conductor_providers"]
+root_packages = ["conductor", "conductor_nodes", "conductor_providers", "conductor_pydantic_ai"]
 
 [[tool.importlinter.contracts]]
 name = "conductor._internal is in layers"
@@ -128,7 +130,7 @@ forbidden_modules = [
 ]
 as_packages = false
 
-# The two companion packages use conductor as any host does, through its public modules, which import _internal.
+# The companion packages use conductor as any host does, through its public modules, which import _internal.
 # One contract each, so a checkout without one companion still checks the other (tests/test_core/test_layers.py).
 [[tool.importlinter.contracts]]
 name = "conductor_nodes imports only conductor's public modules"
@@ -141,5 +143,12 @@ allow_indirect_imports = true
 name = "conductor_providers imports only conductor's public modules"
 type = "forbidden"
 source_modules = ["conductor_providers"]
+forbidden_modules = ["conductor._internal"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "conductor_pydantic_ai imports only conductor's public modules"
+type = "forbidden"
+source_modules = ["conductor_pydantic_ai"]
 forbidden_modules = ["conductor._internal"]
 allow_indirect_imports = true

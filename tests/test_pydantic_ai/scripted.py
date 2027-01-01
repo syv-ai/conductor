@@ -1,0 +1,56 @@
+"""A scripted model, and what it was told. No test here calls a real model."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.toolsets import AbstractToolset
+
+#: A tool's name, and the arguments to call it with.
+type Call = tuple[str, Mapping[str, Any]]
+
+
+def calling(*responses: Sequence[Call]) -> FunctionModel:
+    """Returns a model that makes the calls of each response in turn, and then says ``done``.
+
+    The calls of one response have the ids ``0-0``, ``0-1`` and so on, and those of the next ``1-0``.
+    """
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        turn = sum(isinstance(message, ModelResponse) for message in messages)
+        if turn >= len(responses):
+            return ModelResponse([TextPart("done")])
+        return ModelResponse(
+            [
+                ToolCallPart(name, dict(arguments), tool_call_id=f"{turn}-{number}")
+                for number, (name, arguments) in enumerate(responses[turn])
+            ]
+        )
+
+    return FunctionModel(reply)
+
+
+def agent_of(
+    toolset: AbstractToolset[Any], *responses: Sequence[Call], **more: Any
+) -> Agent[Any, str | DeferredToolRequests]:
+    """Returns an agent with the toolset, whose model makes those calls."""
+    return Agent(
+        calling(*responses),
+        toolsets=[toolset],
+        output_type=[str, DeferredToolRequests],
+        **more,
+    )
+
+
+def told(result: AgentRunResult[Any]) -> list[tuple[str, Any]]:
+    """Returns how each tool call ended and what the model was told of it, in order."""
+    return [
+        (part.outcome, part.content)
+        for message in result.all_messages()
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
