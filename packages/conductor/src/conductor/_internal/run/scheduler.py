@@ -125,10 +125,10 @@ The scheduler has five jobs, described below. Its methods come in the same order
    In each case ``end`` is called, and no more calls start. The attempts already on threads or on the event loop are
    waited for, and their outcomes are kept, so a later ``resume()`` never makes those calls again.
 
-   A cancel is the one exception: the run never goes on, so its tasks on the event loop are cancelled. So are they when
-   the cancel comes while a run that stopped for another reason waits for them. A cancelled call has no outcome, and
-   isn't a failure. The scheduler waits for it to clean up, for ``SECONDS_TO_CLEAN_UP`` at most. If the loop itself shuts
-   down or closes, its calls are gone, and the run ends ``cancelled`` (``_look_after_tasks``).
+   A cancel is the one exception: its tasks on the event loop are cancelled, however the run ends. So a run that is
+   handed back as well, or had stopped for another reason before, waits only until they have cleaned up. A cancelled call
+   has no outcome, and isn't a failure. The scheduler waits for it to clean up, for ``SECONDS_TO_CLEAN_UP`` at most. If
+   the loop itself shuts down or closes, its calls are gone, and the run ends ``cancelled`` (``_look_after_tasks``).
 
    With ``checkpoint_every``, the host is handed a copy of the run at most that often. An outcome recorded owes the
    host a copy. The copy is made then, after an attempt that is made again, or as the scheduler waits for a call, once
@@ -194,7 +194,7 @@ from .node_events import NodeEvents
 from .outcome import Done, Failed, NoneInput, NotReady, Outcome, Unanswered
 from .outcomes import RunOutcomes, length
 from .reuse import ReusableOutcomes, call_fingerprint
-from .state import EndedEarly, LastResume
+from .state import EndedEarly, LastResume, StopCheck
 
 #: The exceptions that are never retried, whatever the node's ``Policy.retry_on`` names. They are the node's own
 #: failure and a question for a person. Calling again would only raise the same thing.
@@ -350,7 +350,7 @@ class Scheduler:
         max_items: int | None,
         not_called: frozenset[BlueprintFunctionNode],
         node_events: NodeEvents | None,
-        stop: Callable[[], LastResume] | None,
+        stop: StopCheck | None,
         context: Any,
         checkpoints: Checkpoints | None = None,
         loop_calls: LoopCalls | None = None,
@@ -1088,15 +1088,14 @@ class Scheduler:
         """Asks what a call on the event loop can't tell, while one is out: whether the host asked the run to stop, and
         whether the loop is still there.
 
-        A cancel ends the calls on the loop, also in a run that has stopped already and only waits for them. A loop that
-        closed takes its calls with it, and they never come back. So each is taken as cancelled here.
+        A cancel ends the calls on the loop, also in a run that is handed back, or has stopped already and only waits for
+        them. A loop that closed takes its calls with it, and they never come back. So each is taken as cancelled here.
         """
         assert self.loop_calls is not None, "a call is on it"
-        if (asked := self._host_asked()) is not None:
-            if self.going:
-                self.end(asked)
-            elif asked != "running":
-                self._cancel_tasks()
+        if self.going and (asked := self._host_asked()) is not None:
+            self.end(asked)
+        if self.stop is not None and self.stop.cancels_calls:
+            self._cancel_tasks()
         if self.loop_calls.loop.is_closed():
             for attempt in list(self.on_loop):
                 self._count_out(attempt)

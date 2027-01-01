@@ -380,14 +380,14 @@ class RunCheckpoint(_EventWithRun):
     Once the run has stopped, every copy is made, whether or not the last one was taken.
 
     The second case is ``stream(hand_back=event)``, once ``event`` is set. The stream makes no more calls, waits
-    for the calls going on, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
-    copy has the outcomes of those calls, and another process can go on with it.
+    for the calls going on, and ends with a ``RunCheckpoint`` instead of ``RunEnd``, unless every call is done by then.
+    The run hasn't ended. Its copy has the outcomes of those calls, and another process can go on with it.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.
 
     Attributes:
-        run: The copy of the run. Its status is ``running`` while the run goes on, and after ``hand_back``. A copy
-            made as the run stops early has the status it stops with: ``failed``, ``stopped``, ``cancelled`` or
+        run: The copy of the run. Its status is ``running`` while the run goes on, and after ``hand_back``, and
+            ``complete`` once every call is done. A copy made as the run stops early has the status it stops with: ``failed``, ``stopped``, ``cancelled`` or
             ``timed_out``. ``running`` is never saved, though. A copy loaded back from ``to_json()`` has the status
             its outcomes say.
     """
