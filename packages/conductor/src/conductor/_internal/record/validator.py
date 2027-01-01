@@ -71,16 +71,17 @@ def read_json(text: str | bytes) -> JsonValue:
 
     Raises:
         InvalidCallError: One problem with an empty ``loc``: ``json_invalid`` if the text isn't JSON (bytes that
-            aren't UTF-8 included), or ``repeated_key`` if a key is written twice.
+            aren't UTF-8 included) or nests deeper than Python can read, or ``repeated_key`` if a key is written twice.
     """
     try:
         return json.loads(text, object_pairs_hook=_each_key_once)
     except InvalidCallError:  # a repeated key; also a ValueError, so let through first
         raise
     except ValueError as not_json:
-        raise InvalidCallError(
-            [shape_problem(PydanticKnownError("json_invalid", {"error": str(not_json)}))]
-        ) from None
+        fault = str(not_json)
+    except RecursionError:
+        fault = "a list or an object is nested too deeply"
+    raise InvalidCallError([shape_problem(PydanticKnownError("json_invalid", {"error": fault}))])
 
 
 def refused_record(

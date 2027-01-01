@@ -1341,9 +1341,9 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
       <p class="cost"><b>Cost:</b> the read before that write still fetches the whole row, <code>run</code> and <code>outcome</code> included.</p>
     </article>
     <article class="choice">
-      <h3>A body with a graph is read once, as text.</h3>
-      <p><code>POST /runs</code>, <code>/estimate</code> and <code>/compile</code> read their body with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>repeated_key</code></a> rather than a node quietly dropped.</p>
-      <p class="cost"><b>Cost:</b> FastAPI doesn't parse these bodies, so it can't derive their schema. <code>bodies.py</code>'s <code class="int" title="Internal">declared()</code> builds it from the model and inlines every <code>$ref</code>, and it goes in through <code>openapi_extra</code>. Your OpenAPI page shows the schema all the same.</p>
+      <h3>Every body is read once, by conductor.</h3>
+      <p>The routes take their bodies as models, as any FastAPI route does, and their route class, <code>RefusalRoute</code>, parses the JSON with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>repeated_key</code></a> rather than a node quietly dropped.</p>
+      <p class="cost"><b>Cost:</b> Python's JSON parser calls back for every object in the body, to see each of its keys.</p>
     </article>
   </div>
 </section>

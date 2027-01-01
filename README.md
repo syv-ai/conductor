@@ -265,6 +265,42 @@ for waiting in run.waiting:
 # Approve Eva, 7000 kr.?
 ```
 
+## In a web app
+
+A caller may send a wrong input. `RefusalRoute` makes that a 422 which says what is wrong and where, where FastAPI's own route would give a 500. It comes with `uv add "syv-conductor-providers[fastapi]"`:
+
+```python
+from typing import Annotated
+
+from conductor_providers.fastapi import RefusalRoute
+from fastapi import APIRouter, Body, FastAPI
+
+routes = APIRouter(route_class=RefusalRoute)
+
+
+@routes.post("/approvals")
+async def start_approvals(inputs: Annotated[dict[str, object], Body(embed=True)]) -> list[str]:
+    run = await graph.run(inputs)  # keep run.to_json(), to go on once someone answers
+    return [waiting.prompt for waiting in run.waiting]
+
+
+app = FastAPI()
+app.include_router(routes)
+```
+
+A number where the graph takes a text, `{"inputs": {"csv": 5}}`, is answered like this:
+
+```json
+{"detail": [{
+  "type": "invalid_input",
+  "loc": ["body", "inputs", "csv"],
+  "msg": "The value given for 'csv' isn't valid: Input should be a valid string. Give a value of the input's type.",
+  "ctx": {"graph_input": "csv", "reason": "Input should be a valid string", "errors": [{"type": "string_type", "loc": [], "msg": "Input should be a valid string"}]}
+}]}
+```
+
+The same package has routes that keep runs in a database, and start, follow and answer them: [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md).
+
 ## Where to go next
 
 - [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md): types, controls, branches, questions, errors, versions, and one test for a whole registry.
