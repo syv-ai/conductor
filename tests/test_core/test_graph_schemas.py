@@ -7,15 +7,18 @@ does, by a JSON Schema validator, and held against what ``Run`` takes and ``run.
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from enum import Enum
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
     SKIPPED,
+    Choice,
     Graph,
     InvalidCallError,
     NodeRegistry,
     Param,
+    Policy,
     Run,
     Series,
     Table,
@@ -23,7 +26,7 @@ from conductor import (
     make_graph,
 )
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, WithJsonSchema
+from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer, WithJsonSchema
 from pydantic_core import core_schema
 
 
@@ -381,3 +384,187 @@ def test_a_definition_a_host_wrote_that_leads_back_to_itself_stays():
     schema = _graph_of(halve).schemas.inputs_schema()
     assert schema["properties"] == {"number": {"$ref": "#/$defs/Loop"}}
     assert schema["$defs"] == own["$defs"]
+
+
+_KINDS = [Choice("pg", "Postgres", "One server, SQL"), Choice("lite", "lite")]
+_Kind = Annotated[str, Param(choices=_KINDS)]
+_WORDS = "pg: Postgres - One server, SQL"
+
+
+class _Store(BaseModel):
+    kind: _Kind
+    described: Annotated[_Kind, Field(description="The spare one.")] = "pg"
+    inner: "_Store | None" = None
+
+
+class _Row(TypedDict):
+    kind: _Kind
+
+
+def test_a_choices_words_are_beside_its_enum_at_any_depth_and_once_for_a_class() -> None:
+    def save(
+        own: _Kind, one: _Store, many: list[_Store], by_name: dict[str, _Kind], rows: Table[_Row]
+    ) -> _Store:
+        return one
+
+    graph = _graph_of(save)
+    schema = graph.schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert schema["properties"]["by_name"]["additionalProperties"]["description"] == _WORDS
+    store = schema["$defs"]["_Store"]["properties"]
+    assert store["kind"]["description"] == _WORDS
+    assert store["described"]["description"] == f"The spare one.\n{_WORDS}"
+    as_rows, as_columns = schema["properties"]["rows"]["anyOf"]
+    assert json.dumps(as_rows).count(_WORDS) == json.dumps(as_columns).count(_WORDS) == 1
+    assert json.dumps(schema["$defs"]).count(_WORDS) == 2
+    assert _WORDS in json.dumps(graph.schemas.outputs_schema())
+    assert _WORDS not in json.dumps([port.json_schema for port in graph.inputs.values()])
+
+
+type _AliasedKind = _Kind
+
+
+class _Colour(Enum):
+    RED = "red"
+
+
+def test_a_choices_words_are_there_behind_a_type_alias() -> None:
+    class Saved(BaseModel):
+        kind: _AliasedKind
+
+    def save(own: _AliasedKind, saved: Saved) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert schema["$defs"]["_AliasedKind"]["description"] == _WORDS
+
+
+def test_an_alias_a_port_and_a_field_share_has_its_words_once_for_each() -> None:
+    class Saved(BaseModel):
+        kind: _AliasedKind
+
+    def save(own: Series[_AliasedKind], saved: Saved) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert json.dumps(schema).count("pg: ") == 2
+    assert schema["$defs"].keys() == {"_AliasedKind", "_AliasedKind_ids", "Saved"}
+    assert _takes(schema, {"own": ["pg"], "saved": {"kind": "lite"}})
+    assert not _takes(schema, {"own": ["no"], "saved": {"kind": "lite"}})
+
+
+def test_a_models_fields_say_their_choices_also_where_the_port_has_choices_of_its_own() -> None:
+    stores = [Choice({"kind": "pg"}, "The main one")]
+
+    def save(own: Annotated[_Store, Param(choices=stores)], other: _Store) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"].endswith(": The main one")
+    assert schema["$defs"].keys() == {"_Store"}
+    assert schema["$defs"]["_Store"]["properties"]["kind"]["description"] == _WORDS
+
+
+def _gives(value_type: Any) -> Callable[..., Any]:
+    """Returns a node function with an input and an output of the type."""
+
+    def give(own: Any) -> Any:
+        return own
+
+    give.__annotations__ = {"own": value_type, "return": value_type}
+    return give
+
+
+@pytest.mark.parametrize(
+    "value_type",
+    [
+        _Kind,
+        _Kind | None,
+        _AliasedKind,
+        _AliasedKind | None,
+        Annotated[_AliasedKind, Param(title="Kind")],
+        Series[_Kind],
+        Series[_AliasedKind],
+        Series[_AliasedKind] | None,
+        Annotated[Series[str], Param(choices=_KINDS)],
+    ],
+    ids=[
+        "plain",
+        "or none",
+        "alias",
+        "alias or none",
+        "titled alias",
+        "series",
+        "series of alias",
+        "series of alias or none",
+        "series with choices",
+    ],
+)
+@pytest.mark.parametrize("on_failure", ["fail", "skip"])
+def test_a_ports_own_choices_are_said_once_in_its_description_in_the_registrys_words(
+    value_type: Any, on_failure: Literal["fail", "skip"]
+) -> None:
+    registry = NodeRegistry()
+    registry.node("give", policy=Policy(on_failure=on_failure))(_gives(value_type))
+    new = {"choices": {"pg": {"title": "Ny", "description": "En server"}}}
+    reworded = registry.reword(nodes={"give": {"inputs": {"own": new}, "outputs": {"result": new}}})
+
+    for nodes, words in ((registry, _WORDS), (reworded, "pg: Ny - En server")):
+        schemas = Graph.compile(make_graph(nodes["give"]), nodes).schemas
+        for schema, name in (
+            (schemas.inputs_schema(), "own"),
+            (schemas.outputs_schema(), "result"),
+        ):
+            assert schema["properties"][name]["description"] == words
+            assert json.dumps(schema).count("pg: ") == 1
+
+
+@pytest.mark.parametrize(
+    "wrapped", [lambda own: own, lambda own: Series[own]], ids=["own", "series"]
+)
+def test_an_output_written_as_another_type_over_an_alias_with_choices_has_that_types_schema(
+    wrapped: Callable[[Any], Any],
+) -> None:
+    as_length = Annotated[_AliasedKind, PlainSerializer(len, return_type=int)]
+    graph = _graph_of(_gives(wrapped(as_length)))
+    said = graph.schemas.outputs_schema()["properties"]["result"]
+    assert {key: said[key] for key in said if key != "description"} == (
+        graph.outputs["result"].json_schema
+    )
+    assert "enum" not in json.dumps(said)
+
+
+def test_an_input_read_from_more_over_an_alias_with_choices_takes_what_a_run_takes() -> None:
+    first = BeforeValidator(
+        lambda value: "pg" if value == 1 else value, json_schema_input_type=int | str
+    )
+    graph = _graph_of(_gives(Annotated[_AliasedKind, first]))
+    Run(graph, {"own": 1})
+    Draft202012Validator(graph.schemas.inputs_schema()).validate({"own": 1})
+
+
+def test_an_output_in_a_loop_says_its_choices_once_in_its_description() -> None:
+    registry = NodeRegistry()
+
+    @registry.node("lines")
+    def lines(text: str) -> Series[str]:
+        return text.splitlines()
+
+    @registry.node("kind", policy=Policy(on_failure="skip"))
+    def kind(line: str) -> _AliasedKind:
+        return "pg"
+
+    schema = Graph.compile(make_graph(lines, kind), registry).schemas.outputs_schema()
+    assert schema["properties"]["result"]["description"] == _WORDS
+    assert json.dumps(schema).count("pg: ") == 1
+
+
+def test_an_enums_choices_are_said_in_the_registrys_words() -> None:
+    registry = NodeRegistry()
+    registry.node("give")(_gives(_Colour))
+    new = {"choices": {"red": {"title": "Ny"}}}
+    reworded = registry.reword(nodes={"give": {"inputs": {"own": new}}})
+    schema = Graph.compile(make_graph(reworded["give"]), reworded).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == "red: Ny"

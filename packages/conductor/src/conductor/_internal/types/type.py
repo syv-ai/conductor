@@ -115,7 +115,7 @@ from .hint import (
     unreadable_type,
 )
 from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of, unchecked_type
-from .json_schema import DescribedJsonSchema, takes_null
+from .json_schema import DescribedJsonSchema, WordedJsonSchema, takes_null
 from .param import (
     CHOICES,
     LIMITS,
@@ -793,6 +793,12 @@ class Type:
             except PydanticInvalidForJsonSchema:
                 self._json_schemas[mode] = {}
         return self._json_schemas[mode]
+
+    def worded_json_schema(self, mode: JsonSchemaMode) -> dict[str, Any]:
+        """Returns ``json_schema(mode)`` with what each choice in it means in a ``description`` (``WordedJsonSchema``)."""
+        return self._built[1].json_schema(
+            **WRITE_BY_NAME, schema_generator=WordedJsonSchema, mode=mode
+        )
 
     @functools.cached_property
     def _json_schemas(self) -> dict[JsonSchemaMode, dict[str, Any]]:
