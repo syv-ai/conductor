@@ -605,17 +605,16 @@ from conductor import (
 registry = NodeRegistry()
 
 
-@registry.node("shout", title="Shout", description="...")
+@registry.node("shout")
 def shout(line: str, mark: str = "!") -> str:
     return line.upper() + mark
 
 
-@registry.node("join", title="Join", description="...")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
     return "+".join(texts)
 </script>
-<pre data-lang="py">@registry.node("lines", title="Lines", description="...",
-               policy=Policy(costs_nothing=True))
+<pre data-lang="py">@registry.node("lines", policy=Policy(costs_nothing=True))
 def lines(text: str) -> Series[str]:
     return text.splitlines()
 # shout and join as in the README
@@ -734,21 +733,21 @@ complete {'result': 'A!+B!+C!'}
 registry = NodeRegistry()
 registry.add(lines)
 </script>
-<pre data-lang="py">@registry.node("tidy", title="Tidy", description="...")
+<pre data-lang="py">@registry.node("tidy")
 def tidy(line: str) -> str | None:        # None for a blank line
     return line.strip() or None
 
-@dataclass(frozen=True)
+@dataclass
 class Gated:
     keep: str = SKIPPED                    # a branch
     drop: str = SKIPPED                    # a branch
 
-@registry.node("gate", title="Gate", description="...")
+@registry.node("gate")
 def gate(line: str) -> Gated:              # "skip" goes to drop
     return (Gated(keep=SKIPPED, drop=line) if line == "skip"
             else Gated(keep=line, drop=SKIPPED))
 
-@registry.node("approve", title="Approve", description="...", asks=True)
+@registry.node("approve", asks=True)
 def approve(line: str) -> bool:
     if line == "ask":
         raise Ask(f"Approve {line}?")
@@ -904,7 +903,7 @@ def chain(*definitions):
 <pre data-lang="py">for policy in (Policy(), Policy(concurrency=4)):
     seen = set()
 
-    @node("slow", title="Slow", description="...", policy=policy)
+    @node("slow", policy=policy)
     def slow(line: str) -> str:
         seen.add(threading.current_thread().name)
         time.sleep(0.05)
@@ -922,8 +921,7 @@ def chain(*definitions):
 <script type="text/x-python">
 tries = []
 </script>
-<pre data-lang="py">@node("fetch", title="Fetch", description="...",
-      policy=Policy(retries=2, retry_delay=0.01))
+<pre data-lang="py">@node("fetch", policy=Policy(retries=2, retry_delay=0.01))
 def fetch(line: str) -> str:
     tries.append(line)
     if len(tries) < 3:
@@ -940,8 +938,7 @@ async for event in chain(lines, fetch).with_inputs({"text": "a"}).stream():
     </div>
     <div class="sample">
     <p class="label">A sample and what it prints</p>
-<pre data-lang="py">@node("stuck", title="Stuck", description="...",
-      policy=Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01))
+<pre data-lang="py">@node("stuck", policy=Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01))
 def stuck(line: str) -> str:
     time.sleep(0.3)
     return line
@@ -974,12 +971,14 @@ def make_and_run(*definitions_and_inputs):
     *definitions, inputs = definitions_and_inputs
     return chain(*definitions).run(inputs)
 </script>
-<pre data-lang="py">@node("parse", title="Parse", description="Reads a number.")
+<pre data-lang="py">@node("parse")
 def parse(line: str) -> int:
+    """Reads a number."""
     return int(line)
 
-@node("check", title="Check", description="Refuses a short line.")
+@node("check")
 def check(line: str) -> str:
+    """Refuses a short line."""
     if len(line) < 3:
         raise NodeError("The line is too short.", code="too_short")
     return line
@@ -1123,7 +1122,7 @@ asyncio.run(follow())</pre>
     <div class="sample">
       <p class="label">A sample and what it prints</p>
 <script type="text/x-python">
-@node("tick", title="Tick", description="...")
+@node("tick")
 def tick(line: str) -> str:
     time.sleep(0.03)
     return line

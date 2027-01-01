@@ -54,8 +54,9 @@ A graph input has the type of the inputs it feeds. The record can say the type i
 from conductor import Column, Graph, NodeRegistry, Table, node
 
 
-@node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+@node("sort")
 def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    """Sorts the rows of a table by one column."""
     return table.sort(by)
 
 
@@ -79,22 +80,20 @@ print(graph.problems[0].msg)  # The graph record gives 'by' a value that isn't v
 
 From there on, the graph input is an output of that type. A node that doesn't take it has the problem an edge would give it.
 
-A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it as in a Python signature. Conductor's own types, such as `int`, `str`, `date`, `Decimal`, `Any` and `Table`, are always there. A class of your own has the id you give it with `@host_type`, and is there when a node in the registry uses it, or when you name it with `NodeRegistry(types=[...])`. A generic model's id has its arguments, as `registry.types` lists it: `box[int]`. So a node that reads one page stays as it is, and the graph says whether a caller gives one or several:
+A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it as in a Python signature. Conductor's own types, such as `int`, `str`, `date`, `Decimal`, `Any` and `Table`, are always there. A class of your own has its name as its id, or the one you give it with `@host_type`, and is there when a node in the registry uses it, or when you name it with `NodeRegistry(types=[...])`. A generic model's id has its arguments, as `registry.types` lists it: `Box[int]`. So a node that reads one page stays as it is, and the graph says whether a caller gives one or several:
 
 ```python
-from conductor import Graph, NodeRegistry, host_type, node
-from pydantic import BaseModel, ConfigDict
+from conductor import Graph, NodeRegistry, node
+from pydantic import BaseModel
 
 
-@host_type("page", title="Page")
 class Page(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
     text: str
 
 
-@node("read", title="Read", description="Reads the text of a page.")
+@node("read")
 def read(page: Page) -> str:
+    """Reads the text of a page."""
     return page.text
 
 
@@ -111,9 +110,9 @@ def texts_of(type_: str) -> Graph:
     return Graph.compile(record, registry)
 
 
-print(texts_of("page").run({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
-print(texts_of("Series[page]").run({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
-print(texts_of("Series[pgae]").problems[0].type)  # unknown_type
+print(texts_of("Page").run({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
+print(texts_of("Series[Page]").run({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
+print(texts_of("Series[Pgae]").problems[0].type)  # unknown_type
 ```
 
 An id that names no type is a problem of the graph, as an unknown node is, so an editor can still open the graph and show it.
@@ -167,18 +166,21 @@ from conductor import Graph, NodeRegistry
 editor = NodeRegistry()
 
 
-@editor.node("fetch", title="Fetch", description="Fetches a page.")
+@editor.node("fetch")
 def fetch(url: str) -> str:
+    """Fetches a page."""
     return f"the page at {url}"
 
 
-@editor.node("answer", title="Answer", description="Answers a question about a page.")
+@editor.node("answer")
 def answer(page: str, question: str) -> str:
+    """Answers a question about a page."""
     return f"{question} See {page}."
 
 
-@editor.node("mail", title="Mail", description="Sends a mail.")
+@editor.node("mail")
 def mail(to: str, body: str) -> str:
+    """Sends a mail."""
     return f"sent to {to}"
 
 
@@ -263,8 +265,9 @@ from conductor import PROBLEMS, Graph, InvalidCallError, NodeRegistry, Param, Pr
 registry = NodeRegistry()
 
 
-@registry.node("discount", title="Discount", description="Takes some percent off a price.")
+@registry.node("discount")
 def discount(price: float, percent: Annotated[int, Param(title="Percent", ge=1, le=50)]) -> float:
+    """Takes some percent off a price."""
     return price * (100 - percent) / 100
 
 
@@ -327,7 +330,7 @@ Say your nodes open documents, and not everyone may read each one. **The node th
 ```python
 from dataclasses import dataclass
 
-from conductor import Context, NodeError, Policy, host_type
+from conductor import Context, NodeError, Policy
 
 
 @dataclass(frozen=True)
@@ -335,8 +338,7 @@ class Reader:
     may_read: frozenset[str]
 
 
-@host_type("document", title="Document")
-@dataclass(frozen=True)
+@dataclass
 class Document:
     id: str
 

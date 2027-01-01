@@ -39,6 +39,7 @@ from typing import Annotated, Any, TypedDict
 from annotated_types import Ge
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     InstanceOf,
     JsonValue,
@@ -408,6 +409,20 @@ def node_definition(given: Any) -> NodeDefinition:
     )
 
 
+def _given_id(given: Any) -> Any:
+    """Returns the id ``@node`` is given, to be checked as a name.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``string_type`` if it is the function, as in ``@registry.node`` with no call.
+    """
+    if callable(given):
+        raise in_conductors_words(
+            "string_type",
+            """this is the function; write the node's id first, as in @registry.node("greet")""",
+        )
+    return given
+
+
 def _a_function(given: Any) -> Callable[..., Any]:
     """Takes what ``@node`` is put above, which has a name, as every function and method has.
 
@@ -445,13 +460,13 @@ class DeclarationArguments(TypedDict, total=False):
 
     Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``. ``function`` is what
     the decorator ``@node(...)`` is put above.
-    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
-    the title and description are text a person reads, so they aren't blank.
+    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is. The
+    title and description are text a person reads, so one that is given isn't blank.
     """
 
-    id: Name
-    title: NotBlank
-    description: NotBlank
+    id: Annotated[Name, BeforeValidator(_given_id)]
+    title: NotBlank | None
+    description: NotBlank | None
     version: Annotated[int, Ge(1)] | None
     category: StrictStr
     tags: Sequence[StrictStr]

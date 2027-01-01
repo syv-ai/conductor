@@ -219,6 +219,21 @@ def _whispered(text: str) -> str:
 
 
 @pytest.mark.parametrize(
+    "declare",
+    [
+        lambda: node(_whispered),  # type: ignore[arg-type]
+        lambda: NodeRegistry().node(_whispered),  # type: ignore[arg-type]
+    ],
+)
+def test_node_with_no_call_says_to_write_the_id(declare: Callable[[], object]):
+    with pytest.raises(NodeDeclarationError) as raised:
+        declare()
+    (problem,) = raised.value.problems
+    assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [("string_type", ["id"])]
+    assert """write the node's id first, as in @registry.node("greet")""" in problem.msg
+
+
+@pytest.mark.parametrize(
     ("given", "named"),
     [
         (node("inner", title="Inner", description="For a test.")(_whispered), "FunctionDefinition"),
@@ -257,7 +272,7 @@ def test_a_param_given_as_the_default_is_shown_as_it_is_written():
         node("x", title="X", description="For a test.")(repeat)
 
     (problem,) = raised.value.problems
-    assert (problem.type, problem.loc) == ("default_invalid", ("x", "times"))
+    assert (problem.type, problem.loc) == ("default_not_a_value", ("x", "times"))
     assert problem.ctx["default"] == "Param(title='Times', gt=0)"
 
 
@@ -306,7 +321,7 @@ def _faults(
         ({"version": "2"}, [("int_type", ["version"])]),
         ({"version": 1.5}, [("int_type", ["version"])]),
         ({"title": 5}, [("string_type", ["title"])]),
-        ({"description": None}, [("string_type", ["description"])]),
+        ({"description": 5}, [("string_type", ["description"])]),
         ({"category": None}, [("string_type", ["category"])]),
         ({"docs": 5}, [("string_type", ["docs"])]),
         # a string deprecation was taken, and failed only at registry.describe()
@@ -342,6 +357,151 @@ def test_an_argument_of_the_wrong_type_is_refused_where_a_node_or_a_subgraph_is_
     given = {"title": "X", "description": "For a test.", **arguments}
     assert _faults(lambda: node("x", **given)) == faults
     assert _faults(lambda: subgraph("x", **given)) == faults
+
+
+@pytest.mark.parametrize(
+    ("node_id", "title"),
+    [
+        ("split-lines", "Split lines"),
+        ("split_lines", "Split lines"),
+        ("splitLines", "Split lines"),
+        ("shout", "Shout"),
+        ("æble-grød", "Æble grød"),
+        ("read-CSV", "Read CSV"),
+        ("HTTPRequest", "HTTP request"),
+        ("sha256", "Sha256"),
+        ("parseURLs", "Parse URLs"),
+        ("URLsOfAPage", "URLs of A page"),
+        ("ThisIsIt", "This is it"),
+        ("Split Lines", "Split lines"),
+        ("a+b", "A+b"),
+        ("--", "--"),
+    ],
+)
+def test_a_node_or_a_subgraph_with_no_title_is_titled_by_its_id_written_out(node_id, title):
+    definition = node(node_id)(_whisper)
+
+    assert definition.title == title
+    assert definition.describe().title == title
+    assert subgraph(node_id)(make_graph(definition)).title == title
+
+
+def _greet(name: str) -> str:
+    """Greets a person.
+
+    The name is taken as it is:
+        "ida" stays "ida".
+    """
+    return f"hello {name}"
+
+
+def _described_as(docstring: str | None) -> str | None:
+    def greet(name: str) -> str:
+        return name
+
+    greet.__doc__ = docstring
+    return node("greet")(greet).describe().description
+
+
+@pytest.mark.parametrize(
+    ("docstring", "description"),
+    [
+        ("Greets a person.", "Greets a person."),
+        ("Greets a person.\n\n    Args:\n        name: Who to greet.\n    ", "Greets a person."),
+        ("Greets a person\n    by name.\n    \n    More.", "Greets a person by name."),
+        ("\n    Greets a person.\n\t\n    More.", "Greets a person."),
+        (None, None),
+        ("", None),
+        (" \n ", None),
+    ],
+)
+def test_a_node_is_described_by_the_first_paragraph_of_its_docstring_as_one_text(
+    docstring: str | None, description: str | None
+):
+    """A person reads it in a palette, so what a developer needs, such as ``Args:``, isn't shown."""
+    assert _described_as(docstring) == description
+
+
+def test_a_description_that_is_given_is_shown_whole():
+    text = "Greets a person.\n\nThe name is taken as it is."
+
+    assert node("greet", description=text)(_greet).description == text
+
+
+def test_a_title_and_a_description_on_the_decorator_win():
+    definition = node("greet", title="Hello", description="Says hello.")(_greet)
+
+    assert (definition.title, definition.description) == ("Hello", "Says hello.")
+
+
+def test_a_node_with_no_docstring_and_a_subgraph_with_no_description_have_none():
+    registry = NodeRegistry()
+
+    @registry.node("whisper")
+    def whisper(text: str) -> str:
+        return text.lower()
+
+    registry.subgraph("quiet")(make_graph(whisper))
+
+    described = registry.describe()
+    assert [each.description for each in described.nodes] == [None, None]
+    assert [each["description"] for each in described.model_dump(mode="json")["nodes"]] == [
+        None,
+        None,
+    ]
+    danish = registry.with_titles(nodes={"quiet": {"description": "Hvisker."}})
+    assert [each.description for each in danish.describe().nodes] == [None, "Hvisker."]
+
+
+def test_each_version_of_a_node_is_described_by_its_own_docstring():
+    @node("greet")
+    def greet_v1(name: str) -> str:
+        """Greets a person by name."""
+        return name
+
+    @node("greet", replaces=greet_v1)
+    def greet(name: str) -> str:
+        return name
+
+    assert {number: each.description for number, each in greet.versions.items()} == {
+        1: "Greets a person by name.",
+        2: None,
+    }
+
+
+def test_a_wrapped_function_is_described_by_the_docstring_it_took_over():
+    def logged(function):
+        @functools.wraps(function)
+        def call(name: str) -> str:
+            """Logs the call."""
+            return function(name)
+
+        return call
+
+    assert node("greet")(logged(_greet)).description == node("greet")(_greet).description
+
+
+def test_a_method_with_no_docstring_of_its_own_doesnt_take_its_parents():
+    class Greeter:
+        def greet(self, name: str) -> str:
+            """Greets a person."""
+            return name
+
+    class Shouter(Greeter):
+        def greet(self, name: str) -> str:
+            return name.upper()
+
+    assert node("greet")(Greeter().greet).description == "Greets a person."
+    assert node("greet")(Shouter().greet).description is None
+
+
+def test_a_translation_stands_in_place_of_a_title_and_a_description_nobody_wrote():
+    registry = registry_of(node("greet")(_greet))
+    danish = registry.with_titles(nodes={"greet": {"title": "Hils", "description": "Siger hej."}})
+
+    (translated,), (own,) = danish.describe().nodes, registry.describe().nodes
+    assert (translated.title, translated.description) == ("Hils", "Siger hej.")
+    assert own.title == "Greet"
 
 
 @pytest.mark.parametrize(

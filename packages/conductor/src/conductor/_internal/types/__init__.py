@@ -6,8 +6,8 @@ person, a pydantic schema to check values with, a way to write a value as JSON, 
 may join two types. ``Type`` wraps one hint and answers all of these.
 
 The rest of the package supports it. ``Param`` is what a node author adds to a hint: a title, limits like
-``ge=0``, choices to pick from. ``Choice`` is one of those choices. ``@host_type`` is how a host gives a class of
-its own a name. ``read_as_argument`` and ``read_as_output`` read a value that enters a graph by its type, strictly,
+``ge=0``, choices to pick from. ``Choice`` is one of those choices. A host's own
+class goes by its name, or by the id and title ``@host_type`` gives it. ``read_as_argument`` and ``read_as_output`` read a value that enters a graph by its type, strictly,
 the way its JSON text would be read, and ``written_as_json`` writes one or refuses it. ``KindByKey`` marks a union of
 one-field models, so a mapping is read as the model whose field is its one key.
 
@@ -17,7 +17,7 @@ The files:
 - ``param.py`` and ``choice.py``: ``Param``, and ``Choice`` with the rules a value is held to a type's choices by.
 - ``column.py``: ``Column``, the name of a column of a table, which is a ``Literal`` once the row is known.
 - ``column_as_a_type_checker_reads_it.pyi``: what a type checker sees for ``Column[R]``, a ``str``.
-- ``host_type.py``: ``@host_type``, and the names of conductor's own classes and of Python's.
+- ``host_type.py``: ``@host_type``, and the ids and titles of a host's classes, of conductor's own and of Python's.
 - ``hint.py``: small helpers that take a hint apart, and ``type_fields``, the fields a class declares.
 - ``json_schema.py``: how a type's JSON schema is written, with the limits JSON Schema has no keyword for.
 - ``fit.py``: whether an edge may join two types.
