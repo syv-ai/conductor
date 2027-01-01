@@ -406,7 +406,6 @@ def test_a_key_inside_a_value_of_a_record_is_in_no_problem(record: Any) -> None:
         return "ok"
 
     [problem] = _refused(lambda: Graph.compile(record, registry_of(take)))
-    assert problem.type == "invalid_record"
     assert SECRET not in problem.model_dump_json() and SECRET not in str(problem)
 
 

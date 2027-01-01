@@ -146,6 +146,6 @@ def unreadable(read: Callable[[], object]) -> Problem:
 
 ## `check_registry`
 
-Returned by `conductor.testing.check_registry`, in a test run. A host never meets these, and they are not in `PROBLEMS.types`. `loc` is the node's id and its version. A check that fails on a problem conductor reports gives one problem for each problem behind it: `ctx.reason` is that problem's message, `ctx.problem` its type, and `ctx.loc` its `loc`, as it is, like `["b", "n"]`.
+Returned by `conductor.testing.check_registry`, in a test run. A host never meets these, and they are not in `PROBLEMS.types`. `loc` is the node's id and its version. A check that fails on a problem conductor reports gives one problem for each problem behind it: `ctx.reason` is that problem's message, `ctx.problem` its type, and `ctx.loc` its `loc`, as it is, like `["nodes", "b", "inputs", "n"]`.
 
 <!-- problems: conductor.testing.REGISTRY_CHECK_PROBLEMS -->

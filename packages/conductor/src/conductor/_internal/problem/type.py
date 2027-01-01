@@ -10,12 +10,12 @@ and calling a kind makes a ``Problem``::
     PROBLEMS = ProblemCatalogue()
 
     @PROBLEMS.problem
-    def input_has_no_value(node_id: str, input: str, /) -> str:
+    def input_has_no_value(node_id: Annotated[str, "nodes"], input: Annotated[str, "inputs"], /) -> str:
         return f"'{input}' gets no value. Wire an edge into it."
 
-    input_has_no_value("upper", "text")
-    # Problem(type="input_has_no_value", loc=("upper", "text"), msg="'text' gets no value. Wire an edge into it.",
-    #         ctx={"node_id": "upper", "input": "text"})
+    input_has_no_value("shout", "mark")
+    # Problem(type="input_has_no_value", loc=("nodes", "shout", "inputs", "mark"),
+    #         msg="'mark' gets no value. Wire an edge into it.", ctx={"node_id": "shout", "input": "mark"})
 
 Since each kind is a plain function, a type checker checks every call to it. A host that shows people its own words
 gives them to the catalogue (``with_sentences``), which then writes each problem in them (``words``).
@@ -29,19 +29,24 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from difflib import get_close_matches
 from inspect import Parameter
 from types import MappingProxyType
-from typing import Any, NotRequired, TypedDict, Union, final
+from typing import Annotated, Any, NotRequired, TypedDict, Union, final
 
 from pydantic import Field, JsonValue
 
 from conductor._internal.base import ConductorModel
 from conductor._internal.utils import comma_separated
 
-from .error_types import error_keys, is_of_a_types_own_check, known_error_types
+from .error_types import (
+    error_keys,
+    is_of_a_types_own_check,
+    known_error_types,
+    record_fault_messages,
+)
 from .sentences import NOTHING, fields, filled, sentence_faults
 
-#: The ``ctx`` keys a sentence names an input by: ``name`` for a graph input, and ``input`` for a node's. No kind of
+#: The ``ctx`` keys a sentence names an input by: ``graph_input`` for a graph input, and ``input`` for a node's. No kind of
 #: conductor's has both in its sentence. A title given to ``ProblemCatalogue.words`` stands in place of either.
-_INPUT_NAMES = ("name", "input")
+_INPUT_NAMES = ("graph_input", "input")
 
 
 @final
@@ -50,27 +55,39 @@ class Problem(ConductorModel):
 
     It has the same four fields as a pydantic error. Here is one::
 
-        Problem(type="input_has_no_value", loc=("upper", "text"), msg="'text' gets no value. Wire an edge into it.",
-                ctx={"node_id": "upper", "input": "text"})
+        Problem(type="input_has_no_value", loc=("nodes", "shout", "inputs", "mark"),
+                msg="'mark' gets no value. Wire an edge into it.", ctx={"node_id": "shout", "input": "mark"})
 
-    ``loc`` says where the problem is. What it names depends on where the problem was found:
+    ``loc`` says where the problem is. It is one of two things, by where the problem was found. Most are a path in what
+    was given: a graph record, or the arguments of a call. A run has no such document, so its problem names one call:
 
     ==========================  ==============================================================================
-    a problem of a graph        ``(node_id,)`` or ``(node_id, input)``, or ``()`` for one with the graph's
-                                declared inputs or outputs. A problem inside a subgraph is in the subgraph's
-                                own graph, so it is ``("shout", "line")`` there
-    a call that failed          ``(node_id, *item_indexes)``: ``("shout", 1)`` is the call of ``shout`` for
-                                the second item. Inside a subgraph, the subgraph node and its item indexes
-                                come first: ``("loud", 1, "shout")``
+    ``loc`` is a path           ``("nodes", "shout", "inputs", "mark")``
+    ==========================  ==============================================================================
+    a problem of a graph        the path in the graph record: ``("nodes", node_id)``, ``("nodes", node_id,
+                                "inputs", input)``, ``("inputs", name)`` or ``("outputs", name)``. A problem
+                                inside a subgraph is in the subgraph's own graph, and its path is in that record
+    a refused call              the argument, and then the steps inside it: ``("inputs", name)`` for a graph
+                                input, ``("answers", waiting_id)`` for an answer, ``("timeout",)``,
+                                ``("saved_run", *steps)``. A call that is refused for its graph's problems has
+                                them as the graph does
+    ==========================  ==============================================================================
+
+    ==========================  ==============================================================================
+    ``loc`` names a call        ``("shout", 1)``
+    ==========================  ==============================================================================
+    a call that failed          the node's id, then its item indexes: ``("shout", 1)`` is the call of ``shout``
+                                for the second item. Inside a subgraph, the subgraph node and its item indexes
+                                come first: ``("loud", 1, "shout")``. An event and a ``Waiting`` name a call
+                                the same way
     a run that stopped          ``()``, when no one call stopped it (a timeout, a cancel)
-    a refused call              the argument the call got wrong: ``("inputs", name)`` for a graph input,
-                                ``("saved_run",)`` for a saved run, ``("record", *steps)`` for JSON given as a
-                                graph record and the steps to the fault in it, or the node and item indexes of
-                                the call an answer (``run.with_answers``) is for
+    a run that couldn't go on   the place a refused call has it, in the first table: ``("inputs", name)`` for a list a
+                                caller gave that is over the item limit, or ``("run_id", "nodes", node_id)`` for a
+                                worker's run whose graph no longer compiles
     ==========================  ==============================================================================
 
-    The input or output named in a graph problem's ``loc`` may not exist. An edge to an output the node doesn't have
-    is reported at that output's name.
+    An input the record leaves out has the path it would have. A problem of a node's own output is at the node, since
+    the record has no entry for the output, and ``ctx`` names it.
 
     Attributes:
         type: Which kind of problem it is, such as ``"input_has_no_value"``. It stays the same between versions, so a host can translate by
@@ -119,7 +136,10 @@ class ProblemKind[**Params]:
             raise TypeError(
                 f"{write_message.__name__}: 'return' is the message a person reads; annotate it -> str"
             )
-        self._loc_parameters = tuple(p.name for p in parameters if p.kind is p.POSITIONAL_ONLY)
+        #: The steps in front of each named part of ``loc``, by the parameter's name.
+        self._steps_before: dict[str, tuple[str, ...]] = {
+            p.name: _annotated(p)[1] for p in parameters if p.kind is p.POSITIONAL_ONLY
+        }
         self._has_optional_ctx = any(p.default is None for p in parameters)
         keys = [p for p in parameters if p.kind is not p.VAR_POSITIONAL]
         self._ctx_keys = tuple(p.name for p in keys)
@@ -132,7 +152,7 @@ class ProblemKind[**Params]:
             for p in keys
             if p.default is not None
         }
-        loc_replacement_fields = [replacement_fields.pop(name) for name in self._loc_parameters]
+        loc_replacement_fields = [replacement_fields.pop(name) for name in self._steps_before]
         self.sentence = typing.cast("Callable[..., str]", write_message)(
             *loc_replacement_fields, **replacement_fields
         )
@@ -141,7 +161,7 @@ class ProblemKind[**Params]:
             {  # the fields come from the signature, which a type checker can't follow
                 p.name: NotRequired[_without_none(p.annotation)]
                 if p.default is None
-                else p.annotation
+                else _annotated(p)[0]
                 for p in keys
             },
         )
@@ -153,7 +173,8 @@ class ProblemKind[**Params]:
         keywords. The values aren't validated here. A type checker already checks each call against the function's
         signature.
         """
-        values = {**dict(zip(self._loc_parameters, loc)), **ctx}
+        named = dict(zip(self._steps_before, loc))
+        values = {**named, **ctx}
         given = {
             key: values[key]
             for key in self._ctx_keys
@@ -161,7 +182,10 @@ class ProblemKind[**Params]:
         }
         return Problem.model_construct(
             type=self.type,
-            loc=loc,
+            loc=(
+                *(step for key, part in named.items() for step in (*self._steps_before[key], part)),
+                *loc[len(named) :],
+            ),
             msg=self._message(*loc, **ctx),
             ctx=given,
         )
@@ -202,7 +226,7 @@ def _check_parameter(function: str, parameter: Parameter) -> None:
                     f"{prefix} is the parts of loc; annotate it *{parameter.name}: str | int"
                 )
         case parameter.POSITIONAL_ONLY:
-            if parameter.annotation not in (str, int):
+            if _annotated(parameter)[0] not in (str, int):
                 raise TypeError(
                     f"{prefix} is a part of loc, which is a str or an int; annotate it so, or make it keyword-only for a ctx key"
                 )
@@ -217,6 +241,17 @@ def _check_parameter(function: str, parameter: Parameter) -> None:
                 raise TypeError(
                     f"{prefix} defaults to {parameter.default!r}; a ctx key is always given, or defaults to None and may be left out"
                 )
+
+
+def _annotated(parameter: Parameter) -> tuple[Any, tuple[str, ...]]:
+    """Returns the type of a kind's parameter, and the steps its ``Annotated`` puts in front of it in ``loc``.
+
+    ``Annotated[str, "nodes"]`` gives ``str`` and ``("nodes",)``, and ``str`` gives ``str`` and ``()``.
+    """
+    if typing.get_origin(parameter.annotation) is not Annotated:
+        return parameter.annotation, ()
+    of_type, *steps = typing.get_args(parameter.annotation)
+    return of_type, tuple(steps)
 
 
 def _closest(given: object, known: Iterable[str]) -> str:
@@ -300,7 +335,7 @@ class ProblemCatalogue:
         A host gives a sentence for each type it wants, and words for each error that may be a problem's ``{reason}``::
 
             danish = PROBLEMS.with_sentences(
-                {"invalid_input": "'{name}' kan ikke bruges: {reason}."},
+                {"invalid_input": "'{graph_input}' kan ikke bruges: {reason}."},
                 errors={"greater_than_equal": "mindst {ge}, tak"},
             )
             danish.words(problem)  # 'age' kan ikke bruges: mindst 18, tak.
@@ -316,7 +351,8 @@ class ProblemCatalogue:
             sentences: A sentence for each kind, by its type.
             errors: Words for each error in a problem's ``ctx.errors``, by the error's ``type``: one of pydantic's,
                 one of conductor's or one a check of the host's raises. They are part of a sentence, so they need
-                no final full stop. The words for ``value_error`` also stand for a fault that a type's own check found
+                no final full stop. They also stand alone, for a fault in the shape of a graph record, which is a problem
+                of the error's own type. The words for ``value_error`` also stand for a fault that a type's own check found
                 and that has no words here.
 
         Raises:
@@ -358,6 +394,8 @@ class ProblemCatalogue:
         and is, are ``–`` in a host's sentence. The words for an error in a table's column come after the column's name,
         ``'age': mindst 18``, unless they or the sentence name it.
 
+        A fault in the shape of a graph record, such as ``extra_forbidden``, is worded by the words for that error.
+
         Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a type of no kind here,
         a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
 
@@ -367,14 +405,23 @@ class ProblemCatalogue:
 
         Args:
             problem: The problem. It is left as it is.
-            name: What stands in place of ``{name}`` or ``{input}``, whichever the sentence has. A sentence with neither
+            name: What stands in place of ``{graph_input}`` or ``{input}``, whichever the sentence has. A sentence with neither
                 has no place for it, nor has a ``problem.msg``, and a ``{reason}`` is written without it. ``None`` keeps
                 the graph's name.
         """
         kind = self._kinds.get(problem.type)
-        # a problem of the kind as it is now has the message the kind's sentence gives
-        if kind is None or filled(kind.sentence, problem.ctx) != problem.msg:
+        # a fault in a record's shape is an error itself, and no kind made it
+        messages = (
+            record_fault_messages(problem.type, problem.ctx)
+            if kind is None
+            else {filled(kind.sentence, problem.ctx)}
+        )
+        # a message a node wrote itself, or an earlier version did, is shown as it is
+        if problem.msg not in messages:
             return problem.msg
+        if kind is None:
+            worded = self._error_in_words(problem.type, problem.ctx, names_column=False)
+            return problem.msg if worded is None else worded
         own = self._sentences.get(problem.type)
         sentence = kind.sentence if own is None else own
         ctx = dict(problem.ctx)
@@ -415,15 +462,30 @@ class ProblemCatalogue:
             ctx["column"] = column
         own_check = is_of_a_types_own_check(error_type, ctx)
         for worded in [error_type, "value_error"] if own_check else [error_type]:
-            sentence = self._error_words.get(worded, "")
-            words = filled(sentence, {"column": None, **ctx}, NOTHING)
-            if not sentence or words is None:
-                continue
-            column = ctx.get("column")
-            if isinstance(column, str) and not names_column and "column" not in fields(sentence):
-                return f"'{column}': {words}"
-            return words
+            words = self._error_in_words(worded, ctx, names_column=names_column)
+            if words is not None:
+                return words
         return None
+
+    def _error_in_words(
+        self, error_type: str, ctx: Mapping[str, Any], *, names_column: bool
+    ) -> str | None:
+        """Returns the host's words for an error of this type, filled from its ``ctx``, or ``None`` when it has none or
+        ``ctx`` lacks a key they name.
+
+        Args:
+            error_type: The error's type.
+            ctx: The error's ``ctx``, with its ``column`` if it is in one.
+            names_column: Whether the sentence the words go into names the column itself.
+        """
+        sentence = self._error_words.get(error_type, "")
+        words = filled(sentence, {"column": None, **ctx}, NOTHING)
+        if not sentence or words is None:
+            return None
+        column = ctx.get("column")
+        if isinstance(column, str) and not names_column and "column" not in fields(sentence):
+            return f"'{column}': {words}"
+        return words
 
     def problem[**Params](self, write_message: Callable[Params, str]) -> ProblemKind[Params]:
         """Turns the function under it into a kind of problem, whose type is the function's name.
@@ -443,8 +505,13 @@ class ProblemCatalogue:
         - **A positional-only parameter is a part of** ``loc`` **and also a key of** ``ctx``. It is a ``str`` or an
           ``int``. It can't be given by name, so ``loc`` and ``ctx`` always agree::
 
-              def input_has_no_value(node_id: str, input: str, /) -> str: ...
-              input_has_no_value("upper", "text")                  # loc == ("upper", "text"), ctx has node_id and input
+              def no_such_page(page: int, /) -> str: ...
+              no_such_page(3)                                      # loc == (3,), ctx == {"page": 3}
+
+          ``Annotated[str, "nodes"]`` puts ``"nodes"`` in front of the part, for a ``loc`` that is a path in JSON::
+
+              def unknown_node(node_id: Annotated[str, "nodes"], /, *, node: str) -> str: ...
+              unknown_node("m", node="send-mail")                  # loc == ("nodes", "m")
 
         - ``*loc: str | int`` **is the rest of** ``loc``, the parts the message doesn't use. They are in ``loc``
           only::

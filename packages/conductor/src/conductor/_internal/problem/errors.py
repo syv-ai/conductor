@@ -63,17 +63,19 @@ from pydantic_core.core_schema import ErrorType
 from conductor._internal.base import place_text, plain_json, writable_text
 from conductor._internal.utils import comma_separated
 
-from .error_types import OWN_ERRORS, QUOTING_KEYS, ConstantMessage
+from .error_types import (
+    OWN_ERRORS,
+    QUOTING_KEYS,
+    REFUSED_BY_ITS_TYPE,
+    ConstantMessage,
+    pydantic_messages,
+)
 from .run_problems import external_failed, node_error
 from .type import Problem
 
 #: The ``conductor`` logger, where conductor logs what code a developer wrote raised, and what a host may want to
 #: know about a run. Every module of conductor logs through it.
 LOGGER = logging.getLogger("conductor")
-
-#: The message that replaces one that might quote the value. Like pydantic's own, it has no final period, since a
-#: problem's message quotes it as its reason.
-_VALIDATOR_PREFIX = "The value did not pass its type's own check"
 
 
 class OwnText(str):
@@ -330,7 +332,7 @@ def _value_free(fault: ErrorDetails) -> dict[str, Any]:
         return shape_error(own)
     if _message_holds_no_value(fault):
         return _written_error(fault["type"], [], fault["msg"], _ctx_its_message_reads(fault))
-    return _written_error(fault["type"], [], _VALIDATOR_PREFIX, {})
+    return _written_error(fault["type"], [], REFUSED_BY_ITS_TYPE, {})
 
 
 def shape_error(
@@ -357,6 +359,19 @@ def shape_error(
             return _written_error(fault["type"], list(loc), fault["msg"], fault.get("ctx", {}))
         fault = own
     return _written_error(fault.type, list(loc), fault.message(), fault.context or {})
+
+
+def shape_problem(
+    fault: ErrorDetails | PydanticCustomError | PydanticKnownError, *loc: str | int
+) -> Problem:
+    """Returns the problem for a fault in the shape of a graph record a host sent: the fault itself, at ``loc``.
+
+    Its ``type``, ``msg`` and ``ctx`` are the error's, as ``shape_error`` writes it, so the problem reads as pydantic's
+    own error for the record does. Say a node has the key ``vaules``. The problem is ``extra_forbidden`` at
+    ``("nodes", "a", "vaules")``. No ``ProblemKind`` makes it, since a kind is one of conductor's own sentences.
+    """
+    error = shape_error(fault)
+    return Problem(type=error["type"], loc=loc, msg=error["msg"], ctx=error.get("ctx", {}))
 
 
 def _as_conductor_names_it(fault: ErrorDetails) -> PydanticCustomError | None:
@@ -497,21 +512,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     ctx = fault.get("ctx", {})
     if QUOTING_KEYS & ctx.keys():
         return False
-    known: InitErrorDetails = {"type": cast(ErrorType, fault["type"]), "loc": (), "input": None}
-    if ctx:
-        known["ctx"] = ctx
-    try:
-        # pydantic words some errors one way for a Python value and another for JSON: a list is an array there
-        return fault["msg"] in {
-            ValidationError.from_exception_data("", [known], input_type=read_from).errors()[0][
-                "msg"
-            ]
-            for read_from in ("python", "json")
-        }
-    # the type is any text a validator gave: one pydantic doesn't know (KeyError), or a ctx without the keys its
-    # message needs (TypeError)
-    except (KeyError, TypeError):
-        return False
+    return fault["msg"] in pydantic_messages(fault["type"], ctx)
 
 
 #: Checks the ``ctx`` a node gives its ``NodeError``. It may only have JSON values, since a problem is saved and
@@ -566,15 +567,14 @@ class NodeDeclarationError(ConductorError, TypeError):
     fix it, in code, so it is an exception rather than one of a graph's problems. Its type, like ``input_without_type``, is
     ``error.problems[0].type``, and it stays the same between versions.
 
-    The problem's ``loc`` says where the fault is, as a graph problem's does: ``("fetch",)`` for the node, and
-    ``("fetch", "url")`` for one of its inputs or outputs. It is ``()`` for a fault that is about no one node, such as
+    The problem's ``loc`` says where the fault is: ``("fetch",)`` for the node, and ``("fetch", "url")`` for one of its
+    inputs or outputs. It is ``()`` for a fault that is about no one node, such as
     a ``@host_type`` or two registries that disagree. The error's text is the ``loc``, written as a place is, with
     the node's version after its id, like ``fetch (version 2).url``, and then the message. So two versions of one node
     read apart.
 
-    ``loc[0]`` is the node definition's id, such as ``"upper"``, where a graph problem's is a node's id in the graph
-    record. The version is in the text only: ``loc`` is the place, as a graph problem's is. The text doesn't name the
-    function; the traceback's decorator line shows it.
+    ``loc[0]`` is the node definition's id, such as ``"upper"``. The version is in the text only. The text doesn't name
+    the function; the traceback's decorator line shows it.
 
     Attributes:
         problems: One problem, whose ``type`` is like ``input_without_type`` above. Every type is in
@@ -598,7 +598,7 @@ class NodeDeclarationError(ConductorError, TypeError):
         located = problem.model_copy(update={"loc": (*place, *problem.loc)})
         text = located.msg
         if located.loc:
-            # a declaration's loc is a node's id, then maybe one of its ports, as a graph problem names a place
+            # a declaration's loc is a node's id, then maybe one of its ports
             node, *inside = located.loc
             named = str(node) if version is None else f"{node} (version {version})"
             text = f"{place_text((named,), *map(str, inside))}: {located.msg}"
@@ -689,6 +689,8 @@ class InvalidCallError(ValidationError, ConductorError):
                 f"{len(problems)} problem(s):",
                 *(
                     f"  {_loc_text(problem)} — {problem.type}: {problem.msg}"
+                    if problem.loc
+                    else f"  {problem.type}: {problem.msg}"
                     for problem in problems
                 ),
             ]

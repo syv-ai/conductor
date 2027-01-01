@@ -607,7 +607,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
         The run as a reader sees it once it stops running.
 
     Raises:
-        InvalidCallError: No run has the id (``no_such_run``).
+        InvalidCallError: No run has the id (``unknown_run``).
         RuntimeError: The run is held, stored under ``hold_runs`` and not admitted. Or it is still running: a
             worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.

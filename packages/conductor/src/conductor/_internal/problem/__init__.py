@@ -25,7 +25,13 @@ with an example of each, is on the problems page: ``python -m conductor.about pr
 from . import call_problems, compile_problems, declaration_problems, reading_problems, run_problems
 from .catalogue import PROBLEMS
 from .declaration_problems import DECLARATION_PROBLEMS
-from .error_types import OWN_ERRORS, ConstantMessage, error_keys, known_error_types
+from .error_types import (
+    OWN_ERRORS,
+    RECORD_SENTENCES,
+    ConstantMessage,
+    error_keys,
+    known_error_types,
+)
 from .errors import (
     LOGGER,
     CellFault,
@@ -53,6 +59,7 @@ from .errors import (
     seconds_to_wait,
     set_has_no_order,
     shape_error,
+    shape_problem,
     value_free_errors,
 )
 from .type import Problem, ProblemCatalogue, ProblemKind
@@ -67,6 +74,7 @@ __all__ = [
     "NodeError",
     "NodeTracebackError",
     "OWN_ERRORS",
+    "RECORD_SENTENCES",
     "ConstantMessage",
     "PROBLEMS",
     "Problem",
@@ -98,5 +106,6 @@ __all__ = [
     "argument_errors",
     "arguments_reason",
     "shape_error",
+    "shape_problem",
     "value_free_errors",
 ]

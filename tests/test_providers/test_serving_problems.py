@@ -26,8 +26,8 @@ def test_every_serving_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brac
 
 def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
     made: list[Problem] = [
-        KINDS["no_such_run"](),
-        KINDS["no_such_run"]("previous"),
+        KINDS["unknown_run"](),
+        KINDS["unknown_run"]("previous"),
         KINDS["new_item_limit_not_taken"](status="running"),
         KINDS["raised_outside_a_node"](error="ValueError"),
     ]

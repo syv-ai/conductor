@@ -104,7 +104,7 @@ saved_records = {  # yours
 
 for name, record in saved_records.items():
     for line in check(f"record {name}", record, registry):
-        print(line)  # record greeting: unknown_node at same: The registry has no node 'logic-equals'
+        print(line)  # record greeting: unknown_node at nodes.same: The registry has no node 'logic-equals'
 ```
 
 With `syv-conductor-providers`, give this every row of the runs table, as your store's `get` returns it:

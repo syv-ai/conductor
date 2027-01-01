@@ -364,12 +364,12 @@ wrong = subgraph(
 registry.add(wrong)
 
 outer = Graph.compile(make_graph(wrong), registry)
-print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('whisper',))]
+print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('nodes', 'whisper'))]
 print(outer.problems[0].msg)
 # The graph of the subgraph 'whisper' doesn't compile. Problems found in it: 1. To read them: Graph.compile(registry['whisper'].versions[1].graph, registry).problems
 
 inside = Graph.compile(wrong.graph, registry)
-print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('small',))]
+print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('nodes', 'small'))]
 ```
 
 So an editor marks the subgraph node in the outer graph, and shows the problems themselves where a person opens the subgraph. A subgraph that uses a broken one has `subgraph_has_problems` in its own graph too, so follow it one graph further in.

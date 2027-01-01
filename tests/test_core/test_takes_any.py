@@ -200,7 +200,7 @@ def test_a_compiled_type_variable_an_edge_binds_takes_no_value_beside_one_nothin
     assert not graph.problems
     assert inputs == {"one": False, "other": True}
     assert _takes_any(pair) == {"one": True, "other": True}
-    assert list(graph.values_of(dict)) == [(("p", "other"), {"id": "a"})]
+    assert list(graph.values_of(dict)) == [(("nodes", "p", "inputs", "other"), {"id": "a"})]
 
 
 @pytest.mark.parametrize("definition", [any_kinds, typed_kinds])
@@ -237,4 +237,4 @@ def test_an_extra_fields_value_stays_json_where_takes_any_is_true():
     graph = Graph.compile(record, registry_of(read_loose))
 
     assert graph.describe().nodes["r"].inputs[0].port.takes_any is True
-    assert list(graph.values_of(dict)) == [(("r", "value"), {"id": "a"})]
+    assert list(graph.values_of(dict)) == [(("nodes", "r", "inputs", "value"), {"id": "a"})]

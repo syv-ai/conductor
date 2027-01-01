@@ -32,7 +32,7 @@ from conductor_providers.fastapi.bodies import (
     StartRun,
     declared,
 )
-from conductor_providers.problems import new_item_limit_not_taken, no_such_run
+from conductor_providers.problems import new_item_limit_not_taken, unknown_run
 from conductor_providers.state import RunView
 from conductor_providers.store import M
 from conductor_providers.worker import Worker, X
@@ -40,7 +40,7 @@ from conductor_providers.worker import Worker, X
 #: The HTTP status a ``RefusalRoute`` answers a refused call with, by the type of the first problem. Every other type,
 #: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
 STATUS: dict[str, int] = {
-    no_such_run.type: 404,
+    unknown_run.type: 404,
     new_item_limit_not_taken.type: 409,
 }
 
@@ -55,7 +55,7 @@ _REFUSED: dict[str, Any] = {
 
 def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
     """The ``responses`` a route declares for the worker's own problems it can refuse with, each at the status
-    ``STATUS`` gives it: ``_refusals(no_such_run, new_item_limit_not_taken)`` declares a 404 and a 409.
+    ``STATUS`` gives it: ``_refusals(unknown_run, new_item_limit_not_taken)`` declares a 404 and a 409.
 
     The 422 for what conductor or FastAPI refuses is declared where a route's input is: FastAPI declares it for every
     parameter it reads, and ``_body`` for a body read as text.
@@ -76,15 +76,30 @@ def _body(schema: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _part_of(request: Request, loc: tuple[str | int, ...]) -> str:
+    """The part of ``request`` that has the argument ``loc`` starts with, as FastAPI names it: ``path``, else ``query``,
+    else ``body``."""
+    argument = next(iter(loc), None)
+    if argument in request.path_params:
+        return "path"
+    return "query" if argument in request.query_params else "body"
+
+
 class RefusalRoute(APIRoute):
     """A FastAPI route class that answers conductor's ``InvalidCallError`` with its problems, and FastAPI's 422
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
-    ``detail``. The first problem's type picks the status: 404 for ``no_such_run``, 409 for
-    ``new_item_limit_not_taken``, and 422 for every other type. A request FastAPI refuses, such as a header that
-    isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused value in: a
-    refusal never quotes what the request sent (``python -m conductor.about errors``).
+    ``detail``. The first problem's type picks the status: 404 for ``unknown_run``, 409 for
+    ``new_item_limit_not_taken``, and 422 for every other type. Each problem's ``loc`` starts with the part of the
+    request, as in FastAPI's own errors: ``("body", "inputs", "text")``, or ``("path", "run_id")``. That part is
+    where the request has the name of the argument that was refused: in its path, else in its query, else in its body.
+    So name each parameter, and each field of the body, as the argument you hand it to: ``run_id`` for the one of
+    ``worker.read``, never ``id``. And name no parameter of a prefix you mount the route under as a key of its body.
+
+    A request FastAPI refuses, such as a header that isn't a number, is FastAPI's own 422, each error without the
+    ``input`` pydantic keeps the refused value in: a refusal never quotes what the request sent
+    (``python -m conductor.about errors``).
 
     A ``RunError``, as when a route reads the outputs of a run whose node failed, is no refusal: it is a 500, as any
     other error of the server.
@@ -107,7 +122,12 @@ class RefusalRoute(APIRoute):
                 raise RequestValidationError(errors) from None
             except InvalidCallError as refused:
                 status = STATUS.get(refused.problems[0].type, 422)
-                detail = [problem.model_dump(mode="json") for problem in refused.problems]
+                detail = [
+                    problem.model_copy(
+                        update={"loc": (_part_of(request, problem.loc), *problem.loc)}
+                    ).model_dump(mode="json")
+                    for problem in refused.problems
+                ]
                 raise HTTPException(status, detail) from None
 
         return handled
@@ -172,7 +192,7 @@ def run_router(
         )
 
     @router.post(
-        "/runs", status_code=202, openapi_extra=start_body, responses=_refusals(no_such_run)
+        "/runs", status_code=202, openapi_extra=start_body, responses=_refusals(unknown_run)
     )
     async def start_run(
         request: Request,
@@ -185,7 +205,7 @@ def run_router(
             sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
         )
 
-    @router.post("/estimate", openapi_extra=start_body, responses=_refusals(no_such_run))
+    @router.post("/estimate", openapi_extra=start_body, responses=_refusals(unknown_run))
     async def estimate_run(
         request: Request,
         requester: Annotated[M, Depends(metadata)],
@@ -199,7 +219,7 @@ def run_router(
             sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
         )
 
-    @router.get("/runs/{run_id}", responses=_refusals(no_such_run))
+    @router.get("/runs/{run_id}", responses=_refusals(unknown_run))
     async def read_run(
         run_id: str, allows: Annotated[Callable[[M], bool], Depends(run_filter)]
     ) -> RunView:
@@ -210,7 +230,7 @@ def run_router(
     @router.get(
         "/runs/{run_id}/events",
         response_class=EventSourceResponse,
-        responses=_refusals(no_such_run),
+        responses=_refusals(unknown_run),
     )
     async def follow_run(
         events: Annotated[AsyncIterator[tuple[int, str]], Depends(followed)],
@@ -220,7 +240,7 @@ def run_router(
         async for number, body in events:
             yield ServerSentEvent(raw_data=body, id=str(number))
 
-    @router.post("/runs/{run_id}/answers", status_code=202, responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/answers", status_code=202, responses=_refusals(unknown_run))
     async def answer_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
@@ -231,7 +251,7 @@ def run_router(
         stops, and one it refuses then is in its ``refused``."""
         return await worker.answer(run_id, body.answers, allows=allows)
 
-    @router.post("/runs/{run_id}/declines", status_code=202, responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/declines", status_code=202, responses=_refusals(unknown_run))
     async def decline_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
@@ -246,7 +266,7 @@ def run_router(
     @router.post(
         "/runs/{run_id}/resume",
         status_code=202,
-        responses=_refusals(no_such_run, new_item_limit_not_taken),
+        responses=_refusals(unknown_run, new_item_limit_not_taken),
     )
     async def resume_run(
         run_id: str,
@@ -260,7 +280,7 @@ def run_router(
         ``max_items``, and any other refuses it."""
         return await worker.resume(run_id, body.max_items, allows=allows)
 
-    @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/again", status_code=202, responses=_refusals(unknown_run))
     async def run_again(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
@@ -271,7 +291,7 @@ def run_router(
         got before isn't made again, unless ``forget`` names its node."""
         return await worker.again(run_id, body.inputs, requester, forget=body.forget, allows=allows)
 
-    @router.post("/runs/{run_id}/cancel", status_code=202, responses=_refusals(no_such_run))
+    @router.post("/runs/{run_id}/cancel", status_code=202, responses=_refusals(unknown_run))
     async def cancel_run(
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],

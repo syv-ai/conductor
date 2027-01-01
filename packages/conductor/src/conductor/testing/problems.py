@@ -98,7 +98,7 @@ def hook_failed(*place: str | int, reason: str, problem: str, loc: list[str | in
         place: The node and its version.
         reason: The message of the problem that compiling the node reported.
         problem: That problem's type, such as ``compute_hook_raised``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         def no_names(names: str) -> dict[str, type]:
@@ -129,7 +129,7 @@ def example_hook_failed(*place: str | int, reason: str, problem: str, loc: list[
         place: The node and its version.
         reason: The message of the problem that compiling reported.
         problem: That problem's type, such as ``compute_hook_raised``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         checked = NodeRegistry()
@@ -161,7 +161,7 @@ def upgrade_broken(
         newest: The version it was upgraded to.
         reason: The message of the problem that ``registry.upgrade`` raised or compiling reported.
         problem: That problem's type, such as ``invalid_value``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         @node("welcome", title="Welcome", description="Welcomes a person.")
@@ -197,7 +197,7 @@ def subgraph_broken(*place: str | int, reason: str, problem: str, loc: list[str 
         place: The subgraph and its version.
         reason: The message of the problem that compiling its graph reported.
         problem: That problem's type, such as ``unknown_node``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         capitals = subgraph("capitals", make_graph(upper), title="Capitals", description="Puts a text in capitals.")
@@ -263,7 +263,7 @@ def example_run_failed(
         status: How the run ended.
         reason: The message of the problem the run ended on. For an exception the node raised, its class name.
         problem: That problem's type, such as ``execution_failed``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         @node("divide_by", title="Divide", description="Divides one by a number.")
@@ -291,7 +291,7 @@ def example_not_compiled(*place: str | int, reason: str, problem: str, loc: list
         place: The node and its version.
         reason: The message of the problem that compiling reported.
         problem: That problem's type, such as ``unknown_input``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         checked = NodeRegistry()
@@ -315,7 +315,7 @@ def example_refused(*place: str | int, reason: str, problem: str, loc: list[str 
         place: The node and its version.
         reason: The message of the problem the run was refused for.
         problem: That problem's type, such as ``context_missing``.
-        loc: That problem's ``loc``, as it is, such as ``["b", "n"]``.
+        loc: That problem's ``loc``, as it is, such as ``["nodes", "b", "inputs", "n"]``.
 
     Example:
         served = NodeRegistry(context_type=HostContext)

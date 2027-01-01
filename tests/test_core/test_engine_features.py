@@ -625,7 +625,7 @@ def test_a_hook_reading_an_input_that_has_no_constant_is_the_only_problem_of_its
     )
 
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value_constant_only", ("h", "n"))
+        ("input_has_no_value_constant_only", ("nodes", "h", "inputs", "n"))
     ]
 
 
@@ -646,7 +646,7 @@ def test_a_hook_naming_a_field_with_a_character_of_a_source_is_a_problem_as_a_no
     )
 
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in graph.problems] == [
-        ("compute_hook_returned_invalid", ("d", name), "not_a_name")
+        ("compute_hook_returned_invalid", ("nodes", "d"), "not_a_name")
     ]
 
     @node("adds", title="Adds", description="For a test.", compute_added_inputs=lambda: {name: int})
@@ -658,12 +658,12 @@ def test_a_hook_naming_a_field_with_a_character_of_a_source_is_a_problem_as_a_no
         registry_of(adds),
     )
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in added.problems] == [
-        ("compute_hook_returned_invalid", ("a", name), "not_a_name")
+        ("compute_hook_returned_invalid", ("nodes", "a"), "not_a_name")
     ]
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(json.dumps({"nodes": {name: {"node": "dotted"}}}), registry_of(dotted))
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", name, "[key]"))
+        ("not_a_name", ("nodes", name, "[key]"))
     ]
 
 

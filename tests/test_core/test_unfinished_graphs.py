@@ -272,10 +272,10 @@ ON_A_NODE: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     "unknown_version": ({"x": {**A, "version": 9}}, {}),
     "unknown_input": ({"x": _node("upper", text=_given("text"), more={"constant": 1})}, {}),
     "invalid_value": ({"x": _node("double", number={"constant": "three"})}, {}),
-    "edge_names_missing_node": ({"x": _node("upper", text=_from("gone.result"))}, {}),
+    "unknown_source_node": ({"x": _node("upper", text=_from("gone.result"))}, {}),
     "unknown_output": ({"o": A, "x": _node("upper", text=_from("o.gone"))}, {}),
     "type_mismatch": ({"o": A, "x": _node("double", number=_from("o.result"))}, {}),
-    "graph_input_not_declared": ({"x": _node("upper", text=_given("gone"))}, {}),
+    "unknown_graph_input": ({"x": _node("upper", text=_given("gone"))}, {}),
     "cycle": ({"x": _node("upper", text=_from("x.result"))}, {}),
     "compute_hook_failed": (
         {"x": _node("named", names={"constant": "!"}, text={"constant": "k"})},
@@ -301,7 +301,11 @@ def test_a_problem_stops_its_node_and_those_after_it_and_no_other(kind: str) -> 
     after = {"y": _reading_x(kind), "z": _node("upper", text=_from("y.result"))}
     before = {"a": A, "beside": _node("upper", text=_from("a.result"))}
     graph = _graph({**before, **nodes, **after}, **options)
-    on_x = [(problem.type, problem.loc) for problem in graph.problems if problem.loc[:1] == ("x",)]
+    on_x = [
+        (problem.type, problem.loc)
+        for problem in graph.problems
+        if problem.loc[:2] == ("nodes", "x")
+    ]
     assert [type for type, _ in on_x] == [kind]
 
     run = graph.run_sync({"text": "t"}, up_to=["beside"])
@@ -316,7 +320,7 @@ def test_a_problem_stops_its_node_and_those_after_it_and_no_other(kind: str) -> 
             lambda named=named: run.again_sync(up_to=[named]),
         ):
             assert on_x[0] in _refused(call)
-            assert {loc[0] for _, loc in _refused(call)} <= {"x", "y", "z"}
+            assert {loc[1] for _, loc in _refused(call)} <= {"x", "y", "z"}
     for call in (
         lambda: graph.with_inputs(TEXT),
         lambda: graph.run_sync(TEXT),
@@ -331,22 +335,22 @@ def test_a_problem_stops_its_node_and_those_after_it_and_no_other(kind: str) -> 
 
 
 @pytest.mark.parametrize(
-    ("options", "loc"),
+    ("options", "problem"),
     [
-        ({"outputs": {"o": "gone.result"}}, "graph_output_names_missing_node"),
-        ({"outputs": {"o": "a.gone"}}, "graph_output_not_found"),
-        ({"inputs": {"text": {}, "spare": {}}}, "graph_input_not_used"),
+        ({"outputs": {"o": "gone.result"}}, ("unknown_source_node", ("outputs", "o"))),
+        ({"outputs": {"o": "a.gone"}}, ("unknown_output", ("outputs", "o"))),
+        ({"inputs": {"text": {}, "spare": {}}}, ("graph_input_not_used", ("inputs", "spare"))),
     ],
 )
 def test_a_problem_on_no_node_stops_none_but_the_run_is_never_complete(
-    options: dict[str, Any], loc: str
+    options: dict[str, Any], problem: tuple[str, tuple[str, ...]]
 ) -> None:
     graph = _graph({"a": A}, **options)
     run = graph.run_sync(TEXT, up_to=["a"])
 
     assert run.results == {"a": {"result": "HEJ DU"}} and run.progress.finished == 1
     assert run.status == "ready" and _saved_and_read(run).status == "ready"
-    assert _refused(run.resume_sync) == [(loc, ())]
+    assert _refused(run.resume_sync) == [problem]
     with pytest.raises(RunError):
         run.outputs
 
@@ -377,7 +381,7 @@ def test_a_default_that_is_refused_stops_every_node_that_takes_the_graph_input()
 
     for named in ("x", "y"):
         assert _refused(lambda named=named: graph.run_sync({**TEXT, "n": 3}, up_to=[named])) == [
-            ("invalid_value", ("x", "number"))
+            ("graph_input_default_invalid", ("inputs", "n"))
         ]
     assert graph.run_sync(TEXT, up_to=["a"]).status == "ready"
 
@@ -393,11 +397,11 @@ def test_only_the_problems_in_the_way_are_told_and_each_once() -> None:
     graph = _graph(nodes, outputs={"o": "gone.result"})
 
     assert _refused(lambda: graph.run_sync(TEXT, up_to=["both", "z"])) == [
-        ("input_has_no_value", ("x", "text"))
+        ("input_has_no_value", ("nodes", "x", "inputs", "text"))
     ]
     assert _refused(lambda: graph.run_sync(TEXT, up_to=["both", "y"])) == [
-        ("input_has_no_value", ("x", "text")),
-        ("invalid_value", ("y", "number")),
+        ("input_has_no_value", ("nodes", "x", "inputs", "text")),
+        ("invalid_value", ("nodes", "y", "inputs", "number")),
     ]
 
 
@@ -608,7 +612,7 @@ def test_an_input_only_nodes_switched_off_take_is_refused_as_before() -> None:
 
 def test_up_to_said_at_one_of_the_two_places_only_is_refused_and_calls_nothing() -> None:
     graph = _graph({"a": A, **NO_VALUE})
-    no_value = [("input_has_no_value", ("x", "text"))]
+    no_value = [("input_has_no_value", ("nodes", "x", "inputs", "text"))]
 
     assert _refused(lambda: graph.with_inputs(TEXT).resume_sync(up_to=["a"])) == no_value
     ready = graph.with_inputs(TEXT, up_to=["a"])
@@ -634,7 +638,7 @@ def test_a_wrong_up_to_is_refused_where_it_is_given() -> None:
     ):
         assert _refused(lambda call=call: call(up_to="a")) == [("invalid_argument", ("up_to",))]
         assert _refused(lambda call=call: call(up_to=["gone"])) == [
-            ("node_not_in_graph", ("up_to", "gone"))
+            ("node_not_in_graph", ("up_to", 0))
         ]
 
 
@@ -734,7 +738,7 @@ def test_a_run_handed_back_goes_on_when_up_to_is_said_again() -> None:
     (*_, last) = _streamed(graph.with_inputs(TEXT, up_to=["a"]), up_to=["a"], hand_back=hand_back)
     assert last.run.status == "running" and _called() == []
     read = Run.from_json(last.run.to_json(), graph)
-    assert _refused(read.resume_sync) == [("input_has_no_value", ("x", "text"))]
+    assert _refused(read.resume_sync) == [("input_has_no_value", ("nodes", "x", "inputs", "text"))]
     assert read.resume_sync(up_to=["a"]).results["a"] == {"result": "HEJ DU"}
 
 
@@ -925,7 +929,9 @@ def test_a_question_that_waits_comes_back_with_its_id_when_its_node_is_mended() 
         _graph(_with(q=_node("approve"))).run_sync(TEXT, previous=first, up_to=["a"])
     )
     assert run.waiting == [] and run.status == "ready"
-    assert _refused(lambda: run.with_answers(asked, True)) == [("not_waiting", ("q",))]
+    assert _refused(lambda: run.with_answers(asked, True)) == [
+        ("not_waiting", ("answers", asked.id))
+    ]
     mended = _graph(WHOLE).run_sync(TEXT, previous=run)
     assert [waiting.id for waiting in mended.waiting] == [asked.id] and _called() == []
     assert mended.with_answers(asked, True).resume_sync().status == "complete"
@@ -1066,7 +1072,7 @@ def test_a_run_of_a_whole_graph_that_a_deploy_broke_is_refused_with_its_problems
     whole, broken = _graph(nodes), _graph(nodes, _registry("day"))
     assert whole.fingerprint == broken.fingerprint
 
-    unknown = [("unknown_node", ("b",))]
+    unknown = [("unknown_node", ("nodes", "b"))]
     for run in (whole.run_sync(TEXT), whole.run_sync(TEXT, up_to=["a"]), whole.with_inputs(TEXT)):
         assert _refused(lambda run=run: Run.from_json(run.to_json(), broken)) == unknown
     for text in ("", "[]", "{}", '{"unfinished": null}', '{"unfinished": {}}'):
@@ -1086,8 +1092,8 @@ def test_an_unfinished_run_is_read_after_a_deploy_that_mends_and_not_after_one_t
     assert mended.status == "complete" and mended.results == first.results and _called() == []
     more = _graph(nodes, _registry("day", "double"))
     assert _refused(lambda: Run.from_json(saved, more)) == [
-        ("unknown_node", ("b",)),
-        ("unknown_node", ("c",)),
+        ("unknown_node", ("nodes", "b")),
+        ("unknown_node", ("nodes", "c")),
     ]
 
 

@@ -31,7 +31,7 @@ from conductor import (
 )
 from pydantic import TypeAdapter
 
-from conductor_providers.held_run import ResumeSettings
+from conductor_providers.held_run import ResumeSettings, compiled_in
 from conductor_providers.state import (
     RunState,
     listed_waiting_ids,
@@ -82,7 +82,7 @@ class HostWrites(Generic[M]):
       ``None`` when the action changes nothing.
 
     A call the row refuses raises conductor's ``InvalidCallError``, as the worker's method of the same name does, and
-    nothing is to be written. No method takes a run filter, so check the metadata of the row before you call one, as
+    nothing is to be written. A row whose run can't be loaded is refused at ``("run_id", ...)``, as there. No method takes a run filter, so check the metadata of the row before you call one, as
     ``allows=`` does on the worker's. A ``RunWrite`` that no row takes, because another writer moved the row on first, is
     worked out again: read the row again and call the method again. ``create`` and ``again`` compile the run's graph,
     and the others but ``cancel`` and ``admit`` may too, so call them off the event loop in an async host.
@@ -197,7 +197,7 @@ class HostWrites(Generic[M]):
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
             return run_write(stored.rev, state=queued)
-        run = self._settings.loaded(stored, row.metadata, graph)
+        run = self._settings.loaded(stored, row.metadata, graph=graph)
         answered = _replied_to(
             stored,
             answers.keys(),
@@ -367,7 +367,9 @@ def _under_the_id_sent(problem: Problem, sent_as: Mapping[str, str]) -> Problem:
     sent = sent_as.get(str(problem.ctx.get("waiting_id")))
     if sent is None:
         return problem
-    return _KINDS[problem.type](*problem.loc, **{**problem.ctx, "waiting_id": sent})
+    # an answer's loc has the id too, after the argument
+    loc = (sent if step == problem.ctx["waiting_id"] else step for step in problem.loc)
+    return _KINDS[problem.type](*loc, **{**problem.ctx, "waiting_id": sent})
 
 
 def _checked_waiting_id(waiting_id: str) -> str:
@@ -447,13 +449,14 @@ def new_run[T](
         The metadata as checked, and the run.
 
     Raises:
-        InvalidCallError: The graph or the inputs are refused, or ``previous`` can't be loaded on these nodes
-            (conductor's problems, as they are).
+        InvalidCallError: The graph or the inputs are refused, or ``previous`` can't be loaded on these nodes. They are
+            conductor's problems, those of the graph and of ``previous`` with that argument in front of their ``loc``.
     """
     metadata = metadata_type.validate_python(metadata)
-    compiled = Graph.compile(graph, settings.nodes_for(metadata))
+    nodes = settings.nodes_for(metadata)
+    compiled = compiled_in("graph", graph, nodes)
     run = compiled.with_inputs(inputs, max_items=max_items)
     if previous is None:
         return metadata, run
-    lent = settings.loaded(previous, metadata)
+    lent = settings.loaded(previous, metadata, argument="previous")
     return metadata, compiled.with_inputs(inputs, max_items=max_items, previous=lent)
