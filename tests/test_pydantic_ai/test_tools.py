@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 import conductor_nodes
 import pytest
 from conductor import Choice, NodeRegistry, Param, Table, make_graph
 from conductor_pydantic_ai import NodeToolset
+from pydantic import BaseModel, Discriminator
 from pydantic_ai import Agent, ToolDefinition, UserError
 from pydantic_ai.models.test import TestModel
 
@@ -94,6 +95,40 @@ def test_a_model_reads_an_inputs_title_and_what_its_choices_say_in_the_descripti
     assert schema["properties"]["c"]["description"] == (
         "Customer\nWho pays.\nu1: Ida\nu2: Bo - Away until Monday\nu3: Pays by invoice"
     )
+
+
+class Server(BaseModel):
+    type: Literal["server"]
+    kind: Annotated[
+        str, Param(title="Kind", choices=[Choice("pg", "Postgres", "One server"), "lite"])
+    ]
+
+
+class File(BaseModel):
+    type: Literal["file"]
+    form: Annotated[str, Param(choices=[Choice("csv", "A table")])]
+
+
+class Backup(BaseModel):
+    to: Server
+
+
+def test_a_model_reads_what_the_choices_of_a_models_fields_say() -> None:
+    registry = NodeRegistry()
+
+    @registry.node("save")
+    def save(
+        one: Server, either: Annotated[Server | File, Discriminator("type")], within: Backup
+    ) -> str:
+        return ""
+
+    schema = definitions(NodeToolset(registry, registry))["save"].parameters_json_schema
+    said = {name: value["description"] for name, value in schema["properties"].items()}
+    assert said == {
+        "one": "kind: pg: Postgres - One server",
+        "either": "Server: kind: pg: Postgres - One server\nFile: form: csv: A table",
+        "within": "to: kind: pg: Postgres - One server",
+    }
 
 
 def test_a_table_is_offered_as_rows_first() -> None:

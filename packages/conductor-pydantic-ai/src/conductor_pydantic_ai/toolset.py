@@ -7,7 +7,7 @@ arguments, runs the node under its ``Policy``, and can wait for a person.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import aclosing
 from typing import Any, overload
 
@@ -17,6 +17,7 @@ from conductor import (
     InvalidCallError,
     NodeDescription,
     NodeRegistry,
+    PortDescription,
     Run,
     make_graph,
 )
@@ -210,8 +211,7 @@ def _schema_of(graph: Graph[Any], names: Mapping[str, str]) -> dict[str, Any]:
     """Returns the JSON schema of the tool's arguments.
 
     What a person is shown of an input beside its type goes in its description: the input's title, or its own name,
-    where that isn't what the model knows it by, and the title and description of each choice. Pydantic AI leaves a
-    schema's ``title`` out for some providers.
+    where that isn't what the model knows it by, and what there is to say of each choice. Pydantic AI leaves a schema's ``title`` out for some providers.
     """
     schema = graph.schemas.inputs_schema()
     for argument, port in graph.inputs.items():
@@ -219,11 +219,21 @@ def _schema_of(graph: Graph[Any], names: Mapping[str, str]) -> dict[str, Any]:
         described = _lines(
             shown if shown != argument else None,
             port.description,
-            *(_choice_line(choice) for choice in port.choices or ()),
+            *_choice_lines(port),
         )
         if described is not None:
             schema["properties"][argument]["description"] = described
     return schema
+
+
+def _choice_lines(port: PortDescription) -> Iterator[str]:
+    """Gives a line for each choice there is something to say of, in the port and in the parts of its value.
+
+    The choice of a part has the part's name in front, as ``kind: pg: Postgres`` has for the field ``kind`` of a model.
+    """
+    yield from filter(None, map(_choice_line, port.choices or ()))
+    for part in (*(port.fields or ()), *(port.one_of or ())):
+        yield from (f"{part.name}: {line}" for line in _choice_lines(part))
 
 
 def _choice_line(choice: Choice) -> str | None:

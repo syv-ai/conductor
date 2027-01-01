@@ -30,4 +30,4 @@ print(agent.run_sync("What did A1 cost?").output)  # {"price":{"result":250}}
 
 It has two names. `NodeToolset` makes a tool of each node and subgraph you name. `tool_result` says what the model is told of a run, which you need for one that waited for a person.
 
-The guide is [Nodes as an agent's tools](https://github.com/syv-ai/conductor/blob/main/docs/agents.md): what the model reads, how a call ends, which tools a person approves, a whole chat over HTTP, and what reaches the model's provider.
+The guide is [Nodes as an agent's tools](https://github.com/syv-ai/conductor/blob/main/docs/agents.md): what the model reads, how a call ends, which tools a person approves, and what reaches the model's provider. [A chat with an agent over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/agent-chat.md) is a whole host.

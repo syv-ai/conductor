@@ -1,4 +1,4 @@
-"""The chat over HTTP in ``docs/agents.md`` makes each call once, whatever a client sends.
+"""The chat in ``docs/agent-chat.md`` makes each call once, whatever a client sends and whatever goes wrong.
 
 A host copies that page, so its own code is what these tests run. Its subgraph ``refund`` has a person approve, and
 then pays.
@@ -6,7 +6,7 @@ then pays.
 
 import asyncio
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import ModuleType
 from typing import Any
@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from conductor import Ask, NodeRegistry, make_graph
 from conductor_pydantic_ai import NodeToolset
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic_ai import CallDeferred, CombinedToolset, FunctionToolset
 from pydantic_ai.messages import ModelMessage, ModelResponse
@@ -29,9 +30,7 @@ REFUND: Call = ("refund", {"order": "B2", "amount": 70})
 @pytest.fixture
 def host(monkeypatch: MonkeyPatch) -> ModuleType:
     """The page's code, in a module of its own, with what its own example paid left out."""
-    [source] = [
-        page for name, page in pages().items() if "docs_agents" in name and "/chats/{" in page
-    ]
+    [source] = [page for name, page in pages().items() if "docs_agent_chat" in name]
     module = ModuleType("host_example")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source, module.__name__, "exec"), module.__dict__)  # noqa: S102  the page's own code
@@ -49,9 +48,13 @@ def chatting(host: ModuleType, *calls: Call, toolset: Any = None) -> Iterator[As
         )
 
 
+async def say(client: AsyncClient, text: str = "Refund it.") -> Response:
+    return await client.post("/chats/c", json={"text": text})
+
+
 async def ask(client: AsyncClient) -> dict[str, str]:
     """Sends a prompt, and returns the id of each question that comes back, by tool call."""
-    said = await client.post("/chats/c", json={"text": "Refund it."})
+    said = await say(client)
     assert said.status_code == 200
     return open_questions(said)
 
@@ -60,49 +63,93 @@ def open_questions(reply: Response) -> dict[str, str]:
     return {call: waiting[0]["id"] for call, waiting in reply.json()["questions"].items()}
 
 
-async def answer(client: AsyncClient, questions: dict[str, str], value: object = True) -> Response:
-    body = {"answers": {call: {question: value} for call, question in questions.items()}}
-    return await client.post("/chats/c/answers", json=body)
+async def answer(client: AsyncClient, call: str, question: str, value: object = True) -> Response:
+    return await client.post(f"/chats/c/calls/{call}", json={"answers": {question: value}})
+
+
+@contextmanager
+def model_down(host: ModuleType) -> Iterator[None]:
+    def down(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise ConnectionError
+
+    with host.agent.override(model=FunctionModel(down)):
+        yield
+
+
+@contextmanager
+def store_lost(
+    host: ModuleType, monkeypatch: MonkeyPatch, when: Callable[[], bool]
+) -> Iterator[None]:
+    """Has the host fail where it would save, once ``when`` says so, as a process that dies there does."""
+    save = host.save
+
+    def saves_until_then(*args: Any, **more: Any) -> None:
+        if when():
+            raise ConnectionError
+        save(*args, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(host, "save", saves_until_then)
+        yield
+
+
+def give_back(host: ModuleType) -> None:
+    """Sets ``taken`` back to false, as the page leaves to the host."""
+    host.save("c", host.read("c"), taken=False)
 
 
 async def test_an_answer_pays_once_and_the_agent_goes_on(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
-        questions = await ask(client)
+        [(call, question)] = (await ask(client)).items()
         assert host.payments == []
-        last = await answer(client, questions)
+        last = await answer(client, call, question)
         assert (last.status_code, last.json()["text"]) == (200, "done")
-        assert (await answer(client, questions)).status_code == 409
+        assert (await answer(client, call, question)).status_code == 404
     assert len(host.payments) == 1
 
 
 async def test_a_double_click_pays_once(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
-        questions = await ask(client)
-        both = await asyncio.gather(answer(client, questions), answer(client, questions))
+        [(call, question)] = (await ask(client)).items()
+        both = await asyncio.gather(answer(client, call, question), answer(client, call, question))
     assert sorted(each.status_code for each in both) == [200, 409]
     assert len(host.payments) == 1
 
 
-async def test_an_answer_to_some_of_the_questions_runs_nothing(host: ModuleType) -> None:
-    with chatting(host, REFUND, REFUND) as client:
-        questions = await ask(client)
-        for call, question in questions.items():
-            assert (await answer(client, {call: question})).status_code == 409
-        for wrong in ({}, {**questions, "other": "x"}, dict.fromkeys(questions, "x")):
-            assert (await answer(client, wrong)).status_code == 409
-        assert host.payments == []
-        assert (await answer(client, questions)).status_code == 200
-    assert len(host.payments) == 2
+async def test_a_chat_that_changed_since_it_was_read_is_not_taken(host: ModuleType) -> None:
+    """With a database, another process may answer and give the chat back between the read and the take."""
+    with chatting(host, REFUND) as client:
+        [(call, question)] = (await ask(client)).items()
+        as_read = host.read("c")
+        assert (await answer(client, call, question)).status_code == 200
+    with pytest.raises(HTTPException) as refused:
+        host.take("c", as_read)
+    assert refused.value.status_code == 409
 
 
-async def test_a_wrong_answer_beside_a_right_one_runs_nothing(host: ModuleType) -> None:
+async def test_each_answer_pays_its_own_call_and_the_agent_waits_for_the_last(
+    host: ModuleType,
+) -> None:
     with chatting(host, REFUND, REFUND) as client:
         first, second = (await ask(client)).items()
-        body = {"answers": {first[0]: {first[1]: True}, second[0]: {second[1]: "yes"}}}
-        assert (await client.post("/chats/c/answers", json=body)).status_code == 422
-        assert host.payments == []
-        assert (await answer(client, dict([first, second]))).status_code == 200
+        left = await answer(client, *first)
+        assert (left.json()["text"], open_questions(left)) == (None, dict([second]))
+        assert len(host.payments) == 1
+
+        assert (await answer(client, *first)).status_code == 422
+        assert (await answer(client, *second)).json()["text"] == "done"
     assert len(host.payments) == 2
+
+
+async def test_a_wrong_answer_runs_nothing_and_the_right_one_works_after(host: ModuleType) -> None:
+    with chatting(host, REFUND) as client:
+        [(call, question)] = (await ask(client)).items()
+        assert (await answer(client, call, question, "yes")).status_code == 422
+        assert (await answer(client, call, "other")).status_code == 422
+        assert (await answer(client, "other", question)).status_code == 404
+        assert host.payments == []
+        assert (await answer(client, call, question)).status_code == 200
+    assert len(host.payments) == 1
 
 
 async def test_a_call_that_is_done_waits_for_one_that_asks_again(host: ModuleType) -> None:
@@ -118,13 +165,13 @@ async def test_a_call_that_is_done_waits_for_one_that_asks_again(host: ModuleTyp
     toolset = NodeToolset(registry, ["refund", "refund-and-note"])
 
     with chatting(host, REFUND, noted, toolset=toolset) as client:
-        questions = await ask(client)
-        again = await answer(client, questions)
+        first, second = (await ask(client)).items()
+        await answer(client, *first)
+        again = await answer(client, *second)
         [(call, question)] = open_questions(again).items()
-        assert len(host.payments) == 2
+        assert call == second[0]
 
-        assert (await answer(client, questions)).status_code == 409
-        last = await answer(client, {call: question}, "thanks")
+        last = await answer(client, call, question, "thanks")
         assert (last.status_code, last.json()["text"]) == (200, "done")
     assert len(host.payments) == 2
 
@@ -144,82 +191,105 @@ async def test_a_client_is_sent_the_questions_of_nodes_alone(host: ModuleType) -
 
 async def test_a_prompt_while_a_question_is_open_is_refused(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
-        questions = await ask(client)
-        said = await client.post("/chats/c", json={"text": "Well?"})
-        assert said.status_code == 409
-        assert (await answer(client, questions)).status_code == 200
-        assert (await client.post("/chats/c", json={"text": "Thanks."})).status_code == 200
+        [(call, question)] = (await ask(client)).items()
+        assert (await say(client, "Well?")).status_code == 409
+        assert (await answer(client, call, question)).status_code == 200
+        assert (await say(client, "Thanks.")).status_code == 200
     assert len(host.payments) == 1
 
 
 async def test_an_answer_to_a_chat_there_is_none_of_is_refused(host: ModuleType) -> None:
     with chatting(host) as client:
-        assert (await answer(client, {"call": "x"})).status_code == 409
+        assert (await answer(client, "call", "x")).status_code == 404
 
 
-@contextmanager
-def model_down(host: ModuleType) -> Iterator[None]:
-    def down(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        raise ConnectionError
+async def test_a_chat_has_the_nodes_of_its_own_user_whoever_answers(
+    host: ModuleType, monkeypatch: MonkeyPatch
+) -> None:
+    """Bob's ``refund`` is another than Ida's. He asks, and she answers."""
+    paid_by_bobs: list[str] = []
+    bobs: NodeRegistry[Any] = NodeRegistry(context_type=host.Services)
+    bobs.add(host.approve)
 
-    with host.agent.override(model=FunctionModel(down)):
-        yield
+    @bobs.node("pay")
+    def pay(order: str, amount: int, ok: bool) -> str:
+        paid_by_bobs.append(order)
+        return "paid"
+
+    bobs.subgraph("refund", host.refund)
+    monkeypatch.setattr(host, "nodes_of", lambda user: bobs if user == "bob" else host.registry)
+
+    with chatting(host, REFUND) as client:
+        host.app.dependency_overrides[host.caller] = lambda: "bob"
+        [(call, question)] = (await ask(client)).items()
+        host.app.dependency_overrides[host.caller] = lambda: "ida"
+        assert (await answer(client, call, question)).status_code == 200
+    assert (paid_by_bobs, host.payments) == (["B2"], [])
 
 
-def give_back(host: ModuleType) -> None:
-    """Sets ``taken`` back to false, as the page leaves to the host."""
-    host.save("c", host.Chat.model_validate_json(host.chats["c"]), taken=False)
+async def test_an_error_while_the_agent_runs_never_gives_the_chat_back(host: ModuleType) -> None:
+    """Not even one that is a refusal elsewhere: another tool may have paid before it was raised."""
+    paying = FunctionToolset[Any]()
+
+    @paying.tool_plain(sequential=True)
+    def pay_now() -> None:
+        host.payments.append("at once")
+
+    @paying.tool_plain(sequential=True)
+    def look_up() -> None:
+        raise HTTPException(503, "The stock service is down.")
+
+    with chatting(host, ("pay_now", {}), ("look_up", {}), toolset=paying) as client:
+        assert (await say(client)).status_code == 503
+        assert (await say(client)).status_code == 409
+    assert host.payments == ["at once"]
 
 
 async def test_a_prompt_the_model_could_not_be_reached_for_is_sent_again(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
         with model_down(host):
-            assert (await client.post("/chats/c", json={"text": "Refund it."})).status_code == 500
-        assert (await client.post("/chats/c", json={"text": "Refund it."})).status_code == 409
+            assert (await say(client)).status_code == 500
+        assert (await say(client)).status_code == 409
 
         give_back(host)
-        assert (await answer(client, await ask(client))).status_code == 200
+        [(call, question)] = (await ask(client)).items()
+        assert (await answer(client, call, question)).status_code == 200
     assert len(host.payments) == 1
 
 
-async def test_a_chat_goes_on_after_a_payment_the_model_could_not_be_told_of(
+async def test_the_next_prompt_tells_the_agent_of_a_payment_it_could_not_be_told_of(
     host: ModuleType,
 ) -> None:
-    """The run is saved before the agent is called, so no answers are needed, and nothing is paid again."""
     with chatting(host, REFUND) as client:
-        questions = await ask(client)
+        [(call, question)] = (await ask(client)).items()
         with model_down(host):
-            assert (await answer(client, questions)).status_code == 500
-        assert (await answer(client, {})).status_code == 409
+            assert (await answer(client, call, question)).status_code == 500
+        assert (await say(client, "Well?")).status_code == 409
 
         give_back(host)
-        assert (await answer(client, questions)).status_code == 409
-        last = await answer(client, {})
+        assert (await answer(client, call, question)).status_code == 422
+        last = await say(client, "Well?")
         assert (last.status_code, last.json()["text"]) == (200, "done")
-        assert (await answer(client, {})).status_code == 409
+    assert "paid 70" in host.read("c").messages
     assert len(host.payments) == 1
 
 
 async def test_a_run_that_paid_and_was_not_saved_still_has_its_question_open(
     host: ModuleType, monkeypatch: MonkeyPatch
 ) -> None:
-    """The chat stays taken, so that the host looks in the bank before the same answer pays again."""
-    save = host.save
+    """The chat stays taken, so that the host looks in the bank before the same answer pays again.
 
-    def save_until_paid(*args: Any, **more: Any) -> None:
-        if host.payments:
-            raise ConnectionError
-        save(*args, **more)
-
-    with chatting(host, REFUND) as client:
-        questions = await ask(client)
-        with monkeypatch.context() as store_lost:
-            store_lost.setattr(host, "save", save_until_paid)
-            assert (await answer(client, questions)).status_code == 500
-        assert (await answer(client, questions)).status_code == 409
-        assert len(host.payments) == 1
+    What an earlier answer paid is saved, and is not in doubt.
+    """
+    with chatting(host, REFUND, REFUND) as client:
+        first, second = (await ask(client)).items()
+        assert (await answer(client, *first)).status_code == 200
+        with store_lost(host, monkeypatch, when=lambda: len(host.payments) == 2):
+            assert (await answer(client, *second)).status_code == 500
+        assert (await answer(client, *second)).status_code == 409
+        assert len(host.payments) == 2
 
         give_back(host)
-        assert (await answer(client, {})).status_code == 409
-        assert (await answer(client, questions)).status_code == 200
-    assert len(host.payments) == 2
+        assert (await answer(client, *first)).status_code == 422
+        assert (await answer(client, *second)).status_code == 200
+    assert len(host.payments) == 3
