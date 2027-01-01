@@ -434,7 +434,8 @@ body { margin: 0; }
     ["Running and streaming", "running-and-streaming.html"],
     ["Problems", "problems.html"],
     ["The standard nodes", "standard-nodes.html"],
-    ["Serving runs", "serving-runs.html"]
+    ["Serving runs", "serving-runs.html"],
+    ["Nodes as an agent's tools", "agents.html"]
   ];
   var bar = document.querySelector(".sbar");
   if (!bar) return;
@@ -905,7 +906,7 @@ print(run.outputs)</pre>
     <a class="pkg" style="--pkg:var(--pkg-core)" href="nodes-and-types.html"><span class="num">syv-conductor</span><span class="pkg-title">The core</span><span class="muted">The engine under <code>packages/conductor</code>, imported as <code>conductor</code>.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-nodes)" href="standard-nodes.html"><span class="num">syv-conductor-nodes</span><span class="pkg-title">The standard nodes</span><span class="muted">Nodes that only compute. Each module has its own registry.</span></a>
     <a class="pkg" style="--pkg:var(--pkg-providers)" href="serving-runs.html"><span class="num">syv-conductor-providers</span><span class="pkg-title">Serving runs</span><span class="muted">The FastAPI router and the worker that serve runs.</span></a>
-    <a class="pkg" style="--pkg:var(--pkg-agents)" href="https://github.com/syv-ai/conductor/blob/main/docs/agents.md"><span class="num">syv-conductor-ai</span><span class="pkg-title">Nodes as an agent's tools</span><span class="muted">Nodes you name as the tools of a Pydantic AI agent.</span></a>
+    <a class="pkg" style="--pkg:var(--pkg-agents)" href="agents.html"><span class="num">syv-conductor-ai</span><span class="pkg-title">Nodes as an agent's tools</span><span class="muted">Nodes you name as the tools of a Pydantic AI agent.</span></a>
   </div>
 
   <h3 style="margin-top:3.5rem">The rest of this series</h3>
@@ -922,6 +923,7 @@ print(run.outputs)</pre>
     <li><a href="problems.html">Problems</a> <span>syv-conductor</span></li>
     <li><a href="standard-nodes.html">The nodes</a> <span>syv-conductor-nodes</span></li>
     <li><a href="serving-runs.html">Serving runs</a> <span>syv-conductor-providers</span></li>
+    <li><a href="agents.html">Nodes as an agent's tools</a> <span>syv-conductor-ai</span></li>
   </ul>
 </section>
 
@@ -1076,7 +1078,7 @@ print(run.outputs)</pre>
   };
   /* conductor-ai: the package's three files; the columns are the files' imports. */
   const AGENTS_AT = "packages/conductor-ai/src/conductor_ai/";
-  const AGENTS_PAGE = '<a href="https://github.com/syv-ai/conductor/blob/main/docs/agents.md">Nodes as an agent\'s tools</a>';
+  const AGENTS_PAGE = '<a href="agents.html">Nodes as an agent\'s tools</a>';
   const agentMod = (id, what, uses) => ({ id, int: true, where: AGENTS_AT + id + ".py", what, read: AGENTS_PAGE, uses });
   const agents = {
     source: "A host imports both its names from <code>conductor_ai</code>. Drawn from the files' imports.",
