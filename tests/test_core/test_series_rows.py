@@ -793,7 +793,7 @@ def test_rows_whose_field_may_be_none_are_not_collected_into_a_table_whose_field
     graph = Graph.compile(make_graph(*nodes), registry_of(*nodes))
 
     assert [(problem.type, problem.loc) for problem in graph.problems] == [
-        ("type_mismatch", ("amount-height", "table"))
+        ("type_mismatch", ("nodes", "amount-height", "inputs", "table"))
     ]
 
 

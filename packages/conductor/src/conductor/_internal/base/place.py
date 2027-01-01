@@ -108,6 +108,19 @@ def is_field(text: str) -> bool:
     return bool(text) and not text.startswith(FIELD_SEPARATOR) and writable_text(text) == text
 
 
+#: The sentence of ``not_a_name``, the refusal of a text that isn't a name.
+NOT_A_NAME = (
+    "'{text}' isn't a valid name. A name can't be empty, and can't contain any of {separators}, "
+    "since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write"
+)
+
+#: The sentence of ``not_a_field``, the refusal of a text that isn't the name of a field.
+NOT_A_FIELD = (
+    "'{text}' isn't a valid field name. A field's name can't be empty, start with '.' or contain half of an "
+    "emoji's pair, which JSON can't write"
+)
+
+
 def _a_name(text: str) -> str:
     """Returns ``text`` if it is a name, so that pydantic can use it as a check.
 
@@ -118,8 +131,7 @@ def _a_name(text: str) -> str:
         separators = comma_separated(f"'{separator}'" for separator in SEPARATORS)
         raise PydanticCustomError(
             "not_a_name",
-            "'{text}' isn't a valid name. A name can't be empty, and can't contain any of {separators}, "
-            "since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write",
+            NOT_A_NAME,
             {"text": writable_text(text), "separators": separators},
         )
     return text
@@ -170,8 +182,7 @@ class Source:
         if text is not None and not is_field(text):
             raise PydanticCustomError(
                 "not_a_field",
-                "'{text}' isn't a valid field name. A field's name can't be empty, start with '.' or contain half of an "
-                "emoji's pair, which JSON can't write",
+                NOT_A_FIELD,
                 {"text": writable_text(text)},
             )
         return text

@@ -242,8 +242,8 @@ def subgraph(
         enrich = subgraph("enrich", record, description="Adds the company's details.")
 
     The record can be a ``GraphRecord``, its JSON text or that JSON as a dict, as for ``Graph.compile``. One of the
-    wrong shape raises ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
-    change to the caller's ``GraphRecord`` doesn't reach it.
+    wrong shape raises ``InvalidCallError`` with one problem per fault. The node keeps its own copy of the record, so a later change
+    to the caller's ``GraphRecord`` doesn't reach it.
 
     The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it has none.
     There is no ``policy`` and there are no hooks, since the nodes

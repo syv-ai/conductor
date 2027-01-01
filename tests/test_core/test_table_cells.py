@@ -1119,8 +1119,11 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     with_default = record.model_dump(mode="json")
     with_default["inputs"]["table"]["default"] = table
     default = Graph.compile(GraphRecord.model_validate(with_default), registry)
-    for graph in (constant, default):
-        assert [problem_types(problem) for problem in graph.problems] == [("invalid_value", [code])]
+    for graph, refused_as in (
+        (constant, "invalid_value"),
+        (default, "graph_input_default_invalid"),
+    ):
+        assert [problem_types(problem) for problem in graph.problems] == [(refused_as, [code])]
 
     graph = Graph.compile(record, registry)
     moment = "2030-05-05T05:05:05"

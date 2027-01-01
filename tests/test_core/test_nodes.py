@@ -983,8 +983,8 @@ def test_a_node_id_in_a_record_with_a_tilde_is_refused_by_the_record_validator()
 
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(json.dumps({"nodes": {"a~b": {"node": "upper"}}}), registry)
-    assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "a~b", "[key]"), "not_a_name")
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("not_a_name", ("nodes", "a~b", "[key]"))
     ]
 
 
@@ -2330,7 +2330,7 @@ def test_an_added_input_whose_default_is_skipped_is_the_hooks_failure_and_the_fu
     [problem] = compiled_graph(adds).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("adds",),
+        ("nodes", "adds"),
         "default_skipped_on_input",
     )
     with pytest.raises(InvalidCallError):
@@ -2371,7 +2371,7 @@ def test_a_hook_is_not_called_when_a_value_it_needs_has_none():
     assert (
         seen == []
         and problem_types(graph) == ["input_has_no_value_constant_only"]
-        and graph.problems[0].loc == ("fan", "n")
+        and graph.problems[0].loc == ("nodes", "fan", "inputs", "n")
     )
 
 
@@ -2539,7 +2539,9 @@ def test_a_hook_that_raises_is_its_nodes_one_problem_never_an_exception():
             ),
         )
         # The node after it has no problem of its own.
-        assert [(p.type, p.loc) for p in graph.problems] == [("compute_hook_raised", ("n",))], kind
+        assert [(p.type, p.loc) for p in graph.problems] == [
+            ("compute_hook_raised", ("nodes", "n"))
+        ], kind
         assert graph.problems[0].ctx["error"] == "ValueError"
 
 
@@ -2632,7 +2634,7 @@ def test_a_hook_that_returns_no_mapping_is_the_hooks_failure_saying_what_a_hook_
     [problem] = _computing(lambda: returned).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("h",),
+        ("nodes", "h"),
         "dict_type",
     )
     assert f"returned a {type(returned).__name__}, not a mapping" in problem.msg
@@ -2710,7 +2712,7 @@ def test_a_hook_whose_field_name_is_no_text_is_the_hooks_failure_named_by_that_n
     [problem] = _computing(lambda: {"ok": int, key: int}).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("h", str(key)),
+        ("nodes", "h"),
         "string_type",
     )
 
@@ -2759,7 +2761,7 @@ def test_a_hooks_own_exception_text_goes_to_the_log_and_never_into_its_problem(c
         [problem] = _computing(leaks).problems
     assert (problem.type, problem.ctx) == (
         "compute_hook_raised",
-        {"error": "ValueError"},
+        {"node_id": "h", "error": "ValueError"},
     )
     assert "secret" not in problem.model_dump_json() and "the secret is 42" in caplog.text
 
@@ -3355,6 +3357,7 @@ def test_a_hooks_own_ctx_is_kept_whole_beside_the_reason_and_the_code(ctx: dict[
         registry_of(glue),
     ).problems
     assert problem.ctx == {
+        "node_id": "g",
         "reason": "No such column.",
         "error": "no_column",
         **({"error_ctx": ctx} if ctx else {}),

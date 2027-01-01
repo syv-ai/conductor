@@ -147,7 +147,7 @@ async def test_again_by_another_user_who_may_see_the_run_is_checked_on_that_user
 async def test_a_previous_run_whose_saved_form_conductor_refuses_is_refused_with_conductors_own_problems() -> (
     None
 ):
-    """A run named as ``previous`` is refused as ``Run.from_json`` refuses the same saved run: code, loc and ctx."""
+    """A run named as ``previous`` is refused as ``Run.from_json`` refuses the same saved run, at ``previous``."""
     full, _, graph = _doubling()
     store = MemoryStore()
 
@@ -165,12 +165,13 @@ async def test_a_previous_run_whose_saved_form_conductor_refuses_is_refused_with
         Run.from_json(json.dumps(edited), Graph.compile(graph, full))
     assert answer.status_code == 422
     assert answer.json()["detail"] == [
-        problem.model_dump(mode="json") for problem in in_python.value.problems
+        problem.model_dump(mode="json") | {"loc": ["body", "previous", *problem.loc]}
+        for problem in in_python.value.problems
     ]
     (problem,) = answer.json()["detail"]
     assert (problem["type"], problem["loc"], problem["ctx"]["where"]) == (
         "saved_run_unreadable",
-        ["saved_run"],
+        ["body", "previous", "saved_run"],
         "outcomes.d.outputs.result.0",
     )
     assert list(store.rows) == [first]
@@ -471,7 +472,7 @@ async def test_a_resume_takes_an_item_limit_or_null_for_none_and_refuses_any_oth
         ] == [
             (
                 "invalid_limit",
-                ["max_items"],
+                ["body", "max_items"],
                 {
                     "limit": "max_items",
                     "expected": "int >= 1",
@@ -545,7 +546,7 @@ async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at
             (b'{"reason": 3}', "string_type", ["body", "reason"]),
             (b'{"reason": ["x"]}', "string_type", ["body", "reason"]),
             # text, but none JSON can write: the worker refuses it
-            (b'{"reason": "\\ud800"}', "invalid_argument", ["reason"]),
+            (b'{"reason": "\\ud800"}', "invalid_argument", ["body", "reason"]),
         ):
             run_id = await held()
             answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
@@ -698,7 +699,7 @@ async def test_the_routes_refuse_a_reply_to_a_run_cancelled_or_declined_and_a_re
     assert (resumed.status_code, resumed.json()) == (202, ended.json())
     assert (hidden.status_code, [p["type"] for p in hidden.json()["detail"]]) == (
         404,
-        ["no_such_run"],
+        ["unknown_run"],
     )
     assert [
         (answer.status_code, [(p["type"], p["ctx"]["status"]) for p in answer.json()["detail"]])
@@ -721,7 +722,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
         return response.status_code, [(problem.type, dict(problem.ctx)) for problem in problems]
 
     async with _serving(app) as client:
-        assert refusal(await client.get("/runs/nonesuch")) == (404, [("no_such_run", {})])
+        assert refusal(await client.get("/runs/nonesuch")) == (404, [("unknown_run", {})])
         run_id = (
             await client.post(
                 "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
@@ -729,7 +730,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
         ).json()["id"]
         assert refusal(await client.get(f"/runs/{run_id}", headers={"x-user": "bo"})) == (
             404,
-            [("no_such_run", {})],
+            [("unknown_run", {})],
         )
         for answer in (True, False):  # the second is queued too, and refused once the run stops
             queued = await client.post(
@@ -770,7 +771,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
             await client.post(f"/runs/{waits}/declines", json={"waiting_id": waiting_id})
         ) == (422, [("not_waiting", {"waiting_id": waiting_id, "status": "declined"})])
         assert _status(await client.post(f"/runs/{waits}/resume")) == (202, "declined")
-        assert refusal(await client.post("/runs/nonesuch/resume")) == (404, [("no_such_run", {})])
+        assert refusal(await client.post("/runs/nonesuch/resume")) == (404, [("unknown_run", {})])
 
 
 async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() -> None:
@@ -813,7 +814,9 @@ async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() 
             assert (await client.get(path)).status_code == 200, path
             hidden = await client.get(path, headers={"x-user": "bo"})
             assert hidden.status_code == 404, path
-            assert [problem["type"] for problem in hidden.json()["detail"]] == ["no_such_run"]
+            assert [(problem["type"], problem["loc"]) for problem in hidden.json()["detail"]] == [
+                ("unknown_run", ["path", "run_id"])
+            ]
         refused = await client.get(f"/mine/{run_id}/counted", headers={"count": "secret-123"})
         assert refused.status_code == 422
         assert "secret-123" not in refused.text
@@ -1087,11 +1090,8 @@ async def test_a_graph_that_writes_one_node_id_twice_is_refused_by_every_route_t
 
     for answer in answers:
         assert answer.status_code == 422, answer.text
-        assert [
-            (problem["type"], problem["ctx"]["errors"][0]["type"])
-            for problem in answer.json()["detail"]
-        ] == [("invalid_record", "repeated_key")]
-        assert all(problem["loc"][0] == "record" for problem in answer.json()["detail"])
+        assert [problem["type"] for problem in answer.json()["detail"]] == ["repeated_key"]
+        assert [problem["loc"][0] for problem in answer.json()["detail"]] == ["body"]
     assert store.rows == {}
 
 
@@ -1107,10 +1107,7 @@ async def test_a_run_body_that_writes_graph_twice_is_refused_and_nothing_is_stor
         )
 
     assert answer.status_code == 422, answer.text
-    assert [
-        (problem["type"], problem["ctx"]["errors"][0]["type"])
-        for problem in answer.json()["detail"]
-    ] == [("invalid_record", "repeated_key")]
+    assert [problem["type"] for problem in answer.json()["detail"]] == ["repeated_key"]
     assert store.rows == {}
 
 
@@ -1136,10 +1133,9 @@ async def test_a_run_of_a_graph_record_of_the_wrong_shape_is_refused_with_conduc
 
     assert answer.status_code == 422, answer.text
     detail = answer.json()["detail"]
-    assert [(problem["type"], problem["ctx"]["errors"][0]["type"]) for problem in detail] == [
-        ("invalid_record", error)
+    assert [(problem["type"], problem["loc"]) for problem in detail] == [
+        (error, ["body", "graph", "nodes", "review", "node"])
     ]
-    assert all(problem["loc"][0] == "record" for problem in detail)
     assert store.rows == {}
 
 
@@ -1285,8 +1281,7 @@ async def test_a_request_fastapi_refuses_is_answered_without_quoting_what_it_sen
 
 async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() -> None:
     """Conductor's refusal is also pydantic's ``ValidationError``, so a body's reader that turns pydantic's errors
-    into FastAPI's would answer it at ``("body", "record")``, with each message in its ``ctx``. It is answered as
-    conductor's problem instead, at ``("record",)``."""
+    into FastAPI's would answer it with each message in its ``ctx``. It is answered as conductor's problem instead."""
     registry, _, _ = _uploads()
     as_json = {"content-type": "application/json"}
 
@@ -1296,14 +1291,9 @@ async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() ->
 
             assert refused.status_code == 422, path
             assert [
-                (
-                    problem["type"],
-                    problem["loc"],
-                    problem["ctx"]["errors"][0]["type"],
-                    "msg" in problem["ctx"],
-                )
+                (problem["type"], problem["loc"], "msg" in problem["ctx"])
                 for problem in refused.json()["detail"]
-            ] == [("invalid_record", ["record"], "json_invalid", False)], path
+            ] == [("json_invalid", ["body"], False)], path
 
 
 async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_filter_hides_is_a_404() -> (
@@ -1332,7 +1322,7 @@ async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_fil
         assert (
             refused.status_code,
             [(problem["type"], problem["loc"]) for problem in refused.json()["detail"]],
-        ) == (404, [("no_such_run", ["previous"])])
+        ) == (404, [("unknown_run", ["body", "previous"])])
     assert ended.outputs == {"result": ["a", "b", "c"]}
     assert calls.count("review") == 3  # two for the first run, one for the file the second added
 
@@ -1466,7 +1456,7 @@ async def test_answers_and_again_refuse_a_bare_body_and_anything_but_their_own_k
 
     assert (unknown.status_code, [(p["type"], p["loc"]) for p in unknown.json()["detail"]]) == (
         422,
-        [("node_not_in_graph", ["forget", "nope"])],
+        [("node_not_in_graph", ["body", "forget", 0])],
     )
 
 
@@ -1521,7 +1511,7 @@ async def test_again_forgets_one_node_inside_a_subgraph_by_its_path() -> None:
         assert calls == ["fetch"]
         unknown = await client.post(f"/runs/{run_id}/again", json={"forget": ["pages/gone"]})
         assert [(p["type"], p["loc"]) for p in unknown.json()["detail"]] == [
-            ("node_not_in_graph", ["forget", "pages/gone"])
+            ("node_not_in_graph", ["body", "forget", 0])
         ]
 
 
@@ -1624,9 +1614,8 @@ async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
 
     assert answer.status_code == 422, answer.text
     (problem,) = answer.json()["detail"]
-    assert problem["type"] == "invalid_record"
     if code is not None:  # pydantic names a key that isn't UTF-8 with a type of its own
-        assert problem["ctx"]["errors"][0]["type"] == code
+        assert problem["type"] == code
 
 
 @pytest.mark.parametrize(
@@ -1650,3 +1639,123 @@ async def test_a_run_whose_node_says_half_an_emoji_fails_and_can_be_read(
         read = await client.get(f"/runs/{started.json()['id']}")
 
     assert (read.status_code, read.json()["status"]) == (200, "failed")
+
+
+_NO_LONGER_LOADED = {
+    "a-node-that-is-gone": (
+        lambda row: row,
+        NodeRegistry,
+        ("unknown_node", ["nodes", "approve"]),
+    ),
+    "a-declared-type-that-is-gone": (
+        lambda row: dataclasses.replace(
+            row, graph=row.graph.replace('"amount":{}', '"amount":{"type":"gone"}')
+        ),
+        None,
+        ("unknown_type", ["inputs", "amount", "type"]),
+    ),
+    "a-saved-run-that-is-not-one": (
+        lambda row: dataclasses.replace(row, run='{"x": 1}'),
+        None,
+        ("saved_run_unreadable", ["saved_run"]),
+    ),
+}
+
+
+@pytest.mark.parametrize("why", _NO_LONGER_LOADED)
+async def test_a_stored_run_that_no_longer_loads_is_refused_at_the_id_of_the_run(why: str) -> None:
+    """The client sent the run's id and not its graph, so the place is in the run the id names.
+
+    ``again`` takes ``inputs`` too, and the graph of the run has ``inputs`` of its own, which the client never sent.
+    """
+    edited, registry_now, (problem_type, place) = _NO_LONGER_LOADED[why]
+    registry: NodeRegistry[Any] = NodeRegistry()
+
+    @registry.node("approve", asks=True)
+    def approve(amount: int) -> bool:
+        raise Ask("Approve?")
+
+    @registry.node("fails")
+    def fails(amount: int) -> int:
+        raise NodeError("No")
+
+    now = {"registry": registry}
+    store = MemoryStore()
+    async with _serving(_app(store=store, registry=lambda _: now["registry"])) as client:
+        ids = {}
+        for node_id in ("approve", "fails"):
+            graph = make_graph(("approve", registry[node_id])).model_dump(mode="json")
+            started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
+            ids[node_id] = started.json()["id"]
+            await store.ended(ids[node_id])
+            store.rows[ids[node_id]] = edited(store.rows[ids[node_id]])
+        now["registry"] = registry_now() if registry_now else registry
+        asked, failed = ids["approve"], ids["fails"]
+        answers = {
+            "answer": await client.post(
+                f"/runs/{asked}/answers", json={"answers": {"approve": True}}
+            ),
+            "decline": await client.post(f"/runs/{asked}/declines", json={"waiting_id": "approve"}),
+            "again": await client.post(f"/runs/{asked}/again", json={"inputs": {"amount": 6}}),
+            "resume": await client.post(f"/runs/{failed}/resume", json={"max_items": 5}),
+        }
+
+    assert {
+        call: [(problem["type"], problem["loc"]) for problem in answer.json()["detail"]]
+        for call, answer in answers.items()
+    } == dict.fromkeys(answers, [(problem_type, ["path", "run_id", *place])])
+
+
+async def test_the_cause_of_a_run_that_could_not_be_resumed_is_as_a_refused_call_has_it() -> None:
+    registry: NodeRegistry[Any] = NodeRegistry()
+
+    @registry.node("fails")
+    def fails(amount: int) -> int:
+        raise NodeError("No")
+
+    now = {"registry": registry}
+    store = MemoryStore()
+    graph = make_graph(fails).model_dump(mode="json")
+    async with _serving(_app(store=store, registry=lambda _: now["registry"])) as client:
+        started = await client.post("/runs", json={"graph": graph, "inputs": {"amount": 5}})
+        run_id = started.json()["id"]
+        assert (await store.ended(run_id)).status == "failed"
+        now["registry"] = NodeRegistry()
+        await client.post(f"/runs/{run_id}/resume")
+        ended = await store.ended(run_id)
+
+    assert ended.cause is not None
+    assert (ended.cause.type, ended.cause.loc) == ("unknown_node", ("run_id", "nodes", "fails"))
+
+
+async def test_a_refusal_says_which_part_of_the_request_has_the_argument() -> None:
+    """A name is where the request has it: in its path, a prefix's included, else in its query, else in its body."""
+    worker: Worker[Any, Any] = Worker(MemoryStore(), nodes_for=lambda metadata: NodeRegistry())
+    own = APIRouter(route_class=RefusalRoute)
+
+    async def may_see(run_id: str) -> None:
+        await worker.read(run_id, allows=lambda metadata: True)
+
+    @own.get("/notes")
+    async def notes() -> str:
+        return "none"
+
+    @own.get("/found")
+    async def found(run_id: str) -> RunView:
+        return await worker.read(run_id, allows=lambda metadata: True)
+
+    app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
+    app.include_router(own)
+    app.include_router(own, prefix="/runs/{run_id}", dependencies=[Depends(may_see)])
+    async with _serving(app) as client:
+        answers = [
+            await client.get("/runs/gone/notes"),
+            await client.get("/found", params={"run_id": "gone"}),
+            await client.post("/runs", json={"graph": {"nodes": {"s": {"node": "gone"}}}}),
+        ]
+
+    assert [answer.json()["detail"][0]["loc"] for answer in answers] == [
+        ["path", "run_id"],
+        ["query", "run_id"],
+        ["body", "graph", "nodes", "s"],
+    ]

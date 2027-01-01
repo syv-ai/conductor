@@ -25,6 +25,7 @@ from pydantic_core import PydanticSerializationError, to_json
 
 from conductor._internal.base import ConductorModel, GraphInputEntry, Name, Source
 from conductor._internal.problem import (
+    RECORD_SENTENCES,
     ConstantMessage,
     conductor_error,
     in_conductors_words,
@@ -95,7 +96,7 @@ def _sorted_once(sources: tuple[Source, ...]) -> tuple[Source, ...]:
     for source in sources:
         if source in seen:
             raise conductor_error(
-                "repeated_source", "{source} is listed twice", {"source": str(source)}
+                "repeated_source", RECORD_SENTENCES["repeated_source"], {"source": str(source)}
             )
         seen.add(source)
     return tuple(

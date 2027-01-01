@@ -42,7 +42,6 @@ from conductor._internal.base import (
     REQUIRED,
     SKIPPED,
     WRITE_BY_NAME,
-    Loc,
     Validator,
     is_json_data,
 )
@@ -249,7 +248,6 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
         choices: Mapping[str, tuple[Choice, ...]],
         defaults: Mapping[str, JsonValue],
         *,
-        loc: Loc,
         waiting_id: str,
     ) -> None:
         """Builds the validator for an answer to one waiting call.
@@ -258,14 +256,12 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
             outputs: The node's outputs, by name. The answer fills them.
             choices: The choices the call's ``Ask`` offered, by output name.
             defaults: The defaults the call's ``Ask`` proposed, by output name.
-            loc: Where the waiting call is in the run. The problems name it.
-            waiting_id: The id of the waiting call being answered. The problems name it too.
+            waiting_id: The id the answer is given for. The problems are at it.
         """
         self._outputs = outputs
         schemas = _answer_schemas(outputs, choices, defaults)
         self._required = [name for name, schema in schemas.items() if schema["required"]]
         self._schema = SchemaValidator(outputs_schema(outputs, schemas, "answer"))
-        self._loc = loc
         self._waiting_id = waiting_id
 
     def __call__(self, answer: Any) -> dict[str, Any]:
@@ -287,7 +283,6 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
             raise _refused_answer(
                 error,
                 self._outputs,
-                self._loc,
                 self._waiting_id,
                 # an answer that is no mapping names no question, and is refused as a whole
                 left_out={name for name in self._required if name not in given}
@@ -300,7 +295,6 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
 def _refused_answer(
     error: ValidationError,
     outputs: Mapping[str, Port],
-    loc: Loc,
     waiting_id: str,
     *,
     left_out: Collection[str] = (),
@@ -314,12 +308,14 @@ def _refused_answer(
     Args:
         error: What the schema raised, each ``loc`` starting with an output's name.
         outputs: The node's outputs, by name.
-        loc: Where the waiting call is in the run.
         waiting_id: The id of the waiting call being answered.
         left_out: The questions that have to be answered and aren't in the answer.
     """
     problems = []
     for place, faults in _by_place(error, outputs).items():
+        # a node of one question is answered with its value, so a fault in it is one of the whole answer
+        in_a_question = place and (place[0] not in outputs or len(outputs) > 1)
+        loc = ("answers", waiting_id, *(place[:1] if in_a_question else ()))
         if place and place[0] not in outputs:
             problems.append(
                 call_problems.unknown_question(*loc, waiting_id=waiting_id, question=str(place[0]))
@@ -502,17 +498,15 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             as ``run.with_answers`` refuses it.
     """
 
-    def __init__(self, outputs: Mapping[str, Port] | None, *, loc: Loc, waiting_id: str) -> None:
+    def __init__(self, outputs: Mapping[str, Port] | None, *, waiting_id: str) -> None:
         """Builds the validator for an answer to one waiting call.
 
         Args:
             outputs: The outputs of the node the waiting id names, by name, or ``None`` when the graph has no such
                 node. Then the run refuses the answer as ``not_waiting``, and it is only written as JSON here.
-            loc: The call the waiting id names. The problem names it.
-            waiting_id: The id the answer was given for. The problem names it too.
+            waiting_id: The id the answer was given for. The problem is at it.
         """
         self._outputs = outputs
-        self._loc = loc
         self._waiting_id = waiting_id
 
     def __call__(self, answer: Any) -> Any:
@@ -529,7 +523,8 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             raise InvalidCallError(
                 [
                     call_problems.invalid_answer(
-                        *self._loc,
+                        "answers",
+                        self._waiting_id,
                         waiting_id=self._waiting_id,
                         **UNTYPED.refusal(error, exactly=True),
                     )
@@ -552,7 +547,6 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             raise _refused_answer(
                 ValidationError.from_exception_data("answer", refused),
                 outputs,
-                self._loc,
                 self._waiting_id,
             )
         written = {**kept, **self._tables_as_json(outputs, kept)}
@@ -590,7 +584,6 @@ class AnswerAsJsonValidator(Validator[Any, Any]):
             raise _refused_answer(
                 ValidationError.from_exception_data("answer", faults),
                 outputs,
-                self._loc,
                 self._waiting_id,
             )
         return written

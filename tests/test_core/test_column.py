@@ -145,7 +145,7 @@ def test_a_constant_is_one_of_the_arriving_tables_columns() -> None:
     wrong = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amuont"}}})
 
     assert right.problems == [] and right.run_sync().status == "complete"
-    assert _faults(wrong) == [("invalid_value", ("sort", "by"))]
+    assert _faults(wrong) == [("invalid_value", ("nodes", "sort", "inputs", "by"))]
     assert "'region' or 'amount'" in wrong.problems[0].msg
 
 
@@ -199,14 +199,14 @@ def test_a_table_given_as_a_graph_input_has_the_columns_another_input_names() ->
 
     assert graph("amount").problems == []
     assert _port(graph("amount"), "sort", "table").type == "Table[region: str, amount: int]"
-    assert _faults(graph("amuont")) == [("invalid_value", ("sort", "by"))]
+    assert _faults(graph("amuont")) == [("invalid_value", ("nodes", "sort", "inputs", "by"))]
 
 
 @pytest.mark.parametrize(
     ("other", "faults"),
     [
         ("sales-again", []),
-        ("visits", [("graph_input_used_two_ways", ("sort_2", "by"))]),
+        ("visits", [("graph_input_used_two_ways", ("nodes", "sort_2", "inputs", "by"))]),
     ],
 )
 def test_two_inputs_share_a_graph_input_when_their_tables_have_the_same_columns(
@@ -252,7 +252,7 @@ def test_a_column_inside_another_type_is_checked_there(hint: Any, right: Any, wr
         )
 
     assert given(right).problems == [] and given(right).run_sync().status == "complete"
-    assert _faults(given(wrong)) == [("invalid_value", ("use", "by"))]
+    assert _faults(given(wrong)) == [("invalid_value", ("nodes", "use", "inputs", "by"))]
 
 
 def test_a_default_that_the_arriving_table_has_no_column_for_is_refused() -> None:
@@ -264,7 +264,9 @@ def test_a_default_that_the_arriving_table_has_no_column_for_is_refused() -> Non
     refused = _graph({"sales": {}, "by-page": {"table": _from("sales")}}, by_page)
 
     assert fits.problems == []
-    assert _faults(refused) == [("invalid_value_bound_default", ("by-page", "by"))]
+    assert _faults(refused) == [
+        ("invalid_value_bound_default", ("nodes", "by-page", "inputs", "by"))
+    ]
 
 
 def test_an_edge_lands_on_a_column_as_on_any_literal() -> None:
@@ -289,7 +291,7 @@ def test_an_edge_lands_on_a_column_as_on_any_literal() -> None:
     )
     assert wired("first-column", "sales").run_sync().status == "complete"
     assert wired("first-column", "visits").run_sync().status == "complete"
-    assert _faults(wired("page")) == [("type_mismatch", ("sort", "by"))]
+    assert _faults(wired("page")) == [("type_mismatch", ("nodes", "sort", "inputs", "by"))]
 
 
 def test_a_returned_column_is_one_the_table_has() -> None:
@@ -637,8 +639,12 @@ def test_a_hook_reads_the_names_and_makes_columns() -> None:
         )
 
     assert compiled(["amount"], "amount").run_sync().status == "complete"
-    assert _faults(compiled(["amount"], "region")) == [("invalid_value", ("sort", "by"))]
-    assert ("invalid_value", ("choose", "columns")) in _faults(compiled(["amuont"], "amount"))
+    assert _faults(compiled(["amount"], "region")) == [
+        ("invalid_value", ("nodes", "sort", "inputs", "by"))
+    ]
+    assert ("invalid_value", ("nodes", "choose", "inputs", "columns")) in _faults(
+        compiled(["amuont"], "amount")
+    )
 
 
 def test_a_hook_adds_an_input_that_is_a_column() -> None:
@@ -655,7 +661,7 @@ def test_a_hook_adds_an_input_that_is_a_column() -> None:
         )
 
     assert compiled("b").run_sync().status == "complete"
-    assert _faults(compiled("c")) == [("invalid_value", ("keyed", "key"))]
+    assert _faults(compiled("c")) == [("invalid_value", ("nodes", "keyed", "inputs", "key"))]
 
 
 def test_check_registry_finds_nothing_wrong_with_nodes_that_take_columns() -> None:

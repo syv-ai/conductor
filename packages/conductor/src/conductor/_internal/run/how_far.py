@@ -109,5 +109,5 @@ class HowFar:
         needed = [name for name in missing if self.needs(name)]
         if needed:
             raise InvalidCallError(
-                [call_problems.missing_input("inputs", name, name=name) for name in needed]
+                [call_problems.missing_input("inputs", name, graph_input=name) for name in needed]
             )

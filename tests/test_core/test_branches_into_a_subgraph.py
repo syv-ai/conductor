@@ -114,7 +114,7 @@ def test_an_output_that_has_a_value_without_the_branch_shares_no_input_with_anot
         edges=[("route.small", "s.b"), (f"s.{output}", "out.n"), ("route.big", "out.n")],
         inputs={"x": ["route.n", "s.a"]},
     )
-    assert problems(graph) == [("several_edges_into_one_input", ("out", "n"))]
+    assert problems(graph) == [("several_edges_into_one_input", ("nodes", "out", "inputs", "n"))]
 
 
 @pytest.mark.parametrize("node", ["pair", "pair-inside"])
@@ -168,7 +168,7 @@ def test_two_lists_may_be_collected_when_one_has_every_item():
     )
     assert whole.problems == []
     assert whole.run_sync({"n": 12}).outputs == {"out": 11 + 12 + 10 + 11}
-    assert problems(never) == [("series_from_different_branches", ("out",))]
+    assert problems(never) == [("series_from_different_branches", ("nodes", "out"))]
 
 
 def test_a_saved_run_of_a_refused_graph_is_refused_with_the_graphs_problems():

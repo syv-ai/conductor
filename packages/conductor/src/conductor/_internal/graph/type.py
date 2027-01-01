@@ -166,7 +166,7 @@ class Graph(Generic[C]):
         ``event_type``.
 
         Raises:
-            InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``), or ``registry``
+            InvalidCallError: ``record`` doesn't have the shape of a graph record, with one problem per fault, or ``registry``
                 isn't a ``NodeRegistry`` (``invalid_argument``).
         """
         # subgraphs.py imports this module when it loads, so this module imports it here, not at the top
@@ -429,30 +429,23 @@ class Graph(Generic[C]):
         A host finds its own types in a stored graph with it, such as every ``DocumentReference`` a graph reads::
 
             for loc, document in graph.values_of(DocumentReference):
-                ...  # loc is ("read", "document"), or ("inputs", "picked") for a graph input's default
+                ...  # loc is ("nodes", "read", "inputs", "document"), or ("inputs", "picked") for a default
 
         That can tell the person who edits the graph early that they may not read one. It isn't an access check: that
         is in the node that opens the document, with the run's context saying who asks, since a walk over a graph
         can't find every way a value reaches a node.
 
         A value is found if ``isinstance(value, cls)``, wherever it is inside what the graph sets: in a list, a
-        tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass. The graph sets:
+        tuple, a dict's values (not its keys), or a field of a pydantic model or a dataclass. Its place is the path in
+        the graph record, as a problem's ``loc`` is. The graph sets:
 
-        - each constant the record gives a node's input, at ``(node_id, input)``. An input a
+        - each constant the record gives a node's input, at ``("nodes", node_id, "inputs", input)``. An input a
           ``compute_added_inputs`` hook adds counts too.
         - each graph input's default, at ``("inputs", name)``. With ``inputs``, a graph input the caller gives has
           the caller's value there instead.
-        - the same inside each subgraph node, at any depth, with the subgraph node's id in front:
-          ``("embed", "read", "document")``, or ``("embed", "inputs", "picked")`` for a default of the subgraph's
-          graph input that the node's own input doesn't set.
-
-        A place of length 2 is the graph's own, ``(node_id, input)`` or ``("inputs", name)``. A place inside a
-        subgraph is longer, since the subgraph node's id comes first.
-
-        A constant's place is the one a problem with it names: a constant a node's input refuses is
-        ``invalid_value`` at ``(node_id, input)``, in the subgraph's own graph for one inside a subgraph, and a caller's value is refused at ``("inputs", name)``. A graph
-        input's default has no such problem place of its own: a default its type refuses is named at the first input
-        that takes it.
+        - the same inside each subgraph node, at any depth, with the subgraph node's path in front:
+          ``("nodes", "embed", "nodes", "read", "inputs", "document")``. A default of a subgraph's graph input that the
+          node's own input doesn't set is at that input: ``("nodes", "embed", "inputs", "picked")``.
 
         Every value found is yielded, so two equal values at one place are yielded twice; collect them into a set
         to have each once. They come in the record's order: the graph inputs, then each node, with its constants
@@ -502,7 +495,7 @@ class Graph(Generic[C]):
 
         Args:
             cls: The class to find.
-            path: The ids of the subgraph nodes this graph is inside, outermost first.
+            path: The path to the subgraph node this graph is inside, or ``()``.
             graph_inputs: The value of each graph input that gets one from this graph, by name: a default, or a
                 caller's value. A subgraph's graph input that its node's input sets isn't here.
         """
@@ -516,7 +509,9 @@ class Graph(Generic[C]):
             for name, entry in node_record.inputs.items():
                 compiled = node.inputs.get(name)
                 if isinstance(entry, ConstantEntry) and isinstance(compiled, ConstantInput):
-                    yield from _found_in(cls, (*path, node_id, name), compiled.value)
+                    yield from _found_in(
+                        cls, (*path, "nodes", node_id, "inputs", name), compiled.value
+                    )
             if isinstance(node, CompiledSubgraphNode):
                 # an input the record leaves unset is a ConstantInput of the subgraph's own default
                 defaults = {
@@ -524,7 +519,7 @@ class Graph(Generic[C]):
                     for name, compiled in node.inputs.items()
                     if name not in node_record.inputs and isinstance(compiled, ConstantInput)
                 }
-                yield from node.inner._values_set(cls, (*path, node_id), defaults)
+                yield from node.inner._values_set(cls, (*path, "nodes", node_id), defaults)
 
     # -- what a subgraph node that uses this graph needs ------------------------
 
@@ -706,7 +701,7 @@ class Graph(Generic[C]):
         Raises:
             InvalidCallError: The graph's own problems, if it has any, before any answer is read. Then
                 ``invalid_argument`` if a waiting id isn't text, with every such key in ``ctx.errors``. Else every
-                refusal at once, each at the call its waiting id names: ``SKIPPED`` on an output that isn't a branch,
+                refusal at once, each at ``("answers", waiting_id)`` or a question in it: ``SKIPPED`` on an output that isn't a branch,
                 refused as ``run.with_answers`` refuses it, and ``invalid_answer`` for an answer JSON can't write,
                 such as a ``str`` with a lone surrogate, or a table its question's type refuses. An id that names no node of the graph has its
                 answer written as JSON as it is, and the run refuses it as ``not_waiting``.
@@ -722,13 +717,12 @@ class Graph(Generic[C]):
         problems: list[Problem] = []
         queued: dict[str, JsonValue] = {}
         for waiting_id, answer in answers.items():
-            loc, node_path, _, _ = parts[waiting_id]
+            _, node_path, _, _ = parts[waiting_id]
             # None when the id names a subgraph, a node the graph doesn't have, or no node at all
             node = self._blueprint.function_nodes.get(node_path)
             try:
                 queued[waiting_id] = AnswerAsJsonValidator(
                     node.compiled_node.outputs if node is not None else None,
-                    loc=loc,
                     waiting_id=waiting_id,
                 )(answer)
             except InvalidCallError as refused:

@@ -780,7 +780,7 @@ try:
     Graph.compile(make_graph(shout), registry).run_sync({"word": ["a", "b"]})   # a list given to an input of one value
 except InvalidCallError as e:
     print([(p.type, p.loc) for p in e.problems])</pre>
-      <pre class="out">type_mismatch_series_given_one_value ('join', 'texts') {'input': 'texts', 'source': 'shout.result', 'item': 'str'}
+      <pre class="out">type_mismatch_series_given_one_value ('nodes', 'join', 'inputs', 'texts') {'input': 'texts', 'source': 'shout.result', 'item': 'str'}
 [('invalid_input_list_for_one_value', ('inputs', 'word'))]</pre>
     </div>
   </div>
@@ -813,7 +813,7 @@ def joinall(texts: Series[str]) -&gt; str:
 print(problem.type, problem.loc, problem.ctx)
 print(problem.msg)
 print(Graph.compile(make_graph(words, joinall), registry).run_sync({"text": "a b c"}).outputs)   # the fix: Series[str]</pre>
-      <pre class="out">type_mismatch_series_into_list ('joinlist', 'texts') {'node_id': 'joinlist', 'input': 'texts', 'source': 'words.result', 'got': 'Series[str]', 'expected': 'list[str]', 'item': 'str'}
+      <pre class="out">type_mismatch_series_into_list ('nodes', 'joinlist', 'inputs', 'texts') {'node_id': 'joinlist', 'input': 'texts', 'source': 'words.result', 'got': 'Series[str]', 'expected': 'list[str]', 'item': 'str'}
 'words.result' gives Series[str], but 'joinlist.texts' takes list[str]. To take every item as one list, declare the input Series[str] in place of list[str].
 {'result': 'a+b+c'}</pre>
     </div>
@@ -841,7 +841,7 @@ record = make_graph(
 )
 (problem,) = Graph.compile(record, registry).problems
 print(problem.type, problem.loc, problem.ctx["series"])</pre>
-      <pre class="out">series_not_nested ('greet',) ['words-1.result', 'words-2.result']</pre>
+      <pre class="out">series_not_nested ('nodes', 'greet') ['words-1.result', 'words-2.result']</pre>
       <p class="small after">The samples run with their imports and a <code>registry</code>, and the <code>series_not_nested</code> one with <code>words(text: str) -&gt; Series[str]</code>, which splits on spaces.</p>
     </div>
   </div>

@@ -370,7 +370,7 @@ def test_a_relation_that_isnt_one_of_the_choices_is_refused_when_the_graph_is_co
     }
 
     assert [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems] == [
-        ("invalid_value", ("compare", "relation"))
+        ("invalid_value", ("nodes", "compare", "inputs", "relation"))
     ]
 
 
@@ -478,8 +478,8 @@ def test_count_gives_the_node_one_input_per_value_and_each_must_get_one(node_id:
         "value_3",
     ]
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value", ("join", "value_2")),
-        ("input_has_no_value", ("join", "value_3")),
+        ("input_has_no_value", ("nodes", "join", "inputs", "value_2")),
+        ("input_has_no_value", ("nodes", "join", "inputs", "value_3")),
     ]
 
 
@@ -487,7 +487,7 @@ def test_a_count_below_one_is_refused_when_the_graph_is_compiled() -> None:
     record = {"nodes": {"join": {"node": "logic-all", "inputs": {"count": {"constant": 0}}}}}
 
     assert [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems] == [
-        ("invalid_value", ("join", "count"))
+        ("invalid_value", ("nodes", "join", "inputs", "count"))
     ]
 
 

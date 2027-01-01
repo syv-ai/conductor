@@ -23,9 +23,9 @@ def uppercase(text: str) -> str:
     return text.upper()
 
 
-# compiling raises only for what isn't a graph record (invalid_record); any other fault is a Problem: key on its type
+# compiling raises only for what isn't a graph record; any other fault is a Problem: key on its type
 broken = Graph.compile({"nodes": {"loud": {"node": "text-uppercase", "inputs": {"text": {"sources": [{"node": "ghost", "output": "result"}]}}}}}, registry)
-assert [p.type for p in broken.problems] == ["edge_names_missing_node"]
+assert [p.type for p in broken.problems] == ["unknown_source_node"]
 
 
 @node("approve", category="review", asks=True)

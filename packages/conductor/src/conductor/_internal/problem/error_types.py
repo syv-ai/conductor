@@ -10,8 +10,15 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from enum import StrEnum
 from types import MappingProxyType
+from typing import Any, cast
 
-from conductor._internal.base import pydantic_error_keys
+from pydantic import ValidationError
+from pydantic_core import InitErrorDetails
+from pydantic_core.core_schema import ErrorType
+
+from conductor._internal.base import NOT_A_FIELD, NOT_A_NAME, pydantic_error_keys
+
+from .sentences import filled
 
 #: Every type conductor raises an error under itself, with the keys every error of the type has in
 #: its ``ctx``, also where pydantic raises it too. ``conductor_error`` refuses a type that isn't here, and one without
@@ -114,6 +121,25 @@ class ConstantMessage(StrEnum):
     SET_HAS_NO_ORDER = "a set has no order, so its items could come in a different order each time"
 
 
+#: The sentence of each error in the shape of a graph record that names what it is about, by the error's type. Any other
+#: fault conductor finds there has a ``ConstantMessage``.
+RECORD_SENTENCES: Mapping[str, str] = MappingProxyType(
+    {
+        "not_a_field": NOT_A_FIELD,
+        "not_a_name": NOT_A_NAME,
+        "not_a_type": "'{text}' isn't written as a type is: a type's id, such as int, or list[...] or Series[...] of a "
+        "type, with | None after one that may be None",
+        "repeated_column": "the column '{column}' is listed twice",
+        "repeated_source": "{source} is listed twice",
+    }
+)
+
+
+#: The message that replaces one that might quote the value, whatever the error's type. Like pydantic's own, it has no
+#: final period, since a problem's message quotes it as its reason.
+REFUSED_BY_ITS_TYPE = "The value did not pass its type's own check"
+
+
 #: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
 #: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
 #: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
@@ -135,6 +161,41 @@ def error_keys(error_type: str) -> tuple[str, ...] | None:
         return OWN_ERRORS[error_type]
     keys = pydantic_error_keys().get(error_type)
     return () if keys is not None and QUOTING_KEYS.intersection(keys) else keys
+
+
+def pydantic_messages(error_type: str, ctx: Mapping[str, Any]) -> set[str]:
+    """Returns the texts pydantic writes for an error of this type with this ``ctx``, or none for a type it doesn't know
+    or a ``ctx`` without the keys its message needs.
+
+    There may be two: pydantic words some errors one way for a Python value and another for JSON, where a list is an
+    array.
+    """
+    known: InitErrorDetails = {"type": cast(ErrorType, error_type), "loc": (), "input": None}
+    if ctx:
+        known["ctx"] = dict(ctx)
+    try:
+        return {
+            ValidationError.from_exception_data("", [known], input_type=read_from).errors()[0][
+                "msg"
+            ]
+            for read_from in ("python", "json")
+        }
+    except (KeyError, TypeError):  # the type, and a missing or wrong key
+        return set()
+
+
+def record_fault_messages(error_type: str, ctx: Mapping[str, Any]) -> set[str]:
+    """Returns the texts a fault of this type in the shape of a graph record may have with this ``ctx``.
+
+    A problem with another text is no such fault, though its type is the same: a node may give its own failure any type.
+    """
+    if error_type in RECORD_SENTENCES:
+        sentence = filled(RECORD_SENTENCES[error_type], ctx)
+        return set() if sentence is None else {sentence}
+    if error_type in OWN_ERRORS:
+        return set(ConstantMessage)
+    # a fault in a value a record carries has a message that quotes none of it
+    return pydantic_messages(error_type, ctx) | {REFUSED_BY_ITS_TYPE}
 
 
 def is_of_a_types_own_check(error_type: str, keys: Collection[str]) -> bool:

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
@@ -334,9 +335,9 @@ class Compiler:
         variables are bound. Without a declared type, an input that doesn't agree gets
         ``graph_input_used_two_ways`` and no value.
 
-        The default is the record's, converted by the type. One the type refuses is ``invalid_value``, and the graph
-        input is required. The problem is at the first input that has the type, else at the first that takes the graph
-        input, else at none. The default isn't read where the inputs don't agree.
+        The default is the record's, converted by the type. One the type refuses is
+        ``graph_input_default_invalid``, and the graph input is required. The default isn't read where the inputs don't
+        agree.
 
         A graph input the record doesn't offer (``GraphRecord.inputs_offered``) is checked the same way, but isn't
         returned.
@@ -368,16 +369,11 @@ class Compiler:
             typed = [taker for taker in takers if taker.port.whole.hint == given.port.whole.hint]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and not not_agreeing:
-                # one that no input takes is no node's, so its problem has no place
-                at = next(iter([*typed, *takers]), None)
-                port = given.port if at is None else replace(given.port, name=at.port.name)
+                as_problem = partial(compile_problems.graph_input_default_invalid, name)
                 try:
-                    default = ConstantValidator("" if at is None else at.node_id, port)(declared)
+                    default = ConstantValidator(given.port.whole, as_problem)(declared)
                 except InvalidCallError as invalid:
-                    self.graph_problems += [
-                        problem if at is not None else problem.model_copy(update={"loc": ()})
-                        for problem in invalid.problems
-                    ]
+                    self.graph_problems += invalid.problems
             if name in offered:
                 ports[name] = _graph_port(
                     name,
@@ -436,7 +432,7 @@ class Compiler:
             self.record.inputs.keys() - graph_inputs_taken(self.record.nodes.values())
         ):
             if self.record.inputs[name].type is None:
-                self.graph_problems.append(compile_problems.graph_input_not_used(graph_input=name))
+                self.graph_problems.append(compile_problems.graph_input_not_used(name))
 
     def _graph_outputs(self) -> dict[str, Port]:
         """Returns each graph output whose node compiled, by name, as the port of the node output behind it.
@@ -447,10 +443,9 @@ class Compiler:
         The port is the node output's, under the graph output's name, with no default. So a graph output read from
         a branch is never a branch of a subgraph node that uses this graph: a branch is a function node's output.
 
-        A graph output that names a node the record doesn't have gets the problem ``graph_output_names_missing_node``,
-        and one that names an output its node doesn't have gets ``graph_output_not_found``. Neither is on any node.
-        One whose node didn't compile is left out with no problem of its own, since that node already has a problem
-        saying why. One whose node is switched off is checked the same way, but isn't returned, since the record
+        A graph output that names a node the record doesn't have gets the problem ``unknown_source_node``, and one that
+        names an output its node doesn't have gets ``unknown_output``. One whose node didn't compile is left out with no
+        problem of its own, since that node already has a problem saying why. One whose node is switched off is checked the same way, but isn't returned, since the record
         doesn't offer it (``GraphRecord.outputs_offered``).
         """
         ports: dict[str, Port] = {}
@@ -480,16 +475,13 @@ class Compiler:
             named = place_text((source.node,), source.output)
             if node is None:
                 self.graph_problems.append(
-                    compile_problems.graph_output_names_missing_node(
-                        output=name, source=named, missing=source.node
+                    compile_problems.unknown_source_node(
+                        "outputs", name, source=named, missing=source.node
                     )
                 )
                 continue
             self.graph_problems.append(
-                compile_problems.graph_output_not_found(
-                    output=name,
-                    source=named,
-                )
+                compile_problems.unknown_output("outputs", name, source=named)
             )
         return ports
 
@@ -817,7 +809,7 @@ class Compiler:
 
         It has an edge from the graph input, as an edge from an output of the graph input's type. The input's own
         declared default plays no part: a graph input the record declares with no default is required. One the record
-        doesn't declare is ``graph_input_not_declared``.
+        doesn't declare is ``unknown_graph_input``.
 
         Where the record declares no type, an input that doesn't agree with the others gets no value. Its problem is
         added once every input that takes the graph input is known (``_graph_inputs``). Where the declared type can't be
@@ -825,7 +817,9 @@ class Compiler:
         """
         if name not in self.record.inputs:
             self.problems[node_id].append(
-                compile_problems.graph_input_not_declared(node_id, port.name, graph_input=name)
+                compile_problems.unknown_graph_input(
+                    "nodes", node_id, "inputs", port.name, graph_input=name
+                )
             )
             return MissingInput(port)
         if (given := self.graph_input_types.get(name)) is None:
@@ -907,8 +901,11 @@ class Compiler:
         The constant is converted by the input's type. Where the type refuses it, the graph gets ``invalid_value``
         and the input gets a ``MissingInput``.
         """
+        check = ConstantValidator(
+            port.whole, partial(compile_problems.invalid_value, node_id, port.name)
+        )
         try:
-            return ConstantInput(port, ConstantValidator(node_id, port)(value))
+            return ConstantInput(port, check(value))
         except InvalidCallError as refused:
             self.problems[node_id] += refused.problems
             return MissingInput(port)
@@ -976,12 +973,8 @@ class Compiler:
             if source.node not in self.record.nodes:
                 written = place_text((source.node,), source.output, source.field)
                 self.problems[node_id].append(
-                    compile_problems.edge_names_missing_node(
-                        node_id,
-                        name,
-                        missing=source.node,
-                        source=written,
-                        target=place_text((node_id,), name),
+                    compile_problems.unknown_source_node(
+                        "nodes", node_id, "inputs", name, source=written, missing=source.node
                     )
                 )
                 return None
@@ -1019,7 +1012,7 @@ class Compiler:
         written = place_text((source.node,), source.output, source.field)
         if source.output not in node.outputs:
             self.problems[node_id].append(
-                compile_problems.unknown_output(node_id, name, source=written)
+                compile_problems.unknown_output("nodes", node_id, "inputs", name, source=written)
             )
             return None
         port = node.outputs[source.output]

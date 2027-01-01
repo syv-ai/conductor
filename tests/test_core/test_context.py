@@ -159,7 +159,7 @@ def test_an_added_input_named_as_the_context_parameter_is_the_hooks_failure():
     ).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("adds",),
+        ("nodes", "adds"),
         "added_input_exists",
     )
 
@@ -258,7 +258,10 @@ def test_a_node_asking_for_what_the_class_lacks_is_a_problem_at_the_node_and_par
 
     graph = Graph.compile(make_graph(count), app_registry(count))
     [problem] = graph.problems
-    assert (problem.type, problem.loc) == ("context_does_not_fit_missing_member", ("count", "ctx"))
+    assert (problem.type, problem.loc) == (
+        "context_does_not_fit_missing_member",
+        ("nodes", "count"),
+    )
     assert problem.ctx == {
         "node_id": "count",
         "parameter": "ctx",
@@ -304,7 +307,10 @@ def test_a_class_that_is_not_the_registrys_nor_a_base_of_it_does_not_fit():
 def test_a_node_that_takes_a_context_on_a_registry_that_names_no_class_is_a_problem():
     registry = registry_of(sign)
     [problem] = Graph.compile(make_graph(sign), registry).problems
-    assert (problem.type, problem.loc) == ("context_does_not_fit_no_context_type", ("sign", "ctx"))
+    assert (problem.type, problem.loc) == (
+        "context_does_not_fit_no_context_type",
+        ("nodes", "sign"),
+    )
     assert "NodeRegistry(context_type=" in problem.msg
 
 
@@ -320,10 +326,10 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in
     counted = subgraph("counted", make_graph(count), title="Counted", description="For a test.")
     registry = app_registry(count, counted)
     assert problems_of(Graph.compile(make_graph(counted), registry)) == [
-        ("subgraph_has_problems", ("counted",))
+        ("subgraph_has_problems", ("nodes", "counted"))
     ]
     assert problems_of(Graph.compile(counted.graph, registry)) == [
-        ("context_does_not_fit_missing_member", ("count", "ctx"))
+        ("context_does_not_fit_missing_member", ("nodes", "count"))
     ]
 
 
@@ -363,8 +369,16 @@ def test_a_run_whose_nodes_take_the_context_and_is_given_none_is_refused_before_
     with pytest.raises(InvalidCallError) as refused:
         graph.run_sync({"inner": "a", "outer": "b"})
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
-        ("context_missing", ("sign", "ctx"), {"parameter": "ctx", "needs": "AppContext"}),
-        ("context_missing", ("signed", "sign", "ctx"), {"parameter": "ctx", "needs": "AppContext"}),
+        (
+            "context_missing",
+            ("context",),
+            {"node_id": "sign", "parameter": "ctx", "needs": "AppContext"},
+        ),
+        (
+            "context_missing",
+            ("context",),
+            {"node_id": "signed/sign", "parameter": "ctx", "needs": "AppContext"},
+        ),
     ]
 
 

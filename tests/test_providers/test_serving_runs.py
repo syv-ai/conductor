@@ -618,14 +618,14 @@ def test_a_node_the_run_context_does_not_fit_is_shown_at_compile_and_its_run_is_
         async with _workers(served, count=1) as (a,):
             compiled = (await a.client.post("/compile", json=_graph({"needs_missing": {}}))).json()
             assert [(p["type"], p["loc"]) for p in compiled["problems"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["nodes", "needs_missing"])
             ]
             created = await a.client.post(
                 "/runs", json={"graph": _graph({"needs_missing": {}}), "inputs": {}}
             )
             assert created.status_code == 422
             assert [(p["type"], p["loc"]) for p in created.json()["detail"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["body", "graph", "nodes", "needs_missing"])
             ]
 
     _run(scenario)
@@ -728,12 +728,13 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
 ) -> None:
     (served.directory / "served_app.py").write_text(
         _app_source() + f"\nsaved_graphs['approve'] = GraphRecord.model_validate({_APPROVE!r})\n"
+        "saved_graphs['broken'] = GraphRecord.model_validate({'nodes': {'s': {'node': 'gone'}}})\n"
     )
 
     async def scenario() -> None:
         async with _workers(served) as (a, b):
             served.open_the_gate()
-            started = await a.client.post("/saved/approve/runs", json={"n": 1})
+            started = await a.client.post("/saved/approve/runs", json={"inputs": {"n": 1}})
             assert started.status_code == 202, started.text
             run_id = started.json()["id"]
 
@@ -747,9 +748,19 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
             assert answered.json()["status"] == "running"
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}
             assert served.calls == ["after"]
-            assert (await a.client.post("/saved/nope/runs", json={})).status_code == 404
-            refused = await a.client.post("/saved/approve/runs", json={})
-            assert [problem["type"] for problem in refused.json()["detail"]] == ["missing_input"]
+            assert (await a.client.post("/saved/nope/runs", json={"inputs": {}})).status_code == 404
+            refused = [
+                await a.client.post(f"/saved/{name}/runs", json={"inputs": {}})
+                for name in ("approve", "broken")
+            ]
+            assert [
+                (problem["type"], problem["loc"])
+                for answer in refused
+                for problem in answer.json()["detail"]
+            ] == [
+                ("missing_input", ["body", "inputs", "n"]),
+                ("unknown_node", ["path", "graph", "nodes", "s"]),
+            ]
 
     _run(scenario)
 
@@ -810,7 +821,7 @@ def test_the_pages_guard_lets_a_member_read_a_run_and_steers_only_one_who_may(
         assert client.get("/runs/gone").status_code == 404
         assert [
             client.post("/runs/gone/cancel").status_code,
-            client.post("/saved/approve/runs", json={"invoice": "A-17"}).status_code,
+            client.post("/saved/approve/runs", json={"inputs": {"invoice": "A-17"}}).status_code,
         ] == changes
 
 

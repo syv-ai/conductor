@@ -328,17 +328,10 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         _bench_set((*_BENCH_SHOUT, "version"), 2),
     ),
     (
-        "edge_names_missing_node",
+        "unknown_source_node",
         "Wire from a node that isn't there",
         _bench_set(
             (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "liens", "output": "result"}]}
-        ),
-    ),
-    (
-        "unknown_output",
-        "Wire from an output that isn't there",
-        _bench_set(
-            (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "lines", "output": "results"}]}
         ),
     ),
     ("type_mismatch", "Wire an int into a str", _bench_set(("nodes", "lines", "node"), "count")),
@@ -367,7 +360,7 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         ),
     ),
     (
-        "graph_output_not_found",
+        "unknown_output",
         "Declare a graph output that isn't there",
         _bench_set(("outputs", "result"), {"node": "join", "output": "joined"}),
     ),
@@ -404,15 +397,9 @@ def _breaks() -> list[dict[str, Any]]:
             graph = Graph.compile(record, registry)
         except InvalidCallError as error:
             entry["raised"] = [
-                {
-                    "type": p.type,
-                    "loc": list(p.loc),
-                    "msg": p.msg,
-                    "error": p.ctx["errors"][0]["type"],
-                }
-                for p in error.problems
+                {"type": p.type, "loc": list(p.loc), "msg": p.msg} for p in error.problems
             ]
-            assert [fault["error"] for fault in entry["raised"]] == [key], (key, entry["raised"])
+            assert [fault["type"] for fault in entry["raised"]] == [key], (key, entry["raised"])
         else:
             entry["runnable"] = not graph.problems
             entry["repr"] = repr(graph)

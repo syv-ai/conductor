@@ -298,13 +298,11 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
 
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(two_of_one_id, "r")
-    assert [(p.type, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", "repeated_key")
-    ]
+    assert [p.type for p in refused.value.problems] == ["repeated_key"]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(id_no_name, "a.b")
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "a.b", "[key]"))
+        ("not_a_name", ("nodes", "a.b", "[key]"))
     ]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(_graph(), "nope")
@@ -476,8 +474,8 @@ def test_an_upgrade_of_a_whole_graph_names_every_node_it_can_not_move_and_moves_
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(record)
     assert {(p.type, p.loc) for p in refused.value.problems} == {
-        ("unknown_node", ("gone",)),
-        ("cannot_move_to_version", ("ahead",)),
+        ("unknown_node", ("nodes", "gone")),
+        ("cannot_move_to_version", ("nodes", "ahead")),
     }
 
 
@@ -704,8 +702,8 @@ def test_a_rewrite_that_raises_is_refused_at_the_node_naming_only_the_exceptions
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_raised",
-        ("l",),
-        {"node": "leak", "version": 2, "target": 3, "error": "ValueError"},
+        ("nodes", "l"),
+        {"node_id": "l", "node": "leak", "version": 2, "target": 3, "error": "ValueError"},
     )
     assert "secret" not in problem.model_dump_json() and "the secret is 42" in caplog.text
 
@@ -766,8 +764,15 @@ def test_a_rewrite_that_returns_no_dict_of_input_names_is_refused_at_the_node_wi
     [problem] = _bye_upgraded_by(lambda values: returned).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_rewrite_returned_invalid",
-        ("b",),
-        {"node": "bye", "version": 1, "target": 2, "reason": reason, "errors": [error]},
+        ("nodes", "b"),
+        {
+            "node_id": "b",
+            "node": "bye",
+            "version": 1,
+            "target": 2,
+            "reason": reason,
+            "errors": [error],
+        },
     )
     assert problem.msg == (
         f"'bye' can't move from version 1 to version 2. The rewrite of its Upgrade returned {reason}."
@@ -784,8 +789,9 @@ def test_a_rewrites_node_error_keeps_its_code_its_message_and_its_ctx():
     [problem] = _bye_upgraded_by(first_name).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_rewrite_failed",
-        ("b",),
+        ("nodes", "b"),
         {
+            "node_id": "b",
             "node": "bye",
             "version": 1,
             "target": 2,
@@ -1094,7 +1100,7 @@ def test_a_rewrite_returning_a_set_is_refused_as_set_has_no_order_at_the_node():
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc, [e["type"] for e in problem.ctx["errors"]]) == (
         "invalid_value",
-        ("t", "tags"),
+        ("nodes", "t", "inputs", "tags"),
         ["set_has_no_order"],
     )
 
@@ -1131,7 +1137,7 @@ def test_a_rewrite_is_written_as_json_and_one_with_no_json_form_is_invalid_value
             with pytest.raises(InvalidCallError) as refused:
                 registry.upgrade(saved, "w")
             assert [(p.type, p.loc) for p in refused.value.problems] == [
-                ("invalid_value", ("w", "day"))
+                ("invalid_value", ("nodes", "w", "inputs", "day"))
             ]
         else:
             upgraded = registry.upgrade(saved, "w")
@@ -1291,7 +1297,7 @@ def test_a_rewrite_giving_a_value_to_an_input_with_edges_or_a_graph_input_is_ref
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "invalid_record_from_upgrade",
-        ("record", "nodes", "f", "inputs", "text"),
+        ("nodes", "f", "inputs", "text"),
         "one_of_constant_graph_input_sources",
     )
     assert (problem.ctx["node"], problem.ctx["version"], problem.ctx["target"]) == ("fed", 1, 2)
@@ -1643,8 +1649,8 @@ def test_a_dropped_output_loses_its_edges_and_graph_outputs_and_an_input_left_wi
     assert _inputs(upgraded, "kept") == {"text": edge("x")}
     assert upgraded.model_dump(mode="json")["outputs"] == {"ex": {"node": "p", "output": "x"}}
     assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
-        ("input_has_no_value", ("field", "text")),
-        ("input_has_no_value", ("whole", "value")),
+        ("input_has_no_value", ("nodes", "field", "inputs", "text")),
+        ("input_has_no_value", ("nodes", "whole", "inputs", "value")),
     ]
 
 
@@ -1715,7 +1721,7 @@ def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_
         "outputs": {},
     }
     assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
-        ("input_has_no_value", ("e", "text"))
+        ("input_has_no_value", ("nodes", "e", "inputs", "text"))
     ]
     del upgraded.nodes["e"]
     assert Graph.compile(upgraded, registry).run_sync().outputs == {}

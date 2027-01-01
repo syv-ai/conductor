@@ -886,7 +886,7 @@ def test_a_subgraph_given_json_text_reads_it_as_a_graph_record_and_refuses_an_un
             description="For a test.",
         )
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "a", "vaules"))
+        ("extra_forbidden", ("nodes", "a", "vaules"))
     ]
     assert subgraph(
         "e", '{"nodes": {"a": {"node": "x"}}}', title="E", description="For a test."

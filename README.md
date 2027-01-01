@@ -177,8 +177,8 @@ unfinished = Graph.compile("""{
 print(unfinished.is_runnable)  # False
 for problem in unfinished.problems:
     print(problem.loc, problem.type)
-# ('mail',) unknown_node
-# ('approve', 'amount') input_has_no_value
+# ('nodes', 'mail') unknown_node
+# ('nodes', 'approve', 'inputs', 'amount') input_has_no_value
 ```
 
 The nodes that are ready can still run: `unfinished.run_sync({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed. `unfinished.inputs_up_to(["read"])` gives the inputs to ask for first, as `graph.inputs` does for the whole graph.

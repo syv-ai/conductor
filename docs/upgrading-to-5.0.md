@@ -159,3 +159,45 @@ It is called on your event loop, where it was called on a thread. If it reads a 
 | The `json_schema` of a graph's or a subgraph's output that may be skipped takes `null`, as `graph.schemas` had it. In a list, `null` is only where a run may write it. | Nothing, unless you read `null` in the schema of such an output as a value that may be `None`. |
 | The `json_schema` of an input, and of a question, says all that may be given, and that of an output what conductor writes. A `Table` input has an `anyOf` of a list of rows and the `columns` form, and an output the `columns` form alone. | What reads the columns of a table input takes them from the rows, `json_schema.anyOf[0].items.properties`, or from `json_schema.anyOf[1]`. |
 | The `json_schema` of a `Decimal` output is text, where it was a number or a text, and a bound on it is in `x-limits`. A `computed_field` of a model is in an output's. | Nothing, unless you read such an output as a number. |
+| The `loc` of a problem in `graph.problems`, and in what a route answers for a graph, is the path in the graph record. The table [below](#where-a-problem-is) has each. | An editor that marks a node by `loc[0]` reads `loc[1]` where `loc[0]` is `"nodes"`. It can mark a graph input and a graph output too, which had an empty `loc`. |
+| The `loc` of a refused answer is the answer's place in the call, `("answers", waiting_id)`, where it named the node. | Find the question by `loc[1]`, or by `ctx.waiting_id` as before. |
+| Over HTTP, a refusal's `loc` starts with `body`, or with `path` for the id in the route. | Read it as you read FastAPI's own errors. |
+| A fault in the shape of a graph record is a problem of its own type, such as `extra_forbidden`, `missing` or `repeated_key`, with that error's `msg` and `ctx`. `invalid_record` is gone, with its `where`, `reason` and `errors`. `invalid_record_from_make_graph` and `invalid_record_from_upgrade` are as they were. | Read `problem.type` where you read `problem.ctx["errors"][0]["type"]`, and `problem.loc` for `ctx.where`. Take `invalid_record` out of your own words for problems. The words you gave for the error under `errors=` stand for the problem now. |
+| `graph_output_not_found` is `unknown_output`. `edge_names_missing_node` and `graph_output_names_missing_node` are `unknown_source_node`. `graph_input_not_declared` is `unknown_graph_input`, and the worker's `no_such_run` is `unknown_run`. | Rename them in your own words for problems, which `with_sentences` refuses with the old names, and wherever your code reads `type`. Each type has one sentence and one set of `ctx` keys: `source` for `unknown_output`, `source` and `missing` for `unknown_source_node`, and `graph_input` for `unknown_graph_input`. What `node_id`, `input`, `target`, and `output` said there is in `loc`. |
+| In `ctx`, `node_id`, `node`, `input`, `output`, `graph_input` and `graph_output` each mean one thing in every problem. The name of a graph input is `graph_input`, where `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults` had `name`. `graph_outputs_share_a_name` has `graph_output` for `name`. | Write `{graph_input}` for `{name}` in your own words for them, which `with_sentences` refuses with the old key, and in a kind of problem of your own whose input `words(problem, name=)` titles. |
+| A graph input's default that its type refuses is `graph_input_default_invalid`, where it was `invalid_value`. | Give it words of its own, and read its name in `ctx.graph_input`. `invalid_value` is at a node's input. |
+| `run.with_decline(waiting)` names its argument `waiting_id`. It is given by position, as before. | Nothing, unless you read `ctx.argument` or the `loc` of its refusals. |
+| `graph.values_of(cls)` gives each value's path in the graph record, `("nodes", "read", "inputs", "document")`, where it gave `("read", "document")`. | Read the node as `loc[1]` and the input as `loc[3]`. A graph input's is `("inputs", name)`, as it was. |
+
+## Where a problem is
+
+Here `shout` is a node with the input `mark`, and `mark` a graph input. A problem of a call a run made still names the call, `("shout", 1)`, in `run.cause`, in events and in `Waiting`. A run that couldn't go on at all has in `run.cause` the place a refused call has: `("context",)`, or `("run_id", "nodes", "shout")` for a worker's run whose graph no longer compiles.
+
+| The problem | `loc` in 4.7 | `loc` in 5.0 |
+|---|---|---|
+| of a node | `("shout",)` | `("nodes", "shout")` |
+| of a node's input | `("shout", "mark")` | `("nodes", "shout", "inputs", "mark")` |
+| of a node's output, or of its `Context` parameter | `("shout", "result")` | `("nodes", "shout")`, with the name in `ctx.output` or `ctx.parameter` |
+| of a name a hook gave a port (`compute_hook_returned_invalid`) | `("shout", "a.b")` | `("nodes", "shout")` |
+| of a graph input nothing takes | `()` | `("inputs", "mark")` |
+| of a graph input's default (`graph_input_default_invalid`, which was `invalid_value`) | the first node input that takes it | `("inputs", "mark")` |
+| of a graph output | `()` | `("outputs", "p")` |
+| in the shape of a graph record | `("record", "nodes", "shout", "foo")` | `("nodes", "shout", "foo")` |
+| of an answer, or of a decline | `("approve", 1)` | `("answers", "approve@1~3fa2c0d1")`, or `("waiting_id",)` |
+| of one question of several | `("approve", 1)` | `("answers", "approve@1~3fa2c0d1", "hours")` |
+| an id in `forget=` or `up_to=` that isn't in the graph | `("forget", "nope")` | `("forget", 0)`, its index |
+| a place given to `make_graph` that names no node | `("nope",)` | the place, `("edges", 0, 1)` |
+| a node `registry.upgrade` can't move, or doesn't find | `("shout",)` | `("nodes", "shout")`, or `("node_id",)` |
+| `context_missing` | `("shout", "ctx")` | `("context",)`, with the node in `ctx.node_id` |
+
+Over HTTP, `body` is in front:
+
+| The problem | `loc` in 4.7 | `loc` in 5.0 |
+|---|---|---|
+| in the graph of `POST /runs` | `["shout", "mark"]` | `["body", "graph", "nodes", "shout", "inputs", "mark"]` |
+| in the graph of `POST /compile`, when its shape is wrong | `["record", "nodes", "shout", "foo"]` | `["body", "nodes", "shout", "foo"]` |
+| of a value for a graph input | `["inputs", "text"]` | `["body", "inputs", "text"]` |
+| `previous` names no run | `["previous"]` | `["body", "previous"]` |
+| the route's own run isn't there | `[]` | `["path", "run_id"]` |
+| the stored run no longer loads (`answers`, `declines`, `again`, `resume`) | `["shout"]` or `["saved_run"]` | `["path", "run_id", "nodes", "shout"]` or `["path", "run_id", "saved_run"]` |
+| `new_item_limit_not_taken` | `[]` | `["body", "max_items"]` |

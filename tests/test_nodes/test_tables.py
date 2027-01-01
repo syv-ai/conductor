@@ -215,7 +215,7 @@ def test_what_is_neither_a_table_nor_a_list_is_a_type_mismatch_on_the_edge_into_
     ).problems
     assert (problem.type, problem.loc, problem.ctx["got"], problem.ctx["expected"]) == (
         "type_mismatch",
-        ("series-split", "value"),
+        ("nodes", "series-split", "inputs", "value"),
         "str",
         "Table | list",
     )
@@ -476,7 +476,7 @@ def test_collect_refuses_a_new_column_the_rows_already_have_naming_it():
     (problem,) = graph.problems
     assert (problem.type, problem.loc, problem.ctx["error"], problem.ctx["error_ctx"]) == (
         "compute_hook_failed",
-        ("table-collect",),
+        ("nodes", "table-collect"),
         "column_taken",
         {"column": "email"},
     )
@@ -622,7 +622,7 @@ def test_collect_refuses_a_column_wired_from_a_value_returned_once_and_takes_it_
     assert (refused.type, refused.ctx["source"], refused.loc) == (
         "type_mismatch_series_given_one_value",
         "sentence.result",
-        ("table-collect", "team"),
+        ("nodes", "table-collect", "inputs", "team"),
     )
     assert refused.msg == (
         "'sentence.result' gives each call of 'table-collect' one str, but 'table-collect.team' takes a Series "
@@ -689,7 +689,7 @@ def test_collect_takes_rows_only():
     ).problems
     assert (problem.type, problem.loc, problem.ctx["got"], problem.ctx["expected"]) == (
         "type_mismatch",
-        ("table-collect", "rows"),
+        ("nodes", "table-collect", "inputs", "rows"),
         "Series[str]",
         "Table",
     )

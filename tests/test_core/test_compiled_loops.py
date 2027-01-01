@@ -326,7 +326,7 @@ def test_two_nodes_wired_to_one_series_are_inside_the_same_loop():
 def test_a_series_input_wired_to_a_source_that_runs_once_is_refused_and_described_as_missing():
     graph = compile_graph({"u": "upper", "c": "count"}, [("u.result", "c.items")])
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("type_mismatch_series_given_one_value", ("c", "items"))
+        ("type_mismatch_series_given_one_value", ("nodes", "c", "inputs", "items"))
     ]
     assert graph.describe().nodes["c"].per_item_of is None
     assert input_sources(graph, "c") == {"items": ("missing", None)}
@@ -364,12 +364,12 @@ def test_problems_of_every_kind_come_cycles_first_then_per_node_edges_one_value_
         outputs={"x": "x.result", "k": "k.result"},
     )
     assert problems(graph) == [
-        ("cycle", ("c1",)),
-        ("cycle", ("c2",)),
-        ("several_edges_into_one_input", ("x", "t")),
-        ("type_mismatch_series_given_one_value", ("x", "s")),
-        ("series_not_nested", ("x",)),
-        ("type_mismatch_series_given_one_value", ("k", "items")),
+        ("cycle", ("nodes", "c1")),
+        ("cycle", ("nodes", "c2")),
+        ("several_edges_into_one_input", ("nodes", "x", "inputs", "t")),
+        ("type_mismatch_series_given_one_value", ("nodes", "x", "inputs", "s")),
+        ("series_not_nested", ("nodes", "x")),
+        ("type_mismatch_series_given_one_value", ("nodes", "k", "inputs", "items")),
     ]
 
 
@@ -396,14 +396,16 @@ def test_a_table_is_passed_whole_and_starts_no_loop():
 
 def test_a_table_fits_a_table_input_by_its_columns_and_the_mismatch_names_both():
     graph = compile_graph({"c": "contacts", "a": "ages"}, [("c.result", "a.table")])
-    assert problems(graph) == [("type_mismatch_missing_column", ("a", "table"))]
+    assert problems(graph) == [("type_mismatch_missing_column", ("nodes", "a", "inputs", "table"))]
     assert graph.problems[0].ctx["got"] == "Table[name: str, email: str | None]"
     assert graph.problems[0].ctx["expected"] == "Table[name: str, age: int]"
 
 
 def test_a_table_on_an_input_of_one_text_is_a_type_mismatch():
     graph = compile_graph({"c": "contacts", "u": "upper"}, [("c.result", "u.text")])
-    assert problems(graph) == [("type_mismatch_whole_table_or_list", ("u", "text"))]
+    assert problems(graph) == [
+        ("type_mismatch_whole_table_or_list", ("nodes", "u", "inputs", "text"))
+    ]
 
 
 def test_an_input_of_any_type_takes_a_table_as_the_one_value_it_is():
@@ -473,7 +475,7 @@ def test_a_table_input_of_any_columns_refuses_values_that_are_not_records(
     nodes: dict, edges: list, got: str
 ):
     graph = compile_graph({**nodes, "h": "height"}, edges)
-    assert problems(graph) == [("type_mismatch", ("h", "table"))]
+    assert problems(graph) == [("type_mismatch", ("nodes", "h", "inputs", "table"))]
     assert (graph.problems[0].ctx["got"], graph.problems[0].ctx["expected"]) == (got, "Table")
 
 
@@ -534,7 +536,7 @@ def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fi
         {"c": "contacts", "r": "rows", "s": "send"},
         [("c.result", "r.table"), ("r.result.phone", "s.email")],
     )
-    assert problems(graph) == [("unknown_output_field", ("s", "email"))]
+    assert problems(graph) == [("unknown_output_field", ("nodes", "s", "inputs", "email"))]
     assert graph.problems[0].ctx == {
         "node_id": "s",
         "input": "email",
@@ -557,7 +559,7 @@ def test_two_edges_into_one_series_input_from_nodes_that_both_run_are_refused():
         ("v.result", "c.items"),
     ]
     graph = compile_graph({"d": "documents", "u": "upper", "v": "upper", "c": "count"}, edges)
-    assert problems(graph) == [("several_edges_into_one_input", ("c", "items"))]
+    assert problems(graph) == [("several_edges_into_one_input", ("nodes", "c", "inputs", "items"))]
 
 
 def test_edges_from_both_branches_of_one_node_into_a_series_input_collect_one_loop():
@@ -584,7 +586,7 @@ def test_edges_from_two_branches_into_one_input_from_different_loops_are_refused
         ("b.result", "u.text"),
     ]
     graph = compile_graph({"w": "decide", "a": "documents", "b": "documents", "u": "upper"}, edges)
-    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert problems(graph) == [("branches_from_different_loops", ("nodes", "u", "inputs", "text"))]
     assert graph.problems[0].ctx["series"] == ["a.result", "b.result"]
 
 
@@ -592,7 +594,7 @@ def test_edges_from_a_branch_inside_a_loop_and_one_in_no_loop_into_one_input_nam
     edges = [("w.yes", "a.folder"), ("a.result", "u.text"), ("w.no", "u.text")]
     graph = compile_graph({"w": "decide", "a": "documents", "u": "upper"}, edges)
 
-    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert problems(graph) == [("branches_from_different_loops", ("nodes", "u", "inputs", "text"))]
     assert graph.problems[0].ctx["series"] == ["a.result"]
 
 
@@ -611,7 +613,7 @@ def test_edges_from_three_branches_into_one_input_name_every_loop_past_the_one_i
         {"w": "decide", "ab": "decide", "a": "documents", "b": "documents", "u": "upper"}, edges
     )
 
-    assert problems(graph) == [("branches_from_different_loops", ("u", "text"))]
+    assert problems(graph) == [("branches_from_different_loops", ("nodes", "u", "inputs", "text"))]
     assert graph.problems[0].ctx["series"] == ["a.result", "b.result"]
 
 
@@ -632,8 +634,8 @@ def test_an_input_is_a_graph_input_only_where_its_entry_says_so_and_one_with_no_
     }
     graph = Graph.compile(record, REGISTRY)
     assert list(graph.inputs) == ["text"] and problems(graph) == [
-        ("input_has_no_value", ("p", "b")),
-        ("input_has_no_value", ("v", "text")),
+        ("input_has_no_value", ("nodes", "p", "inputs", "b")),
+        ("input_has_no_value", ("nodes", "v", "inputs", "text")),
     ]
 
 
@@ -655,7 +657,7 @@ def test_a_list_given_to_a_graph_input_of_one_value_is_refused_saying_how_a_loop
     assert (problem.type, problem.loc, problem.ctx) == (
         "invalid_input_list_for_one_value",
         ("inputs", "text"),
-        {"name": "text", "expected": "str", "length": 3},
+        {"graph_input": "text", "expected": "str", "length": 3},
     )
     assert "only loops over a Series" in problem.msg
 
@@ -741,9 +743,11 @@ def test_an_input_with_no_value_inside_a_subgraph_is_a_problem_of_the_subgraphs_
         )
     )
     assert problems(compile_graph({"e": "inner"}, [], registry)) == [
-        ("subgraph_has_problems", ("e",))
+        ("subgraph_has_problems", ("nodes", "e"))
     ]
-    assert problems(Graph.compile(inner, registry)) == [("input_has_no_value", ("p", "b"))]
+    assert problems(Graph.compile(inner, registry)) == [
+        ("input_has_no_value", ("nodes", "p", "inputs", "b"))
+    ]
 
 
 def test_the_graph_fingerprint_changes_with_its_subgraphs():
