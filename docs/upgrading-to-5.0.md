@@ -295,6 +295,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 | `case_named_other` | `case_name_taken`, with `{case}` |
 | `invalid_value`, of a graph input's default | `graph_input_default_invalid`, with `{graph_input}` and `{reason}` |
 | `invalid_record` | gone. Each fault is a problem of its own type, such as `extra_forbidden`. Give its words under `errors=`: `with_sentences({}, errors={"extra_forbidden": "..."})` |
+| `host_type_not_supported` | `type_not_supported_by_pydantic`, with no `{id}` |
 | `run_not_complete_ended` | gone. The problem is the run's own `cause` |
 | `{name}` in `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `unknown_graph_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults` | `{graph_input}` |
 | `{name}` in `graph_outputs_share_a_name` | `{graph_output}` |
@@ -305,7 +306,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 This finds the types in code, and in files of texts:
 
 ```bash
-rg 'no_such_run|graph_output_not_found|edge_names_missing_node|graph_output_names_missing_node|graph_input_not_declared|case_named_other|invalid_record\b|run_not_complete_ended'
+rg 'no_such_run|graph_output_not_found|edge_names_missing_node|graph_output_names_missing_node|graph_input_not_declared|case_named_other|invalid_record\b|host_type_not_supported|run_not_complete_ended'
 ```
 
 ## An editor or another client
@@ -376,6 +377,16 @@ The `loc` is the path in what was sent. **No error** for code that reads it. Her
 | of a place given to `make_graph` | `["nope"]` | `["edges", 0, 0]`, the place in the call |
 | of a node `registry.upgrade` doesn't find | `["shout"]` | `["node_id"]` |
 | `context_missing` | `["shout", "ctx"]` | `["context"]`, with the node in `ctx.node_id` |
+
+An error in `problem.ctx["errors"]` has a `loc` of its own, inside the value. It has changed for a table given as JSON, `{"columns": [...]}`. Here `amount` is the second column:
+
+| The error | `loc` in 4.7 | `loc` in 5.0 |
+|---|---|---|
+| of a cell | `[1]` or `["amount"]` | `["columns", 1, "values", 0]` |
+| of a whole column | `["amount"]`, or `[1]` if it has no `type` | `["columns", 1]` |
+| of a column left out | `["amount"]` | `["columns"]` |
+
+That of a table given as rows is the same, `[0, "amount"]`.
 
 In `run.cause`, `run.failed_calls`, events and `waiting`, a problem still names the call, `["shout", 1]`. Only a run that couldn't go on at all has the place a refused call has.
 

@@ -1118,13 +1118,13 @@ print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).r
   <div class="split entry">
   <div class="stack">
     <p class="eyebrow">The problems page</p>
-    <h2 id="page-entry-h">One entry, printed by its slug</h2>
-    <p class="muted">One entry prints on its own by its slug. The slug is the type with hyphens.</p>
-    <pre data-lang="sh">python -m conductor.about context-missing</pre>
+    <h2 id="page-entry-h">One entry, printed by its type</h2>
+    <p class="muted">One entry prints on its own by its type, as a problem has it.</p>
+    <pre data-lang="sh">python -m conductor.about context_missing</pre>
     <script type="text/x-python">
 from conductor.about import get_section
 
-print(get_section("context-missing"))
+print(get_section("context_missing"))
 </script>
   </div>
   <div class="stack">
