@@ -2984,8 +2984,9 @@ def test_a_type_that_runs_a_function_outside_its_tables_takes_no_frame_inside_a_
             refuse()
         errors = refused.value.problems[0].ctx["errors"]
         assert [error["type"] for error in errors] == ["no_json_form"]
-    # a refusal's advice may be worked out by checking a frame alone, which is given as it is
-    assert all(isinstance(value, pl.DataFrame | str) for value in _CHECKED)
+    # A refusal's advice may be worked out by checking a frame alone, which is given as it is. Compiling asks whether an
+    # item takes None.
+    assert all(isinstance(value, pl.DataFrame | str | None) for value in _CHECKED)
 
 
 def _asking(output_type: Any) -> Graph[None]:

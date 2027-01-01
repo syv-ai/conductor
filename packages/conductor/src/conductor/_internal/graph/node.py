@@ -89,8 +89,8 @@ class RequiredGraphInput(NamedTuple):
 
     A subgraph is compiled once, for every node that uses it, so what its graph inputs get isn't known yet. A node
     inside names the ones it needs, and each subgraph node puts what its own input needs in their place
-    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so no
-    node there needs one.
+    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so nothing
+    asks there.
 
     Attributes:
         name: The graph input.
