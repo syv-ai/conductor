@@ -3538,22 +3538,97 @@ def test_a_stream_handed_back_keeps_the_calls_in_flight_and_ends_with_a_checkpoi
     assert len(calls) == 6 - sum(v is not None for v in left.results["llm"]["result"])
 
 
-def test_a_cancel_set_with_a_hand_back_ends_the_run_cancelled():
+def test_a_run_that_finds_a_hand_back_and_a_cancel_set_is_handed_back_with_the_call_that_went_on():
+    hand_back, cancel = ThreadEvent(), ThreadEvent()
+
+    @node("ask-both")
+    def ask_both(text: str) -> str:
+        hand_back.set()
+        cancel.set()
+        return text + "!"
+
+    @node("after")
+    def after(text: str) -> str:
+        raise AssertionError("no call starts once the run is asked to stop")
+
+    graph = Graph.compile(make_graph(ask_both, after), registry_of(ask_both, after))
+
+    async def last() -> Any:
+        stream = graph.stream({"text": "a"}, cancel=cancel, hand_back=hand_back)
+        return [event async for event in stream][-1]
+
+    handed_back = _bounded(last())
+    assert (handed_back.type, handed_back.run.status) == ("run_checkpoint", "running")
+    assert handed_back.run.results["ask-both"]["result"] == "a!"
+    assert handed_back.run.with_cancel().status == "cancelled"
+
+
+def test_a_run_that_finds_a_cancel_alone_ends_cancelled_though_a_hand_back_is_set_after():
+    """The call is cancelled once the run has found the ``cancel``, and only then sets ``hand_back``."""
+    hand_back, cancel = ThreadEvent(), ThreadEvent()
+
+    @node("cancelled")
+    async def cancelled(text: str) -> str:
+        cancel.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            hand_back.set()
+        return text
+
+    graph = Graph.compile(make_graph(cancelled), registry_of(cancelled))
+
+    async def last() -> Any:
+        stream = graph.stream({"text": "a"}, cancel=cancel, hand_back=hand_back)
+        return [event async for event in stream][-1]
+
+    ended = _bounded(last())
+    assert (ended.type, ended.run.status) == ("run_end", "cancelled")
+
+
+@pytest.mark.parametrize("asked", [("hand_back",), ("cancel",), ("hand_back", "cancel")])
+def test_a_run_whose_every_call_is_done_is_complete_whatever_asked_it_to_stop(
+    asked: tuple[str, ...],
+):
+    """It is asked during its last call, and then again in a stream of the run that is complete."""
+    events = {name: ThreadEvent() for name in asked}
+
+    @node("last-call")
+    def last_call(text: str) -> str:
+        for event in events.values():
+            event.set()
+        return text
+
+    graph = Graph.compile(make_graph(last_call), registry_of(last_call))
+
+    async def last(run: Run[Any]) -> Any:
+        return [event async for event in run.stream(**events)][-1]
+
+    ended = _bounded(last(graph.with_inputs({"text": "a"})))
+    assert (ended.type, ended.status, ended.run.outputs) == ("run_end", "complete", {"result": "a"})
+    again = _bounded(last(ended.run))
+    assert (again.type, again.status) == ("run_end", "complete")
+
+
+def test_a_host_that_stops_a_run_between_the_reads_of_its_events_gets_it_handed_back():
+    """The host sets ``hand_back`` and then ``cancel``. Here both are set just after the run has read the first of them,
+    so a run that read ``hand_back`` first would find ``cancel`` set alone."""
+
+    class StopsOnceRead(ThreadEvent):
+        def is_set(self) -> bool:
+            was_set = super().is_set()
+            hand_back.set()
+            cancel.set()
+            return was_set
+
+    cancel, hand_back = StopsOnceRead(), StopsOnceRead()
     graph = Graph.compile(make_graph(numbers), registry_of(numbers))
 
-    async def both() -> Any:
-        cancel, hand_back = AsyncioEvent(), AsyncioEvent()
-        cancel.set()
-        hand_back.set()
-        return [
-            event
-            async for event in graph.with_inputs({"n": [1]}).stream(
-                cancel=cancel, hand_back=hand_back
-            )
-        ][-1]
+    async def last() -> Any:
+        stream = graph.stream({"n": [1]}, cancel=cancel, hand_back=hand_back)
+        return [event async for event in stream][-1]
 
-    last = _bounded(both())
-    assert last.type == "run_end" and last.run.status == "cancelled"
+    assert _bounded(last()).run.status == "running"
 
 
 @pytest.mark.parametrize(

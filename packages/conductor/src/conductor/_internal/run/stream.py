@@ -22,14 +22,14 @@ from typing import Any
 
 from .event_loop import LoopCalls
 from .events import Event, EventBase, RunCheckpoint
-from .state import LastResume, stop_check
+from .state import StopCheck
 
 
 async def stream(
     run_scheduler: Callable[
         [
             Callable[[EventBase], None],
-            Callable[[], LastResume] | None,
+            StopCheck,
             LoopCalls,
             Callable[[], float | None],
         ],
@@ -46,7 +46,7 @@ async def stream(
 
     ``run_scheduler`` is the streamed run's ``Run._run_scheduler``, with the run's context and settings already
     given. It is called with three things: the function to hand each event to, the check to make before each
-    call, and when the host took the last checkpoint. The check is ``stop_check``'s, from
+    call, and when the host took the last checkpoint. The check is a ``StopCheck``, from
     ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
 
     Each checkpoint is a copy of the whole run, so while the run goes on, the scheduler makes no copy while the last
@@ -60,8 +60,7 @@ async def stream(
     exception once the events before it are given out.
     """
     loop, events = asyncio.get_running_loop(), Queue["Event | None"]()
-    cancelled = ThreadEvent()  # set once the host stops iterating
-    stop = stop_check(timeout, cancelled, cancel, hand_back=hand_back)
+    stop = StopCheck(timeout, cancel, hand_back)
 
     loop_calls = LoopCalls(loop)
     failed: list[BaseException] = []
@@ -100,7 +99,7 @@ async def stream(
         if failed:
             raise failed.pop()  # it keeps this frame, so the list must not keep it
     finally:
-        cancelled.set()
+        stop.closed = True
         await loop_calls.close()
 
 
