@@ -44,6 +44,7 @@ from conductor import (
     Run,
     Series,
     Source,
+    SubgraphSource,
     Table,
     host_type,
     make_graph,
@@ -1091,8 +1092,8 @@ def test_each_series_output_of_a_node_starts_its_own_loop_of_its_own_length():
     )
     assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
         "u": None,
-        "ua": "u.a",
-        "ub": "u.b",
+        "ua": Source("u", "a"),
+        "ub": Source("u", "b"),
     }
     assert (run.results["u"]["a"], run.results["u"]["b"]) == (["x"], ["y", "z"])
     assert (run.results["ua"]["result"], run.results["ub"]["result"]) == (["X"], ["Y", "Z"])
@@ -1141,7 +1142,7 @@ def test_an_outer_value_is_the_same_on_each_call_inside_the_loop():
         docs="a,b",
         prefix="p",
     )
-    assert run.graph.describe().nodes["p"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["p"].per_item_of == Source("docs", "result")
     assert run.results["p"]["result"] == ["P:a", "P:b"]
 
 
@@ -1153,7 +1154,7 @@ def test_a_document_is_the_outer_value_of_each_call_for_one_of_its_lines():
         edges=(("docs.result", "lines.text"), ("lines.result", "p.a"), ("docs.result", "p.b")),
         text="a/b|c",
     )
-    assert run.graph.describe().nodes["p"].per_item_of == "lines.result"
+    assert run.graph.describe().nodes["p"].per_item_of == Source("lines", "result")
     assert run.results["p"]["result"] == [["a:a/b", "b:a/b"], ["c:c"]]
 
 
@@ -1487,7 +1488,7 @@ def test_collecting_ends_one_loop_so_a_node_reading_a_document_and_its_lines_run
         registry=registry_of(split, deep),
         text="a,b;c|d",
     )
-    assert run.graph.describe().nodes["d"].per_item_of == "paras.result"
+    assert run.graph.describe().nodes["d"].per_item_of == Source("paras", "result")
     assert run.results["d"]["result"] == [["a,b;c:2", "a,b;c:1"], ["d:1"]]
 
 
@@ -1514,7 +1515,7 @@ def test_two_inputs_collecting_at_different_depths_run_the_node_in_the_deeper_lo
         registry=DEEP,
         text="a,b;c|d",
     )
-    assert run.graph.describe().nodes["n"].per_item_of == "paras.result"
+    assert run.graph.describe().nodes["n"].per_item_of == Source("paras", "result")
     assert run.results["n"]["result"] == [["a,b,c+a,b", "a,b,c+c"], ["d+d"]]
 
 
@@ -1542,7 +1543,7 @@ def test_a_series_read_whole_beside_its_own_items_is_the_whole_series_on_each_ca
         registry=DEEP,
         text="a,b",
     )
-    assert run.graph.describe().nodes["j"].per_item_of == "s.result"
+    assert run.graph.describe().nodes["j"].per_item_of == Source("s", "result")
     assert run.results["j"]["result"] == ["a:a+b", "b:a+b"]
 
 
@@ -1591,7 +1592,7 @@ def test_a_documents_keywords_collected_are_beside_each_of_its_invoices_also_aft
 
     assert run.results["b"]["result"] == [["i1[k1/k2]", "i2[k1/k2]"], ["i3[k3]"]]
     assert through_json(run).results == run.results
-    assert run.graph.describe().nodes["b"].per_item_of == "p.invoices"
+    assert run.graph.describe().nodes["b"].per_item_of == Source("p", "invoices")
 
 
 def test_two_series_outputs_of_one_node_and_two_series_under_one_document_never_pair_up():
@@ -1645,16 +1646,18 @@ def test_each_input_in_describe_says_how_it_receives_on_each_call_of_its_node():
     nodes = compiled.describe().nodes
 
     def source_of(node_id: str) -> dict[str, tuple[str, str | None]]:
-        return {i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs}
+        return {
+            i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs.values()
+        }
 
     assert nodes["j"].per_item_of is None
-    assert nodes["u"].per_item_of == "s.result"
-    assert source_of("u") == {"text": ("item", "s.result")}
-    assert source_of("j") == {"texts": ("collected", "s.result")}
-    assert source_of("p") == {"a": ("item", "s.result"), "b": ("constant", None)}
-    assert source_of("k") == {"a": ("outer_value", None), "b": ("item", "s.result")}
-    assert (
-        nodes["k"].per_item_of == "s.result"
+    assert nodes["u"].per_item_of == Source("s", "result")
+    assert source_of("u") == {"text": ("item", Source("s", "result"))}
+    assert source_of("j") == {"texts": ("collected", Source("s", "result"))}
+    assert source_of("p") == {"a": ("item", Source("s", "result")), "b": ("constant", None)}
+    assert source_of("k") == {"a": ("outer_value", None), "b": ("item", Source("s", "result"))}
+    assert nodes["k"].per_item_of == Source(
+        "s", "result"
     )  # a node reading an outer value is still in the loop
     assert source_of("s") == {
         "text": ("graph_input", None),
@@ -1674,7 +1677,6 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
         "node",
         "version",
         "found",
-        "problems",
         "per_item_of",
         "inputs",
         "outputs",
@@ -1682,15 +1684,17 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
     }
     assert {node_id: node["per_item_of"] for node_id, node in nodes.items()} == {
         "s": None,
-        "u": "s.result",
+        "u": {"node": "s", "output": "result"},
         "j": None,
     }
-    assert [node_input["source"] for node_input in nodes["u"]["inputs"]] == [
-        {"mode": "item", "series": "s.result"}
-    ]
-    assert [node_input["source"] for node_input in nodes["j"]["inputs"]] == [
-        {"mode": "collected", "series": "s.result"}
-    ]
+    assert nodes["u"]["inputs"]["text"]["source"] == {
+        "mode": "item",
+        "series": {"node": "s", "output": "result"},
+    }
+    assert nodes["j"]["inputs"]["texts"]["source"] == {
+        "mode": "collected",
+        "series": {"node": "s", "output": "result"},
+    }
 
 
 # -- no items, and skips upstream of a loop ----------------------------------------------------
@@ -1827,7 +1831,7 @@ def test_a_skip_for_one_document_reaches_the_calls_for_its_lines_and_the_other_d
         ),
         text="a,b|c,no",
     )
-    assert run.graph.describe().nodes["u"].per_item_of == "l.result"
+    assert run.graph.describe().nodes["u"].per_item_of == Source("l", "result")
     assert run.results["u"]["result"] == [["A:A,B", "B:A,B"], None]
 
 
@@ -1872,7 +1876,7 @@ def test_a_skip_upstream_of_an_empty_series_skips_the_collecting_node():
         ),
         text="p,no",
     )
-    assert run.graph.describe().nodes["j"].per_item_of == "l.result"
+    assert run.graph.describe().nodes["j"].per_item_of == Source("l", "result")
     assert run.results["j"]["result"] == [None]
 
 
@@ -2134,10 +2138,10 @@ def test_each_invoice_of_each_document_is_checked_and_a_skipped_check_is_none_fo
     )
     assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
         "docs": None,
-        "read": "docs.result",
-        "lines": "docs.result",
-        "check": "lines.result",
-        "total": "docs.result",
+        "read": Source("docs", "result"),
+        "lines": Source("docs", "result"),
+        "check": Source("lines", "result"),
+        "total": Source("docs", "result"),
     }
     assert run.results["check"]["result"] == [["acme ok", None], ["beta ok"]]
     assert run.results["total"]["result"] == [15.0, 7.0]
@@ -2193,7 +2197,7 @@ def test_a_table_input_collects_each_documents_records_into_one_table_per_docume
         registry=registry_of(docs, invoices, invoice_lines, check, checked),
         text="acme:10,unknown:5||gamma:7",
     )
-    assert run.graph.describe().nodes["x"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["x"].per_item_of == Source("docs", "result")
     assert [sheet.to_dicts() for sheet in run.results["x"]["result"]] == [
         [
             {"vendor": "acme", "amount": 10.0, "check": "acme ok"},
@@ -2424,7 +2428,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
         edges=(*READ_EDGES, ("lines.result.vendor", "check.vendor")),
     )
     assert compiled.problems == []
-    (result,) = compiled.describe().nodes["read"].outputs
+    (result,) = compiled.describe().nodes["read"].outputs.values()
     assert (
         not result.is_series
         and result.type.startswith("Table")
@@ -2437,7 +2441,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
 
 
 def test_a_bare_table_offers_no_columns():
-    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs
+    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs.values()
     assert (result.is_series, result.type) == (
         False,
         "Table",
@@ -2709,7 +2713,7 @@ def test_two_branches_wired_into_one_input_merge_back_per_item_and_the_chain_sta
     )
 
     assert run.results["u"]["result"] == ["OK", "NO", "FINE"]
-    assert run.graph.describe().nodes["after"].per_item_of == "s.result"
+    assert run.graph.describe().nodes["after"].per_item_of == Source("s", "result")
 
 
 def test_nodes_downstream_of_two_branches_merge_back_too():
@@ -2977,7 +2981,7 @@ def test_questions_listed_per_document_are_asked_of_each_document_and_each_answe
     assert compiled.problems == []
     run = compiled.run_sync({"text": "x,y"})
 
-    assert compiled.describe().nodes["q"].per_item_of == "l.result"
+    assert compiled.describe().nodes["q"].per_item_of == Source("l", "result")
     assert [w.prompt for w in run.waiting] == ["x: a", "x: b", "x: c", "y: a", "y: b", "y: c"]
     assert [w.loc[1:] for w in run.waiting] == [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
     saved = Run.from_json(run.to_json(), compiled)
@@ -3350,9 +3354,11 @@ def test_a_loop_over_a_series_returned_inside_a_subgraph_is_named_by_its_inner_s
     assert {k: v.per_item_of for k, v in compiled.describe().nodes.items()} == {
         "e": None,
         "split": None,
-        "u2": "e/split.result",
+        "u2": SubgraphSource(node="e", inside=Source("split", "result")),
     }
-    assert compiled.describe().nodes["u2"].inputs[0].source.series == "e/split.result"
+    assert compiled.describe().nodes["u2"].inputs["text"].source.series == SubgraphSource(
+        node="e", inside=Source("split", "result")
+    )
 
 
 def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_skipped():
@@ -3361,7 +3367,7 @@ def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_sk
 
     assert {
         output.name: (output.required, output.default)
-        for output in compiled.describe().nodes["e"].outputs
+        for output in compiled.describe().nodes["e"].outputs.values()
     } == {"no": (False, MISSING), "yes": (False, MISSING)}
 
 
@@ -3460,7 +3466,7 @@ def test_a_nested_subgraph_names_its_inputs_and_outputs_by_the_names_each_graph_
     compiled = _nested()
 
     assert compiled.problems == [] and sorted(compiled.inputs) == ["a", "b", "c"]
-    assert [o.name for o in compiled.describe().nodes["o"].outputs] == ["a", "b", "c"]
+    assert list(compiled.describe().nodes["o"].outputs) == ["a", "b", "c"]
 
 
 def test_a_nested_subgraph_runs_with_its_inputs_and_outputs_named_by_each_graph_record():
@@ -3485,7 +3491,7 @@ def test_a_series_returned_inside_a_subgraph_in_a_loop_is_returned_per_item_wire
         registry=registry_of(split, join, wired_inside),
         text="a/b,c",
     )
-    assert run.graph.describe().nodes["sub"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["sub"].per_item_of == Source("docs", "result")
     assert run.results["sub"]["result"] == ["a+b", "c"]
 
     constant_inside = as_subgraph(
@@ -3553,7 +3559,7 @@ def test_inputs_from_a_document_and_from_its_lines_call_the_subgraph_per_line():
         registry=registry_of(split, upper, pair, shout, inner),
         text="a,b|c",
     )
-    assert run.graph.describe().nodes["sub"].per_item_of == "lines.result"
+    assert run.graph.describe().nodes["sub"].per_item_of == Source("lines", "result")
     assert run.results["sub"]["result"] == [["A,B:A", "A,B:B"], ["C:C"]]
 
 
@@ -3586,10 +3592,9 @@ def test_a_subgraph_reading_a_series_whole_and_per_item_gets_the_whole_series_on
         registry=registry_of(split, upper, join, inner),
         text="a,b",
     )
-    assert (
-        set(run.graph.describe().nodes) == {"docs", "sub"}
-        and run.graph.describe().nodes["sub"].per_item_of == "docs.result"
-    )
+    assert set(run.graph.describe().nodes) == {"docs", "sub"} and run.graph.describe().nodes[
+        "sub"
+    ].per_item_of == Source("docs", "result")
     assert run.results["sub"] == {"u": ["A", "B"], "j": ["a+b", "a+b"]}
 
 
@@ -3617,8 +3622,8 @@ def test_a_subgraph_in_a_loop_gives_what_its_nodes_give_in_the_outer_graph_itsel
         text="a/b;c,d",
     )
     assert subgraph_run.results["e"]["result"] == flat_run.results["p"]["result"]
-    assert (
-        subgraph_run.graph.describe().nodes["e"].per_item_of == "s.result"
+    assert subgraph_run.graph.describe().nodes["e"].per_item_of == Source(
+        "s", "result"
     )  # the loop the subgraph node is wired into; its own loops stay inside it
 
 
@@ -3687,7 +3692,7 @@ def test_a_subgraph_with_an_output_per_inner_item_and_one_per_call_runs_per_item
         ),
         registry,
     )
-    assert graph.describe().nodes["inner"].per_item_of == "split.result"
+    assert graph.describe().nodes["inner"].per_item_of == Source("split", "result")
     assert graph.run_sync().results["inner"] == {
         "count": [2, 2],
         "shout": [["IDA A-1", "BO A-1"], ["IDA B-2", "BO B-2"]],

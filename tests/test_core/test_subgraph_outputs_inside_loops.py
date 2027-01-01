@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conductor import Graph, NodeRegistry, Series, make_graph
+from conductor import Graph, NodeRegistry, Series, Source, SubgraphSource, make_graph
 
 REGISTRY = NodeRegistry()
 
@@ -134,27 +134,30 @@ def test_a_node_outside_and_a_host_see_the_same_list_per_document() -> None:
 
 
 def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside() -> None:
-    """A document may be ``None``, and then there is ``None`` in place of its list of lines. So the schema takes ``null``."""
+    """A document may be ``None``, and then there is ``None`` in place of its list of lines. So the schema takes ``null`` there."""
     graph = Graph.compile(
         make_graph(REGISTRY["shout-lines"], show, edges=[("shout-lines.result", "show.values")]),
         REGISTRY,
     )
-    described = graph.describe().nodes["shout-lines"].outputs[0]
+    described = graph.describe().nodes["shout-lines"].outputs["result"]
     assert (described.is_series, described.type, described.json_schema) == (
         True,
         "str",
-        {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        {
+            "type": "array",
+            "items": {
+                "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+            },
+        },
     )
     assert described.loops == [
-        "documents.result",
-        "lines.result",
+        Source("documents", "result"),
+        Source("lines", "result"),
     ]  # a list per document of a list per line
-    in_palette = next(
-        entry for entry in REGISTRY.describe().nodes if entry.id == "shout-lines"
-    ).outputs[0]
+    in_palette = REGISTRY.describe().nodes["shout-lines"].outputs["result"]
     assert in_palette == described
-    assert (
-        graph.describe().nodes["show"].per_item_of == "shout-lines/documents.result"
+    assert graph.describe().nodes["show"].per_item_of == SubgraphSource(
+        node="shout-lines", inside=Source("documents", "result")
     )  # show is called once per document
 
 
@@ -163,12 +166,12 @@ def test_a_series_returned_once_per_document_is_described_as_a_series_of_series_
         Graph.compile(make_graph(REGISTRY["split-lines"]), REGISTRY)
         .describe()
         .nodes["split-lines"]
-        .outputs[0]
+        .outputs["result"]
     )
     assert (described.is_series, described.type, described.loops) == (
         True,
         "str",
-        ["documents.result", "lines.result"],
+        [Source("documents", "result"), Source("lines", "result")],
     )
 
 

@@ -19,6 +19,7 @@ from conductor import (
     Param,
     Run,
     Series,
+    Source,
     Table,
     host_type,
     make_graph,
@@ -134,7 +135,7 @@ def compile_graph(
 
 
 def output(graph, node_id: str):
-    (described,) = graph.describe().nodes[node_id].outputs
+    (described,) = graph.describe().nodes[node_id].outputs.values()
     return described
 
 
@@ -159,7 +160,8 @@ def test_split_gives_a_tables_rows_typed_as_its_row_type_declares_them():
         True,
         "{name: str, email: str | None}",
     )
-    assert described.json_schema["properties"] == {
+    (row,) = described.json_schema["$defs"].values()
+    assert row["properties"] == {
         "name": {"title": "Name", "type": "string"},
         "email": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Email"},
     }
@@ -192,9 +194,9 @@ def test_split_gives_a_lists_items_of_the_lists_own_type():
         output(graph, "series-split").is_series,
         output(graph, "series-split").type,
     ) == (True, "str")
-    assert graph.describe().nodes[
-        "shout"
-    ].per_item_of == "series-split.result" and graph.run_sync().results["shout"]["result"] == [
+    assert graph.describe().nodes["shout"].per_item_of == Source(
+        "series-split", "result"
+    ) and graph.run_sync().results["shout"]["result"] == [
         "RED",
         "BLUE",
     ]
@@ -345,7 +347,9 @@ def test_collect_types_its_table_by_the_rows_and_what_arrives_on_each_new_column
     assert columns["sent"] == {"anyOf": [{"type": "string"}, {"type": "null"}]} and columns[
         "team"
     ] == {"type": "string"}
-    feeds = {i.port.name: i.source.mode for i in graph.describe().nodes["table-collect"].inputs}
+    feeds = {
+        i.port.name: i.source.mode for i in graph.describe().nodes["table-collect"].inputs.values()
+    }
     assert (feeds["rows"], feeds["sent"], feeds["team"]) == (
         "collected",
         "collected",
@@ -381,7 +385,9 @@ def test_collect_takes_the_rows_as_a_table_and_keeps_its_columns_as_they_are():
     made = graph.run_sync().results["table-collect"]["result"]
 
     assert [
-        i.port.type for i in graph.describe().nodes["table-collect"].inputs if i.port.name == "rows"
+        i.port.type
+        for i in graph.describe().nodes["table-collect"].inputs.values()
+        if i.port.name == "rows"
     ] == ["Table"]
     assert made.schema == {"n": pl.Int64, "name": pl.String, "loud": pl.String} and made[
         "loud"
@@ -1010,13 +1016,15 @@ def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_fo
         edges=[("words.result", "text-list.for_each")],
         constants={"text-list.items": ["x", "y", "z"]},
     )
-    assert inside.describe().nodes["text-list"].per_item_of == "words.result"
+    assert inside.describe().nodes["text-list"].per_item_of == Source("words", "result")
     assert inside.run_sync().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
 
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():
     assert text.split.title == "Split text"
-    assert {port.name: port.default for port in text.split.describe().inputs}["separator"] == "\n"
+    assert {port.name: port.default for port in text.split.describe().inputs.values()}[
+        "separator"
+    ] == "\n"
     assert (
         text.split("a\nb") == ["a", "b"]
         and text.split("a,b", separator=",") == ["a", "b"]

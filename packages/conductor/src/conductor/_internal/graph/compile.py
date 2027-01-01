@@ -34,7 +34,15 @@ from typing import Any, Literal, NamedTuple, TypeVar, assert_never
 
 from pydantic import MISSING, JsonValue
 
-from conductor._internal.base import REQUIRED, NodePath, Source, annotated, place_text, union_of
+from conductor._internal.base import (
+    REQUIRED,
+    GraphInputEntry,
+    NodePath,
+    Source,
+    annotated,
+    place_text,
+    union_of,
+)
 from conductor._internal.node import (
     FunctionDefinition,
     Hook,
@@ -42,14 +50,15 @@ from conductor._internal.node import (
     SubgraphDefinition,
     context_parameter,
     graph_as_code,
+    hooks_of,
     input_ports,
+    output_ports,
     with_added_inputs,
 )
 from conductor._internal.port import Port, PortTitles
 from conductor._internal.problem import InvalidCallError, Problem, compile_problems
 from conductor._internal.record import (
     ConstantEntry,
-    GraphInputEntry,
     GraphInputRecord,
     GraphOutputRecord,
     GraphRecord,
@@ -529,9 +538,9 @@ class Compiler:
             self.problems[node_id].append(unfit)
         ports = input_ports(definition)
         constants = self._constant_inputs(node_id, node_record, ports)
-        if definition.compute_added_inputs is None:
+        if (hook := hooks_of(definition).get("compute_added_inputs")) is None:
             return _DeclaredInputs(ports, constants)
-        added = self._hook(node_id, definition.compute_added_inputs, ports, constants)
+        added = self._hook(node_id, hook, ports, constants)
         if added is None:
             return None
         added_constants = self._constant_inputs(node_id, node_record, added)
@@ -602,11 +611,11 @@ class Compiler:
         node_record, ports = self.record.nodes[node_id], declared.ports
         planned = self._plan_inputs(node_id, declared, edges)
         bound = planned.bound
-        outputs: dict[str, Port] | None = dict(definition.outputs)
+        outputs: dict[str, Port] | None = dict(output_ports(definition))
         if bound is not None:
-            outputs, refused = bind_ports(node_id, definition.outputs, bound)
+            outputs, refused = bind_ports(node_id, output_ports(definition), bound)
             self.problems[node_id] += [found for problems in refused.values() for found in problems]
-        if definition.compute_outputs is not None:
+        if (hook := hooks_of(definition).get("compute_outputs")) is not None:
             # an input with edges from several branches gets any one of their types, and a Series one item of its list
             arriving = {
                 name: union_of(source.type.bare for source in node_input.sources)
@@ -614,9 +623,7 @@ class Compiler:
                 if node_input.sources
             }
             # compute_outputs runs once the type variables are bound, so it reads what the node gets
-            outputs = self._hook(
-                node_id, definition.compute_outputs, ports, planned.inputs, arriving, declared.added
-            )
+            outputs = self._hook(node_id, hook, ports, planned.inputs, arriving, declared.added)
         if outputs is not None:
             self.nodes[node_id] = CompiledFunctionNode(
                 id=node_id,
@@ -1052,7 +1059,9 @@ def inputs_added_by_hooks(
     compiler = Compiler(record, definitions, {}, {})
     found: dict[str, NodeDefinition | list[Problem]] = {}
     for node_id, definition in compiler.resolved.items():
-        if definition.compute_added_inputs is None:
+        if isinstance(definition, SubgraphDefinition) or "compute_added_inputs" not in hooks_of(
+            definition
+        ):
             continue
         declared = compiler._function_inputs(node_id, definition)
         found[node_id] = (

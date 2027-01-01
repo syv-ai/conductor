@@ -540,7 +540,7 @@ body { margin: 0; }
       <h2 id="progress-h">Progress through a loop</h2>
       <p class="muted">How many calls <code>shout</code> will have depends on how many lines <code>lines</code> returns. The first line the sample prints is the count of <code>shout</code> before <code>lines</code> has returned, and the last is the count after it returned three lines.</p>
       <p class="muted">With no lines, <code>shout</code> is never called, and <code>join</code> is still called, with an empty list.</p>
-      <p class="muted"><a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> says which series each node runs per item of, in <code>per_item_of</code>. An editor can show that before anything runs.</p>
+      <p class="muted"><a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> says which series each node runs per item of, in <code>per_item_of</code>. It is <code>None</code> for a node that runs once, and a <code>Source</code> for one in a loop over a node's output, as the record writes one. An editor can show that before anything runs.</p>
     </div>
     <div class="sample">
       <pre data-lang="py" data-name="loop">from conductor import Graph, NodeRegistry, Series, make_graph
@@ -567,12 +567,12 @@ print(graph.with_inputs({"text": "a\nb\nc"}).progress.nodes["shout"])
 run = graph.run_sync({"text": "a\nb\nc"})
 print(run.results["shout"])
 print(run.outputs)
-print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
+print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
 print(run.progress.nodes["shout"])</pre>
       <pre class="out">finished=0 waiting=0 skipped=0 none_input=0 known=0 total=None
 {'result': ['A!', 'B!', 'C!']}
 {'result': 'A! B! C!'}
-{'lines': None, 'shout': 'lines.result', 'join': None}
+{'shout': 'lines.result'}
 finished=3 waiting=0 skipped=0 none_input=0 known=3 total=3</pre>
     </div>
   </div>
@@ -644,14 +644,14 @@ def count(answers: Series[bool]) -> int:
         ("docs.result", "lines.doc"), ("lines.result", "approve.line"), ("approve.result", "count.answers")]),
     registry,
 )
-print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
+print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
 run = graph.run_sync({"text": "a,b|c"})
 print([w.id.split("~")[0] for w in run.waiting])
 print([w.prompt for w in run.waiting])
 run = run.with_answers({w.id: True for w in run.waiting}).resume_sync()
 print(run.results["approve"]["result"])
 print(run.results["count"]["result"])</pre>
-      <pre class="out">{'docs': None, 'lines': 'docs.result', 'approve': 'lines.result', 'count': 'docs.result'}
+      <pre class="out">{'lines': 'docs.result', 'approve': 'lines.result', 'count': 'docs.result'}
 ['approve@0@0', 'approve@0@1', 'approve@1@0']
 ['Approve a?', 'Approve b?', 'Approve c?']
 [[True, True], [True]]
@@ -696,8 +696,8 @@ def join(texts: Series[str]) -&gt; str:
     registry,
 )
 for node_id, described in graph.describe().nodes.items():
-    for one in described.inputs:
-        print(f"{node_id}.{one.port.name:8} {one.source.mode:12} {one.source.series}")
+    for name, one in described.inputs.items():
+        print(f"{node_id}.{name:8} {one.source.mode:12} {one.source.series}")
 print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <pre class="out">lines.text     graph_input  None
 title.text     constant     None
@@ -905,9 +905,9 @@ def keep(emails: Series[str | None]) -> list[str | None]:
         outputs={"pair": "pair.result", "keep": "keep.result"}),
     registry,
 )
-print({n: d.per_item_of for n, d in graph.describe().nodes.items()})
+print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
 print(graph.run_sync({"text": "Ida,Bo,Al"}).outputs)</pre>
-      <pre class="out">{'names': None, 'email': 'names.result', 'keep': None, 'pair': None}
+      <pre class="out">{'email': 'names.result'}
 {'keep': ['ida@a.dk', None, 'al@a.dk'], 'pair': ['Ida &lt;ida@a.dk&gt;', 'Al &lt;al@a.dk&gt;']}</pre>
       <script type="text/x-python" data-name="collect-widget">
 # The collecting widget's graph: the graph above, with an email that leaves out the names in without_email.

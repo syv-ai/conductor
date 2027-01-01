@@ -250,7 +250,7 @@ def test_a_copy_of_a_registry_and_the_registry_take_later_adds_apart():
     assert list(registry) == ["a", "b"]
     assert list(copied) == ["a", "weigh"]
     assert "text" not in registry.types
-    assert [described.id for described in registry.describe().nodes] == ["a", "b"]
+    assert list(registry.describe().nodes) == ["a", "b"]
 
 
 @pytest.mark.slow
@@ -547,21 +547,21 @@ def test_extra_is_json_kept_and_described_but_never_read():
 def test_a_nodes_inputs_are_its_parameters_with_their_titles():
     older = echo.replaces
     assert isinstance(older, FunctionDefinition)
-    (text,) = older.describe().inputs
+    (text,) = older.describe().inputs.values()
     assert (text.name, text.title) == ("text", "Input")
 
 
 def test_a_return_type_that_is_not_a_record_is_the_one_output_result():
-    assert list(echo.outputs) == ["result"]
-    assert echo.outputs["result"].description.title == "Output"
+    assert list(echo.describe().outputs) == ["result"]
+    assert echo.describe().outputs["result"].title == "Output"
 
 
 def test_the_inputs_keep_the_order_of_the_parameters():
-    assert [port.name for port in echo.describe().inputs] == ["text", "prefix"]
+    assert list(echo.describe().inputs) == ["text", "prefix"]
 
 
 def test_a_parameter_without_a_default_is_required_and_one_with_a_default_keeps_it():
-    text, prefix = echo.describe().inputs
+    text, prefix = echo.describe().inputs.values()
     assert text.required and "default" not in json.loads(text.model_dump_json())
     assert not prefix.required and prefix.default == ""
 
@@ -581,7 +581,7 @@ def test_var_keyword_is_where_added_inputs_arrive_and_needs_the_hook():
     def var_kw(text: Annotated[Txt, Param(title="Text", widget=Textarea())], **values: Any) -> Out:
         return text
 
-    assert [port.name for port in var_kw.describe().inputs] == ["text"]
+    assert list(var_kw.describe().inputs) == ["text"]
     with pytest.raises(NodeDeclarationError) as raised:
 
         @node("varkw", title="No hook", description="For a test.")
@@ -642,7 +642,7 @@ def test_a_new_registry_has_no_types():
 def test_a_hosts_type_is_described_by_its_own_id_and_title():
     registry = NodeRegistry(types=[Text])
 
-    assert [t.model_dump() for t in registry.describe().types] == [
+    assert [t.model_dump() for t in registry.describe().types.values()] == [
         {"id": "text", "title": "Text", "accepted_as": ["text"]}
     ]
 
@@ -659,7 +659,10 @@ def test_a_hosts_type_is_described_by_the_id_and_title_it_declares_and_conductor
     registry = NodeRegistry()
     registry.add(price)
 
-    assert {t.id: t.title for t in registry.describe().types} == {"str": "Text", "money": "Beløb"}
+    assert {t.id: t.title for t in registry.describe().types.values()} == {
+        "str": "Text",
+        "money": "Beløb",
+    }
 
 
 @host_type("customer", title="Customer")
@@ -721,10 +724,10 @@ def test_every_class_an_input_or_output_type_names_is_on_the_registry_and_a_tabl
     registry = NodeRegistry()
     registry.add(mix)
 
-    [described] = registry.describe().nodes
+    [described] = registry.describe().nodes.values()
     shown = {
         named
-        for port in (*described.inputs, *described.outputs)
+        for port in (*described.inputs.values(), *described.outputs.values())
         for named in port.type.split(" | ")
     }
     assert shown == {"cash", "text", "str", "number", "list[str]", "Table[weight: number]"}
@@ -746,7 +749,7 @@ def test_an_any_input_adds_no_type():
     registry.add(passes)
 
     assert dict(registry.types) == {"text": Text}
-    assert [t.model_dump() for t in registry.describe().types] == [
+    assert [t.model_dump() for t in registry.describe().types.values()] == [
         {"id": "text", "title": "Text", "accepted_as": ["text"]}
     ]
 
@@ -900,10 +903,10 @@ def test_a_subgraphs_inputs_and_outputs_are_listed_by_the_registry_not_by_its_de
     shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
     registry = NodeRegistry()
     registry.add(upper, shout)
-    listed = next(n for n in registry.describe().nodes if n.id == "shout")
+    listed = registry.describe().nodes["shout"]
     assert not hasattr(shout, "describe")
     assert (listed.takes_added_inputs, listed.computes_outputs) == (False, False)
-    assert [f.name for f in listed.inputs] == ["text"] and [f.name for f in listed.outputs] == [
+    assert list(listed.inputs) == ["text"] and [f.name for f in listed.outputs.values()] == [
         "result"
     ]
 
@@ -939,15 +942,15 @@ def test_a_subgraph_is_described_as_its_own_graph_compiles_and_left_out_when_tha
         upper, approve, subgraph("check", record, title="Check", description="For a test.")
     )
     alone = Graph.compile(record, registry)
-    (listed,) = [n for n in registry.describe().nodes if n.id == "check"]
+    listed = registry.describe().nodes["check"]
 
     assert (listed.inputs, listed.outputs, listed.asks) == (
-        list(alone.inputs.values()),
-        list(alone.outputs.values()),
+        dict(alone.inputs),
+        dict(alone.outputs),
         alone.asks,
     )
     registry.remove("upper")
-    assert [n.id for n in registry.describe().nodes] == ["approve"]
+    assert list(registry.describe().nodes) == ["approve"]
 
 
 def test_a_subgraph_left_out_of_describe_is_logged_once_with_its_problems(
@@ -1011,9 +1014,7 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
 
     first, second = registry.describe(), registry.describe()
     assert first == second and len(hook_calls) == 1
-    assert [n.id for n in first.nodes] == [
-        "shout"
-    ]  # its record wires words, which shout doesn't take
+    assert list(first.nodes) == ["shout"]  # its record wires words, which shout doesn't take
 
     @node(
         "shout", title="Shout in words", description="For a test.", compute_outputs=result_is_text
@@ -1022,8 +1023,8 @@ def test_a_subgraph_is_compiled_once_for_describe_until_the_registry_changes() -
         return {"result": words.upper()}
 
     registry.replace(shout_in_words)
-    (loud,) = [n for n in registry.describe().nodes if n.id == "loud"]
-    assert [port.name for port in loud.inputs] == ["words"] and len(hook_calls) == 2
+    loud = registry.describe().nodes["loud"]
+    assert list(loud.inputs) == ["words"] and len(hook_calls) == 2
 
 
 def _plain(text: str) -> str:

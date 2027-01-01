@@ -110,7 +110,9 @@ def test_an_input_that_a_constant_adds_says_what_to_give_it(
     places = {f"{node_id}.{name}": value for name, value in constants.items()}
     graph = Graph.compile(make_graph(registry[node_id], constants=places), registry)
 
-    described = {each.port.name: each.port for each in graph.describe().nodes[node_id].inputs}
+    described = {
+        each.port.name: each.port for each in graph.describe().nodes[node_id].inputs.values()
+    }
     assert all(described[name].description for name in added)
 
 
@@ -171,8 +173,9 @@ def test_the_readme_lists_every_node_of_each_module_as_the_package_describes_it(
         (name, category): re.findall(r"^- .*$", lines, re.M)
         for name, category, lines in zip(parts[::3], parts[1::3], parts[2::3], strict=True)
     } == {
-        (module.__name__.rpartition(".")[2], module.registry.describe().nodes[0].category): [
-            f"- `{node.id}`, {node.title}: {node.description}" for node in module.registry.values()
-        ]
+        (
+            module.__name__.rpartition(".")[2],
+            next(iter(module.registry.describe().nodes.values())).category,
+        ): [f"- `{node.id}`, {node.title}: {node.description}" for node in module.registry.values()]
         for module in MODULES
     }

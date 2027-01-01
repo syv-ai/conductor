@@ -17,6 +17,7 @@ from pydantic_core import CoreSchema, core_schema
 from conductor._internal.base import annotated, union_of, with_arguments
 from conductor._internal.table import Table, is_bare_table_row, table_and_cells_schema
 from conductor._internal.types import (
+    Choice,
     Param,
     Type,
     is_typed_dict,
@@ -58,6 +59,14 @@ else:
     Series = _Series
 
 
+def _with_items(series: Any, item: Any) -> Any:
+    """Returns the bare hint ``series``, a ``Series`` with or without ``| None``, with items of the type ``item``."""
+    return union_of(
+        option if option is type(None) else with_arguments(get_origin(option) or option, (item,))
+        for option in union_members(series)
+    )
+
+
 class SeriesType(Type, of=_Series):
     """The ``Type`` of a ``Series[T]`` hint, with or without ``| None``.
 
@@ -87,13 +96,11 @@ class SeriesType(Type, of=_Series):
         bare, param, others = split_hint(self.closed)
         if not others and param == Param():
             return bare, param, others
-        lifted = union_of(
-            option
-            if option is type(None)
-            else with_arguments(get_origin(option) or option, (self.item.closed,))
-            for option in union_members(bare)
-        )
-        return lifted, Param(), ()
+        return _with_items(bare, self.item.closed), Param(), ()
+
+    def narrowed(self, choices: tuple[Choice, ...]) -> Type:
+        """Returns this type with its items limited to ``choices``, as ``Type.narrowed`` says of one value."""
+        return Type(_with_items(self.bare, self.item.narrowed(choices).hint))
 
     def _check_own_arguments(self) -> None:
         """Refuses the items' choices if they can't be read, as ``Type._check_own_arguments`` says.

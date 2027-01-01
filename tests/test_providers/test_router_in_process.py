@@ -378,7 +378,7 @@ async def test_one_registry_for_every_request_serves_its_nodes() -> None:
     registry, _, _ = _doubling()
 
     async with _serving(_app(store=MemoryStore(), registry=lambda _: registry)) as client:
-        assert [node["id"] for node in (await client.get("/nodes")).json()["nodes"]] == ["double"]
+        assert list((await client.get("/nodes")).json()["nodes"]) == ["double"]
 
 
 # -- what each route answers ----------------------------------------------------------------------
