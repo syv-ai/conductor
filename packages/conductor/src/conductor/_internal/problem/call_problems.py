@@ -904,24 +904,6 @@ def invalid_place(*loc: str | int, text: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def unknown_graph_input(*loc: str | int, name: str) -> str:
-    """A call gives a value under a name that isn't a graph input.
-
-    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or remove the name from the call.
-
-    Args:
-        loc: ``"inputs"`` and the name.
-        name: The name the value was given under.
-
-    Example:
-        refused(lambda: Graph.compile(make_graph(upper), registry).run_sync({"text": "a", "txt": "a"}))
-    """
-    return (
-        f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}'."
-    )
-
-
-@CALL_PROBLEMS.problem
 def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
     """An answer to a node that asks several questions has a name that is none of them.
 

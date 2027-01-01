@@ -812,7 +812,7 @@ def test_an_edge_from_a_node_the_graph_does_not_have_is_a_problem_on_the_input_i
     )
 
     assert [(p.type, p.loc, p.ctx["missing"]) for p in out_of.problems] == [
-        ("edge_names_missing_node", ("nodes", "b", "inputs", "text"), "gone")
+        ("unknown_source_node", ("nodes", "b", "inputs", "text"), "gone")
     ]
 
 
@@ -909,10 +909,6 @@ def _refused_by(call: Callable[[], object]) -> list[Problem]:
             lambda _, registry: Graph.compile(_edge_from({"node": "wide", "output": "gone"}), registry).problems,
         ),
         (
-            "graph_output_not_found",
-            lambda _, registry: Graph.compile(_edge_from({"node": "wide", "output": "out0"}), registry).problems,
-        ),
-        (
             "unknown_output_field",
             lambda _, registry: Graph.compile(
                 _edge_from({"node": "wide", "output": "out0", "field": "gone"}), registry
@@ -944,7 +940,7 @@ def test_no_problem_lists_the_names_a_host_already_has(
     """Each says which name is wrong, and is as small however many right ones there are. A list of those would come
     once per wrong name, and an outside caller may pick how many wrong names a call has."""
 
-    def written(names: int) -> str:
+    def written(names: int) -> list[str]:
         person = host_type("person", title="Person")(
             make_dataclass("Person", [(f"field{n}", str) for n in range(names)], frozen=True)
         )
@@ -977,10 +973,11 @@ def test_no_problem_lists_the_names_a_host_already_has(
             },
             registry,
         )
-        (found,) = [found for found in problems(graph, registry) if found.type == code]
-        return found.model_dump_json()
+        return [
+            found.model_dump_json() for found in problems(graph, registry) if found.type == code
+        ]
 
-    assert written(50) == written(2)
+    assert written(50) == written(2) != []
 
 
 def test_a_required_input_with_no_entry_gets_no_value_on_any_node():
@@ -1162,9 +1159,9 @@ def test_a_graph_input_the_record_does_not_declare_is_a_problem_at_the_input_tha
 
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
         (
-            "graph_input_not_declared",
+            "unknown_graph_input",
             ("nodes", "b", "inputs", "text"),
-            {"node_id": "b", "input": "text", "graph_input": "x"},
+            {"name": "x"},
         )
     ]
     assert list(graph.inputs) == ["y"]
@@ -1263,14 +1260,14 @@ def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_a_problem
 
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
         (
-            "graph_output_names_missing_node",
+            "unknown_source_node",
             ("outputs", "gone"),
-            {"output": "gone", "source": "nobody.result", "missing": "nobody"},
+            {"source": "nobody.result", "missing": "nobody"},
         ),
         (
-            "graph_output_not_found",
+            "unknown_output",
             ("outputs", "missing"),
-            {"output": "missing", "source": "outputs.nope"},
+            {"source": "outputs.nope"},
         ),
     ]
     assert graph.describe().nodes["outputs"].problems == []

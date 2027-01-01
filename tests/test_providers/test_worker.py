@@ -862,8 +862,8 @@ async def test_load_refuses_a_run_the_request_may_not_see_and_one_its_nodes_cant
         await store.ended(run_id)
 
     for asked_for, by, allows, code in (
-        ("nothing", worker, EVERY_RUN, "no_such_run"),
-        (run_id, worker, lambda metadata: False, "no_such_run"),
+        ("nothing", worker, EVERY_RUN, "unknown_run"),
+        (run_id, worker, lambda metadata: False, "unknown_run"),
         (run_id, _worker(store, NodeRegistry()), EVERY_RUN, "unknown_node"),
     ):
         with pytest.raises(InvalidCallError) as refused:

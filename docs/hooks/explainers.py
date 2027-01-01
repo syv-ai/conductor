@@ -326,17 +326,10 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         _bench_set((*_BENCH_SHOUT, "version"), 2),
     ),
     (
-        "edge_names_missing_node",
+        "unknown_source_node",
         "Wire from a node that isn't there",
         _bench_set(
             (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "liens", "output": "result"}]}
-        ),
-    ),
-    (
-        "unknown_output",
-        "Wire from an output that isn't there",
-        _bench_set(
-            (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "lines", "output": "results"}]}
         ),
     ),
     ("type_mismatch", "Wire an int into a str", _bench_set(("nodes", "lines", "node"), "count")),
@@ -365,7 +358,7 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         ),
     ),
     (
-        "graph_output_not_found",
+        "unknown_output",
         "Declare a graph output that isn't there",
         _bench_set(("outputs", "result"), {"node": "join", "output": "joined"}),
     ),

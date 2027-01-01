@@ -130,14 +130,12 @@ def test_a_problem_no_sentence_here_says_the_same_as_is_its_message(problem: Pro
 
 
 def test_an_older_problem_without_a_key_the_hosts_sentence_names_is_its_message() -> None:
-    """Conductor's sentence for the type is the same, but doesn't name ``node_id``, which is new."""
-    worded = PROBLEMS.with_sentences({"edge_names_missing_node": "{node_id} mangler {missing}."})
-    (now,) = run_problem_example("edge_names_missing_node").made[:1]
-    older = now.model_copy(
-        update={"ctx": {key: now.ctx[key] for key in ("missing", "source", "target")}}
-    )
+    """Conductor's sentence for the type is the same, but doesn't name ``version``, which is new."""
+    worded = PROBLEMS.with_sentences({"cycle": "{node_id} er med i kredsen."})
+    (now,) = run_problem_example("cycle").made[:1]
+    older = now.model_copy(update={"ctx": {}})
 
-    assert worded.words(now) == f"{now.ctx['node_id']} mangler {now.ctx['missing']}."
+    assert worded.words(now) == f"{now.ctx['node_id']} er med i kredsen."
     assert worded.words(older) == now.msg
 
 

@@ -273,7 +273,7 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
     assert [(p.type, p.ctx["problem"], p.ctx["loc"]) for p in checked] == [
         ("example_refused", "context_missing", ["context"]),
         ("example_hook_failed", "compute_hook_returned_invalid", ["nodes", "columns"]),
-        ("subgraph_broken", "edge_names_missing_node", ["nodes", "j", "inputs", "text"]),
+        ("subgraph_broken", "unknown_source_node", ["nodes", "j", "inputs", "text"]),
         ("subgraph_broken", "unknown_output", ["nodes", "k", "inputs", "text"]),
     ]
 

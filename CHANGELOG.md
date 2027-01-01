@@ -134,6 +134,17 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **A fault in the shape of a graph record is a problem of its own type, and `invalid_record` is gone (breaking).** A key a record doesn't have is `extra_forbidden` at `("nodes", "shout", "foo")`, with pydantic's own message, where it was `invalid_record` with the error inside `ctx.errors`. So it reads as `GraphRecord.model_validate` and FastAPI say it, without the value sent. `Graph.compile`, `read_json`, `subgraph`, `registry.upgrade` and the routes give it, one problem for each fault.
   - `with_sentences(errors={"extra_forbidden": ...})` words such a problem, and any other whose type no kind has.
   - **What a host changes:** read `problem.type` for `problem.ctx["errors"][0]["type"]`, and take `invalid_record` out of its own sentences.
+- **One mistake has one problem type, whoever makes it (breaking).** Its `loc` says where it is, so the type needn't.
+
+  | 4.7 | now | `ctx` |
+  |---|---|---|
+  | `unknown_output`, `graph_output_not_found` | `unknown_output` | `source` |
+  | `edge_names_missing_node`, `graph_output_names_missing_node` | `unknown_source_node` | `source`, `missing` |
+  | `unknown_graph_input`, `graph_input_not_declared` | `unknown_graph_input`, in the section "Compiling a graph" | `name` |
+  | `no_such_run`, in `syv-conductor-providers` | `unknown_run` | none |
+
+  - Each has one sentence, so `unknown_output` and `unknown_graph_input` have new ones. `unknown_graph_input` says that a graph input can be declared, which a call that gives one `make_graph` left out needs to know.
+  - **What a host changes:** rename the types in its own sentences, which `with_sentences` refuses otherwise, and where it reads `type`.
 - **A node may be an `async def` (additive).** `async def translate(ctx: Context[Services], page: str) -> str` awaits an async client, where a node had to hand a coroutine to the event loop itself. Its `Policy`, `emit`, `SKIPPED` and `raise Ask(...)` mean what they do for a `def`, a graph may have both kinds, and one call at a time is the default for both.
   - Awaited or iterated, it is called on your event loop, so it may use a client your app made there. Called plainly, with `run_sync`, the run is awaited on a loop conductor makes for that call. What the context holds can't be tied to another loop then.
   - A cancel, an `attempt_timeout`, a stream that is closed and a task that no longer awaits the run cancel the call, and wait up to 5 seconds for it to clean up. A call of a `def` still runs to its end. A `hand_back` and the run's own `timeout` wait for both.

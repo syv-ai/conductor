@@ -699,7 +699,7 @@ async def test_the_routes_refuse_a_reply_to_a_run_cancelled_or_declined_and_a_re
     assert (resumed.status_code, resumed.json()) == (202, ended.json())
     assert (hidden.status_code, [p["type"] for p in hidden.json()["detail"]]) == (
         404,
-        ["no_such_run"],
+        ["unknown_run"],
     )
     assert [
         (answer.status_code, [(p["type"], p["ctx"]["status"]) for p in answer.json()["detail"]])
@@ -722,7 +722,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
         return response.status_code, [(problem.type, dict(problem.ctx)) for problem in problems]
 
     async with _serving(app) as client:
-        assert refusal(await client.get("/runs/nonesuch")) == (404, [("no_such_run", {})])
+        assert refusal(await client.get("/runs/nonesuch")) == (404, [("unknown_run", {})])
         run_id = (
             await client.post(
                 "/runs", json={"graph": graph.model_dump(mode="json"), "inputs": inputs}
@@ -730,7 +730,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
         ).json()["id"]
         assert refusal(await client.get(f"/runs/{run_id}", headers={"x-user": "bo"})) == (
             404,
-            [("no_such_run", {})],
+            [("unknown_run", {})],
         )
         for answer in (True, False):  # the second is queued too, and refused once the run stops
             queued = await client.post(
@@ -771,7 +771,7 @@ async def test_every_refusal_is_a_list_of_problems_with_the_status_of_its_code()
             await client.post(f"/runs/{waits}/declines", json={"waiting_id": waiting_id})
         ) == (422, [("not_waiting", {"waiting_id": waiting_id, "status": "declined"})])
         assert _status(await client.post(f"/runs/{waits}/resume")) == (202, "declined")
-        assert refusal(await client.post("/runs/nonesuch/resume")) == (404, [("no_such_run", {})])
+        assert refusal(await client.post("/runs/nonesuch/resume")) == (404, [("unknown_run", {})])
 
 
 async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() -> None:
@@ -815,7 +815,7 @@ async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() 
             hidden = await client.get(path, headers={"x-user": "bo"})
             assert hidden.status_code == 404, path
             assert [(problem["type"], problem["loc"]) for problem in hidden.json()["detail"]] == [
-                ("no_such_run", ["path", "run_id"])
+                ("unknown_run", ["path", "run_id"])
             ]
         refused = await client.get(f"/mine/{run_id}/counted", headers={"count": "secret-123"})
         assert refused.status_code == 422
@@ -1322,7 +1322,7 @@ async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_fil
         assert (
             refused.status_code,
             [(problem["type"], problem["loc"]) for problem in refused.json()["detail"]],
-        ) == (404, [("no_such_run", ["body", "previous"])])
+        ) == (404, [("unknown_run", ["body", "previous"])])
     assert ended.outputs == {"result": ["a", "b", "c"]}
     assert calls.count("review") == 3  # two for the first run, one for the file the second added
 

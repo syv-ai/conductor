@@ -21,7 +21,7 @@ SERVING_PROBLEMS = ProblemCatalogue()
 
 
 @SERVING_PROBLEMS.problem
-def no_such_run(*loc: str | int) -> str:
+def unknown_run(*loc: str | int) -> str:
     """No run has the id, or the run filter doesn't let this request see the run.
 
     Args:

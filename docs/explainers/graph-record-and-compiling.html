@@ -1403,15 +1403,14 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
     base: "This is the record as it is. It compiles with no problems, and shout is called [once per item](series-and-tables.html#loop) of lines.result.",
     unknown_node: "shout isn't compiled, so describe() gives it found false and no inputs, and no deprecated text, since no definition was found. A node whose definition is found keeps its version's text even when it doesn't compile. join.texts reads it and has no value, but join gets no [problem](problems.html) of its own.",
     unknown_version: "The registry has shout at version 1 only. Compiling doesn't fall back to another version, so shout isn't compiled, as for an unknown node.",
-    edge_names_missing_node: "The [problem](problems.html) is on the input the edge leads into, shout.line. shout still compiles, with that one input missing. With no edge into shout.line, shout is in no [loop](series-and-tables.html#loop), so join.texts gets one value where it takes a Series. That is the second problem.",
-    unknown_output: "The message says which output isn't there, and describe() has the ones lines does have, so an editor can offer them. shout.line is missing, so shout is in no loop and join.texts gets one value, as when the edge names a missing node.",
+    unknown_source_node: "The [problem](problems.html) is on the input the edge leads into, shout.line. shout still compiles, with that one input missing. With no edge into shout.line, shout is in no [loop](series-and-tables.html#loop), so join.texts gets one value where it takes a Series. That is the second problem.",
     type_mismatch: "The node lines now uses count, which returns an int. The edge is refused from the declared types alone. Nothing has run. count returns one value, so shout is in no loop and join.texts gets one value too.",
     invalid_value: "The constant is checked by mark's type while compiling. The message says what the type refused and doesn't quote the value.",
     unknown_input: "The node has no input colour. Its other inputs keep their sources, and shout still runs per line in describe().",
     input_has_no_value: "A required input has no entry. The graph still compiles and describe() still draws lines. Running it would raise [InvalidCallError](problems.html#moments) with this [problem](problems.html). lines.text was the last entry that took the graph input text, so deleting it leaves text declared under inputs with nothing that takes it, and that is a problem of its own, graph_input_not_used: remove the declaration too.",
     several_edges_into_one_input: "A fourth node, more, is added. Several sources on one input must be alternatives, from different [branches](nodes-and-types.html#outputs) of one node. These two can both have a value on the same call. shout.line is missing then, so join.texts gets one value too.",
     cycle: "Every node on the cycle gets the [problem](problems.html). Compiling goes on from join, the first of them by id, so the edge into join.texts comes from a node not compiled yet, and that input is missing. The cycle wires lines.text to join instead of the graph input text, so text is declared and nothing takes it: graph_input_not_used.",
-    graph_output_not_found: "This [problem](problems.html) is at the graph output, outputs.result in the record, so no node is marked.",
+    unknown_output: "The message says which output isn't there, and describe() has the ones join does have, so an editor can offer them. This [problem](problems.html) is at the graph output, outputs.result in the record, so no node is marked. An edge from an output that isn't there has the same one, at the input it leads into.",
     one_of_constant_graph_input_sources: "This is a fault in the record's shape. Graph.compile raises instead of returning a Graph, so there's nothing to draw.",
     not_a_name: "A name can't contain . / @ or ~, since places are written with them. Reading the record refuses it where it's written.",
   };
@@ -1524,7 +1523,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
     // graph outputs
     Object.entries(b.record.outputs || {}).forEach(([name, s]) => {
       const from = COL[s.node]; if (!from) return;
-      const bad = (b.problems || []).some((p) => p.type === "graph_output_not_found");
+      const bad = (b.problems || []).some((p) => p.loc[0] === "outputs" && p.loc[1] === name);
       const x = from[0] + W, y = from[1] + 20;
       edgesG.append(el("path", { class: bad ? "d-line bad" : "d-line", d: `M${x} ${y} L${x + 34} ${y}`, "marker-end": bad ? "url(#ar-b)" : "url(#ar-n)" }));
       edgesG.append(el("text", { class: bad ? "d-bad-text" : "d-label", x: x + 40, y: y + 4 }, name));

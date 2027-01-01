@@ -1553,7 +1553,8 @@ def test_with_inputs_refuses_every_problem_at_once():
         ("unknown_graph_input", ("inputs", "typo")),
     ]
     assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        f"The graph has no input '{name}'. Use the name of one of its inputs, or remove '{name}'."
+        f"The graph has no input '{name}'. Use the name of one of its inputs, or declare '{name}' "
+        "under the graph's inputs."
         for name in ("text", "typo")
     ]
 
@@ -2440,11 +2441,11 @@ def test_an_edge_from_a_missing_node_into_a_subgraph_node_is_a_problem_at_the_in
         OUTSIDE,
     ).problems
     assert (problem.type, problem.loc, problem.ctx["missing"]) == (
-        "edge_names_missing_node",
+        "unknown_source_node",
         ("nodes", "e", "inputs", "text"),
         "ghost",
     )
-    assert (problem.ctx["source"], problem.ctx["target"]) == ("ghost.result", "e.text")
+    assert problem.ctx["source"] == "ghost.result"
 
 
 def test_an_inner_input_a_hook_reads_is_not_offered_so_a_constant_for_it_on_the_subgraph_node_is_unknown_input():

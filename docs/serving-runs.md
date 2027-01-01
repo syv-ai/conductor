@@ -242,7 +242,7 @@ A cancel asks a running run to stop before its next node call. The run ends `can
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `no_such_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
+Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `unknown_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
 
 A refusal's `loc` is the path in the JSON you sent, with `body` in front as FastAPI writes it: `["body", "graph", "nodes", "shout", "inputs", "mark"]`, `["body", "inputs", "text"]`, or `["body", "answers", "approve~cf7f06c9"]`. The problems `POST /compile` answers with are the graph's own, so their `loc` is the path in the record, with no `body`.
 
@@ -258,7 +258,7 @@ from conductor import PROBLEMS, ProblemCatalogue
 from conductor_providers import SERVING_PROBLEMS, RunView
 
 danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
-    {"run_cancelled": "Kørslen blev stoppet.", "no_such_run": "Kørslen findes ikke."}
+    {"run_cancelled": "Kørslen blev stoppet.", "unknown_run": "Kørslen findes ikke."}
 )
 
 

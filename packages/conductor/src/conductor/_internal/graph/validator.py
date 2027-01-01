@@ -107,7 +107,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         """
         INPUTS_MAPPING(given)
         problems = [
-            call_problems.unknown_graph_input("inputs", name, name=str(name))
+            compile_problems.unknown_graph_input("inputs", name, name=str(name))
             for name in given
             if name not in self._inputs and name not in self._untyped
         ]

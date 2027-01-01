@@ -284,72 +284,23 @@ def cycle(node_id: NodeId, /) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def graph_output_not_found(output: Annotated[str, "outputs"], /, *, source: str) -> str:
-    """A graph output names an output its node doesn't have.
+def unknown_source_node(*loc: str | int, source: str, missing: str) -> str:
+    """An edge, or a graph output, reads an output of a node the graph record doesn't have.
 
-    A graph output that names a node the record doesn't have is ``graph_output_names_missing_node``.
-
-    To fix it, name one of the node's outputs, which ``graph.describe()`` lists, or remove the graph output.
+    To fix it, add the node, or read an output of a node the graph has. Or remove the edge or the graph output.
 
     Args:
-        output: The graph output's name.
-        source: The output it names, as ``node.output``.
-
-    Example:
-        problems({"inputs": {"text": {}}, "nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
-        }, "outputs": {"result": {"node": "u", "output": "shout"}}})
-    """
-    return (
-        f"The graph output '{output}' reads '{source}', but that node has no such output. Name one of the node's "
-        "outputs, which its graph's describe() lists, or remove the graph output."
-    )
-
-
-@COMPILE_PROBLEMS.problem
-def graph_output_names_missing_node(
-    output: Annotated[str, "outputs"], /, *, source: str, missing: str
-) -> str:
-    """A graph output names a node the graph record doesn't have.
-
-    It is the graph output's ``edge_names_missing_node``.
-
-    To fix it, name an output of a node the graph has, or remove the graph output.
-
-    Args:
-        output: The graph output's name.
-        source: The output it names, as ``node.output``.
+        loc: The path to what reads it: ``"nodes"``, the node, ``"inputs"`` and the input for an edge, or ``"outputs"``
+            and the name for a graph output.
+        source: The output it reads, as text, like ``"a.result"``.
         missing: The id of the node that isn't in the graph record.
-
-    Example:
-        problems({"inputs": {"text": {}}, "nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
-        }, "outputs": {"result": {"node": "gone", "output": "result"}}})
-    """
-    return f"The graph output '{output}' reads '{source}', but '{missing}' isn't a node in the graph. Name an output of a node in the graph, or remove the graph output."
-
-
-@COMPILE_PROBLEMS.problem
-def edge_names_missing_node(
-    node_id: NodeId, input: InputName, /, *, missing: str, source: str, target: str
-) -> str:
-    """An edge comes from a node the graph record doesn't have.
-
-    To fix it, add the node, or remove the edge.
-
-    Args:
-        node_id: The node the edge leads into.
-        input: The input it leads into.
-        missing: The id of the node that isn't in the graph record.
-        source: The edge's source, as text, like ``"a.result"``.
-        target: The input the edge leads into, as ``node.input``.
 
     Example:
         problems({"nodes": {
             "a": {"node": "upper", "inputs": {"text": {"sources": [{"node": "ghost", "output": "result"}]}}}
-        }})
+        }, "outputs": {"result": {"node": "gone", "output": "result"}}})
     """
-    return f"The edge from '{source}' to '{target}' comes from '{missing}', which isn't a node in the graph. Add that node, or remove the edge."
+    return f"'{source}' is an output of '{missing}', which isn't a node in the graph. Add that node, or read an output of a node the graph has."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1020,25 +971,27 @@ def graph_input_used_two_ways(node_id: NodeId, input: InputName, /, *, graph_inp
 
 
 @COMPILE_PROBLEMS.problem
-def graph_input_not_declared(node_id: NodeId, input: InputName, /, *, graph_input: str) -> str:
-    """An input takes a graph input the graph record doesn't declare.
+def unknown_graph_input(*loc: str | int, name: str) -> str:
+    """A call gives a value for a graph input the graph doesn't have, or a node's input takes one the graph record
+    doesn't declare.
 
     A record declares each graph input once, under ``inputs``, with its default if it has one, as in
-    ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` then names it.
+    ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` on a node's input then names it.
 
-    To fix it, declare the graph input under ``inputs``, or name one the record declares there.
+    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or declare this one. In Python,
+    ``make_graph`` declares a graph input for each input that has to be given a value. One whose node has a default is
+    left out, so name it: ``make_graph(cut, inputs={"n": "cut.n"})``.
 
     Args:
-        node_id: The node.
-        input: The input.
-        graph_input: The name the input gives, which the record doesn't declare.
+        loc: The path to the name in the call, ``"inputs"`` and the name, or in the graph record, to the node's input.
+        name: The name the graph has no input of.
 
     Example:
         problems({"nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
+            "u": {"node": "upper", "inputs": {"text": {"graph_input": "letter"}}}
         }})
     """
-    return f"'{input}' takes the graph input '{graph_input}', which the graph doesn't declare. Declare it under the graph's inputs."
+    return f"The graph has no input '{name}'. Use the name of one of its inputs, or declare '{name}' under the graph's inputs."
 
 
 @COMPILE_PROBLEMS.problem
@@ -1196,8 +1149,8 @@ def unknown_node(node_id: NodeId, /, *, node: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output(node_id: NodeId, input: InputName, /, *, source: str) -> str:
-    """An edge's source is an output that its node doesn't have.
+def unknown_output(*loc: str | int, source: str) -> str:
+    """An edge, or a graph output, reads an output that its node doesn't have.
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
@@ -1205,21 +1158,21 @@ def unknown_output(node_id: NodeId, input: InputName, /, *, source: str) -> str:
     and ``h``. That goes for a dataclass passed on, too. ``@host_type`` on the dataclass makes it one value, the output
     ``result``.
 
-    To fix it, wire from one of the node's outputs, or remove the edge. ``graph.describe()`` lists them, for the graph
-    the edge is in: inside a subgraph, that is the subgraph's own graph.
+    To fix it, name one of the node's outputs, or remove the edge or the graph output. ``graph.describe()`` lists them,
+    for the graph it is in: inside a subgraph, that is the subgraph's own graph.
 
     Args:
-        node_id: The node the edge leads into.
-        input: The input it leads into.
-        source: The edge's source, as text, like ``"a.result"``.
+        loc: The path to what reads it: ``"nodes"``, the node, ``"inputs"`` and the input for an edge, or ``"outputs"``
+            and the name for a graph output.
+        source: The output it reads, as text, like ``"a.result"``.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
             "a": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}},
-            "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "text"}]}}}
-        }, "outputs": {"result": {"node": "b", "output": "result"}}})
+            "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "loud"}]}}}
+        }, "outputs": {"result": {"node": "b", "output": "loud"}}})
     """
-    return f"'{source}' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge."
+    return f"'{source}' isn't an output of its node. Name one of the node's outputs, which its graph's describe() lists, or remove what reads '{source}'."
 
 
 @COMPILE_PROBLEMS.problem

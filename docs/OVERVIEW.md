@@ -311,7 +311,7 @@ In a problem about an input, `{name}` or `{input}` is the input's name in the gr
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-types`.
 
-Each problem belongs to one of four groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph", and "Reading a run" is for whoever writes the host. What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the problems of your own nodes among those. So word these first.
+Each problem belongs to one of four groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph", but for `unknown_graph_input` if your code gives a value under a name the graph has no input of, and "Reading a run" is for whoever writes the host. What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the problems of your own nodes among those. So word these first.
 
 A type or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the types you leave in English on purpose:
 

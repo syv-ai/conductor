@@ -630,7 +630,7 @@ class HeldRun:
                 the lock, rather than the row as this worker last read or wrote it (``GuardedStore.change``).
 
         Raises:
-            InvalidCallError: The row is gone from the store (``no_such_run``), as ``GuardedStore.change`` says.
+            InvalidCallError: The row is gone from the store (``unknown_run``), as ``GuardedStore.change`` says.
         """
 
         async def one_try(row: RunRow[Any]) -> RunRow[Any] | None:

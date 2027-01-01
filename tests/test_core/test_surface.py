@@ -245,7 +245,7 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
         assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
-def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
+def test_an_edge_from_an_output_that_is_not_there_says_to_name_one_there_is():
     graph = Graph.compile(
         {
             "nodes": {
@@ -262,8 +262,8 @@ def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     (found,) = graph.problems
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output",
-        {"node_id": "b", "input": "value", "source": "a.reslt"},
-        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
+        {"source": "a.reslt"},
+        "'a.reslt' isn't an output of its node. Name one of the node's outputs, which its graph's describe() lists, or remove what reads 'a.reslt'.",
     )
 
 

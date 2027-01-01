@@ -432,9 +432,9 @@ class Compiler:
         The port is the node output's, under the graph output's name, with no default. So a graph output read from
         a branch is never a branch of a subgraph node that uses this graph: a branch is a function node's output.
 
-        A graph output that names a node the record doesn't have gets the problem ``graph_output_names_missing_node``,
-        and one that names an output its node doesn't have gets ``graph_output_not_found``. One whose node didn't compile is left out with no problem of its own, since that node already has a problem
-        saying why. One whose node is switched off is checked the same way, but isn't returned, since the record
+        A graph output that names a node the record doesn't have gets the problem ``unknown_source_node``, and one that
+        names an output its node doesn't have gets ``unknown_output``. One whose node didn't compile is left out with no
+        problem of its own, since that node already has a problem saying why. One whose node is switched off is checked the same way, but isn't returned, since the record
         doesn't offer it (``GraphRecord.outputs_offered``).
         """
         ports: dict[str, Port] = {}
@@ -464,16 +464,13 @@ class Compiler:
             named = place_text((source.node,), source.output)
             if node is None:
                 self.graph_problems.append(
-                    compile_problems.graph_output_names_missing_node(
-                        name, source=named, missing=source.node
+                    compile_problems.unknown_source_node(
+                        "outputs", name, source=named, missing=source.node
                     )
                 )
                 continue
             self.graph_problems.append(
-                compile_problems.graph_output_not_found(
-                    name,
-                    source=named,
-                )
+                compile_problems.unknown_output("outputs", name, source=named)
             )
         return ports
 
@@ -803,7 +800,7 @@ class Compiler:
 
         It has an edge from the graph input, as an edge from an output of the graph input's type. The input's own
         declared default plays no part: a graph input the record declares with no default is required. One the record
-        doesn't declare is ``graph_input_not_declared``.
+        doesn't declare is ``unknown_graph_input``.
 
         Where the record declares no type, an input that doesn't agree with the others gets no value. Its problem is
         added once every input that takes the graph input is known (``_graph_inputs``). Where the declared type can't be
@@ -811,7 +808,9 @@ class Compiler:
         """
         if name not in self.record.inputs:
             self.problems[node_id].append(
-                compile_problems.graph_input_not_declared(node_id, port.name, graph_input=name)
+                compile_problems.unknown_graph_input(
+                    "nodes", node_id, "inputs", port.name, name=name
+                )
             )
             return MissingInput(port)
         if (given := self.graph_input_types.get(name)) is None:
@@ -963,12 +962,8 @@ class Compiler:
             if source.node not in self.record.nodes:
                 written = place_text((source.node,), source.output, source.field)
                 self.problems[node_id].append(
-                    compile_problems.edge_names_missing_node(
-                        node_id,
-                        name,
-                        missing=source.node,
-                        source=written,
-                        target=place_text((node_id,), name),
+                    compile_problems.unknown_source_node(
+                        "nodes", node_id, "inputs", name, source=written, missing=source.node
                     )
                 )
                 return None
@@ -1006,7 +1001,7 @@ class Compiler:
         written = place_text((source.node,), source.output, source.field)
         if source.output not in node.outputs:
             self.problems[node_id].append(
-                compile_problems.unknown_output(node_id, name, source=written)
+                compile_problems.unknown_output("nodes", node_id, "inputs", name, source=written)
             )
             return None
         port = node.outputs[source.output]

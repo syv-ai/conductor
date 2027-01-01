@@ -211,10 +211,10 @@ def test_a_half_finished_graph_record_compiles_with_every_problem_and_refuses_to
     graph = Graph.compile(record, invoicing)
     found = sorted((p.type, p.loc) for p in graph.problems)
     assert found == [
-        ("edge_names_missing_node", ("nodes", "approve", "inputs", "amount")),
         ("invalid_value", ("nodes", "rep", "inputs", "times")),
         ("unknown_node", ("nodes", "mystery")),
         ("unknown_output_field", ("nodes", "rep", "inputs", "text")),
+        ("unknown_source_node", ("nodes", "approve", "inputs", "amount")),
     ], found
     try:
         graph.run_sync({"text": CSV})

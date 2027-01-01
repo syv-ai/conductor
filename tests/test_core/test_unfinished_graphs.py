@@ -272,10 +272,10 @@ ON_A_NODE: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     "unknown_version": ({"x": {**A, "version": 9}}, {}),
     "unknown_input": ({"x": _node("upper", text=_given("text"), more={"constant": 1})}, {}),
     "invalid_value": ({"x": _node("double", number={"constant": "three"})}, {}),
-    "edge_names_missing_node": ({"x": _node("upper", text=_from("gone.result"))}, {}),
+    "unknown_source_node": ({"x": _node("upper", text=_from("gone.result"))}, {}),
     "unknown_output": ({"o": A, "x": _node("upper", text=_from("o.gone"))}, {}),
     "type_mismatch": ({"o": A, "x": _node("double", number=_from("o.result"))}, {}),
-    "graph_input_not_declared": ({"x": _node("upper", text=_given("gone"))}, {}),
+    "unknown_graph_input": ({"x": _node("upper", text=_given("gone"))}, {}),
     "cycle": ({"x": _node("upper", text=_from("x.result"))}, {}),
     "compute_hook_failed": (
         {"x": _node("named", names={"constant": "!"}, text={"constant": "k"})},
@@ -337,8 +337,8 @@ def test_a_problem_stops_its_node_and_those_after_it_and_no_other(kind: str) -> 
 @pytest.mark.parametrize(
     ("options", "problem"),
     [
-        ({"outputs": {"o": "gone.result"}}, ("graph_output_names_missing_node", ("outputs", "o"))),
-        ({"outputs": {"o": "a.gone"}}, ("graph_output_not_found", ("outputs", "o"))),
+        ({"outputs": {"o": "gone.result"}}, ("unknown_source_node", ("outputs", "o"))),
+        ({"outputs": {"o": "a.gone"}}, ("unknown_output", ("outputs", "o"))),
         ({"inputs": {"text": {}, "spare": {}}}, ("graph_input_not_used", ("inputs", "spare"))),
     ],
 )
