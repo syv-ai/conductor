@@ -590,6 +590,42 @@ def test_a_keyboard_interrupt_in_a_plain_run_cancels_its_calls():
     assert seen.steps == ["started", "cleaned up"]
 
 
+def test_an_interrupt_just_as_the_loop_starts_cancels_its_calls(monkeypatch: MonkeyPatch):
+    seen, start = Seen(), Thread.start
+
+    def interrupted(thread: Thread) -> None:
+        start(thread)
+        if thread.name == "conductor-loop":
+            seen.started.wait()
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Thread, "start", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _graph(wait).run_sync({"text": "a"}, context=seen)
+    assert seen.steps == ["started", "cleaned up"]
+
+
+def test_an_interrupt_before_the_loop_starts_keeps_the_nodes_from_starting(
+    monkeypatch: MonkeyPatch,
+):
+    seen, start = Seen(), Thread.start
+    loops: list[Thread] = []
+
+    def interrupted(thread: Thread) -> None:
+        if thread.name != "conductor-loop":
+            return start(thread)
+        loops.append(thread)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Thread, "start", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _graph(wait).run_sync({"text": "a"}, context=seen)
+    start(loops[0])  # the system starts it all the same, once the interrupt has been raised
+    loops[0].join(timeout=10)
+    assert not loops[0].is_alive()
+    assert seen.steps == []
+
+
 def test_a_plain_run_whose_loop_cant_be_made_raises_why(monkeypatch: MonkeyPatch):
     def no_files_left() -> AbstractEventLoop:
         raise OSError(24, "Too many open files")
