@@ -64,7 +64,7 @@ def fetch(address: Annotated[str, Param(title="Address")]) -> Annotated[str, Par
 
 def columns_outputs(names: str) -> dict[str, object]:
     if not names:
-        raise ValueError("Type at least one column name.")   # a problem on the node when a graph is compiled, not an exception
+        raise ValueError("Type at least one column name.")   # a problem on the node when a graph is compiled; make_graph raises it in a chain, or after a subgraph
     return {name: str for name in names.split(",")}
 
 @node("columns", title="Columns", description="One output for each column name.", category="table", compute_outputs=columns_outputs)

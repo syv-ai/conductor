@@ -19,6 +19,7 @@ from conductor import (
     Run,
     Table,
     make_graph,
+    subgraph,
 )
 from conductor_nodes import control, json_ops, logic, regex_ops, series, text
 from conductor_nodes.control import Case
@@ -176,7 +177,6 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
             control.if_,
             text.uppercase,
             edges=[("control-if.then", "text-uppercase.text")],
-            inputs={"holds": "control-if.then"},
         ),
         conductor_nodes.registry,
     )
@@ -184,12 +184,42 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
     assert {
         output.name: output.required for output in graph.describe().nodes["control-if"].outputs
     } == {"then": False, "else": False}
-    taken = graph.run({"value": "hi", "holds": True})
+    taken = graph.run({"value": "hi", "then": True})
     assert taken.outputs == {"result": "HI"} and taken.results["control-if"] == {
         "then": "hi",
         "else": None,
     }
-    assert graph.run({"value": "hi", "holds": False}).outputs == {"result": None}
+    assert graph.run({"value": "hi", "then": False}).outputs == {"result": None}
+
+
+def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> None:
+    """``make_graph`` can't know the type the subgraph gives, and the names of the ways don't go by it."""
+    loud = subgraph("loud", title="Loud", description="Writes a text in capitals.")(
+        make_graph(text.uppercase)
+    )
+    registry = NodeRegistry()
+    registry.add_subregistry(conductor_nodes.registry)
+    registry.add(loud)
+
+    graph = Graph.compile(
+        make_graph(loud, control.if_, edges=[("loud.result", "control-if.value")]), registry
+    )
+
+    assert graph.problems == []
+    assert graph.run({"text": "hi", "then": True}).outputs == {"then": "HI", "else": None}
+
+    # wrong cases are told as what they are, though the type isn't known either
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(
+            loud,
+            control.if_,
+            edges=[("loud.result", "control-if.value")],
+            constants={"control-if.cases": [{"name": "a"}, {"name": "a"}]},
+        )
+    assert [(p.type, p.loc, p.ctx.get("error")) for p in refused.value.problems] == [
+        ("compute_hook_failed", ("control-if",), "case_given_twice"),
+        ("hook_outputs_not_named", ("control-if",), None),
+    ]
 
 
 def _if_or_switch(node_id: str, cases: object, **conditions: bool | None) -> Graph[None]:
@@ -659,8 +689,6 @@ def test_the_ways_of_an_if_take_the_type_that_arrives_on_its_value() -> None:
             text.length,
             control.if_,
             edges=[("text-length.result", "control-if.value")],
-            inputs={"holds": "control-if.then"},
-            outputs={"then": "control-if.then"},
         ),
         conductor_nodes.registry,
     )

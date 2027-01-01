@@ -23,6 +23,7 @@ The files:
 Code outside this package imports from here only. The graph record itself is in ``record/``.
 """
 
+from .compile import inputs_added_by_hooks
 from .describe import (
     GraphDescription,
     GraphNodeDescription,
@@ -66,6 +67,7 @@ __all__ = [
     "MissingInput",
     "NodeInputDescription",
     "check_limits",
+    "inputs_added_by_hooks",
     "loops_in_outer_graph",
     "path_in_outer_graph",
 ]
